@@ -199,7 +199,7 @@ inspect 不启动业务 host；返回观察条件的 diagnosticRevision、域/�
 
 交换端点只消费已有凭证，不能匿名签发；其成功/失败都不返回密钥。生产日志、导出诊断及 schema fixtures 不含真实 credential/token。无配对页面仅显示本机授权步骤，不提供私有快照。临时 CLI owner 无管理页会话。
 
-启用 A 管理页时必须同步鉴权/关闭 componentInstall、组件本地导入、通用 call 管理操作、HTTP 管理、`/api/events`/state 与产物下载。旧匿名 HTTP-MCP 默认关闭；持久 enabled 与本次 `--no-mcp` 初始关闭分开；目标允许后续受信 owner 明确开启覆盖，不允许 attach/重连隐式启用，覆盖持久化策略待定。该目标变更不代表当前强制关闭实现已迁移，见[渐进路线](../../plan/0.1.x/desktop-ui-roadmap.md)。EntryControl@1 另细化路由开关，不能调用共享 HttpEntry.close。未实现的入站 OpenAI 一直 unavailable、地址 null。
+启用 A 管理页时必须同步鉴权/关闭 componentInstall、组件本地导入、通用 call 管理操作、HTTP 管理、`/api/events`/state 与产物下载。旧匿名 HTTP-MCP 默认关闭；配置遵循 [EntryControl 的初始设置与运行配置边界](control-admission-rfc.md#首次启用身份与旧入口迁移)。EntryControl@1 另细化路由开关，不能调用共享 HttpEntry.close。未实现的入站 OpenAI 一直 unavailable、地址 null。
 
 这是旧匿名客户端的行为破坏性迁移，实施 PR 要同步 v2 协议的实际支持说明、双语 README 和升级提示；保留业务 JSON/错误/ID，不保留匿名管理回退开关。I01.shared 的业务主体隔离/限额仍是外部开放前置。
 
@@ -252,7 +252,7 @@ A1/A2 的测试可并行设计，合入需保持现有入口可用且不暴露�
 - **D01.H09**：强退确认过期/重放/残留变化/复用 PID；不误杀共享进程，不早释锁；正常超时从不触发 force。
 - **D01.H10**：bootstrap 过期/重放/跨源/错域/重启与撤销；匿名/业务令牌不能安装、退出、读私有事件或产物；所有兼容别名/通用 call 无旁路。
 - **D01.H11**：关窗任务继续；重复 launch/重开视图；未配对页面只提示配对；纯 serve 提示手动重启。
-- **D01.H12**：授权后的旧业务 fixture 与新路径对照，Record/Snapshot 不漂移，导出零模型调用；旧匿名升级提示、MCP 保存开关和 --no-mcp 优先级。
+- **D01.H12**：授权后的旧业务 fixture 与新路径对照，Record/Snapshot 不漂移，导出零模型调用；保留旧匿名升级提示。
 
 ## 10. 这次检查与尚待定案
 
