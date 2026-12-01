@@ -18,9 +18,11 @@ ivoraige brings separate translation and document tools into a workflow you can 
 
 The goal is a shared foundation for people and AI: choose the capabilities you need, review the results, and carry your work forward across tools and output formats.
 
-![ivoraige workbench with an original fiction excerpt and its accepted Chinese translation](docs/assets/0.1.0/workbench.jpg)
+![The v1.4 watercolor workbench showing a Chinese field note, its English draft and the current paragraph marked in the directory](docs/assets/0.1.0/workbench.jpg)
 
-*The 0.1.0 workbench. This original sample uses a manually supplied translation; the current interface is primarily Chinese.*
+*The 0.1.0 source workbench with the v1.4 watercolor UI. The sample shows the second paragraph of a field note and its manually entered English draft. The interface is primarily in Chinese.*
+
+The welcome page, documents, tasks, review and settings share light and dark themes in the browser and the Windows desktop preview. In review, the left column uses serif text for paragraph excerpts and monospaced numbers. A short brush mark identifies the current paragraph. The rounded search field accepts source text or a paragraph number such as `#3`. [Visual specification (中文)](docs/requirements/0.1.x/ui-style.md) · [Illustrated guide (PDF, 中文)](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 
 ## Make the workflow your own
 
@@ -33,7 +35,7 @@ The goal is a shared foundation for people and AI: choose the capabilities you n
 - **Keep the original structure.** CLI export with `--content-mode source` can produce Markdown or JSON without a target language or accepted translation. For imported PDFs, it can also copy the verified managed original PDF. The default remains accepted-translation export with `--target-lang`.
 - **Release work deliberately.** `abandon TASK_ID` ends a failed task's retry claim without changing its error history. `artifacts DOC_ID delete ARTIFACT_ID` removes its record and keeps file bytes by default; add `--file-action delete-owned` only when you want to remove a kernel-managed export file (external `--out` files are never eligible). Inspect `artifacts DOC_ID cleanup` after a failed file cleanup and retry the same delete request. See the [development guide](docs/plan/0.1.0/development-guide.md) for backup and recovery boundaries.
 - **Back up before record upgrades.** An existing store remains readable without a bulk conversion. Its first ownership, cleanup, or abandon write raises the DSH records unit version to 2; its first prompt selection or trace write raises it to 3. Older binaries then refuse to open the store. Restore the complete SQLite and export-file backup to roll back.
-- **Choose how to work.** Use the browser workbench or CLI, or connect an AI client to the shared kernel through [MCP](docs/plan/0.1.0/mcp-guide.md).
+- **Choose how to work.** Open the browser workbench or the Windows desktop preview, use the CLI, or connect an AI client to the shared kernel. [MCP guide](docs/plan/0.1.0/mcp-guide.md)
 - **Correct settings errors before saving.** Invalid model compatibility values (including switches unsupported by every model API on a route) and invalid reasoning values are rejected as input errors; CLI `settings --set` rejects malformed JSON and non-object roots (such as `null` or arrays) with `INVALID_ARGUMENT` and exit code 2 in both local and remote modes.
 
 ## Get started
@@ -54,7 +56,7 @@ For configuration, debugging, and contributing, see the [development guide](docs
 
 The launcher pairs the local browser with a one-use URL fragment; copying the plain server URL does not grant access to documents or settings. CLI commands attach to the resident owner selected by `--store` (or the default data directory), and stdio MCP requires that owner. `--url` only checks its HTTP origin; it is not a standalone remote connection. Relative CLI `--path` and `--out` values are resolved from the caller’s working directory before being passed to the owner. Attached CLI tasks do not support `--json-events`; poll `task` instead. HTTP MCP is off by default and requires `serve --mcp-enabled`. Interrupting an attached request stops its wait without stopping the owner or proving that submitted work was rolled back. Large chunked replies have a 30-second delivery deadline after business processing finishes; a stalled delivery closes the connection without replaying the operation. See the [local owner guide](docs/plan/0.1.x/host-control-guide.md) for startup, authentication, cancellation, drain and exit behavior.
 
-On Windows, you can open the shared welcome page in a Tauri 3/Wry window from a built source checkout with `npm run desktop`. Its first build requires Cargo, MSVC C++ build tools, a Windows SDK and WebView2. Choose **后台导入** to import in the background. Closing the window leaves the owner running. Reopening it returns to the focused task and its result document. The browser and desktop share the v1.4 watercolor controls. A brush stroke marks the primary action. In the paragraph directory, a short vertical stroke marks the current text and a rounded search field filters the list. [Desktop launch and recovery](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
+On Windows, open the shared welcome page in a Tauri 3/Wry window from a built source checkout with `npm run desktop`. Its first build requires Cargo, MSVC C++ build tools, a Windows SDK and WebView2. Choose **后台导入** to run an import in the background. You can close the window and reopen it to return to the same task, then open its result document. [Desktop launch and recovery](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
 If the desktop browser opener fails, the launcher reports a warning but keeps the local owner running for CLI/MCP. Re-run the launcher from a browser-enabled session to pair the workbench. Sandboxed Linux browsers may be unable to read the private pairing file; this desktop path remains unverified. See the [host control guide](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits).
 
@@ -123,13 +125,13 @@ Disconnecting an MCP HTTP task poll releases its subscription and leaves the per
 
 ## Where we are heading
 
-- More document formats and basic file-processing tools, available as optional capabilities.
-- Persistent terminology and richer review workflows for different kinds of translation.
-- Integrations such as Zotero, alongside workflows for fiction, learning, and everyday reading.
-- Dedicated support for the official Index-Translate API.
-- An option to install ivoraige within DSH as a plugin; a lower-priority exploration.
+The first 0.1.x UI milestone connects the shared welcome page to document import and task recovery. It has been exercised in the browser and in the Windows source preview. The WebUI continues as an independent entry. Desktop support expands as each page and platform is verified. [Implementation and platform evidence (中文)](docs/plan/0.1.x/evidence/desktop-welcome-0.1.x.md)
 
-These are directions, not delivery dates. The [0.1.x plan](docs/plan/0.1.x/README.md) proposes incremental contracts and work packages; it does not describe delivered features. The [0.1.0 roadmap](docs/plan/0.1.0/roadmap.md) preserves the earlier direction and context.
+1. **Projects, standalone translation and settings advance in parallel.** Projects will track document and task membership. The translation page will support work without a project. Settings will add navigation, model connections and preview controls.
+2. **Bring documents, review and output into projects.** Adding a document to a project should carry its source and revision history with it. Document-level export and recovery of earlier tasks by ID remain part of the migration.
+3. **Extend project workflows.** Saved workflows, reusable templates and partial reruns follow once project membership and records are in place. [Page-by-page roadmap (中文)](docs/plan/0.1.x/desktop-ui-roadmap.md#页面迁移与功能改造同步交付)
+
+Optional formats and file-processing tools, persistent terminology, richer review and integrations such as KT and Zotero progress on their own dependencies. Dedicated Index-Translate API support and a lower-priority option to install ivoraige inside DSH are also planned. [0.1.x work packages (中文)](docs/plan/0.1.x/work-packages.md) · [Earlier 0.1.0 roadmap (中文)](docs/plan/0.1.0/roadmap.md)
 
 ## Explore and contribute
 

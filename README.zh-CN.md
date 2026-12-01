@@ -18,9 +18,11 @@ ivoraige 将分散的翻译和文档工具组合成可以按需选择的工作�
 
 我们希望为人和 AI 提供共同的基础：选用需要的能力，审阅处理结果，让已有工作在不同工具和输出格式之间延续。
 
-![ivoraige 工作台：原创小说片段及已接受的中文译文](docs/assets/0.1.0/workbench.jpg)
+![v1.4 淡彩审校工作台，左侧目录以短竖笔标出当前段，中央对照中文物候札记和英文草稿](docs/assets/0.1.0/workbench.jpg)
 
-*0.1.0 工作台。图中为原创样本与人工录入的译文；当前界面主要使用中文。*
+*0.1.0 源码工作台采用 v1.4 淡彩界面。图中正在审校一份物候札记的第二段，英文草稿由人工录入。当前界面以中文为主。*
+
+浏览器和 Windows 桌面预览中的首页、文档、任务、审校与设置共用日夜主题。审校时，左栏用衬线字显示原文摘要，用等宽数字显示段号，短竖笔标出当前段落。圆角搜索框可按原文或 `#3` 这样的段号筛选。[界面设计规范](docs/requirements/0.1.x/ui-style.md) · [图解规范（PDF）](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 
 ## 组合适合自己的流程
 
@@ -33,7 +35,7 @@ ivoraige 将分散的翻译和文档工具组合成可以按需选择的工作�
 - **保留原文结构。** CLI 使用 `--content-mode source` 可在没有目标语言或已接受译文时导出 Markdown/JSON；已导入的 PDF 也可复制经过校验的受管原件。默认仍需 `--target-lang` 导出已接受译文。
 - **有意识地释放任务与产物。** `abandon TASK_ID` 结束失败任务的重试占用并保留错误历史；`artifacts DOC_ID delete ARTIFACT_ID` 默认只删除记录并保留文件字节，仅在需要清理内核默认导出目录中的受管文件时追加 `--file-action delete-owned`（显式 `--out` 外部文件不可使用该动作）。文件清理失败后可通过 `artifacts DOC_ID cleanup` 查看原因并对同一产物 ID 重试删除。备份与恢复边界见[开发指南](docs/plan/0.1.0/development-guide.md)。
 - **升级记录前先备份。** 已有存储无需批量转换即可读取；首次执行归属、清理或 `abandon` 写入会将 DSH 记录存储单元升级到版本 2，首次保存提示词选择或追溯会升级到版本 3，旧版程序随后会拒绝打开。回退须恢复完整 SQLite 和导出文件备份。
-- **选择使用方式。** 使用浏览器工作台、CLI，或通过 [MCP](docs/plan/0.1.0/mcp-guide.md) 将 AI 客户端连接到共享内核。
+- **选择使用方式。** 可以打开浏览器工作台或 Windows 桌面预览，也可以使用 CLI，或通过 MCP 将 AI 客户端连接到共享内核。[MCP 指南](docs/plan/0.1.0/mcp-guide.md)
 - **保存前纠正设置错误。** 模型兼容开关若不适用于路由中任何模型的协议，或推理参数无效，会按输入错误返回；CLI `settings --set` 的 JSON 格式错误或非对象根值（如 `null`、数组）在本地和远程模式均返回 `INVALID_ARGUMENT`，退出码 2。
 
 ## 开始使用
@@ -54,7 +56,7 @@ Windows owner IPC 还需要内置 Windows PowerShell 5.1 与 .NET Framework，�
 
 启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。HTTP MCP 默认关闭，须显式使用 `serve --mcp-enabled`。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。大响应分块发送在业务处理完成后限时 30 秒；发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。
 
-Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。勾选**后台导入**后可关闭窗口，宿主继续处理。重新开窗可回到刚才的任务并打开结果文档。浏览器与桌面共用 v1.4 淡彩控件。主操作用较浓的笔触。段落目录用短竖笔标出当前原文，可在圆角搜索框中筛选。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
+Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。勾选**后台导入**后可关闭窗口，宿主继续处理。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
 桌面浏览器打开程序失败时，启动器会提示警告，但保留本地 owner 供 CLI/MCP 使用。请在有浏览器的会话中重新运行启动器进行配对。Linux 沙箱浏览器可能无法读取私有配对页，该桌面路径仍待实测，详见[主机控制指南](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits)。
 
@@ -131,13 +133,13 @@ MCP HTTP 任务轮询断连会释放该请求的订阅，不取消持久任务�
 
 ## 未来方向
 
-- 更多文档格式和基础文件处理工具，作为可选能力按需取用。
-- 持久术语与更丰富的审校流程，适应不同翻译场景。
-- Zotero 等工具集成，同时兼顾小说、学习和日常阅读流程。
-- Index-Translate 官方 API 的专门支持。
-- 以插件形式安装到 DSH，作为较低优先级的探索方向。
+0.1.x 界面路线的第一步已打通共享欢迎页、文档导入与任务恢复，并在浏览器和 Windows 源码窗口完成实测。WebUI 继续作为独立入口维护，桌面端按页面和平台逐步验证、交付。[实现与平台验证记录](docs/plan/0.1.x/evidence/desktop-welcome-0.1.x.md)
 
-这些方向不代表交付日期。[0.1.x 计划](docs/plan/0.1.x/README.md)提出增量契约与工作包，不代表功能已经交付；[0.1.0 路线图](docs/plan/0.1.0/roadmap.md)保留此前方向与讨论背景。
+1. **项目基础、普通翻译和设置并行推进。** 项目将记录文档与任务的归属。独立的普通翻译页支持免建项目使用，设置按导航、模型连接和预览选项逐项接入。
+2. **把文档、审校和输出接入项目。** 文档加入项目时保留原文和修订历史，继续支持按文档导出，并能凭任务编号找回先前的任务。
+3. **补齐项目工作流。** 在项目归属和记录稳定后，逐步支持保存流程、复用模板及局部重跑。[逐页迁移路线](docs/plan/0.1.x/desktop-ui-roadmap.md#页面迁移与功能改造同步交付)
+
+可选格式与文件处理工具、持久术语、更丰富的审校流程，以及 KT、Zotero 等软件联动按各自依赖推进。后续方向还包括专门支持 Index-Translate 官方 API，以及优先级较低的 DSH 插件化安装探索。[0.1.x 工作包](docs/plan/0.1.x/work-packages.md) · [此前的 0.1.0 路线图](docs/plan/0.1.0/roadmap.md)
 
 ## 了解更多与参与
 
