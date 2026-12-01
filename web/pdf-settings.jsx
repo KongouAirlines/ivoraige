@@ -7,8 +7,42 @@ const terminal = new Set(['completed', 'failed', 'killed'])
 const guide = './pdf-guide.html'
 const sizeMiB = bytes => Number.isFinite(bytes) ? `${(bytes / 1048576).toFixed(2)} MiB` : '大小未知'
 
+function PdfGuide({ desktop }) {
+  const [open, setOpen] = useState(false)
+  if (!desktop) return <a data-ui="text-link" href={guide} target="_blank" rel="noreferrer">查看 PDF 使用说明 ↗</a>
+  return <>
+    <button type="button" data-ui="text-link" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      {open ? '收起 PDF 使用说明' : '查看 PDF 使用说明'}
+    </button>
+    {open && <iframe src={guide} title="PDF 使用说明" sandbox="" referrerPolicy="no-referrer"
+      style={{ display: 'block', width: '100%', height: 'min(50vh, 480px)', border: '1px solid var(--line)' }} />}
+  </>
+}
+
+function RepositoryAddress({ value, desktop }) {
+  const [feedback, setFeedback] = useState('')
+  const address = useRef(null)
+  if (!/^https:\/\//.test(value)) return <p className="hint">发布源：{value}</p>
+  if (!desktop) return <p className="hint">发布源：<a data-ui="text-link" href={value} target="_blank" rel="noreferrer">{value}</a></p>
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value)
+      setFeedback('已复制。请在系统浏览器中打开。')
+    } catch {
+      address.current?.select()
+      setFeedback('已选中地址，请按 Ctrl/Cmd+C 复制。')
+    }
+  }
+  return <div className="hint">
+    <label>发布源地址<input ref={address} data-ui="input" type="text" readOnly value={value} /></label>
+    <button type="button" data-ui="text-link" onClick={copy}>复制发布源地址</button>
+    <span role="status">{feedback}</span>
+  </div>
+}
+
 export function PdfSettings({ api, Button = KitButton, ErrorBox, capabilities, refreshCapabilities,
   available = true, refreshKey = 0, onGuardChange }) {
+  const desktop = new URLSearchParams(location.search).get('view') === 'desktop'
   const status = capabilities?.components?.babeldoc
   const managed = capabilities?.features?.includes('component-installation')
   const [component, setComponent] = useState(null)
@@ -122,8 +156,7 @@ export function PdfSettings({ api, Button = KitButton, ErrorBox, capabilities, r
         <p>需要处理原生文本 PDF 时，可从受控发布源安装 BabelDOC；中文→英文路由须配套本分支源码 sidecar。文本与 Markdown 无需安装它。</p>
         <p role="status">{installed ? '组件包已安装' : '组件包尚未安装'}{installed && component.installed.version ? ` · ${component.installed.version}` : ''}</p>
         {component?.unavailable && <div className="notice error" role="alert">{component.unavailable}</div>}
-        {component?.repository && <p className="hint">发布源：{/^https:\/\//.test(component.repository) ?
-          <a data-ui="text-link" href={component.repository} target="_blank" rel="noreferrer">{component.repository}</a> : component.repository}</p>}
+        {component?.repository && <RepositoryAddress value={component.repository} desktop={desktop} />}
         {component?.restartRequired && <div className="notice" role="status">组件已准备好。请保存当前工作后手动重启服务，使 PDF 功能生效。</div>}
         <div className="credential-form"><label>GitHub Releases 访问令牌（可选）
           <input data-ui="input" type="password" autoComplete="new-password" value={token} disabled={!available || !!busy}
@@ -152,11 +185,11 @@ export function PdfSettings({ api, Button = KitButton, ErrorBox, capabilities, r
         {ErrorBox ? <ErrorBox message={error}/> : error && <div className="notice error" role="alert">{error}</div>}
       </section>
       <section className="settings-card"><h3>使用范围</h3><p>配套源码 sidecar 提供英文→中文与中文→英文单语 PDF 路由；中文→英文真实排版尚待实机核验。模型和翻译密钥在“模型”页设置。</p>
-        <p>安装完成后请手动重启服务。<a data-ui="text-link" href={guide} target="_blank" rel="noreferrer">查看 PDF 使用说明 ↗</a></p></section>
+        <p>安装完成后请手动重启服务。</p><PdfGuide desktop={desktop} /></section>
     </> : <section className="settings-card"><h3>准备与启动</h3>
       <p>配套源码 sidecar 提供英文→中文与中文→英文单语 PDF 路由；中文→英文真实排版尚待实机核验。模型和密钥在“模型”页管理。</p>
-      <p>此服务未启用组件安装管理。现有 PDF 配置可继续使用；需要安装说明时，请查看
-        <a data-ui="text-link" href={guide} target="_blank" rel="noreferrer"> PDF 使用说明 ↗</a>。</p>
+      <p>此服务未启用组件安装管理。现有 PDF 配置可继续使用。</p>
+      <PdfGuide desktop={desktop} />
       <p className="hint">更改组件配置后，请手动重启服务。</p></section>}
   </div>
 }

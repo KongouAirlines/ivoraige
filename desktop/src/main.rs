@@ -50,6 +50,8 @@ fn window_url() -> Result<Url, Box<dyn Error>> {
     {
         return Err("Invalid local owner pairing".into());
     }
+    // Presentation hint only; pairing and navigation permissions do not depend on it.
+    url.query_pairs_mut().append_pair("view", "desktop");
     url.set_fragment(Some(&format!("owner={}", pair.credential)));
     // If this helper started the resident owner, it outlives the window.
     // Reap the short-lived helper on platforms where child exit needs a waiter.

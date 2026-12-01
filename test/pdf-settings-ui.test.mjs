@@ -7,9 +7,10 @@ import { mockOwnerSession } from './fixtures/browser-owner.mjs'
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
 function fixture(hash = '#/settings/pdf', { localFailsOnce = false, catalogFailsSecond = false,
-  credentialInitiallyConfigured = false } = {}) {
+  credentialInitiallyConfigured = false, desktop = false,
+  repository = 'KongouAirlines/private-components' } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
-    url: `http://localhost/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
+    url: `http://localhost/${desktop ? '?view=desktop' : ''}${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
   })
   const { window } = dom
   const calls = []
@@ -30,7 +31,7 @@ function fixture(hash = '#/settings/pdf', { localFailsOnce = false, catalogFails
       settingsPages: [{ id: 'pdf', label: 'PDF', order: 20 }], inputFormats: ['txt', 'md'], outputFormats: ['md', 'json'], components: {} }
     else if (path.startsWith('/documents') || path.startsWith('/tasks?') || path === '/tasks') data = { items: [], nextCursor: null }
     else if (path === '/components' && method === 'GET') data = {
-      repository: 'KongouAirlines/private-components', releaseTag: 'v0.1.0', credentialConfigured,
+      repository, releaseTag: 'v0.1.0', credentialConfigured,
       installed: installed ? { id: 'babeldoc', version: 'v0.1.0' } : null, restartRequired, task: null,
     }
     else if (path === '/components/credential') {
@@ -80,6 +81,38 @@ function setInput(window, element, value) {
 }
 const button = (window, label) => [...window.document.querySelectorAll('dialog button')]
   .find(element => element.textContent.trim() === label)
+
+test('desktop PDF settings show the guide without a popup and offer a selectable release URL', async t => {
+  const repository = 'https://github.com/KongouAirlines/ivoraige/releases'
+  const app = fixture('#/settings/pdf', { desktop: true, repository })
+  t.after(app.close)
+  const { window } = app
+  const dialog = await until(() => window.document.querySelector('dialog[open] input[readonly]'), 'release address not available')
+  assert.equal(dialog.value, repository)
+  assert.equal(window.document.querySelector('dialog a[target="_blank"]'), null)
+  const trigger = button(window, '查看 PDF 使用说明')
+  click(window, trigger)
+  const guide = await until(() => window.document.querySelector('iframe[title="PDF 使用说明"]'), 'inline guide did not open')
+  assert.equal(guide.src, 'http://localhost/pdf-guide.html')
+  assert.equal(guide.getAttribute('sandbox'), '')
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true')
+  click(window, trigger)
+  await until(() => trigger.getAttribute('aria-expanded') === 'false', 'guide did not close')
+  assert.equal(window.document.querySelector('iframe'), null)
+  const copied = []
+  Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: async value => {
+    if (copied.length) throw new Error('denied')
+    copied.push(value)
+  } } })
+  const copy = button(window, '复制发布源地址')
+  click(window, copy)
+  await until(() => copy.nextElementSibling.textContent.includes('已复制'), 'no copy feedback')
+  assert.deepEqual(copied, [repository])
+  click(window, copy)
+  await until(() => copy.nextElementSibling.textContent.includes('已选中'), 'no manual copy feedback')
+  assert.equal(dialog.selectionEnd - dialog.selectionStart, repository.length)
+  assert.equal(window.location.hash, '#/settings/pdf')
+})
 
 test('PDF installer saves private token, installs through task polling, and asks for manual restart', async () => {
   const app = fixture()
