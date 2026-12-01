@@ -2341,7 +2341,7 @@
       "id": "M19-1",
       "file": "report-mcp.md",
       "line": 93,
-      "original": "| M19-1 | P3 | `README.md:34` | “**Windows preview** — See Releases … extract it and open `ivaraige.cmd`” 未标版本；当时 Releases 上唯一 Windows 包是旧 `v0.1.0-dev.0`（缺少 MCP 与可选令牌安装）。L46／L54／L56 有澄清，故不构成矛盾，但首屏取得路径易与 0.1.0 源码能力混淆。`[确认]` | 在该行直接写 `v0.1.0-dev.0` 或“旧预览包”，与 L56 一致；PR #27 发布后已改为指向 v0.1.0 Release。 |",
+      "original": "| M19-1 | P3 | `README.md:34` | “**Windows preview** — See Releases … extract it and open `ivoraige.cmd`” 未标版本；当时 Releases 上唯一 Windows 包是旧 `v0.1.0-dev.0`（缺少 MCP 与可选令牌安装）。L46／L54／L56 有澄清，故不构成矛盾，但首屏取得路径易与 0.1.0 源码能力混淆。`[确认]` | 在该行直接写 `v0.1.0-dev.0` 或“旧预览包”，与 L56 一致；PR #27 发布后已改为指向 v0.1.0 Release。 |",
       "group": "D24",
       "title": "握手版本、启动清理及本地指南",
       "status": "已修或被源码分发替代",

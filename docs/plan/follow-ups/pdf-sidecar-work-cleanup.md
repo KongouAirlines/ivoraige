@@ -2,9 +2,9 @@
 
 - ID: pdf-sidecar-work-cleanup
 - 状态: 已解决
-- 实施分支／PR: [codex/0.1.0-pdf-formula-replay](https://github.com/KongouAirlines/ivaraige/tree/codex/0.1.0-pdf-formula-replay)，依赖 PR #10
+- 实施分支／PR: [codex/0.1.0-pdf-formula-replay](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.0-pdf-formula-replay)，依赖 PR #10
 - 类型: 改进
-- 发现依据: 2026-10-08，[Issue #11](https://github.com/KongouAirlines/ivaraige/issues/11) 及 PR #7 的清理限制；强杀 Python 无法执行其 finally。
+- 发现依据: 2026-10-08，[Issue #11](https://github.com/KongouAirlines/ivoraige/issues/11) 及 PR #7 的清理限制；强杀 Python 无法执行其 finally。
 - 目标分支: main
 
 ## 问题与影响
@@ -27,4 +27,4 @@
 
 - 2026-10-08：Windows 真实 BabelDOC 两页、14 单位验收完成，模型调用 0；完整 Node 190/190、Python 13/13 与 package smoke 通过。证据及限制见 [PDF 实施记录](../0.1.0/pdf.md)，待合入 main。
 
-- 2026-10-11：已核对修复随 PR #10／#12 合入 main/4df1d72；最终三平台 Node24 CI（Python、Node、package smoke）通过：[run 38077245588](https://github.com/KongouAirlines/ivaraige/actions/runs/38077245588)。真实 Windows PDF 证据见 [实施记录](../0.1.0/pdf.md)。按本事项范围关闭；不扩大为上游解析质量或三平台原生 PDF 发行保证。
+- 2026-10-11：已核对修复随 PR #10／#12 合入 main/4df1d72；最终三平台 Node24 CI（Python、Node、package smoke）通过：[run 38077245588](https://github.com/KongouAirlines/ivoraige/actions/runs/38077245588)。真实 Windows PDF 证据见 [实施记录](../0.1.0/pdf.md)。按本事项范围关闭；不扩大为上游解析质量或三平台原生 PDF 发行保证。

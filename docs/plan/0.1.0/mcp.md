@@ -77,4 +77,4 @@ Windows 本地 `npm test` 239/239 通过（含构建）；针对性入口/MCP/�
 
 修正随包 MCP 指南中指向未打包阶段记录和协议文件的相对链接，改为源码地址；源码准备步骤直接列出，并明确开发验收脚本不随用户包分发。现有 Windows Release 附件早于 MCP，指南区分源码能力与已发布附件。合入 `main/c8a146d` 的主题滚动条修复，保持两条 PR 与当前主线兼容。
 
-本次重跑 [PR CI](https://github.com/KongouAirlines/ivaraige/actions/runs/38885723437) 仍在测试开始前失败，GitHub 注释为账户付款失败或支出额度限制；没有把失败检查记为通过。本轮未调用真实模型、未重跑 Windows 发行构建或真实 BabelDOC 排版。`pdf-store-relocation` 与 `windows-followups-fixture-cleanup` 保留既有状态和未完成条件。
+本次重跑 [PR CI](https://github.com/KongouAirlines/ivoraige/actions/runs/38885723437) 仍在测试开始前失败，GitHub 注释为账户付款失败或支出额度限制；没有把失败检查记为通过。本轮未调用真实模型、未重跑 Windows 发行构建或真实 BabelDOC 排版。`pdf-store-relocation` 与 `windows-followups-fixture-cleanup` 保留既有状态和未完成条件。

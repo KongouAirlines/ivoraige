@@ -41,7 +41,7 @@ async function boot(directory, fetcher) {
   const profile = await bootModelSettings({ directory: join(directory, 'settings') })
   await profile.ctx.plugin(JobsLocal, { maxConcurrentJobsPerOwner: 1 })
   await profile.ctx.plugin(Components, { directory: join(directory, 'components'),
-    repository: 'KongouAirlines/ivaraige', releaseTag: 'v0.1.0-dev.0', fetcher })
+    repository: 'KongouAirlines/ivoraige', releaseTag: 'v0.1.0-dev.0', fetcher })
   return { ...profile, components: profile.ctx.get('ivoraige.components') }
 }
 

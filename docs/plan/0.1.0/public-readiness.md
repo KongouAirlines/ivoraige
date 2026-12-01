@@ -17,7 +17,7 @@
 
 最新核对发现，PR #18、#19、#25 已合入 main；此前计划中的匿名下载、随包指南、贡献与安全说明已有实现。详情见[公开安装与维护准备记录](public-installation.md)，版本对应事项 [release-documentation-binding](../follow-ups/release-documentation-binding.md)按此前源码／npm 发行范围已解决。撤下下载不撤销这些代码和历史验收。
 
-旧 PDF 附件的[实际归档审计](pdf-license-audit.md)、三份映射和清单工具已通过 [PR #31](https://github.com/KongouAirlines/ivaraige/pull/31) 合入 main `60b5da6`，原审计出处为 [PR #24](https://github.com/KongouAirlines/ivaraige/pull/24)。基础包通知、嵌入模块和原生组件对应源码等缺口继续保留；新 Node bundle 已补齐部分通知，不能追认旧附件。
+旧 PDF 附件的[实际归档审计](pdf-license-audit.md)、三份映射和清单工具已通过 [PR #31](https://github.com/KongouAirlines/ivoraige/pull/31) 合入 main `60b5da6`，原审计出处为 [PR #24](https://github.com/KongouAirlines/ivoraige/pull/24)。基础包通知、嵌入模块和原生组件对应源码等缺口继续保留；新 Node bundle 已补齐部分通知，不能追认旧附件。
 
 复核时 `git ls-remote --tags` 和 GitHub tags API 均未返回远端 tag；本地 `v0.0.0`、`v0.1.0-dev.0`、`v0.1.0` 仍存在。删除前未单独读取远端 tag，原因尚未确认；本轮没有重建或移动远端 tag。
 
@@ -64,7 +64,7 @@ DSH 的 MIT、MCP SDK 的 Apache-2.0 及 PDF 上游条款保持不变。[BabelDO
 
 ## 关键证据与尚未完成的检查
 
-原调查日期为 2026-10-16，主线／PR／Release 元数据于 10 月 17 日复核。本节保留原调查范围，10 月 19 日没有重新扫描全部历史和日志。完整原报告见[调查文档提交](https://github.com/KongouAirlines/ivaraige/blob/fca3c611e1f9ace64bb71a01db6acf18b1ad9cb2/docs/plan/0.1.0/public-readiness.md)；后续变化以本页日期记录及实施记录为准。
+原调查日期为 2026-10-16，主线／PR／Release 元数据于 10 月 17 日复核。本节保留原调查范围，10 月 19 日没有重新扫描全部历史和日志。完整原报告见[调查文档提交](https://github.com/KongouAirlines/ivoraige/blob/fca3c611e1f9ace64bb71a01db6acf18b1ad9cb2/docs/plan/0.1.0/public-readiness.md)；后续变化以本页日期记录及实施记录为准。
 
 ### 2026-10-16 调查范围
 
@@ -91,11 +91,11 @@ DSH 的 MIT、MCP SDK 的 Apache-2.0 及 PDF 上游条款保持不变。[BabelDO
 
 10 月 16 日仓库属于 Free 组织，4 位协作者（2 admin、2 maintain）；存在一个有写权限的 Codex connector。未启用分支保护、Dependabot 告警和秘密扫描；工作流 token 只读，使用 push／pull_request 和三个系统的标准托管 runner。仓库及其可访问的组织 Secrets／Variables、Environments、自托管 runner、webhook、deploy key、Actions 产物和缓存均为 0；Wiki、Discussions、Pages 关闭。这些设置需要在切换时复核。
 
-[主线运行 38744374368](https://github.com/KongouAirlines/ivaraige/actions/runs/38744374368)在执行步骤前因账户计费限制被拦截；旧历史也有[代码断言失败](https://github.com/KongouAirlines/ivaraige/actions/runs/37723889921)，两者应分开处理。10 月 17 日的[发布记录](public-installation.md)保留了后续本地验收和未执行 CI 的范围。
+[主线运行 38744374368](https://github.com/KongouAirlines/ivoraige/actions/runs/38744374368)在执行步骤前因账户计费限制被拦截；旧历史也有[代码断言失败](https://github.com/KongouAirlines/ivoraige/actions/runs/37723889921)，两者应分开处理。10 月 17 日的[发布记录](public-installation.md)保留了后续本地验收和未执行 CI 的范围。
 
 按 10 月 16 日查阅的 [GitHub 计费规则][actions-billing]，公开仓库的标准托管 runner 分钟免费，larger runner 仍收费；Free 私有额度为每月 2,000 分钟和 500 MB 产物存储，缓存另按每仓库 10 GB 计算。当前配置不需要为了公开削减三系统测试。实际切换前复核规则，切换后验证账户是否允许任务启动。
 
-设置入口：[仓库](https://github.com/KongouAirlines/ivaraige/settings)、[Actions](https://github.com/KongouAirlines/ivaraige/settings/actions)、[安全](https://github.com/KongouAirlines/ivaraige/settings/security_analysis)。规则：[可见性][visibility]、[许可证][licensing]、[分支保护][branch-protection]、[外部工作流审批][fork-approval]、[秘密扫描][secret-scanning]。
+设置入口：[仓库](https://github.com/KongouAirlines/ivoraige/settings)、[Actions](https://github.com/KongouAirlines/ivoraige/settings/actions)、[安全](https://github.com/KongouAirlines/ivoraige/settings/security_analysis)。规则：[可见性][visibility]、[许可证][licensing]、[分支保护][branch-protection]、[外部工作流审批][fork-approval]、[秘密扫描][secret-scanning]。
 
 ## 版本记录
 
@@ -114,4 +114,3 @@ DSH 的 MIT、MCP SDK 的 Apache-2.0 及 PDF 上游条款保持不变。[BabelDO
 [secret-scanning]: https://docs.github.com/en/code-security/reference/secret-security/secret-scanning-scope
 [babeldoc-license]: https://pypi.org/project/BabelDOC/0.6.4/
 [pymupdf-license]: https://pymupdf.io/licensing
-[agpl]: https://www.gnu.org/licenses/agpl-3.0.de.html

@@ -90,7 +90,7 @@
 
 | ID | 严重度 | 位置 | 问题与证据 | 建议 |
 |---|---|---|---|---|
-| M19-1 | P3 | `README.md:34` | “**Windows preview** — See Releases … extract it and open `ivaraige.cmd`” 未标版本；当时 Releases 上唯一 Windows 包是旧 `v0.1.0-dev.0`（缺少 MCP 与可选令牌安装）。L46／L54／L56 有澄清，故不构成矛盾，但首屏取得路径易与 0.1.0 源码能力混淆。`[确认]` | 在该行直接写 `v0.1.0-dev.0` 或“旧预览包”，与 L56 一致；PR #27 发布后已改为指向 v0.1.0 Release。 |
+| M19-1 | P3 | `README.md:34` | “**Windows preview** — See Releases … extract it and open `ivoraige.cmd`” 未标版本；当时 Releases 上唯一 Windows 包是旧 `v0.1.0-dev.0`（缺少 MCP 与可选令牌安装）。L46／L54／L56 有澄清，故不构成矛盾，但首屏取得路径易与 0.1.0 源码能力混淆。`[确认]` | 在该行直接写 `v0.1.0-dev.0` 或“旧预览包”，与 L56 一致；PR #27 发布后已改为指向 v0.1.0 Release。 |
 | M19-2 | P3 | `docs/plan/0.1.0/capabilities.md:14` | “三平台 Node 24 内核 CI”作为当前能力列出，但未注明日期/commit；`documentation.md:15` 的三平台 CI 对应更早的 head，`:46` 说明最终 PR CI 因付款在测试前失败；合流后仅 Windows+macOS 本地跑过（含 MCP），Linux 未跑。`[确认]` | 写“历史上三平台 Node 24 CI（<commit/日期>）；0.1.0 合流后仅 Windows/macOS 本地验证，Linux 待回归”。 |
 | M19-3 | P3 | `docs/plan/0.1.0/documentation.md:13,15,35,42` | 链接扫描 130 条、59/54/58/53/60 文件数、macOS 239 通过等“已验证”数字只存在于被忽略目录与本机，无法从仓库复核；文件数随 npm 版本变化虽有解释，但多个数字并列仍易误读。`[待验证]` | 记录具体命令与 npm 版本已部分做到；建议把可复现清单（pack --dry-run 结果指纹）提交到 `docs/plan/0.1.0/` 或 Release 附件并链接。 |
 

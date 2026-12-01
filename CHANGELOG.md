@@ -7,17 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Current `0.1.0` source line (prebuilt Releases were withdrawn on 2026-10-19 while source-first open-source usage and `0.1.x` work proceed; see [docs/plan/0.1.0/capabilities.md](docs/plan/0.1.0/capabilities.md) for verified scope).
+
 ### Added
 
-- Rebuilt the text workbench with TXT/Markdown import, shared CLI/HTTP/SSE and React pages for documents, revisions, tasks and settings. DSH profiles and named credentials persist model routing; translation tasks support fast acceptance, careful drafts, pause/resume/cancel, manual revision acceptance and rollback.
-- Added language-scoped revisions, applicability checks, frozen export snapshots, and Markdown/JSON output from the same accepted revisions. Export does not call a model; durable task checkpoints and accepted revisions survive restart.
-- Added npm packaging and Node 24 CI on Windows, Linux and macOS, with an opt-in DeepSeek smoke workflow.
-- Added the v2.0 architecture, UI and API protocol design baseline in `docs/requirements/v2.0/`; it describes the future product separately from the current `0.1.0-dev.0` implementation.
+- Rebuilt the text workbench with TXT/Markdown import, shared CLI/HTTP/SSE, local owner IPC pairing, and React pages for documents, revisions, tasks and settings. DSH profiles and named credentials persist model routing; translation tasks support fast acceptance, careful drafts, pause/resume/cancel, manual revision acceptance and rollback.
+- Added language-scoped revisions, applicability checks, frozen export snapshots, source-mode export (`--content-mode source`), task/artifact retention (`abandon`, `delete-owned`, cleanup), and Markdown/JSON output from the same accepted revisions without invoking a translation model during export.
+- Added MCP (`stdio` and opt-in Streamable HTTP) over the shared kernel, a local per-unit translation prompt library, and plugin/component management with anonymous public sources and explicit private-source credentials.
+- Added optional PDF support via the separate BabelDOC sidecar (`0.7.1+ivoraige.3`) and an opt-in experimental MinerU 4.0.10 source/replay bridge package.
+- Added local npm tarball packaging (`npm run pack:npm`), isolated package smoke tests, and cross-platform CI on Windows, Linux and macOS.
+- Added the v2.0 architecture, UI and API protocol baseline in `docs/requirements/v2.0/` and incremental `0.1.x` planning in `docs/plan/0.1.x/`.
 
 ### Changed
 
-- Archived the retired MVP as `0.0.0` on independent branch `codex/archive-mvp-0.0.0` and tag `v0.0.0`. The earlier `0.2.0` label was never issued as a release; the archive uses `0.0.0` to distinguish that retired implementation from the new `0.1.0-dev.0` line. Historical commits remain unchanged.
-- Restarted the business kernel on `codex/restart-v2`; retained the pinned DSH bridge/build method, requirements and evaluation material, while replacing the old business services, CLI and tests.
+- Adopted split open-source licensing: core **LGPL-3.0-or-later**, listed business modules **MIT**, separate BabelDOC Python plugin **AGPL-3.0-only**, with DCO 1.1 sign-off for new contributions.
+- Tightened the supported Node.js security range to `>=24.22.1 <25 || >=26.12.1 <27`, with Node.js `26.13.0` as the default runtime and CI target across Linux, macOS and Windows.
+- Archived the retired MVP as `0.0.0` on independent branch `codex/archive-mvp-0.0.0` and tag `v0.0.0`, replacing the old business services, CLI and tests while retaining the pinned DSH bridge/build method, requirements and evaluation material.
 
 ## [0.0.0] - 2026-10-03
 
@@ -40,5 +45,5 @@ MVP (M0–M4) historical implementation, retired and archived on `codex/archive-
 - Explicit revision acceptance required; automatic version selection and a second parser integration pending.
 - No Web UI, no external dictionary integration yet.
 
-[Unreleased]: https://github.com/KongouAirlines/ivoraige/pull/4
+[Unreleased]: https://github.com/KongouAirlines/ivoraige/compare/v0.0.0...HEAD
 [0.0.0]: https://github.com/KongouAirlines/ivoraige/tree/codex/archive-mvp-0.0.0
