@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## Unreleased
 
 Current `0.1.0` source line (prebuilt Releases were withdrawn on 2026-10-19 while source-first open-source usage and `0.1.x` work proceed; see [docs/plan/0.1.0/capabilities.md](docs/plan/0.1.0/capabilities.md) for verified scope).
 
@@ -45,5 +45,4 @@ MVP (M0–M4) historical implementation, retired and archived on `codex/archive-
 - Explicit revision acceptance required; automatic version selection and a second parser integration pending.
 - No Web UI, no external dictionary integration yet.
 
-[Unreleased]: https://github.com/KongouAirlines/ivoraige/compare/v0.0.0...HEAD
 [0.0.0]: https://github.com/KongouAirlines/ivoraige/tree/codex/archive-mvp-0.0.0
