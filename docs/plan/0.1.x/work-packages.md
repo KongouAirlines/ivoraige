@@ -27,7 +27,6 @@
 | P09 | MinerU 自身重建及同译文 PDF 对照 | P06；受影响包依赖 P08 | 实验性同引擎冻结回放在 Linux 合成样本实测；BabelDOC 同译文对照和质量/成本验收未完成 | [PDF 与独立分发](packages/pdf.md#p09)；[局部证据](evidence/mineru-renderer-p09.md) |
 | P10 | 跨引擎来源映射与 PDF 重建 | P07、P09；单独批准实验范围 | 草案 | [PDF 与独立分发](packages/pdf.md#p10) |
 | D01 | 桌面 HostSession/任务/worker/退出契约探针 | P01；集成依赖 P04 | [契约](../../requirements/0.1.x/host-control-contract.md)与 A1/A2/A3 实现分支待集成；[生命周期](evidence/host-control-lifecycle.md)、[Windows pipe 边界](evidence/host-windows-pipe.md)、[入口验证及未完成门禁](evidence/host-owner-entries.md)：`4882a83c` 历史三平台全套/安装包 smoke 通过；上游安全/生命周期修正接续中，[域恢复](evidence/host-domain-review.md)与[传输/会话](evidence/host-transport-review.md)见各层证据，新组合原生 CI 尚待核验，跨账户验收仍未完成；[分块发送期限回归](evidence/host-owner-entries.md#bounded-chunk-delivery-lifetime-2026-11-16)已在分支验证；[后续接线边界](evidence/host-owner-entries.md#integration-handoff)，D01 不标完成 | [桌面生命周期](packages/desktop.md#d01) |
-
 | D02 | WebUI 草稿日志及恢复 | 可先用 D01 草案做夹具；接线依赖 D01/P04 | 草案 | [桌面生命周期](packages/desktop.md#d02) |
 | D03 | 首页先行、UI session 客户端、既有编辑迁移与事件定向失效 | P04/现有 Records；既有编辑不等待 W01/W02；测量与设计可并行 | [#107](https://github.com/KongouAirlines/ivoraige/pull/107) 修订与批量接受已合入，作为迁移基线；首页、逐页解耦与验收待实施 | [桌面生命周期](packages/desktop.md#d03) |
 | D04 | 现有 host/browser 性能和故障基线 | [测量协议](desktop.md)；可并行 | 草案 | [桌面生命周期](packages/desktop.md#d04) |
