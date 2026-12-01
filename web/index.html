@@ -1,2 +1,17 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f6f8"><title>ivoraige · 科研翻译工作台</title><script>try{let t=localStorage.getItem('ivoraige.theme')||'system';document.documentElement.dataset.theme=t==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t}catch{}</script><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>
+<html lang="zh-CN"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#F8FAF7">
+  <title>ivoraige · 翻译工作台</title>
+  <script>
+    let preference
+    try { preference = localStorage.getItem('ivoraige.theme') } catch {}
+    document.documentElement.dataset.theme = (preference === 'dark' ||
+      (preference !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) ? 'night' : 'day'
+  </script>
+  <link rel="icon" href="/assets/ivoraige-mark-day.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/tokens.css">
+  <link rel="stylesheet" href="/assets/controls.css">
+  <link rel="stylesheet" href="/app.css">
+</head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>

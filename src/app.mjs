@@ -81,9 +81,9 @@ export async function createApp(options = {}) {
   validateAppOptions(options)
   return createOwnedApp(options, { compose: composeKernel, lifetime: 'ephemeral', attach: false })
 }
-export async function startHost(options = {}) {
+export async function startHost(options = {}, { useResidentConfig = false } = {}) {
   validateAppOptions(options)
-  return createOwnedApp(options, { compose: composeKernel, lifetime: 'resident', attach: true })
+  return createOwnedApp(options, { compose: composeKernel, lifetime: 'resident', attach: true, useResidentConfig })
 }
 
 // Composition only: business capabilities live in Cordis services.

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Button as KitButton, Toast } from './ui.jsx'
 
 const statusLabels = { unchecked: '已配置，尚未验证', ready: '已验证', unavailable: '不可用' }
 const taskLabels = { queued: '排队中', running: '安装中', stopping: '正在取消', paused: '已暂停', completed: '安装完成', failed: '安装失败', killed: '已取消' }
@@ -6,7 +7,7 @@ const terminal = new Set(['completed', 'failed', 'killed'])
 const guide = './pdf-guide.html'
 const sizeMiB = bytes => Number.isFinite(bytes) ? `${(bytes / 1048576).toFixed(2)} MiB` : '大小未知'
 
-export function PdfSettings({ api, Button = 'button', ErrorBox, capabilities, refreshCapabilities,
+export function PdfSettings({ api, Button = KitButton, ErrorBox, capabilities, refreshCapabilities,
   available = true, refreshKey = 0, onGuardChange }) {
   const status = capabilities?.components?.babeldoc
   const managed = capabilities?.features?.includes('component-installation')
@@ -110,7 +111,7 @@ export function PdfSettings({ api, Button = 'button', ErrorBox, capabilities, re
   const componentStatus = statusLabels[status?.state] ?? (managed ? installed ? '已安装，待重启启用' : '未安装' : '状态暂不可读')
 
   return <div className="page"><div className="page-head"><div><span className="eyebrow">PDF COMPONENT</span><h2>PDF</h2>
-    <p>查看组件状态并准备 PDF 处理。</p></div><button disabled={!available} onClick={refresh}>刷新状态</button></div>
+    <p>查看组件状态并准备 PDF 处理。</p></div><button data-ui="secondary" disabled={!available} onClick={refresh}>刷新状态</button></div>
     <section className="settings-card"><h3>组件状态</h3><p role="status">{componentStatus}</p>
       {status?.message && <p className="hint">{status.message}</p>}
       <p>首次实际导入或导出时，组件才会验证环境和资产。</p>
@@ -122,16 +123,16 @@ export function PdfSettings({ api, Button = 'button', ErrorBox, capabilities, re
         <p role="status">{installed ? '组件包已安装' : '组件包尚未安装'}{installed && component.installed.version ? ` · ${component.installed.version}` : ''}</p>
         {component?.unavailable && <div className="notice error" role="alert">{component.unavailable}</div>}
         {component?.repository && <p className="hint">发布源：{/^https:\/\//.test(component.repository) ?
-          <a href={component.repository} target="_blank" rel="noreferrer">{component.repository}</a> : component.repository}</p>}
+          <a data-ui="text-link" href={component.repository} target="_blank" rel="noreferrer">{component.repository}</a> : component.repository}</p>}
         {component?.restartRequired && <div className="notice" role="status">组件已准备好。请保存当前工作后手动重启服务，使 PDF 功能生效。</div>}
         <div className="credential-form"><label>GitHub Releases 访问令牌（可选）
-          <input type="password" autoComplete="new-password" value={token} disabled={!available || !!busy}
+          <input data-ui="input" type="password" autoComplete="new-password" value={token} disabled={!available || !!busy}
             onChange={event => setToken(event.target.value)} placeholder={credentialConfigured ? '已保存；输入新令牌以更换' : '公开发布源无需令牌'}/>
         </label><span className="hint">{credentialConfigured ? '访问凭据已配置' : '未配置令牌，将匿名访问公开发布源'}</span>
-          <Button className="secondary" busy={busy === 'token'} disabled={!available || !!busy || !token.trim()} onClick={saveToken}>保存令牌</Button>
-          {credentialConfigured && <Button className="secondary" busy={busy === 'clear-token'}
+          <Button variant="secondary" busy={busy === 'token'} disabled={!available || !!busy || !token.trim()} onClick={saveToken}>保存令牌</Button>
+          {credentialConfigured && <Button variant="secondary" busy={busy === 'clear-token'}
             disabled={!available || !!busy || !!installing} onClick={clearToken}>移除已保存令牌</Button>}</div>
-        <div className="row action-row"><Button className="secondary" busy={busy === 'catalog'} disabled={!available || !!busy}
+        <div className="row action-row"><Button variant="secondary" busy={busy === 'catalog'} disabled={!available || !!busy}
           onClick={checkCatalog}>检查可用版本</Button>
           <Button busy={busy === 'install'} disabled={!available || !!busy || !!installing || !targets.length}
             onClick={install}>安装 BabelDOC</Button></div>
@@ -140,22 +141,22 @@ export function PdfSettings({ api, Button = 'button', ErrorBox, capabilities, re
             {item.version} · {item.platform}/{item.arch} · 总大小 {sizeMiB(item.size)}</li>)}</ul> :
             <p className="hint">此发布目录没有 BabelDOC 构建。</p>}</div>}
         <div className="credential-form"><label>components-manifest.json 的服务器路径
-          <input value={localPath} disabled={!available || !!busy || !!installing} onChange={event => setLocalPath(event.target.value)}
+          <input data-ui="input" value={localPath} disabled={!available || !!busy || !!installing} onChange={event => setLocalPath(event.target.value)}
             placeholder="填写运行服务的电脑上的完整路径"/></label><span className="hint">组件包与资源归档须与清单放在同一目录。</span>
-          <Button className="secondary" busy={busy === 'local'} disabled={!available || !!busy || !!installing || !localPath.trim()}
+          <Button variant="secondary" busy={busy === 'local'} disabled={!available || !!busy || !!installing || !localPath.trim()}
             onClick={installLocal}>从本地包安装</Button></div>
         {task && <div className="notice" role="status">{taskLabels[task.state] ?? task.state}{progressText ? ` · ${progressText}` : ''}
-          {installing && <Button className="ghost" busy={busy === 'cancel'} disabled={!available || !!busy} onClick={cancel}>取消安装</Button>}</div>}
+          {installing && <Button variant="quiet" busy={busy === 'cancel'} disabled={!available || !!busy} onClick={cancel}>取消安装</Button>}</div>}
         {task?.error && <p className="hint" role="alert">{typeof task.error === 'string' ? task.error : task.error.message}</p>}
-        {message && <div className="notice success" role="status">{message}</div>}
+        {message && <Toast>{message}</Toast>}
         {ErrorBox ? <ErrorBox message={error}/> : error && <div className="notice error" role="alert">{error}</div>}
       </section>
       <section className="settings-card"><h3>使用范围</h3><p>配套源码 sidecar 提供英文→中文与中文→英文单语 PDF 路由；中文→英文真实排版尚待实机核验。模型和翻译密钥在“模型”页设置。</p>
-        <p>安装完成后请手动重启服务。<a href={guide} target="_blank" rel="noreferrer">查看 PDF 使用说明 ↗</a></p></section>
+        <p>安装完成后请手动重启服务。<a data-ui="text-link" href={guide} target="_blank" rel="noreferrer">查看 PDF 使用说明 ↗</a></p></section>
     </> : <section className="settings-card"><h3>准备与启动</h3>
       <p>配套源码 sidecar 提供英文→中文与中文→英文单语 PDF 路由；中文→英文真实排版尚待实机核验。模型和密钥在“模型”页管理。</p>
       <p>此服务未启用组件安装管理。现有 PDF 配置可继续使用；需要安装说明时，请查看
-        <a href={guide} target="_blank" rel="noreferrer"> PDF 使用说明 ↗</a>。</p>
+        <a data-ui="text-link" href={guide} target="_blank" rel="noreferrer"> PDF 使用说明 ↗</a>。</p>
       <p className="hint">更改组件配置后，请手动重启服务。</p></section>}
   </div>
 }

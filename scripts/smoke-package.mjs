@@ -119,7 +119,8 @@ try {
   const files = new Set(packed[0].files.map(file => file.path.replaceAll('\\', '/')))
   const required = ['src/mcp.mjs', 'src/mcp-registry.mjs', 'docs/plan/0.1.0/mcp-guide.md',
     'docs/plan/0.1.x/host-control-guide.md', 'src/host-bootstrap.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/http.mjs', 'dist/dsh.mjs',
-    'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css',
+    'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css', 'dist/web/assets/tokens.css',
+    'dist/web/assets/controls.css', 'dist/web/assets/symbols.svg', 'dist/web/assets/ivoraige-lockup-night.svg',
     'dist/web/pdf-guide.html', 'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',
     'CONTRIBUTING.md', 'SECURITY.md', 'docs/plan/0.1.0/capabilities.md',
     'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt']
@@ -214,10 +215,20 @@ try {
       assert.ok(result.structuredContent.inputFormats.includes('txt'))
     } finally { await mcp.close() }
     let guide, release
-    for (const [path, type] of [['/', 'text/html'], ['/app.js', 'text/javascript'], ['/app.css', 'text/css'], ['/pdf-guide.html', 'text/html'], ['/release-info.json', 'application/json']]) {
+    for (const [path, type] of [['/', 'text/html'], ['/app.js', 'text/javascript'], ['/app.css', 'text/css'],
+      ['/assets/tokens.css', 'text/css'], ['/assets/controls.css', 'text/css'], ['/assets/symbols.svg', 'image/svg'],
+      ['/assets/watercolor-brush.webp', 'image/webp'], ['/assets/watercolor-sweep.webp', 'image/webp'],
+      ['/assets/watercolor-grain.webp', 'image/webp'],
+      ['/pdf-guide.html', 'text/html'], ['/release-info.json', 'application/json']]) {
       const response = await request(new URL(path, server.url))
       assert.equal(response.status, 200, `Packaged UI ${path}`)
       assert.match(response.headers.get('content-type'), new RegExp(type))
+      if (type === 'image/webp') {
+        const image = Buffer.from(await response.arrayBuffer())
+        assert.equal(image.toString('ascii', 0, 4), 'RIFF')
+        assert.equal(image.toString('ascii', 8, 12), 'WEBP')
+        continue
+      }
       const body = await response.text()
       assert.ok(body.length > 20)
       if (path === '/pdf-guide.html') guide = body

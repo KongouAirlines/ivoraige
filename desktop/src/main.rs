@@ -1,0 +1,80 @@
+use serde::Deserialize;
+use std::{
+    env,
+    error::Error,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Command, Stdio},
+};
+use tauri::{Url, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
+
+#[derive(Deserialize)]
+struct Pairing {
+    url: String,
+    credential: String,
+}
+
+fn window_url() -> Result<Url, Box<dyn Error>> {
+    // This source-checkout launcher uses the same Node executable as npm.
+    // Only the private stdout pipe carries the one-use pairing credential.
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/desktop-owner.mjs");
+    let mut command = Command::new(env::var_os("IVORAIGE_DESKTOP_NODE").unwrap_or("node".into()));
+    command
+        .arg(script)
+        .args(env::args_os().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let mut child = command.spawn()?;
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().ok_or("Missing owner channel")?).read_line(&mut line)?;
+    let pair: Pairing = serde_json::from_str(&line)
+        .map_err(|_| "No pairing from the local owner. Check the launcher output.")?;
+    let mut url = Url::parse(&pair.url)?;
+    if url.scheme() != "http"
+        || !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || pair.credential.len() != 43
+        || !pair
+            .credential
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err("Invalid local owner pairing".into());
+    }
+    url.set_fragment(Some(&format!("owner={}", pair.credential)));
+    // If this helper started the resident owner, it outlives the window.
+    // Reap the short-lived helper on platforms where child exit needs a waiter.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(url)
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let url = window_url()?;
+    let origin = url.origin();
+    tauri::Builder::default()
+        .runtime(tauri_runtime_wry::Wry::default())
+        .setup(move |app| {
+            WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(url))
+                .title("ivoraige")
+                .inner_size(1180.0, 800.0)
+                .min_inner_size(360.0, 420.0)
+                .disable_drag_drop_handler()
+                .on_navigation(move |target| target.origin() == origin)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())?;
+    Ok(())
+}

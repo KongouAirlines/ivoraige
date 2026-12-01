@@ -52,7 +52,9 @@ Windows owner IPC 还需要内置 Windows PowerShell 5.1 与 .NET Framework，�
 
 配置、调试与贡献代码请看[开发指南](docs/plan/0.1.0/development-guide.md)。详细指南目前以中文为主。
 
-启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。HTTP MCP 默认关闭，须显式使用 `serve --mcp-enabled`。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。大响应分块发送在业务处理完成后限时 30 秒；发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。当前仍是浏览器工作台，不是原生桌面或托盘应用。
+启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。HTTP MCP 默认关闭，须显式使用 `serve --mcp-enabled`。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。大响应分块发送在业务处理完成后限时 30 秒；发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。
+
+Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。勾选**后台导入**后可关闭窗口，宿主继续处理。重新开窗可回到刚才的任务并打开结果文档。浏览器与桌面共用 v1.4 淡彩控件。主操作用较浓的笔触。段落目录用短竖笔标出当前原文，可在圆角搜索框中筛选。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
 桌面浏览器打开程序失败时，启动器会提示警告，但保留本地 owner 供 CLI/MCP 使用。请在有浏览器的会话中重新运行启动器进行配对。Linux 沙箱浏览器可能无法读取私有配对页，该桌面路径仍待实测，详见[主机控制指南](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits)。
 
@@ -84,7 +86,7 @@ Windows owner IPC 还需要内置 Windows PowerShell 5.1 与 .NET Framework，�
 | 文本与 Markdown | 导入、翻译任务、人工审校、Markdown/JSON 导出；Markdown 支持范围有单独说明。 |
 | PDF · 可选 | 配套源码 sidecar 的原生文本英文→中文、中文→英文 PDF 路由，包含来源页码定位与 PDF/Markdown/JSON 冻结导出；中文→英文版面待真实引擎核验。 |
 | 保存工作 | 持久保存文档、修订、任务和导出快照。 |
-| 使用入口 | 本地浏览器工作台、CLI、HTTP/SSE，以及 stdio 或 Streamable HTTP MCP。 |
+| 使用入口 | 本地浏览器工作台、可选 Windows 桌面源码预览、CLI、HTTP/SSE，以及 stdio 或 Streamable HTTP MCP。 |
 | 平台 | Node.js 内核曾在 Windows、Linux、macOS 测试。PDF 开发准备已在 Windows x64 验证；目前不提供预构建下载包。 |
 
 上述能力对应 `0.1.0` 源码，也可自行构建本地 npm 包。组件管理支持公开源匿名访问和私有源显式授权，但原默认 Release 已撤下。

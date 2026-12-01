@@ -36,6 +36,24 @@ test('a second launch reuses the resident owner and rejects a different composit
   })
 })
 
+test('a native view pairs with the selected owner using its existing composition', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-launch-view-'))
+  const defer = createCleanup(t)
+  defer(() => rm(dataDir, { recursive: true, force: true }))
+  const first = await launchInTest(t, { dataDir, open: false, components: { repository: 'local/fixtures' } })
+  if (!first) return
+  defer(() => first.close())
+  let paired
+  const view = await launch({ dataDir, pairWindow: value => { paired = value } })
+  defer(() => view.close())
+  assert.equal(view.reused, true)
+  assert.equal(view.generation, first.generation)
+  assert.equal(paired.url, first.url)
+  assert.match(paired.credential, /^[A-Za-z0-9_-]{43}$/)
+  const invalid = launch({ dataDir, pairWindow() {}, components: { repository: 'different/fixtures' } })
+  await assert.rejects(invalid, error => error.details?.reason === 'owner-config-mismatch')
+})
+
 test('stopped owner accepts a repository override without rebinding its data domain', async t => {
   const defer = createCleanup(t)
   const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-repository-'))

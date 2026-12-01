@@ -14,8 +14,13 @@ import {
   reverseSettingsTraversal,
   hashRoute,
 } from './settings-navigation.mjs'
-import { createStateSync } from '../src/state-sync.mjs'
-import { resourcePolicy } from '../src/resource-policy.mjs'
+import { api, allPages, query, observeOwnerState } from './client.mjs'
+import { navigate, openImported, taskPath, taskIdFromPath, rememberTask, restoreTaskLocation } from './navigation.mjs'
+import { Button, Empty, ErrorBox, fmt, Icon, kindNames, SearchInput, Select, status, Toast, useMediaQuery, useRemote } from './ui.jsx'
+import { Upload } from './document-upload.jsx'
+import { Welcome } from './welcome.jsx'
+import { Brand, WorkspaceNav } from './workspace-nav.jsx'
+import { readPreference, writePreference } from './preferences.mjs'
 import { refreshDisposition, savedEditIsCurrent } from './editor-state.mjs'
 import {
   computeWordDiff,
@@ -23,78 +28,8 @@ import {
   insertAtSelection,
   validatePdfPlaceholders,
 } from './workbench-helpers.mjs'
-import { bootstrapOwnerSession, ownerFetch, clearOwnerSession } from './host-session.mjs'
-
-const api = async (path, { method = 'GET', body, timeout = 20000 } = {}) => {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeout)
-  try {
-    const response = await ownerFetch(`/api${path}`, {
-      method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-      cache: 'no-store',
-    })
-    const data = await response.json()
-    if (!response.ok) {
-      const error = new Error(data.error?.message || `请求失败 (${response.status})`)
-      error.code = data.error?.code
-      error.details = data.error?.details
-      throw error
-    }
-    return data
-  } catch (error) {
-    if (error.name === 'AbortError') throw new Error('请求超时，请检查内核连接后重试。')
-    throw error
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-const query = values => {
-  const q = new URLSearchParams()
-  Object.entries(values).forEach(([k, v]) => {
-    if (v !== undefined && v !== null && v !== '') q.set(k, String(v))
-  })
-  return `?${q}`
-}
-
-async function allPages(path, params = {}) {
-  const items = []
-  let cursor
-  do {
-    const page = await api(path + query({ ...params, limit: 500, cursor }))
-    items.push(...page.items)
-    cursor = page.nextCursor
-  } while (cursor)
-  return items
-}
-
-const fmt = date =>
-  date
-    ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(
-        new Date(date)
-      )
-    : '—'
-
-const stateNames = {
-  queued: '排队中',
-  running: '进行中',
-  paused: '已暂停',
-  succeeded: '已完成',
-  failed: '失败',
-  canceled: '已取消',
-  abandoned: '已放弃',
-}
-
-const kindNames = {
-  import: '导入',
-  translate: '翻译',
-  export: '导出',
-}
-
-const status = s => <span className={`status status-${s}`}>{stateNames[s] || s || '—'}</span>
+import { bootstrapOwnerSession, clearOwnerSession } from './host-session.mjs'
+import './watercolor.css'
 
 const revisionStatus = s => (
   <span className={`status revision-${s}`}>
@@ -104,16 +39,9 @@ const revisionStatus = s => (
 
 const usage = n => (n == null ? '未知' : n.toLocaleString())
 
-const navigate = path => {
-  window.dispatchEvent(new CustomEvent('ivoraige:navigate', { detail: path }))
-}
-
 const route = () => hashRoute(location.hash)
 
 const targetFor = language => (language?.toLowerCase().startsWith('zh') ? 'en' : 'zh')
-
-const openImported = result =>
-  navigate(result.document?.id ? `/workbench/${result.document.id}` : '/tasks')
 
 function PdfCoverage({ coverage, warnings = [] }) {
   if (!coverage && !warnings.length) return null
@@ -147,218 +75,6 @@ function PdfCoverage({ coverage, warnings = [] }) {
   )
 }
 
-function useRemote(loader, deps) {
-  const [value, setValue] = useState(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    let alive = true
-    setLoading(true)
-    loader()
-      .then(
-        v => {
-          if (alive) {
-            setValue(v)
-            setError('')
-          }
-        },
-        e => {
-          if (alive) setError(e.message)
-        }
-      )
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, deps)
-  return { value, error, loading, setValue }
-}
-
-function ErrorBox({ message, onRetry }) {
-  return message ? (
-    <div className="notice error" role="alert">
-      <span>{message}</span>
-      {onRetry && (
-        <button className="link" onClick={onRetry}>
-          重试
-        </button>
-      )}
-    </div>
-  ) : null
-}
-
-function Empty({ title, detail, action }) {
-  return (
-    <div className="empty">
-      <div className="empty-glyph">◇</div>
-      <h3>{title}</h3>
-      <p>{detail}</p>
-      {action}
-    </div>
-  )
-}
-
-function Button({ children, busy, ...props }) {
-  return (
-    <button {...props} disabled={busy || props.disabled}>
-      {busy ? '处理中…' : children}
-    </button>
-  )
-}
-
-function Upload({ onDone, compact = false, inputFormats = [], pdfStatus, mineruStatus }) {
-  const input = useRef()
-  const [drag, setDrag] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [uploadingFormat, setUploadingFormat] = useState(null)
-  const [error, setError] = useState('')
-  const [language, setLanguage] = useState('en')
-
-  const pdfEnabled = inputFormats.includes('pdf')
-  const supported = pdfEnabled ? 'TXT、Markdown 或 PDF' : 'TXT 或 Markdown'
-
-  async function upload(file) {
-    // Release the native picker even when validation returns before network work.
-    if (input.current) input.current.value = ''
-    if (!file || busy) return
-    const format = file.name.toLowerCase().endsWith('.md')
-      ? 'md'
-      : file.name.toLowerCase().endsWith('.txt')
-        ? 'txt'
-        : pdfEnabled && file.name.toLowerCase().endsWith('.pdf')
-          ? 'pdf'
-          : null
-    if (!format) {
-      setError(`目前支持 ${supported} 文件。`)
-      return
-    }
-    if (format === 'pdf' && !['en', 'zh', 'zh-CN', 'zh-Hans'].includes(language)) {
-      setError('PDF 来源仅支持英文或简体中文。')
-      return
-    }
-    if (file.size > resourcePolicy.uploadFileBytes) {
-      setError('文件超过当前接口的 7 MB 上传限额。')
-      return
-    }
-    setBusy(true)
-    setUploadingFormat(format)
-    setError('')
-    try {
-      const contentBase64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result).split(',')[1])
-        reader.onerror = () => reject(new Error('文件读取失败'))
-        reader.readAsDataURL(file)
-      })
-      const result = await api('/documents/import', {
-        method: 'POST',
-        body: {
-          contentBase64,
-          format,
-          language,
-          title: file.name,
-          sourceId: `upload:${file.name}`,
-        },
-        timeout: 300000,
-      })
-      onDone?.(result)
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-      setUploadingFormat(null)
-      if (input.current) input.current.value = ''
-    }
-  }
-
-  return (
-    <>
-      <div
-        className={`upload ${drag ? 'drag' : ''} ${compact ? 'upload-compact' : ''}`}
-        onDragEnter={e => {
-          e.preventDefault()
-          setDrag(true)
-        }}
-        onDragOver={e => e.preventDefault()}
-        onDragLeave={e => {
-          e.preventDefault()
-          setDrag(false)
-        }}
-        onDrop={e => {
-          e.preventDefault()
-          setDrag(false)
-          upload(e.dataTransfer.files[0])
-        }}
-      >
-        <div className="upload-icon">↥</div>
-        <div>
-          <strong>将文档拖到这里</strong>
-          <p>
-            {busy
-              ? uploadingFormat === 'pdf'
-                ? '正在导入并解析 PDF…'
-                : '正在导入文档…'
-              : `${supported} · 最大 7 MB${pdfEnabled ? '' : ' · 文本须为 UTF-8'}`}
-          </p>
-          {pdfEnabled && (
-            <p className="hint">
-              PDF 提供英文→中文、简体中文→英文路由（中文→英文版面待实机核验）；请选择实际原文语言。
-            </p>
-          )}
-        </div>
-        <label className="upload-language">
-          原文{' '}
-          <select value={language} onChange={e => setLanguage(e.target.value)}>
-            <option value="en">English</option>
-            <option value="zh">中文</option>
-          </select>
-        </label>
-        <Button className="secondary" busy={busy} onClick={() => input.current?.click()}>
-          选择文件
-        </Button>
-        <input
-          ref={input}
-          type="file"
-          accept={
-            pdfEnabled
-              ? '.txt,.md,.pdf,text/plain,text/markdown,application/pdf'
-              : '.txt,.md,text/plain,text/markdown'
-          }
-          hidden
-          onChange={e => upload(e.target.files[0])}
-        />
-      </div>
-      {pdfStatus && (
-        <p className={`pdf-component-status ${pdfStatus.state}`} role="status">
-          {pdfStatus.state === 'ready'
-            ? 'PDF 组件已验证'
-            : pdfStatus.state === 'unavailable'
-              ? 'PDF 组件不可用'
-              : 'PDF 组件已配置，首次处理时验证'}
-          {pdfStatus.state === 'unavailable' && pdfStatus.message
-            ? `：${pdfStatus.message}`
-            : ''}
-        </p>
-      )}
-      {mineruStatus && (
-        <p className={`pdf-component-status ${mineruStatus.state}`} role="status">
-          {mineruStatus.state === 'ready'
-            ? 'MinerU 解析组件已验证'
-            : mineruStatus.state === 'unavailable'
-              ? 'MinerU 解析组件不可用'
-              : 'MinerU 解析组件已配置，首次处理时验证'}
-          {mineruStatus.state === 'unavailable' && mineruStatus.message
-            ? `：${mineruStatus.message}`
-            : ''}
-        </p>
-      )}
-      <ErrorBox message={error} />
-    </>
-  )
-}
-
 function TaskCard({ task, refresh }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -379,27 +95,29 @@ function TaskCard({ task, refresh }) {
   const p = task.progress || {}
   const pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0
 
+  const documentId = task.kind === 'import'
+    ? task.state === 'succeeded' && (task.result?.document?.id ?? task.docId)
+    : task.docId
   return (
     <article className="task-card">
       <div className="row spread">
         <div>
           <span className="eyebrow">{kindNames[task.kind] || task.kind}</span>
-          <h3>{task.id.split('.').at(-1).slice(0, 10)}</h3>
+          <h3><a data-ui="document" href={`#${taskPath(task.id)}`}>{task.label || task.id}</a></h3>
         </div>
         {status(task.state)}
       </div>
       <p className="muted">
-        {task.label && <span>{task.label} · </span>}
-        {task.docId || task.result?.document?.id ? (
-          <a href={`#/workbench/${task.docId ?? task.result.document.id}`}>打开文档 →</a>
+        {documentId ? (
+          <a data-ui="text-link" href={`#/workbench/${encodeURIComponent(documentId)}`}>打开文档 →</a>
         ) : task.kind === 'import' ? (
-          '正在解析源文件'
+          ['queued', 'running'].includes(task.state) ? '等待导入结果' : '没有结果文档'
         ) : (
           '等待文档'
         )}{' '}
         · {fmt(task.createdAt)}
       </p>
-      <div className="progress">
+      <div data-ui="progress" className="track" role="progressbar" aria-label="任务进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
         <i style={{ width: `${pct}%` }} />
       </div>
       <div className="row spread small">
@@ -436,27 +154,27 @@ function TaskCard({ task, refresh }) {
       </div>
       <div className="row action-row">
         {task.state === 'running' && task.kind !== 'import' && (
-          <Button className="secondary" busy={busy} onClick={() => action('pause')}>
+          <Button variant="secondary" busy={busy} onClick={() => action('pause')}>
             暂停
           </Button>
         )}
         {['paused', 'failed'].includes(task.state) && task.kind !== 'import' && (
-          <Button className="secondary" busy={busy} onClick={() => action('resume')}>
+          <Button variant="secondary" busy={busy} onClick={() => action('resume')}>
             恢复
           </Button>
         )}
         {task.state === 'failed' && (
-          <Button className="ghost" busy={busy} onClick={() => action('abandon')}>
+          <Button variant="quiet" busy={busy} onClick={() => action('abandon')}>
             放弃任务
           </Button>
         )}
         {['queued', 'running', 'paused'].includes(task.state) && (
-          <Button className="ghost" busy={busy} onClick={() => action('cancel')}>
+          <Button variant="quiet" busy={busy} onClick={() => action('cancel')}>
             取消
           </Button>
         )}
         {task.error?.unitId && task.docId && (
-          <a href={`#/workbench/${task.docId}?unit=${task.error.unitId}`}>查看出错段落 →</a>
+          <a data-ui="text-link" href={`#/workbench/${task.docId}?unit=${task.error.unitId}`}>查看出错段落 →</a>
         )}
       </div>
       <ErrorBox message={error} />
@@ -464,10 +182,23 @@ function TaskCard({ task, refresh }) {
   )
 }
 
+function TaskDetail({ id, epoch }) {
+  const [refresh, setRefresh] = useState(0)
+  const data = useRemote(() => api(`/tasks/${encodeURIComponent(id)}`), [id, epoch, refresh])
+  const retry = () => setRefresh(n => n + 1)
+  return <main className="page task-detail">
+    <a data-ui="quiet" href="#/tasks" className="back-to-tasks"><Icon name="back" />所有任务</a>
+    <h1>任务详情</h1>
+    <p className="task-reference">任务编号 <code>{id}</code></p>
+    {data.error ? <ErrorBox message={data.error} onRetry={retry} /> :
+      data.value?.task ? <TaskCard task={data.value.task} refresh={retry} /> : <p role="status">正在读取任务…</p>}
+  </main>
+}
+
 function ArtifactItem({ artifact }) {
   return (
     <div>
-      <a className="artifact" href={`/api/artifacts/${artifact.id}/download`}>
+      <a data-ui="text-link" className="artifact" href={`/api/artifacts/${artifact.id}/download`}>
         {artifact.format.toUpperCase()} · {fmt(artifact.createdAt)} ↗
       </a>
       {artifact.warnings?.length > 0 && (
@@ -481,139 +212,9 @@ function ArtifactItem({ artifact }) {
   )
 }
 
-function Dashboard({ epoch, capabilities }) {
-  const [taskTick, setTaskTick] = useState(0)
-  const docs = useRemote(() => allPages('/documents'), [epoch])
-  const tasks = useRemote(() => allPages('/tasks'), [epoch, taskTick])
-  const active = (tasks.value || []).filter(t => ['queued', 'running', 'paused'].includes(t.state))
-
-  const [showPdfIntro, setShowPdfIntro] = useState(() => {
-    try {
-      return localStorage.getItem('ivoraige.0.1.0.pdf-onboarding-dismissed') !== '1'
-    } catch {
-      return true
-    }
-  })
-
-  const pdfIntro =
-    showPdfIntro &&
-    docs.value?.length === 0 &&
-    capabilities?.features?.includes('component-installation') &&
-    !capabilities?.inputFormats?.includes('pdf')
-
-  const dismissPdfIntro = () => {
-    setShowPdfIntro(false)
-    try {
-      localStorage.setItem('ivoraige.0.1.0.pdf-onboarding-dismissed', '1')
-    } catch {
-      /* private storage */
-    }
-  }
-
-  return (
-    <div className="page">
-      <div className="hero">
-        <div>
-          <span className="eyebrow">IVORAIGE / WORKSPACE</span>
-          <h1>让每一段译文都有来处</h1>
-          <p>导入研究材料，逐段翻译与审校，再从同一份已接受译文生成输出。</p>
-          <a className="button" href="#/documents">
-            查看文档 <span>↗</span>
-          </a>
-        </div>
-        <div className="hero-symbol">
-          文<span>↔</span>译
-        </div>
-      </div>
-
-      {pdfIntro && (
-        <div className="quiet-panel" role="status">
-          <div className="row spread">
-            <div>
-              <strong>开始使用</strong>
-              <p>可以先导入 TXT 或 Markdown，翻译前再配置模型。PDF 组件按需安装。</p>
-              {capabilities?.dataDirectory && (
-                <p className="hint">数据保存在：{capabilities.dataDirectory}</p>
-              )}
-            </div>
-            <div className="row">
-              <a className="button secondary" href="#/settings/models">
-                配置模型
-              </a>
-              <a className="button secondary" href="#/settings/pdf">
-                安装 PDF
-              </a>
-              <button className="ghost" onClick={dismissPdfIntro}>
-                稍后设置
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">START HERE</span>
-          <h2>开始处理</h2>
-        </div>
-      </div>
-      <Upload
-        inputFormats={capabilities?.inputFormats}
-        pdfStatus={capabilities?.components?.babeldoc}
-        mineruStatus={capabilities?.components?.mineru}
-        onDone={openImported}
-      />
-
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">IN PROGRESS</span>
-          <h2>进行中的任务</h2>
-        </div>
-        <a href="#/tasks">所有任务 →</a>
-      </div>
-      {tasks.error ? (
-        <ErrorBox message={tasks.error} />
-      ) : active.length ? (
-        <div className="task-grid">
-          {active.slice(0, 3).map(t => (
-            <TaskCard key={t.id} task={t} refresh={() => setTaskTick(x => x + 1)} />
-          ))}
-        </div>
-      ) : (
-        <div className="quiet-panel">目前没有进行中的任务。</div>
-      )}
-
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">RECENT DOCUMENTS</span>
-          <h2>最近文档</h2>
-        </div>
-        <a href="#/documents">全部文档 →</a>
-      </div>
-      {docs.error ? (
-        <ErrorBox message={docs.error} />
-      ) : docs.value?.length ? (
-        <div className="doc-grid">
-          {docs.value
-            .slice(-4)
-            .reverse()
-            .map(d => (
-              <DocumentCard key={d.id} doc={d} />
-            ))}
-        </div>
-      ) : (
-        <Empty
-          title="还没有文档"
-          detail="拖入一份支持的文档，开始建立可追溯的翻译记录。"
-        />
-      )}
-    </div>
-  )
-}
-
 function DocumentCard({ doc }) {
   return (
-    <a className="doc-card" href={`#/workbench/${doc.id}`}>
+    <a data-ui="document" className="doc-card" href={`#/workbench/${doc.id}`}>
       <div className="doc-mark">{doc.format?.toUpperCase()}</div>
       <strong>{doc.title}</strong>
       <span className="muted">
@@ -641,7 +242,7 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
           <h1>文档</h1>
           <p>所有导入材料及其翻译记录。</p>
         </div>
-        <span className="count">{docs.value?.length ?? '—'} 份文档</span>
+        <span className="count"><span className="numeric">{docs.value?.length ?? '—'}</span> 份文档</span>
       </div>
       <Upload
         compact
@@ -651,7 +252,7 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
         onDone={openImported}
       />
       <div className="toolbar">
-        <input
+        <SearchInput
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="搜索标题或来源…"
@@ -677,10 +278,8 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
   )
 }
 
-function Tasks({ epoch }) {
+function Tasks({ data, refresh }) {
   const [filter, setFilter] = useState('all')
-  const [tick, setTick] = useState(0)
-  const data = useRemote(() => allPages('/tasks'), [epoch, tick])
   const visible = (data.value || [])
     .filter(t => filter === 'all' || t.state === filter)
     .reverse()
@@ -705,7 +304,8 @@ function Tasks({ epoch }) {
         ].map(([v, n]) => (
           <button
             key={v}
-            className={filter === v ? 'active' : ''}
+            data-ui="navigation" aria-pressed={filter === v}
+            className={filter === v ? 'selected' : undefined}
             onClick={() => setFilter(v)}
           >
             {n}
@@ -716,7 +316,7 @@ function Tasks({ epoch }) {
       {visible.length ? (
         <div className="task-grid">
           {visible.map(t => (
-            <TaskCard key={t.id} task={t} refresh={() => setTick(x => x + 1)} />
+            <TaskCard key={t.id} task={t} refresh={refresh} />
           ))}
         </div>
       ) : (
@@ -756,6 +356,9 @@ function Workbench({ docId, epoch, interactive = true }) {
     !window.matchMedia('(max-width: 1100px)').matches
   )
   const [showDiff, setShowDiff] = useState(false)
+  const narrow = useMediaQuery('(max-width: 760px)')
+  const unitDrawer = useRef(null)
+  const UnitList = narrow ? 'dialog' : 'aside'
   const [actionTick, setActionTick] = useState(0)
 
   const textareaRef = useRef(null)
@@ -863,8 +466,9 @@ function Workbench({ docId, epoch, interactive = true }) {
   }, [epoch])
 
   const choose = id => {
+    if (id !== current && dirtyRef.current && !confirm('当前修改尚未保存。仍要切换段落吗？')) return
+    if (unitDrawer.current?.open) unitDrawer.current.close()
     if (id === current) return
-    if (dirtyRef.current && !confirm('当前修改尚未保存。仍要切换段落吗？')) return
     dirtyRef.current = false
     loadRef.current++
     viewKeyRef.current = JSON.stringify([docId, targetLang, id])
@@ -931,6 +535,7 @@ function Workbench({ docId, epoch, interactive = true }) {
   }
 
   const currentUnit = unitData?.unit
+  const writing = ['save', 'save-accept', 'accept'].includes(busy)
   const canSave = currentUnit?.translatable && dirty && !!text.trim()
   const save = () => canSave && act('save', () => saveDraft(captureEdit()))
 
@@ -1076,6 +681,7 @@ function Workbench({ docId, epoch, interactive = true }) {
   useLayoutEffect(() => {
     if (!interactive) return undefined
     const onKey = e => {
+      if (e.isComposing || e.keyCode === 229 || unitDrawer.current?.open) return
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         if (index === -1) return
         const nextIndex = e.key === 'ArrowDown' ? index + 1 : index - 1
@@ -1130,8 +736,8 @@ function Workbench({ docId, epoch, interactive = true }) {
     <div className="workbench">
       <div className="workbench-head">
         <div>
-          <a className="back" href="#/documents">
-            ← 文档
+          <a data-ui="quiet" href="#/documents">
+            <Icon name="back" />文档
           </a>
           <h1>{document.value?.title || '工作台'}</h1>
           <span className="muted">
@@ -1141,7 +747,7 @@ function Workbench({ docId, epoch, interactive = true }) {
         <div className="row">
           <label className="inline-label">
             目标语言{' '}
-            <select
+            <Select
               value={targetLang}
               onChange={e => {
                 if (dirty && !confirm('修改尚未保存。仍要切换语言吗？')) return
@@ -1170,17 +776,14 @@ function Workbench({ docId, epoch, interactive = true }) {
                   <option value="en">English</option>
                 </>
               )}
-            </select>
+            </Select>
           </label>
-          <select
-            value={mode}
-            onChange={e => setMode(e.target.value)}
-            aria-label="翻译模式"
-          >
-            <option value="careful">精细 · 保留草稿</option>
-            <option value="fast">快速 · 自动接受</option>
-          </select>
-          <Button className="secondary" busy={!!busy} onClick={() => translate('all')}>
+          <div className="mode-options" role="radiogroup" aria-label="翻译模式">
+            {[['careful', '精细 · 保留草稿'], ['fast', '快速 · 自动接受']].map(([value, label]) =>
+              <label className="option" key={value}><input data-ui="radio" type="radio" name="translation-mode"
+                value={value} checked={mode === value} onChange={() => setMode(value)} />{label}</label>)}
+          </div>
+          <Button variant="secondary" busy={!!busy} onClick={() => translate('all')}>
             翻译全文
           </Button>
         </div>
@@ -1195,13 +798,14 @@ function Workbench({ docId, epoch, interactive = true }) {
 
       <div className="workbench-toolbar">
         <div className="row">
-          <span className="eyebrow">TRANSLATION WORKBENCH</span>
-          <span className="divider" />
-          <span>{visible.length} 个单位</span>
+          {narrow && <button data-ui="secondary" aria-haspopup="dialog" onClick={() => unitDrawer.current?.showModal()}>
+            <Icon name="list" />段落目录
+          </button>}
+          <span><span className="numeric">{visible.length}</span> 个单位</span>
           {visibleTranslatableIds.length > 0 && (
             <button
               type="button"
-              className="ghost"
+              data-ui="quiet"
               onClick={toggleSelectAllVisible}
             >
               {allVisibleSelected ? '取消全选' : '全选'}
@@ -1209,9 +813,9 @@ function Workbench({ docId, epoch, interactive = true }) {
           )}
         </div>
         <div className="row">
-          <span>{selected.length} 项已选</span>
+          <span><span className="numeric">{selected.length}</span> 项已选</span>
           <Button
-            className="ghost"
+            variant="quiet"
             disabled={!selected.length || !!busy}
             onClick={() => translate('selected')}
           >
@@ -1219,7 +823,7 @@ function Workbench({ docId, epoch, interactive = true }) {
           </Button>
           {selectedDraftUnits.length > 0 && (
             <Button
-              className="secondary"
+              variant="secondary"
               disabled={!!busy}
               onClick={batchAcceptSelected}
             >
@@ -1230,13 +834,14 @@ function Workbench({ docId, epoch, interactive = true }) {
       </div>
 
       <ErrorBox message={error} />
-      {message && <div className="notice success">{message}</div>}
+      {message && <Toast>{message}</Toast>}
 
       <div className={`workbench-grid ${contextOpen ? '' : 'context-hidden'}`}>
-        <aside className="unit-list">
+        <UnitList className="unit-list" aria-label="段落目录" ref={unitDrawer} data-ui={narrow ? 'drawer' : undefined}
+          onClick={narrow ? e => { if (e.target === e.currentTarget) e.currentTarget.close() } : undefined}>
           <div className="unit-list-head">
-            <strong>段落</strong>
-            <select
+            <strong>段落目录</strong>
+            <Select
               value={filter}
               onChange={e => setFilter(e.target.value)}
               aria-label="筛选段落"
@@ -1245,21 +850,23 @@ function Workbench({ docId, epoch, interactive = true }) {
               <option value="untranslated">未译</option>
               <option value="draft">草稿</option>
               <option value="accepted">已接受</option>
-            </select>
+            </Select>
+            {narrow && <button data-ui="icon" aria-label="关闭段落目录" onClick={() => unitDrawer.current.close()}><Icon name="close" /></button>}
           </div>
           <div className="unit-search-box">
-            <input
-              type="search"
+            <SearchInput
               aria-label="搜索段落"
+              aria-describedby="unit-search-syntax"
               value={unitSearch}
               onChange={e => setUnitSearch(e.target.value)}
-              placeholder="搜索原文、#序号 或 p:页码…"
+              placeholder="查找段落"
             />
+            <small id="unit-search-syntax">原文、#序号{document.value?.format === 'pdf' && '、p:页码'}</small>
           </div>
           <div className="unit-scroll">
-            {visible.map((u, i) => (
-              <div key={u.id} className={`unit-item ${current === u.id ? 'active' : ''}`}>
-                <input
+            {visible.map(u => (
+              <div key={u.id} className="unit-item">
+                <label className="option"><input data-ui="checkbox"
                   type="checkbox"
                   disabled={!u.translatable}
                   checked={selected.includes(u.id)}
@@ -1270,159 +877,149 @@ function Workbench({ docId, epoch, interactive = true }) {
                         : selected.filter(id => id !== u.id)
                     )
                   }
-                  aria-label={`选择段落 ${i + 1}`}
-                />
-                <button onClick={() => choose(u.id)}>
+                  aria-label={`选择段落 ${u.order + 1}`}
+                /></label>
+                <button data-ui="paragraph" className={current === u.id ? 'selected' : undefined}
+                  aria-current={current === u.id ? 'location' : undefined} title={u.sourceText} onClick={() => choose(u.id)}>
                   <span className="unit-number">{String(u.order + 1).padStart(2, '0')}</span>
                   <span className="unit-snippet">{u.sourceText.slice(0, 110)}</span>
-                  <small>
-                    {u.acceptedRevisionId
-                      ? '✓ 已接受'
-                      : u.draftRevisionId
-                        ? '● 草稿'
-                        : u.translatable
-                          ? '○ 未译'
-                          : '— 原文保留'}
-                  </small>
+                  <span className="unit-state">
+                    <Icon name={u.draftRevisionId ? 'edit' : u.acceptedRevisionId ? 'check' : u.translatable ? 'circle' : 'doc'} />
+                    <span className="sr">{u.draftRevisionId ? '草稿待接受' : u.acceptedRevisionId ? '已接受' : u.translatable ? '未译' : '原文保留'}</span>
+                  </span>
                 </button>
               </div>
             ))}
           </div>
-        </aside>
+        </UnitList>
 
         <main className="editor-panel">
           {currentUnit ? (
             <>
               <div className="editor-meta">
-                <span>
-                  段落 {currentUnit.order + 1} / {document.value?.unitCount}
-                </span>
+                <button data-ui="anchor" aria-current="location" aria-label={`当前段落 ${currentUnit.order + 1}，定位译文`}
+                  onClick={() => textareaRef.current?.focus()} disabled={!currentUnit.translatable || !!busy}>
+                  {String(currentUnit.order + 1).padStart(2, '0')}
+                </button>
+                <span>共 <span className="numeric">{document.value?.unitCount}</span> 段</span>
                 <span>{currentUnit.kind}</span>
                 {currentUnit.locator?.page != null && (
                   <span>第 {currentUnit.locator.page} 页</span>
                 )}
               </div>
 
-              <div className="editor-section">
-                <div className="section-label">
-                  原文 <span>SOURCE</span>
+              <div className="bilingual-row">
+                <div className="editor-section">
+                  <div className="section-label">
+                    原文 <span>SOURCE</span>
+                  </div>
+                  <div className="source-text">{currentUnit.sourceText}</div>
                 </div>
-                <div className="source-text">{currentUnit.sourceText}</div>
+
+                <div className="editor-section">
+                  <div className="section-label">
+                    译文 <span>TRANSLATION</span>
+                  </div>
+
+                  {placeholderCheck && (
+                    <div className="placeholder-toolbar" aria-label="PDF 占位符工具栏">
+                      <div className="placeholder-toolbar-head">
+                        <span
+                          className={`placeholder-status ${placeholderCheck.valid ? 'ok' : 'warn'}`}
+                        >
+                          {placeholderCheck.valid
+                            ? `✓ ${placeholderCheck.message}`
+                            : `⚠ ${placeholderCheck.message}`}
+                        </span>
+                        {!placeholderCheck.valid && placeholderCheck.missing.length > 0 && (
+                          <button
+                            type="button"
+                            data-ui="quiet"
+                            onClick={() =>
+                              insertPlaceholderToken(placeholderCheck.missing.join(''))
+                            }
+                          >
+                            一键补齐缺失标记
+                          </button>
+                        )}
+                      </div>
+                      <div className="placeholder-chips">
+                        <span className="muted small">点击插入：</span>
+                        {placeholderCheck.required.map((token, idx) => (
+                          <button data-ui="secondary"
+                            key={`${token}-${idx}`}
+                            type="button"
+                            className={`placeholder-chip ${placeholderCheck.missing.includes(token) ? 'missing' : ''}`}
+                            onClick={() => insertPlaceholderToken(token)}
+                            title={`在光标处插入 ${token}`}
+                          >
+                            {token}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <textarea
+                    data-ui="editor"
+                    ref={textareaRef}
+                    value={text}
+                    onChange={e => {
+                      dirtyRef.current = true
+                      editVersionRef.current++
+                      setText(e.target.value)
+                      setDirty(true)
+                    }}
+                    placeholder="译文将在这里显示。您也可以直接输入译文…"
+                    aria-label="译文编辑"
+                    disabled={!currentUnit.translatable || !!busy}
+                  />
+                </div>
               </div>
 
-              <div className="editor-section">
-                <div className="section-label">
-                  译文 <span>TRANSLATION</span>
+              <div className="editor-actions">
+                <span data-ui="save-status" role="status">
+                  <Icon name={writing ? 'history' : dirty || unitData?.draft ? 'edit' : unitData?.accepted ? 'check' : 'doc'} />
+                  {writing ? (busy === 'accept' ? '正在接受…' : '正在保存…') : dirty
+                    ? '尚未保存'
+                    : unitData?.draft
+                      ? '草稿待接受'
+                      : unitData?.accepted
+                        ? '已接受'
+                        : '暂无译文'}
+                </span>
+                <div className="row">
+                  <Button
+                    variant="quiet"
+                    busy={!!busy}
+                    onClick={() => translate('one')}
+                    disabled={!currentUnit.translatable}
+                  >
+                    翻译此段
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    busy={!!busy}
+                    onClick={save}
+                    disabled={!canSave}
+                  >
+                    保存草稿
+                  </Button>
+                  {!dirty && unitData?.draft && <Button variant="secondary" busy={!!busy} onClick={() => accept()}>
+                    接受译文
+                  </Button>}
+                  <Button variant="primary-key" busy={!!busy} onClick={saveAndAccept}
+                    aria-keyshortcuts={dirty ? 'Control+Shift+Enter Meta+Shift+Enter' : 'Control+Enter Meta+Enter'}
+                    disabled={!currentUnit.translatable || !text.trim() || (!dirty && !unitData?.draft) || placeholderCheck?.valid === false}>
+                    {dirty ? '保存并接受' : '接受并继续'}
+                    <kbd className="key" aria-hidden="true">{/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'}{dirty ? ' ⇧' : ''} ↵</kbd>
+                  </Button>
                 </div>
+              </div>
 
-                {placeholderCheck && (
-                  <div className="placeholder-toolbar" aria-label="PDF 占位符工具栏">
-                    <div className="placeholder-toolbar-head">
-                      <span
-                        className={`placeholder-status ${placeholderCheck.valid ? 'ok' : 'warn'}`}
-                      >
-                        {placeholderCheck.valid
-                          ? `✓ ${placeholderCheck.message}`
-                          : `⚠ ${placeholderCheck.message}`}
-                      </span>
-                      {!placeholderCheck.valid && placeholderCheck.missing.length > 0 && (
-                        <button
-                          type="button"
-                          className="ghost small"
-                          onClick={() =>
-                            insertPlaceholderToken(placeholderCheck.missing.join(''))
-                          }
-                        >
-                          一键补齐缺失标记
-                        </button>
-                      )}
-                    </div>
-                    <div className="placeholder-chips">
-                      <span className="muted small">点击插入：</span>
-                      {placeholderCheck.required.map((token, idx) => (
-                        <button
-                          key={`${token}-${idx}`}
-                          type="button"
-                          className={`placeholder-chip ${placeholderCheck.missing.includes(token) ? 'missing' : ''}`}
-                          onClick={() => insertPlaceholderToken(token)}
-                          title={`在光标处插入 ${token}`}
-                        >
-                          {token}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <textarea
-                  ref={textareaRef}
-                  value={text}
-                  onChange={e => {
-                    dirtyRef.current = true
-                    editVersionRef.current++
-                    setText(e.target.value)
-                    setDirty(true)
-                  }}
-                  placeholder="译文将在这里显示。您也可以直接输入译文…"
-                  aria-label="译文编辑"
-                  disabled={!currentUnit.translatable || !!busy}
-                />
-
-                <div className="editor-actions">
-                  <span className="muted">
-                    {dirty
-                      ? '● 尚未保存'
-                      : unitData?.draft
-                        ? '草稿待接受'
-                        : unitData?.accepted
-                          ? '已接受'
-                          : '暂无译文'}
-                  </span>
-                  <div className="row">
-                    <Button
-                      className="ghost"
-                      busy={!!busy}
-                      onClick={() => translate('one')}
-                      disabled={!currentUnit.translatable}
-                    >
-                      翻译此段
-                    </Button>
-                    <Button
-                      className="secondary"
-                      busy={!!busy}
-                      onClick={save}
-                      disabled={!canSave}
-                    >
-                      保存草稿
-                    </Button>
-                    {dirty && (
-                      <Button
-                        className="primary"
-                        busy={!!busy}
-                        onClick={saveAndAccept}
-                        disabled={
-                          !text.trim() ||
-                          (placeholderCheck ? !placeholderCheck.valid : false)
-                        }
-                      >
-                        保存并接受
-                      </Button>
-                    )}
-                    <Button
-                      className="primary"
-                      busy={!!busy}
-                      onClick={() => accept()}
-                      disabled={dirty || !unitData?.draft}
-                    >
-                      接受译文
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="shortcut-hint-bar">
-                  <span>⌘/Ctrl+Enter 保存或接受 · ⌘/Ctrl+⇧+Enter 保存并接受</span>
-                  <span>⌘/Ctrl+S 仅保存 · ⌘/Ctrl+R 重译此段 · Alt+↑/↓ 切换段落</span>
-                </div>
+              <div className="shortcut-hint-bar">
+                <span>⌘/Ctrl+Enter 保存或接受 · ⌘/Ctrl+⇧+Enter 保存并接受</span>
+                <span>⌘/Ctrl+S 仅保存 · ⌘/Ctrl+R 重译此段 · Alt+↑/↓ 切换段落</span>
               </div>
 
               <div className="history">
@@ -1435,14 +1032,14 @@ function Workbench({ docId, epoch, interactive = true }) {
                     {history.length > 0 && (
                       <button
                         type="button"
-                        className="ghost small"
+                        data-ui="quiet"
                         onClick={() => setShowDiff(v => !v)}
                       >
                         {showDiff ? '隐藏差异' : '对比差异'}
                       </button>
                     )}
                     {unitData?.accepted && (
-                      <Button className="ghost" busy={!!busy} onClick={unaccept}>
+                      <Button variant="quiet" busy={!!busy} onClick={unaccept}>
                         取消接受
                       </Button>
                     )}
@@ -1493,7 +1090,7 @@ function Workbench({ docId, epoch, interactive = true }) {
                           )}
                           <div className="row">
                             <button
-                              className="link"
+                              data-ui="text-link"
                               onClick={() => {
                                 dirtyRef.current = true
                                 editVersionRef.current++
@@ -1505,7 +1102,7 @@ function Workbench({ docId, epoch, interactive = true }) {
                             </button>
                             {r.status !== 'accepted' && (
                               <button
-                                className="link"
+                                data-ui="text-link"
                                 disabled={!!busy}
                                 onClick={() => accept(r.id)}
                               >
@@ -1535,11 +1132,11 @@ function Workbench({ docId, epoch, interactive = true }) {
             <div className="row spread">
               <strong>上下文与输出</strong>
               <button
-                className="icon-button"
+                data-ui="icon"
                 onClick={() => setContextOpen(false)}
                 aria-label="收起侧栏"
               >
-                ×
+                <Icon name="close" />
               </button>
             </div>
             <div className="context-block">
@@ -1576,8 +1173,8 @@ function Workbench({ docId, epoch, interactive = true }) {
                 {['pdf', 'md', 'json']
                   .filter(f => document.value?.availableOutputs?.includes(f))
                   .map(f => (
-                    <label key={f}>
-                      <input
+                    <label className="option" key={f}>
+                      <input data-ui="checkbox"
                         type="checkbox"
                         checked={formats.includes(f)}
                         onChange={e =>
@@ -1593,7 +1190,7 @@ function Workbench({ docId, epoch, interactive = true }) {
                   ))}
               </div>
               <Button
-                className="primary full"
+                className="full"
                 busy={!!busy}
                 disabled={!formats.length}
                 onClick={exportNow}
@@ -1624,7 +1221,7 @@ function Workbench({ docId, epoch, interactive = true }) {
         )}
       </div>
       {!contextOpen && (
-        <button className="context-toggle" onClick={() => setContextOpen(true)}>
+        <button data-ui="secondary" className="context-toggle" onClick={() => setContextOpen(true)}>
           显示上下文与输出 →
         </button>
       )}
@@ -1632,7 +1229,7 @@ function Workbench({ docId, epoch, interactive = true }) {
   )
 }
 
-function App() {
+function App({ dataDomainRef }) {
   const [locationState, setLocationState] = useState(() => {
     const path = route()
     const meta = readSettingsHistory(history.state)
@@ -1642,20 +1239,38 @@ function App() {
       : initial
   })
   const [epoch, setEpoch] = useState(0)
+  const [snapshot, setSnapshot] = useState(null)
+  const [taskTick, setTaskTick] = useState(0)
   const [capabilityTick, setCapabilityTick] = useState(0)
   const [connected, setConnected] = useState(false)
-  const [theme, setTheme] = useState(localStorage.getItem('ivoraige.theme') || 'system')
+  const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
+  const systemDark = useMediaQuery('(prefers-color-scheme: dark)')
   const [collapsed, setCollapsed] = useState(
-    localStorage.getItem('ivoraige.sidebar') === 'collapsed'
+    () => readPreference('ivoraige.sidebar') === 'collapsed'
   )
 
   const capabilities = useRemote(() => api('/capabilities'), [capabilityTick])
-  const taskData = useRemote(() => allPages('/tasks'), [epoch])
+  const features = capabilities.value?.features || []
+  const hasTasks = features.includes('tasks')
+  const projectedTasks = snapshot?.state?.tasks
+  const taskVersion = useMemo(() => projectedTasks
+    ? JSON.stringify([snapshot.generation, projectedTasks]) : epoch, [snapshot, epoch])
+  const taskData = useRemote(() => hasTasks ? allPages('/tasks') : Promise.resolve([]),
+    [hasTasks, taskVersion, taskTick])
   const active = (taskData.value || []).filter(t =>
     ['queued', 'running'].includes(t.state)
   ).length
 
   const path = locationState.background
+  const taskId = taskIdFromPath(path)
+  const detailVersion = projectedTasks && taskId
+    ? JSON.stringify([snapshot.generation, projectedTasks.find(item => item.id === taskId)])
+    : epoch
+  const lastTask = useRef(null)
+  useEffect(() => {
+    rememberTask(dataDomainRef, taskId, lastTask.current)
+    lastTask.current = taskId
+  }, [dataDomainRef, taskId])
   const settingsOpen = isSettingsPath(locationState.path)
   const locationRef = useRef(locationState)
   const historyRef = useRef(
@@ -1861,76 +1476,45 @@ function App() {
     if (!settingsOpen) guardRef.current = { dirty: false, busy: false }
   }, [settingsOpen])
 
-  useEffect(() => {
-    const apply = () => {
-      document.documentElement.dataset.theme =
-        theme === 'system'
-          ? matchMedia('(prefers-color-scheme: dark)').matches
-            ? 'dark'
-            : 'light'
-          : theme
-    }
-    apply()
-    localStorage.setItem('ivoraige.theme', theme)
-    const media = matchMedia('(prefers-color-scheme: dark)')
-    media.addEventListener('change', apply)
-    return () => media.removeEventListener('change', apply)
-  }, [theme])
+  useLayoutEffect(() => {
+    const scheme = (theme === 'dark' || (theme !== 'light' && systemDark)) ? 'night' : 'day'
+    const root = document.documentElement
+    root.dataset.theme = scheme
+    document.querySelector('link[rel="icon"]')?.setAttribute('href', `/assets/ivoraige-mark-${scheme}.svg`)
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim())
+    writePreference('ivoraige.theme', theme)
+  }, [theme, systemDark])
 
   useEffect(() => {
-    localStorage.setItem('ivoraige.sidebar', collapsed ? 'collapsed' : 'expanded')
+    writePreference('ivoraige.sidebar', collapsed ? 'collapsed' : 'expanded')
   }, [collapsed])
 
   useEffect(() => {
-    const sync = createStateSync({
-      connect({ onReady, onNotice, onDisconnect }) {
-        const stream = new EventSource('/api/events/state')
-        const read = listener => event => {
-          try {
-            listener(JSON.parse(event.data))
-          } catch {
-            onDisconnect()
-          }
-        }
-        stream.addEventListener('state.ready', read(onReady))
-        stream.addEventListener('state.invalidated', read(onNotice))
-        stream.addEventListener('resync-required', read(onNotice))
-        stream.onerror = onDisconnect
-        return () => stream.close()
-      },
-      async snapshot(ready, { signal }) {
-        const response = await ownerFetch(
-          '/api/state?subscriptionId=' + encodeURIComponent(ready.subscriptionId),
-          { signal, cache: 'no-store' }
-        )
-        if (!response.ok) throw new Error('State synchronization failed')
-        return response.json()
-      },
-      onState() {
+    const sync = observeOwnerState({
+      onState(value) {
+        setSnapshot(value)
         setEpoch(x => x + 1)
         setCapabilityTick(x => x + 1)
       },
-      onStatus(status) {
-        setConnected(status === 'synchronized')
-      },
+      onStatus: status => setConnected(status === 'synchronized'),
     })
     return () => sync.stop()
   }, [])
 
   const pages = [
-    ['/', '主页', '⌂'],
-    ['/documents', '文档', '▤'],
+    ['/', '主页', 'home'],
+    ...(features.includes('documents') ? [['/documents', '文档', 'book']] : []),
     ...(capabilities.value?.features?.includes('workbench')
       ? [['/workbench', '工作台', '◫']]
       : []),
     ...(capabilities.value?.features?.includes('tasks')
-      ? [['/tasks', '任务', '◷']]
+      ? [['/tasks', '任务', 'tasks']]
       : []),
   ]
 
   useEffect(() => {
     const key = e => {
-      if (settingsOpen) return
+      if (settingsOpen || document.querySelector('dialog[open]')) return
       if (!(e.ctrlKey || e.metaKey) || !/^\d$/.test(e.key)) return
       const item = pages[Number(e.key) - 1]
       if (item) {
@@ -1952,49 +1536,44 @@ function App() {
           ? '设置'
           : '主页'
 
-  const features = capabilities.value?.features || []
+  const home = path === '/'
+  const systemTheme = systemDark ? 'dark' : 'light'
+  const themeOrder = ['system', systemDark ? 'light' : 'dark', systemTheme]
+  const nextTheme = themeOrder[(themeOrder.indexOf(theme) + 1) % themeOrder.length]
+  const themeAction = { light: '切换到日间模式', dark: '切换到夜间模式', system: '跟随系统主题' }[nextTheme]
+  const themeButton = (
+    <button data-ui="theme" onClick={() => setTheme(nextTheme)} title={themeAction} aria-label={themeAction}>
+      <Icon name={{ light: 'sun', dark: 'moon', system: 'palette' }[nextTheme]} />
+    </button>
+  )
+  const connection = <span className={`connection ${connected ? 'online' : 'offline'}`} role="status">
+    {connected ? '已连接' : '正在连接'}
+  </span>
 
   return (
     <>
-      <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
-        <aside className="sidebar">
-          <a className="brand" href="#/">
-            <span className="brand-icon">i.</span>
-            <span className="brand-word">
-              ivoraige
-              <small>TRANSLATION STUDIO</small>
-            </span>
-          </a>
-          <div className="nav-label">WORKSPACE</div>
-          <nav aria-label="主导航">
-            {pages
-              .filter(p => p[0] !== '/workbench')
-              .map(([href, label, icon]) => (
-                <a
-                  key={href}
-                  href={`#${href}`}
-                  title={label}
-                  className={
-                    (href === '/' ? path === '/' : path.startsWith(href)) ? 'active' : ''
-                  }
-                >
-                  <span className="nav-icon">{icon}</span>
-                  <span className="nav-text">{label}</span>
-                  {label === '任务' && active > 0 && <b className="badge">{active}</b>}
-                </a>
-              ))}
-          </nav>
+      <div className={`app-shell ${home ? 'welcome-shell' : ''} ${collapsed ? 'collapsed' : ''}`}>
+        {home ? <header className="welcome-masthead">
+          <Brand />
+          <WorkspaceNav pages={pages} path={path} active={active} />
+          <div className="masthead-tools">
+            {connection}{themeButton}
+            {features.includes('settings') && <a data-ui="icon" href="#/settings" aria-label="设置" title="设置"><Icon name="settings" /></a>}
+          </div>
+        </header> : <aside className="sidebar">
+          <Brand />
+          <WorkspaceNav pages={pages} path={path} active={active} />
           <div className="sidebar-bottom">
             <button
-              className="collapse-button"
+              data-ui="quiet" className="collapse-button" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
               onClick={() => setCollapsed(!collapsed)}
               title={collapsed ? '展开侧栏' : '折叠侧栏'}
             >
-              {collapsed ? '→' : '←'} <span>折叠侧栏</span>
+              <Icon name={collapsed ? 'next' : 'back'} /><span>折叠侧栏</span>
             </button>
             {features.includes('settings') && (
               <a
-                className={settingsOpen ? 'active' : ''}
+                data-ui="navigation" aria-current={settingsOpen ? 'page' : undefined} className={settingsOpen ? 'selected' : undefined}
                 href="#/settings"
                 onClick={event => {
                   event.preventDefault()
@@ -2002,43 +1581,27 @@ function App() {
                 }}
                 title="设置"
               >
-                <span className="nav-icon">⚙</span>
+                <Icon name="settings" />
                 <span className="nav-text">设置</span>
               </a>
             )}
             <div className="sidebar-footer">v0.1 · LOCAL</div>
           </div>
-        </aside>
+        </aside>}
 
         <div className="content">
-          <header className="topbar">
+          {!home && <header className="topbar">
             <div className="breadcrumbs">
               工作空间 <span>/</span> <strong>{title}</strong>
             </div>
             <div className="top-actions">
-              <button
-                className="theme-button"
-                onClick={() =>
-                  setTheme(
-                    theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light'
-                  )
-                }
-                title={`主题：${theme}`}
-                aria-label="切换主题"
-              >
-                {theme === 'light' ? '☼' : theme === 'dark' ? '☾' : '◐'}
-              </button>
-              <a className="task-indicator" href="#/tasks">
+              {themeButton}
+              {hasTasks && <a data-ui="quiet" className="task-indicator" href="#/tasks">
                 {active > 0 && <span className="pulse" />} {active} 项进行中
-              </a>
-              <span
-                className={`connection ${connected ? 'online' : 'offline'}`}
-                title={connected ? '已连接内核' : '连接已断开，正在重连'}
-              >
-                {connected ? '● 已连接' : '● 正在重连'}
-              </span>
+              </a>}
+              {connection}
             </div>
-          </header>
+          </header>}
 
           <div className="content-scroll">
             {capabilities.error && <ErrorBox message={capabilities.error} />}
@@ -2055,10 +1618,12 @@ function App() {
                 pdfStatus={capabilities.value?.components?.babeldoc}
                 mineruStatus={capabilities.value?.components?.mineru}
               />
+            ) : taskId && features.includes('tasks') ? (
+              <TaskDetail key={taskId} id={taskId} epoch={detailVersion} />
             ) : path.startsWith('/tasks') && features.includes('tasks') ? (
-              <Tasks epoch={epoch} />
+              <Tasks data={taskData} refresh={() => setTaskTick(n => n + 1)} />
             ) : (
-              <Dashboard epoch={epoch} capabilities={capabilities.value} />
+              <Welcome epoch={epoch} capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents} />
             )}
           </div>
         </div>
@@ -2096,4 +1661,7 @@ const pairing = <main style={{ maxWidth: 560, margin: '12vh auto', padding: 24 }
   <p>请从 ivoraige 启动器重新打开管理页面。普通链接不会显示文档、任务或设置。</p>
 </main>
 window.addEventListener('ivoraige:owner-lost', () => { clearOwnerSession(); root.render(pairing) })
-bootstrapOwnerSession().then(result => root.render(result.authorized ? <App/> : pairing))
+bootstrapOwnerSession().then(result => {
+  if (result.authorized) restoreTaskLocation(result.dataDomainRef)
+  root.render(result.authorized ? <App dataDomainRef={result.dataDomainRef} /> : pairing)
+})
