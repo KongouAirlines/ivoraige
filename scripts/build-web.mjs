@@ -1,5 +1,6 @@
 import { build } from 'esbuild'
-import { mkdir, copyFile, readFile, writeFile, rm } from 'node:fs/promises'
+import { unzipSync } from 'fflate'
+import { mkdir, copyFile, cp, readFile, writeFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { buildWebGuides } from './release-docs.mjs'
 
@@ -33,8 +34,24 @@ for (const output of appBuild.outputFiles) {
   if (output.path.endsWith('app.js')) await writeFile(output.path, output.contents)
 }
 const generatedCss = appBuild.outputFiles.find(output => output.path.endsWith('app.css'))?.text ?? ''
-await writeFile(resolve(outdir, 'app.css'), `${await readFile(resolve(root, 'web/app.css'), 'utf8')}\n${generatedCss}`)
+await writeFile(resolve(outdir, 'app.css'), [await readFile(resolve(root, 'web/app.css'), 'utf8'), generatedCss].join('\n'))
 await copyFile(resolve(root, 'web/index.html'), resolve(outdir, 'index.html'))
+await cp(resolve(root, 'web/assets'), resolve(outdir, 'assets'), { recursive: true })
+const design = resolve(root, 'docs/assets/0.1.x/ui')
+const kitFiles = ['ui/tokens.css', 'ui/controls.css', 'ui/symbols.svg',
+  'brand/ivoraige-mark-day.svg', 'brand/ivoraige-mark-night.svg',
+  'brand/ivoraige-lockup-day.svg', 'brand/ivoraige-lockup-night.svg']
+const kit = unzipSync(await readFile(resolve(design, 'ivoraige-svg-kit.zip')), {
+  filter: entry => kitFiles.includes(entry.name),
+})
+for (const name of kitFiles) {
+  if (!kit[name]) throw new Error(`Missing UI kit asset: ${name}`)
+  // Keep the existing public SVG URLs when sourcing them directly from the design kit.
+  await writeFile(resolve(outdir, 'assets', name.split('/')[1]), kit[name])
+}
+for (const name of ['paper-day.jpg', 'paper-night.jpg', 'flowers.png']) {
+  await copyFile(resolve(design, name), resolve(outdir, 'assets', name))
+}
 await buildWebGuides(root, outdir)
 const notices = await Promise.all(['react', 'react-dom', 'scheduler'].map(async name => {
   const directory = resolve(root, 'node_modules', name)

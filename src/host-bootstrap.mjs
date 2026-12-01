@@ -102,7 +102,7 @@ export async function attachHost({ store, registryRoot, binding } = {}) {
 }
 
 // compose is supplied only by app.mjs, never by a public option or wire DTO.
-export async function createOwnedApp(options, { compose, lifetime, attach }) {
+export async function createOwnedApp(options, { compose, lifetime, attach, useResidentConfig = false }) {
   const { store, registryRoot } = options
   if (store !== undefined && (typeof store !== 'string' || !store.trim()))
     throw new KernelError('INVALID_ARGUMENT', 'store must be an explicit SQLite file path')
@@ -129,8 +129,11 @@ export async function createOwnedApp(options, { compose, lifetime, attach }) {
     return app
   }
   const binding = await hostConfigBinding(options)
+  // A view may adopt the verified resident's configuration. Its defaults are
+  // only used to create an owner when the selected store has none.
+  const attachment = { store, registryRoot, binding: useResidentConfig ? undefined : binding }
   if (attach) {
-    try { return await attachHost({ store, registryRoot, binding }) }
+    try { return await attachHost(attachment) }
     catch (error) {
       if (!['owner-absent', 'owner-unreachable'].includes(error.details?.reason) &&
           !['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error
@@ -150,7 +153,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach }) {
     const deadline = performance.now() + 5000
     while (performance.now() < deadline) {
       await new Promise(done => setTimeout(done, 50))
-      try { return await attachHost({ store, registryRoot, binding }) }
+      try { return await attachHost(attachment) }
       catch (cause) {
         if (cause.details?.reason === 'temporary-owner' || cause.details?.reason === 'owner-config-mismatch') throw cause
         if (!['owner-absent', 'owner-unreachable'].includes(cause.details?.reason) &&

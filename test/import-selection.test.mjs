@@ -28,6 +28,25 @@ function adapter(id, { score = 1, inputKinds = ['bytes'], importMode, version = 
 const request = (content, extra = {}) => ({ language: 'en', contentBase64: Buffer.from(content).toString('base64'),
   ...extra })
 
+test('a background request queues the selected text reader and exposes its committed document through the same task', async t => {
+  const app = await fixture(t)
+  const params = request('The limestone bridge.\n\nThe stream below.',
+    { format: 'txt', title: 'Field notes', sourceId: 'upload:notes.txt' })
+  const pending = await app.operations.invoke('importDocument', { ...params, background: true })
+  assert.equal(pending.apiVersion, '2.0')
+  assert.equal(typeof pending.taskId, 'string')
+  assert.equal(pending.document, undefined)
+  await app.tasks.wait(pending.taskId)
+  const { task } = await app.operations.invoke('getTask', { taskId: pending.taskId })
+  assert.equal(task.state, 'succeeded')
+  assert.equal(task.docId, task.result.document.id)
+  assert.equal(task.result.document.unitCount, 2)
+  assert.equal(app.records.listTasks().length, 1)
+  const sync = await app.operations.invoke('importDocument', { ...params, background: false })
+  assert.equal(sync.document.id, task.docId)
+  assert.equal(app.records.listDocuments().length, 1)
+})
+
 test('an unavailable matcher cannot interfere with a usable source', async t => {
   const app = await fixture(t)
   app.parse.register(adapter('unavailable', { status: () => ({ state: 'unavailable' }),

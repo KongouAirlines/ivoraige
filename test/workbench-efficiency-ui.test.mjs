@@ -252,7 +252,7 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
     editor().dispatchEvent(new window.Event('input', { bubbles: true }))
 
     const saveAndAcceptBtn = await until(
-      () => [...window.document.querySelectorAll('.editor-actions button')].find(b => b.textContent === '保存并接受'),
+      () => [...window.document.querySelectorAll('.editor-actions button')].find(b => b.textContent.startsWith('保存并接受')),
       'Save & Accept button did not render when dirty'
     )
     assert.equal(saveAndAcceptBtn.disabled, true, 'Save & Accept must be disabled while PDF placeholders are missing')
@@ -270,6 +270,13 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
     await until(() => editor()?.value.includes('<b1></b1><f1>'), 'Quick-fill did not insert missing placeholders')
     assert.match(toolbar.textContent, /✓ 占位符完整 \(3\/3\)/)
     assert.equal(saveAndAcceptBtn.disabled, false)
+    assert.equal(saveAndAcceptBtn.dataset.ui, 'primary-key')
+    const composing = new window.KeyboardEvent('keydown', {
+      key: 'Enter', ctrlKey: true, shiftKey: true, isComposing: true, bubbles: true, cancelable: true,
+    })
+    window.dispatchEvent(composing)
+    assert.equal(composing.defaultPrevented, false)
+    assert.equal(calls.filter(c => c.method === 'PATCH').length, 0)
 
     // A click and two shortcuts share one pending write, even before React re-renders.
     saveAndAcceptBtn.click()
@@ -309,7 +316,7 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
       setValue.call(editor(), '本地未保存的新编辑')
       editor().dispatchEvent(new window.Event('input', { bubbles: true }))
       await until(() => [...window.document.querySelectorAll('.editor-actions button')]
-        .some(b => b.textContent === '保存并接受'))
+        .some(b => b.textContent.startsWith('保存并接受')))
     }
 
     // 4. Unit search & Select-All & Batch Accept

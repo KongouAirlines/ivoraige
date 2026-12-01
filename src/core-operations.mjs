@@ -32,9 +32,9 @@ function recordHandlers(ctx, ops) {
   const tasks = () => ctx.get('ivoraige.tasks')
   return {
     importDocument: async p => {
-      const { language, origin, sourceId, externalRef, ...file } = p
+      const { language, origin, sourceId, externalRef, background, ...file } = p
       return tasks().importDocument(file, { language, origin, sourceId, externalRef },
-        { waitForQueued: false, legacyWire: true })
+        { wait: background ? false : undefined, waitForQueued: false, legacyWire: true })
     },
     listDocuments: async p => paginate(records().listDocuments().filter(item =>
       (!p.origin || item.origin === p.origin) && (!p.format || item.format === p.format)), p),

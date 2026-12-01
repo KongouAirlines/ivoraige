@@ -19,7 +19,7 @@ export const parameters = {
   componentLocal: shape({ path: id }),
   componentTask: shape({ taskId: id }), componentCancel: shape({ taskId: id }),
   importDocument: shape({ path: id.optional(), contentBase64: z.string().optional(), format: id.optional(),
-    adapterId: id.optional(),
+    adapterId: id.optional(), background: z.boolean().optional(),
     title: z.string().optional(), language: lang, sourceId: id.optional(), externalRef: z.string().optional(),
     origin: z.enum(['manual', 'cli', 'mcp', 'zotero']).default('manual') }),
   listDocuments: shape({ ...page, origin: z.string().optional(), format: z.string().optional() }),

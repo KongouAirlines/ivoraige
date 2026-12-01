@@ -1,0 +1,151 @@
+/* The shared WebUI and desktop window load this finish over the v1.3 control kit. */
+:root {
+  --watercolor-strength: .80;
+  --watercolor-primary-opacity: .96;
+  --watercolor-wash: #dfe8d9;
+  --watercolor-hover: #d0dfc5;
+  --watercolor-selected: #c2d5b2;
+  --watercolor-pen: #728775;
+  --ui-search-radius: 12px;
+}
+:root[data-theme="night"] {
+  --watercolor-wash: #354b3c;
+  --watercolor-hover: #45624c;
+  --watercolor-selected: #47644e;
+  --watercolor-pen: #879c89;
+}
+
+[data-ui="navigation"], .sidebar .collapse-button, .option, .unit-list-head select, input[data-ui="search"] {
+  font: 400 var(--ui-label)/1.35 var(--ui);
+}
+input[data-ui="search"] { border-radius: var(--ui-search-radius); }
+.unit-list-head .select-wrap { min-width: 0; }
+.sidebar .badge, .numeric {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.unit-list .option { flex: none; }
+details > summary { min-height: var(--ui-control); padding: 9px 8px; cursor: pointer; }
+details > summary:focus-visible { outline: var(--ui-ring) solid var(--focus); outline-offset: var(--ui-ring-gap); }
+
+@media (pointer: coarse) {
+  #root :is(input[data-ui="search"], input[data-ui="input"], select[data-ui="select"]) { font-size: 16px; }
+  .unit-list .option { min-width: var(--ui-control); }
+}
+
+@media (forced-colors: none) {
+  .sidebar, .unit-list, .unit-list[data-ui="drawer"] {
+    --paper-tint: 52%;
+    background: linear-gradient(125deg,
+      color-mix(in srgb, var(--rail-ground) var(--paper-tint), transparent),
+      color-mix(in srgb, var(--rail-ground) calc(var(--paper-tint) - 18%), transparent)),
+      var(--rail-texture) center / cover, var(--rail-ground);
+    color: var(--rail-ink);
+  }
+  .unit-list, .unit-list[data-ui="drawer"] { --paper-tint: 82%; }
+  .option, [data-ui="drop"], [data-ui="brand"], details > summary { position: relative; isolation: isolate; }
+
+  /* Paint only the layer behind a control. Its label, glyph and focus ring use solid ink. */
+  #root :is([data-ui="primary"], [data-ui="primary-key"], [data-ui="secondary"], [data-ui="quiet"],
+    [data-ui="text-link"], [data-ui="icon"], [data-ui="theme"], [data-ui="navigation"],
+    [data-ui="paragraph"], [data-ui="anchor"], [data-ui="brand"], [data-ui="document"],
+    [data-ui="menu-item"], [data-ui="drop"], .option, details > summary) {
+    --pigment: var(--watercolor-wash);
+    --stroke: var(--watercolor-sweep);
+    --strength: .58;
+    background-color: transparent;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 2px 0;
+      z-index: -1;
+      pointer-events: none;
+      background-color: var(--pigment);
+      background-image: linear-gradient(111deg, rgb(245 249 235 / 12%), transparent 30%,
+        rgb(28 57 38 / 10%) 52%, transparent 76%, rgb(245 249 235 / 15%)), var(--watercolor-grain);
+      background-blend-mode: normal, soft-light;
+      background-size: 100% 100%, max(100%, 170px) 100%;
+      mask: var(--stroke) center / 100% 100% no-repeat;
+      opacity: calc(var(--strength) * var(--watercolor-strength));
+    }
+    &:where(:hover) { --pigment: var(--watercolor-hover); --strength: 1; }
+    &:where(:active) { --pigment: var(--watercolor-selected); --strength: 1; }
+  }
+  #root :is([data-ui="primary"], [data-ui="primary-key"]) {
+    --stroke: var(--watercolor-brush);
+    --pigment: var(--green);
+    &:hover { --pigment: var(--green-hover); }
+    &:active { --pigment: var(--green-press); }
+    &:enabled::before { opacity: var(--watercolor-primary-opacity); }
+  }
+  #root [data-ui="secondary"] {
+    --strength: 1;
+    border: 0;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: auto 8px 3px;
+      height: 2px;
+      pointer-events: none;
+      background: color-mix(in srgb, var(--green) 42%, transparent);
+      mask: var(--watercolor-sweep) center / 100% 100% no-repeat;
+    }
+  }
+  #root :is([data-ui="text-link"], [data-ui="document"], [data-ui="menu-item"], details > summary):not(:hover, :active) { --strength: .30; }
+  #root [data-ui="brand"]:not(:hover, :active) { --strength: 0; }
+  #root [data-ui="drop"] { --stroke: var(--watercolor-brush); --strength: .57; border-color: var(--watercolor-pen); }
+  #root [data-ui="drop"].over { --strength: 1; --pigment: var(--watercolor-selected); border-color: var(--green); }
+  #root .option:not(:hover, :active) { --strength: .38; }
+  #root .option:has(input:checked) { --strength: .70; }
+  #root :is([data-ui="navigation"], [data-ui="paragraph"]):is([aria-current], [aria-pressed="true"]) {
+    --pigment: var(--watercolor-selected);
+    --strength: 1;
+  }
+  #root [data-ui="paragraph"][aria-current]::after {
+    content: "";
+    position: absolute;
+    inset: 9px auto 9px 0;
+    width: 4px;
+    pointer-events: none;
+    background: var(--green);
+    mask: var(--mask-nib) center / 100% 100% no-repeat;
+  }
+  #root :is([data-ui="primary"], [data-ui="primary-key"], [data-ui="secondary"], [data-ui="quiet"],
+    [data-ui="icon"], [data-ui="anchor"], [data-ui="text-link"]):disabled, #root .option:has(input:disabled) {
+    --pigment: var(--off-bg);
+    --strength: .52;
+    color: var(--off-text);
+  }
+  #root [data-ui="secondary"]:disabled::after { background: var(--line); }
+
+  /* Native fields keep their caret, clear button, select arrow and keyboard outline. */
+  #root :is([data-ui="input"], [data-ui="select"], [data-ui="search"], [data-ui="editor"]) {
+    --field-ink: var(--watercolor-pen);
+    border: 1px solid transparent;
+    border-bottom-width: 2px;
+    background: linear-gradient(155deg, var(--paper) 42%, color-mix(in srgb, var(--watercolor-wash) 38%, var(--paper))) padding-box,
+      var(--watercolor-grain) center / 180px 100% border-box, var(--field-ink) border-box;
+    background-blend-mode: normal, soft-light, normal;
+    &:hover { --field-ink: var(--green); }
+    &:focus { --field-ink: var(--focus); }
+    &:is([aria-invalid="true"], :user-invalid) { --field-ink: var(--danger); }
+    &:disabled { border-color: var(--line); background: var(--off-bg); color: var(--off-text); }
+  }
+  #root [data-ui="editor"]:not(:hover, :focus, :disabled) { --field-ink: var(--line); }
+  [data-ui="select"] option { background: var(--paper); color: var(--text); }
+  .option input:enabled {
+    border-color: var(--watercolor-pen);
+    background-image: var(--watercolor-grain);
+    background-blend-mode: soft-light;
+    background-size: 52px 100%;
+  }
+  .option input:checked:enabled { border-color: var(--green); }
+  [data-ui="progress"] { mask: var(--watercolor-sweep) center / 100% 100% no-repeat; }
+  [data-ui="toast"] { color: var(--text); background: var(--soft); border-inline-start: 3px solid var(--green); }
+}
+
+@media (forced-colors: active) {
+  [data-ui="paragraph"][aria-current] { border-inline-start: 3px solid Highlight; }
+  [data-ui="search"]:focus-visible { outline: var(--ui-ring) solid Highlight; }
+}

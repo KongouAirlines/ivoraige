@@ -20,24 +20,23 @@
 | P02 | 解析产物、原文快照及旧记录兼容 | P01、Q01 | 分支验证通过、待集成：[证据](evidence/foundation-p02.md)、[PR #48](https://github.com/KongouAirlines/ivoraige/pull/48)、[CI](https://github.com/KongouAirlines/ivoraige/actions/runs/39910273600) | [基础契约与正确性](packages/foundation.md#p02) |
 | P03 | 适配器身份/格式分离与导入编排 | P01、P02 | 分支验证通过、待集成：[证据](evidence/foundation-p03.md)、[PR #49](https://github.com/KongouAirlines/ivoraige/pull/49)、[PR 检查](https://github.com/KongouAirlines/ivoraige/pull/49/checks) | [基础契约与正确性](packages/foundation.md#p03) |
 | P04 | 操作注册、跨域事件及入口收口 | P03；删除入口依赖 Q02 | 分支验证通过、待集成；[分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-operation-entries)、[证据](evidence/foundation-p04.md#indexed-resource-ownership-and-review-corrections-2026-10-31) |  [基础契约与正确性](packages/foundation.md#p04) |
-| P05 | 独立官方插件包与安装恢复 | P04；兼容范围定案前完成运行时基线复评（不要求升级） | 分支局部实现，安装事务/归档待验 | [基础契约与正确性](packages/foundation.md#p05)；[局部证据](evidence/mineru-source-p05-p06.md) |
+| P05 | 独立官方插件包与安装恢复 | P04；兼容范围定案前完成运行时基线复评（不要求升级） | [#97](https://github.com/KongouAirlines/ivoraige/pull/97) 的离线安装和崩溃恢复已合入；全平台归档/实际安装及兼容边界仍需验收 | [基础契约与正确性](packages/foundation.md#p05)；[局部证据](evidence/mineru-source-p05-p06.md) |
 | P06 | MinerU 纯解析插件 | P05、验证 V01–V04 | Linux CPU/flash 原创两样本实测导入/来源导出；质量、安装闭包待验 | [PDF 与独立分发](packages/pdf.md#p06)；[局部证据](evidence/mineru-source-p05-p06.md) |
-| P07 | 第二同类插件与主体稳定性证明 | P06 后冻结的契约 | 分支冻结后独立安装/双来源同链通过，待集成；[.1历史证据](evidence/babeldoc-source-p07.md)、[.2兼容同步](evidence/babeldoc-source-p07-ivoraige2.md)；PDF质量仍分项待验 | [PDF 与独立分发](packages/pdf.md#p07) |
+| P07 | 第二同类插件与主体稳定性证明 | P06 后冻结的契约 | [#98](https://github.com/KongouAirlines/ivoraige/pull/98) 的独立 BabelDOC 来源包已合入；分支冻结后的独立安装/双来源同链证据保留；[.1历史证据](evidence/babeldoc-source-p07.md)、[.2兼容同步](evidence/babeldoc-source-p07-ivoraige2.md)；PDF质量仍分项待验 | [PDF 与独立分发](packages/pdf.md#p07) |
 | P08 | PDF 依赖闭包与独立分发 | 清单核对可并行；成包依赖 P05 | BabelDOC 0.7.1 派生来源桥、Pillow 13.0.0 和原生 fit-box-v1 已完成本地集成候选验证，待集成；跨平台成包及真实 PDF 验收未完成；[来源桥证据](evidence/babeldoc-0.7.1.md)、[Pillow 证据](evidence/pillow-13.0.0.md)、[原生集成证据](evidence/babeldoc-native-fit-0.1.x.md)、[PR #95 整合回归](evidence/pdf-pr95-integration-0.1.x.md) | [PDF 与独立分发](packages/pdf.md#p08) |
 | P09 | MinerU 自身重建及同译文 PDF 对照 | P06；受影响包依赖 P08 | 实验性同引擎冻结回放在 Linux 合成样本实测；BabelDOC 同译文对照和质量/成本验收未完成 | [PDF 与独立分发](packages/pdf.md#p09)；[局部证据](evidence/mineru-renderer-p09.md) |
 | P10 | 跨引擎来源映射与 PDF 重建 | P07、P09；单独批准实验范围 | 草案 | [PDF 与独立分发](packages/pdf.md#p10) |
 | D01 | 桌面 HostSession/任务/worker/退出契约探针 | P01；集成依赖 P04 | [契约](../../requirements/0.1.x/host-control-contract.md)与 A1/A2/A3 实现分支待集成；[生命周期](evidence/host-control-lifecycle.md)、[Windows pipe 边界](evidence/host-windows-pipe.md)、[入口验证及未完成门禁](evidence/host-owner-entries.md)：`4882a83c` 历史三平台全套/安装包 smoke 通过；上游安全/生命周期修正接续中，[域恢复](evidence/host-domain-review.md)与[传输/会话](evidence/host-transport-review.md)见各层证据，新组合原生 CI 尚待核验，跨账户验收仍未完成；[分块发送期限回归](evidence/host-owner-entries.md#bounded-chunk-delivery-lifetime-2026-11-16)已在分支验证；[后续接线边界](evidence/host-owner-entries.md#integration-handoff)，D01 不标完成 | [桌面生命周期](packages/desktop.md#d01) |
-
 | D02 | WebUI 草稿日志及恢复 | 可先用 D01 草案做夹具；接线依赖 D01/P04 | 草案 | [桌面生命周期](packages/desktop.md#d02) |
-| D03 | UI session 客户端与事件定向失效 | P04；测量与设计可并行 | 草案 | [桌面生命周期](packages/desktop.md#d03) |
+| D03 | 首页先行、UI session 客户端、既有编辑迁移与事件定向失效 | P04/现有 Records；既有编辑不等待 W01/W02；测量与设计可并行 | [#107](https://github.com/KongouAirlines/ivoraige/pull/107) 修订与批量接受已合入，作为迁移基线；共享欢迎页、按 ID 恢复和浏览器验收已有[分支实测](evidence/desktop-welcome-0.1.x.md)。首页、文档、任务、审校与设置已在分支共用 [v1.4 淡彩控件](evidence/desktop-welcome-0.1.x.md#v14-淡彩控件)，其余页面待迁移 | [桌面生命周期](packages/desktop.md#d03) |
 | D04 | 现有 host/browser 性能和故障基线 | [测量协议](desktop.md)；可并行 | 草案 | [桌面生命周期](packages/desktop.md#d04) |
-| D05 | 桌面候选探针、选型及集成验收 | D01–D04；正式壳依赖稳定接口 | 草案 | [桌面生命周期](packages/desktop.md#d05) |
+| D05 | Tauri 3 桌面版、独立托盘与原生集成 | 探针并行；最小窗口接所需 D01/D03 接口，各交付按实际功能、平台引用 D01–D04 相关证据，见[渐进路线](desktop-ui-roadmap.md) | Windows Tauri 3/Wry 最小窗口和同域关窗重开已有[分支实测](evidence/desktop-welcome-0.1.x.md)，独立托盘、安装器及其他平台待验 | [桌面生命周期](packages/desktop.md#d05) |
 | W01 | 能力/产物/来源契约与默认链的真实组合证明 | P02、P03、P04；独立插件证据接 P05 | 草案 | [可组合工作流](packages/workflows.md#w01) |
-| W02 | 可保存模板/实例版本、运行追溯与局部重跑 | 完整工作流依赖 W01，复用 P02/P04/P05；[admission-text@1](packages/workflows.md#w02-admission-text) 先行仅需现有 Records/Tasks/P04，外部另接 I01.shared | 草案 | [可组合工作流](packages/workflows.md#w02)；[W-V02.admission-text](validation/workflows.md#w-v02-admission-text) |
-| W03 | 内容优先工作台与卡片/参数编辑 | W01、W02、D03；发布管理 UI 子交付 W03.publish-ui@1 另接 I01.callable@1；自动销毁另依赖 D02 | 草案 | [可组合工作流](packages/workflows.md#w03) |
+| W02 | 项目基础、可保存模板/实例版本、运行追溯与局部重跑 | [项目基础](packages/workflows.md#项目基础切片) 接 P02/P04 和现有 Records/Tasks，不等完整 W01；完整工作流依赖 W01，复用 P02/P04/P05；[admission-text@1](packages/workflows.md#w02-admission-text) 先行仅需现有 Records/Tasks/P04，外部另接 I01.shared | 草案 | [可组合工作流](packages/workflows.md#w02)；[W-V02.admission-text](validation/workflows.md#w-v02-admission-text) |
+| W03 | 新增项目/工作流内容工作台与卡片/参数编辑（既有编辑迁移属 D03） | W01、W02、D03；发布管理 UI 子交付 W03.publish-ui@1 另接 I01.callable@1；自动销毁另依赖 D02 | 草案 | [可组合工作流](packages/workflows.md#w03) |
 | W04 | 高级节点图编辑与无损视图切换 | W02、W03；不作为真实组合保存的前置 | 草案 | [可组合工作流](packages/workflows.md#w04) |
-| U01 | 独立普通翻译、可选即时预览、局部候选与修订交互 | P04；仅预览切片另需 U02 模型/连接与预览设置交付（[U-V02.preview-settings](validation/ui.md#u-v02-preview-settings)），普通页不等 U02；保留既有 Records/翻译服务；预览独立选用已有配置模型，内置引擎/语言包及 #39 非前置，转项目另接 W02 | 草案 | [普通翻译与管理 UI](packages/ui.md#u01) |
-| U02 | 分组导航、五类设置（含独立预览默认模型及普通页配置入口）、模型/连接管理与插件配置归属 | P04、P05；项目区接 W02，资源准备接 P08/对应插件 | 草案 | [普通翻译与管理 UI](packages/ui.md#u02) |
+| U01 | 独立普通翻译、可选即时预览、局部候选与修订交互 | P04；仅预览切片另需 U02 模型/连接与预览设置交付（[U-V02.preview-settings](validation/ui.md#u-v02-preview-settings)），普通页不等 U02；保留既有 Records/翻译服务；预览独立选用已有配置模型，内置引擎/语言包及 #39 非前置，转项目另接 W02 项目基础 | 草案 | [普通翻译与管理 UI](packages/ui.md#u01) |
+| U02 | 分组导航、五类设置（含独立预览默认模型及普通页配置入口）、模型/连接管理与插件配置归属 | 导航/模型设置依赖 P04；插件管理另接 P05；项目区接 W02，资源准备接 P08/对应插件 | 草案 | [普通翻译与管理 UI](packages/ui.md#u02) |
 | U03 | 术语后端、术语页、数据与存储设置子页及可解释预检切片 | U03.terms@1 仅需 P01/P02 及现有翻译接点，不等 U02/UI；术语页接 U02 与该后端，存储接 Q02/P02，项目挂载接 W02，预检接 P03 | 草案 | [普通翻译与管理 UI](packages/ui.md#u03) |
 | F01 | DOCX 窄范围提取、草稿与原生回写 | P02、P03；公共入口 P04，独立交付 P05 | 草案 | [格式与软件协作](packages/formats-integrations.md#f01) |
 | F02 | 可重排 EPUB 窄范围读取与原生回写 | P02、P03；公共入口 P04，独立交付 P05 | 草案 | [格式与软件协作](packages/formats-integrations.md#f02) |
@@ -55,7 +54,9 @@
 
 P01 固定当前基线契约与护栏；运行时升级/同 SHA 构建缩减依[专项评估](runtime-sequence.md)独立切片。Q01/Q03 可先行，Q04、P08 清单及 D04 现有 host/browser 基线可并行。P02/P03 顺序修改 Records，Q02 的释放政策接 P04；P05 兼容复评后推进 P06/P07。
 
-W01 的前置是 P02/P03/P04，P05 只承接独立插件证据；W02 紧接可保存组合，W03 衔接内容工作台，W04 图编辑后置。U01 普通页在 P04 后可独立推进，不等待 U02、项目、画布或桌面，转项目接 W02；仅预览切片等待 U02 模型/连接与预览设置通过 [U-V02.preview-settings](validation/ui.md#u-v02-preview-settings) 后再按 U-V01 验收，不等待 U02 无关管理页；U02 按导航/设置、模型/连接、插件管理拆 PR，U03 按术语/存储/预检交付。F01/F02 按各自前置进入窄范围支线。KT 与 Zotero 同级高优先，可与共享接口/适配契约并行联调；端到端验收按上表引用确切子交付版本和验收 ID，不要求整个 I01 完成。I01.callable@1 通过本机受控 CLI 验收发布与运行，W03.publish-ui@1 后置接同一管理服务；U03.terms@1 是实际术语后端前置，不等待 U03 全部页面。KT 不等待 Zotero 或 OpenAI 包装，也不等全部 PDF、桌面或 W04 图编辑。
+[页面顺序](desktop-ui-roadmap.md#页面迁移与功能改造同步交付)为首页先行，项目基础、普通翻译、设置并行，随后迁移项目内文档/审校/输出，最后补齐项目能力；与格式、插件和软件联动互不构成总门禁。
+
+W01 的前置是 P02/P03/P04，P05 只承接独立插件证据；W02 紧接可保存组合，W03 衔接内容工作台，W04 图编辑后置。U01 普通页在 P04 后可独立推进，不等待 U02、项目、画布或桌面，转项目接 W02 项目基础；仅预览切片等待 U02 模型/连接与预览设置通过 [U-V02.preview-settings](validation/ui.md#u-v02-preview-settings) 后再按 U-V01 验收，不等待 U02 无关管理页；U02 按导航/设置、模型/连接、插件管理拆 PR，U03 按术语/存储/预检交付。F01/F02 按各自前置进入窄范围支线。KT 与 Zotero 同级高优先，可与共享接口/适配契约并行联调；端到端验收按上表引用确切子交付版本和验收 ID，不要求整个 I01 完成。I01.callable@1 通过本机受控 CLI 验收发布与运行，W03.publish-ui@1 后置接同一管理服务；U03.terms@1 是实际术语后端前置，不等待 U03 全部页面。KT 不等待 Zotero 或 OpenAI 包装，也不等全部 PDF、桌面或 W04 图编辑。
 
 ## 去重关联与远期边界
 

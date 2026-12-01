@@ -40,11 +40,15 @@ flowchart TD
   P03 --> W01
   P04 --> W01
   P05 -. "独立插件证据" .-> W01
-  W01 --> W02["W02 保存与版本"]
+  P02 --> ProjectBase["W02 项目基础"]
+  P04 --> ProjectBase
+  W01 --> W02["W02 完整流程保存与版本"]
+  ProjectBase --> ProjectDocs["项目内文档/审校/输出接线"]
   W02 --> W03["W03 内容工作台"]
   W03 --> W04["W04 高级图"]
   P04 --> U01["U01 独立普通翻译"]
-  P05 --> U02["U02 导航/设置/管理"]
+  P04 --> U02["U02 导航/设置/管理"]
+  P05 -. "仅插件管理" .-> U02
   U02 -. "仅预览切片：模型/连接与预览设置通过 U-V02.preview-settings" .-> U01
   U02 --> U03["U03 管理页/存储/预检界面"]
   P03 --> Formats["F01–F04 格式"]
@@ -63,11 +67,12 @@ flowchart TD
   Callable --> I02
   Callable --> PublishUI["W03.publish-ui@1 发布界面"]
   W02 --> PublishUI
-  D03["D03 状态/草稿契约"] --> PublishUI
+  D03["D03 状态/页面迁移"] --> PublishUI
+  D03 --> ProjectDocs
   P05 -. "独立交付证据" .-> SharedAPI
-  D04["D04 当前宿主基线，可并行"] --> D05["D05 原生桌面"]
+  D04["D04 当前宿主基线，可并行"] -. "相关资源证据" .-> D05["D05 Tauri 3 原生集成"]
   P04 --> Desktop["D01–D03 共用接口/草稿"]
-  Desktop --> D05
+  Desktop -. "按实际窗口/托盘切片引用" .-> D05
 ```
 
 ## 专项与历史参考
@@ -79,7 +84,7 @@ flowchart TD
   - `P01`/`P05`：[运行时顺序评估](runtime-sequence.md)；`P02`/`P03`/`P05`/`P08`：[迁移与分发矩阵](migration-distribution.md)、[独立插件交付开发说明](plugin-delivery-development.md)。
   - PDF 引擎与闭环：[BabelDOC 0.7.1+ivoraige.3 构建与迁移指南](babeldoc-0.7.1.md)、[PDF 分发闭包审计](pdf-distribution-closure.md)。
 - **桌面、格式与外部协作**：
-  - `D01`–`D05`：[桌面方案与测量协议](desktop.md)；`F`/`I`：[格式与软件协作路线](formats-integrations.md)；`I01`/`I02`：[共用外部 API 与软件集成](external-api.md)。
+  - `D01`–`D05`：[桌面方案与测量协议](desktop.md)及[逐页交付路线](desktop-ui-roadmap.md)；`F`/`I`：[格式与软件协作路线](formats-integrations.md)；`I01`/`I02`：[共用外部 API 与软件集成](external-api.md)。
 - **基础准备与历史审计映射**：
   - [基础优先的缘由](../0.1.0/foundation-plan.md)、[npm 就绪准备](../0.1.0/npm-readiness.md)、[Codex issue 分类与重复初筛](issue-triage.md)。
   - [136 条历史发现 → 75 个主题的来源映射](audit/README.md)、[五份一次性 PR 审查归档](../0.1.0/pr-review/README.md)。

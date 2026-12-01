@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Select, Toast } from './ui.jsx'
 import { emptyModelForm, modelDraftDirty, modelForm, modelSettingsPath, modelSettingsRequest,
   modelSettingsView, formForPresetChoice, sharedRouteModels, shouldReplaceModelDraft,
   mayApplyModelRead, savedModelPathAfterSave, formForProviderChange,
@@ -231,68 +232,68 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   return <div className="model-settings">
     {!available && <div className="notice error" role="alert">模型设置组件已卸载，当前不可保存。非秘密输入保留供核对。</div>}
     <ErrorBox message={error || data.error} onRetry={!error && data.error && available ? retryRead : undefined}/>
-    {reloadNeeded && <Button className="secondary" disabled={!available || !!busy || confirming} onClick={reload}>重新读取设置</Button>}
-    {message && <div className="notice success" role="status">{message}</div>}
+    {reloadNeeded && <Button variant="secondary" disabled={!available || !!busy || confirming} onClick={reload}>重新读取设置</Button>}
+    {message && <Toast>{message}</Toast>}
     {message && secret && <p className="hint">API Key 尚未保存，请在凭据分类中点击“保存凭据”。</p>}
     {!data.value ? <div className="skeleton">{!available ? '模型设置组件已卸载，无法读取设置。'
       : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : view.kind === 'list' ? <>
       <div className="settings-heading"><h2>已保存的模型</h2><p>当前翻译模型：{selected ? `${selected.provider} / ${selected.model}` : '尚未选择'}</p></div>
-      <div className="row model-settings-actions"><Button className="primary" disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>添加模型</Button></div>
+      <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>添加模型</Button></div>
       {(data.value.savedModels ?? []).map(item => {
         const active = selected?.provider === item.provider && selected?.model === item.model
         const credential = data.value.credentials?.[item.provider]
         return <div className="saved-model" key={JSON.stringify([item.provider, item.model])}>
           <div><strong>{item.model}</strong><small>{item.provider} · {credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'}{active ? ' · 当前翻译模型' : ''}</small></div>
-          <div className="row"><Button className="secondary" disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath(item.provider, item.model))}>查看／编辑</Button>
-            <Button className="secondary" disabled={!available || active || !!busy || confirming || reloadNeeded} onClick={() => select(item)}>用于翻译</Button></div>
+          <div className="row"><Button variant="secondary" disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath(item.provider, item.model))}>查看／编辑</Button>
+            <Button variant="secondary" disabled={!available || active || !!busy || confirming || reloadNeeded} onClick={() => select(item)}>用于翻译</Button></div>
         </div>
       })}
       {!data.value.savedModels?.length && <p className="muted">尚无已保存模型。添加模型后可选择用于翻译。</p>}
     </> : <>
-      <div className="settings-heading"><button className="link" disabled={!!busy || confirming} onClick={() => go(LIST_PATH)}>← 返回模型列表</button>
+      <div className="settings-heading"><button data-ui="text-link" disabled={!!busy || confirming} onClick={() => go(LIST_PATH)}>← 返回模型列表</button>
         <h2>{view.kind === 'new' ? '添加模型' : `编辑 ${view.model}`}</h2>
         <p>按模型、提供商和凭据分组编辑；同一提供商的模型共享端点和凭据设置。</p></div>
       {identityChanged && <p className="hint">更改提供商标识或模型 ID 会保存为另一个模型；原模型仍保留在列表中。</p>}
       <nav className="tabs" aria-label="模型设置分类">
         {[['model', '模型'], ['provider', '提供商'], ['credential', '凭据']].map(([id, label]) =>
-          <button key={id} type="button" aria-pressed={tab === id} disabled={confirming} className={tab === id ? 'active' : ''}
+          <button key={id} type="button" aria-pressed={tab === id} disabled={confirming} data-ui="navigation" className={tab === id ? 'selected' : undefined}
             onClick={() => setTab(id)}>{label}</button>)}
       </nav>
       {tab === 'model' && <div>
-        {view.kind === 'new' && <label className="preset-picker">提供商预设<select value={presetId} disabled={!available || !!busy || confirming} onChange={event => choosePreset(event.target.value)}>
-          <option value="">手动配置</option>{presets.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
+        {view.kind === 'new' && <label className="preset-picker">提供商预设<Select value={presetId} disabled={!available || !!busy || confirming} onChange={event => choosePreset(event.target.value)}>
+          <option value="">手动配置</option>{presets.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</Select></label>}
         {activePreset?.note && <p className="hint">{activePreset.note}</p>}
         <fieldset className="model-fields" disabled={!available || !!busy || confirming}><div className="form-grid">
-          <label>提供商标识<input value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
-          <label>模型 ID<input list="model-suggestions" value={form.model} onChange={event => update('model', event.target.value)} placeholder="服务实际支持的模型 ID"/>
+          <label>提供商标识<input data-ui="input" value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
+          <label>模型 ID<input data-ui="input" list="model-suggestions" value={form.model} onChange={event => update('model', event.target.value)} placeholder="服务实际支持的模型 ID"/>
             <datalist id="model-suggestions">{activePreset?.models?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</datalist></label>
-          <label>请求超时 (ms)<input type="number" min="1" value={form.timeoutMs} onChange={event => update('timeoutMs', event.target.value)}/></label>
-          <label>上下文窗口<input type="number" min="1" value={form.contextWindow} onChange={event => update('contextWindow', event.target.value)} placeholder={catalogModel ? '可使用目录默认' : '自定义模型填写实际容量'}/></label>
-          <label>最大 token<input type="number" min="1" value={form.maxTokens} onChange={event => update('maxTokens', event.target.value)} placeholder={catalogModel ? '可使用目录默认' : '自定义模型填写实际容量'}/></label>
+          <label>请求超时 (ms)<input data-ui="input" type="number" min="1" value={form.timeoutMs} onChange={event => update('timeoutMs', event.target.value)}/></label>
+          <label>上下文窗口<input data-ui="input" type="number" min="1" value={form.contextWindow} onChange={event => update('contextWindow', event.target.value)} placeholder={catalogModel ? '可使用目录默认' : '自定义模型填写实际容量'}/></label>
+          <label>最大 token<input data-ui="input" type="number" min="1" value={form.maxTokens} onChange={event => update('maxTokens', event.target.value)} placeholder={catalogModel ? '可使用目录默认' : '自定义模型填写实际容量'}/></label>
         </div></fieldset>
       </div>}
       {tab === 'provider' && <div>
         <p className="hint">修改提供商配置会影响以下已保存模型：{affected.length ? affected.map(item => item.model).join('、') : '尚无已保存模型'}。</p>
         <fieldset className="model-fields" disabled={!available || !!busy || confirming}><div className="form-grid">
-          <label>提供商标识<input value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
-          <label>API 类型<input value={form.api} onChange={event => update('api', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.api}` : '例如 openai-completions'}/></label>
-          <label>端点 URL<input value={form.baseURL} onChange={event => update('baseURL', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.baseURL}` : '自定义端点 URL'}/></label>
-          <label>凭据引用<input value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)} placeholder="例如 DEEPSEEK_API_KEY"/></label>
-          <label>推理模式<input value={form.reasoning} onChange={event => update('reasoning', event.target.value)} placeholder="可选，例如 off"/></label>
-          <label>Thinking 格式<input value={form.thinkingFormat} onChange={event => update('thinkingFormat', event.target.value)} placeholder="内置目录默认"/></label>
+          <label>提供商标识<input data-ui="input" value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
+          <label>API 类型<input data-ui="input" value={form.api} onChange={event => update('api', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.api}` : '例如 openai-completions'}/></label>
+          <label>端点 URL<input data-ui="input" value={form.baseURL} onChange={event => update('baseURL', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.baseURL}` : '自定义端点 URL'}/></label>
+          <label>凭据引用<input data-ui="input" value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)} placeholder="例如 DEEPSEEK_API_KEY"/></label>
+          <label>推理模式<input data-ui="input" value={form.reasoning} onChange={event => update('reasoning', event.target.value)} placeholder="可选，例如 off"/></label>
+          <label>Thinking 格式<input data-ui="input" value={form.thinkingFormat} onChange={event => update('thinkingFormat', event.target.value)} placeholder="内置目录默认"/></label>
         </div></fieldset>
       </div>}
       {tab === 'credential' && <div>
         <p>凭据由内核保存，模型配置只引用名称。凭据保存成功后输入立即清空。</p>
         <p className="credential"><code>{form.credentialRef || '尚未填写凭据引用'}</code><span>{credentialStatus?.exists || credentialStatus?.configured ? '✓ 已配置' : '○ 尚未配置'}</span></p>
-        {activePreset?.placeholderCredential && <p><button className="link" disabled={!available || !!busy || confirming} onClick={() => setSecret(activePreset.placeholderCredential)}>填入本地占位凭据 local</button>，然后保存凭据。</p>}
-        <div className="credential-form"><label>凭据引用<input disabled={!available || !!busy || confirming} value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)}/></label>
-          <label>API Key<input disabled={!available || !!busy || confirming} type="password" autoComplete="new-password" value={secret} onChange={event => setSecret(event.target.value)} placeholder="输入后保存"/></label>
-          <Button className="secondary" busy={busy === 'secret'} disabled={!available || !!busy || confirming || !secret || !form.credentialRef} onClick={saveSecret}>保存凭据</Button></div>
+        {activePreset?.placeholderCredential && <p><button data-ui="text-link" disabled={!available || !!busy || confirming} onClick={() => setSecret(activePreset.placeholderCredential)}>填入本地占位凭据 local</button>，然后保存凭据。</p>}
+        <div className="credential-form"><label>凭据引用<input data-ui="input" disabled={!available || !!busy || confirming} value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)}/></label>
+          <label>API Key<input data-ui="input" disabled={!available || !!busy || confirming} type="password" autoComplete="new-password" value={secret} onChange={event => setSecret(event.target.value)} placeholder="输入后保存"/></label>
+          <Button variant="secondary" busy={busy === 'secret'} disabled={!available || !!busy || confirming || !secret || !form.credentialRef} onClick={saveSecret}>保存凭据</Button></div>
       </div>}
-      <div className="row model-settings-actions"><Button className="secondary" busy={busy === 'save'} disabled={!canSave} onClick={() => save(false)}>仅保存</Button>
-        <Button className="primary" busy={busy === 'save-select'} disabled={!canSave} onClick={() => save(true)}>保存并用于翻译</Button>
-        <Button className="ghost" disabled={!!busy || confirming} onClick={() => go(LIST_PATH)}>取消</Button></div>
+      <div className="row model-settings-actions"><Button variant="secondary" busy={busy === 'save'} disabled={!canSave} onClick={() => save(false)}>仅保存</Button>
+        <Button busy={busy === 'save-select'} disabled={!canSave} onClick={() => save(true)}>保存并用于翻译</Button>
+        <Button variant="quiet" disabled={!!busy || confirming} onClick={() => go(LIST_PATH)}>取消</Button></div>
     </>}
   </div>
 }
