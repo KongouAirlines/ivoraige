@@ -1,0 +1,97 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
+import { JSDOM } from 'jsdom'
+import { mockOwnerSession } from './fixtures/browser-owner.mjs'
+
+const html = await readFile(new URL('../dist/web/index.html', import.meta.url), 'utf8')
+const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
+async function until(read) {
+  for (let i = 0; i < 200; i++) { const value = read(); if (value) return value; await delay(10) }
+  assert.fail('Expected offline project UI state was not reached')
+}
+const project = { id: 'project.a', title: 'Reading', createdAt: '2026-12-03T00:00:00Z', updatedAt: '2026-12-03T00:00:00Z' }
+function mount(t, hash, state, saved = {}) {
+  const dom = new JSDOM(html, { url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true })
+  const { window } = dom, doc = window.document
+  t.after(() => window.close())
+  window.structuredClone = structuredClone
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  window.EventSource = class { addEventListener() {} close() {} }
+  for (const [key, value] of Object.entries(saved)) window.localStorage.setItem(key, value)
+  window.fetch = async (url, options = {}) => {
+    const path = String(url).split('?')[0]
+    let value = { items: [], nextCursor: null }
+    let code = 200
+    if (path === '/api/capabilities') value = { features: ['projects', 'documents', 'tasks', 'workbench'], inputFormats: ['txt'], settingsPages: [] }
+    else if (path === '/api/projects' && options.method === 'POST') {
+      state.creates.push(JSON.parse(options.body)); value = { project }
+    } else if (path === '/api/projects') value.items = [project]
+    else if (path === '/api/projects/' + project.id) value = { project }
+    else if (path === '/api/documents/import') {
+      state.imports.push(JSON.parse(options.body)); value = { taskId: state.task.id }
+    } else if (path === '/api/projects/' + project.id + '/tasks/' + state.task.id) {
+      value = state.foreign ? { error: { message: 'Task not found' } } : { task: state.task }
+      if (state.foreign) code = 404
+    } else if (path === '/api/tasks/' + state.task.id) value = { task: state.task }
+    else if (path.endsWith('/tasks')) value.items = state.foreign ? [] : [state.task]
+    else if (path.endsWith('/documents')) value.items = state.documents ?? []
+    return { ok: code === 200, status: code, json: async () => value }
+  }
+  mockOwnerSession(window)
+  window.eval(bundle)
+  return { window, doc }
+}
+const initial = () => ({ creates: [], imports: [], task: { id: 'import.one', kind: 'import', label: 'notes.txt',
+  state: 'queued', projectId: project.id } })
+
+test('offline project UI creates through the operation and imports once with explicit project context', async t => {
+  const state = initial()
+  const { window, doc } = mount(t, '#/projects', state)
+  const title = await until(() => doc.querySelector('#project-title'))
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(title, 'Reading')
+  title.dispatchEvent(new window.Event('input', { bubbles: true }))
+  await until(() => !doc.querySelector('.project-create button').disabled)
+  doc.querySelector('.project-create').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+  const input = await until(() => doc.querySelector('.project-detail input[type=file]'))
+  assert.deepEqual(state.creates, [{ title: 'Reading' }])
+  assert.equal(doc.querySelector('.project-detail h1').textContent, project.title)
+  Object.defineProperty(input, 'files', { value: [new window.File(['Notes.'], 'notes.txt')] })
+  input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await until(() => doc.querySelector('.task-detail .task-card'))
+  assert.equal(window.location.hash, '#/projects/project.a/tasks/import.one')
+  assert.equal(state.imports.length, 1)
+  assert.equal(state.imports[0].projectId, project.id)
+  assert.equal(state.imports[0].background, true)
+  assert.equal(doc.querySelectorAll('.project-detail .task-card').length, 1)
+  assert.equal(doc.querySelector('a[href^="#/workbench/"]'), null)
+  await until(() => window.localStorage.getItem('ivoraige.focused-task.test-domain.location'))
+  const saved = Object.fromEntries(Object.keys(window.localStorage).map(key => [key, window.localStorage.getItem(key)]))
+  window.close()
+  const reopened = mount(t, '', state, saved)
+  await until(() => reopened.doc.querySelector('.task-detail .task-card'))
+  assert.equal(reopened.window.location.hash, '#/projects/project.a/tasks/import.one')
+  assert.equal(state.imports.length, 1)
+  reopened.window.close()
+  state.task = { ...state.task, state: 'succeeded', result: { document: { id: 'actual-document' } } }
+  const finished = mount(t, '#/projects/project.a/tasks/import.one', state)
+  await until(() => finished.doc.querySelector('.task-detail a[href="#/workbench/actual-document"]'))
+  assert.equal(state.imports.length, 1)
+})
+
+test('offline project UI reports a foreign task and shows no document or import resume for failure', async t => {
+  const state = { ...initial(), foreign: true }
+  const foreign = mount(t, '#/projects/project.a/tasks/import.one', state)
+  await until(() => foreign.doc.querySelector('.task-detail [role=alert]'))
+  assert.equal(foreign.doc.querySelector('.task-detail .task-card'), null)
+  foreign.window.close()
+  state.foreign = false
+  state.task = { ...state.task, state: 'failed', docId: 'uncommitted', error: { stage: 'import', message: 'Failed parsing' } }
+  const failed = mount(t, '#/projects/project.a/tasks/import.one', state)
+  await until(() => failed.doc.querySelector('.task-detail .task-card'))
+  assert.equal(failed.doc.querySelector('a[href^="#/workbench/"]'), null)
+  assert.equal([...failed.doc.querySelectorAll('.task-detail button')].some(button => button.textContent === '恢复'), false)
+  assert.equal(state.imports.length, 0)
+})

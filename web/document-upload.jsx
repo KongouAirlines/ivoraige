@@ -3,7 +3,7 @@ import { resourcePolicy } from '../src/resource-policy.mjs'
 import { api } from './client.mjs'
 import { Button, ErrorBox, Icon, Select } from './ui.jsx'
 
-export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus }) {
+export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus, projectId }) {
   const input = useRef()
   const submitting = useRef(false)
   const [drag, setDrag] = useState(false)
@@ -58,7 +58,7 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
           language,
           title: file.name,
           sourceId: `upload:${file.name}`,
-          ...(background ? { background: true } : {}),
+          ...(projectId ? { projectId, background: true } : background ? { background: true } : {}),
         },
         timeout: 300000,
       })
@@ -132,7 +132,7 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
             <option value="zh">中文</option>
           </Select>
         </label>
-        <label className="option"><input data-ui="checkbox" type="checkbox" checked={background}
+        <label className="option"><input data-ui="checkbox" type="checkbox" checked={Boolean(projectId) || background} disabled={Boolean(projectId)}
           onChange={e => setBackground(e.target.checked)} />后台导入</label>
       </div>
       {pdfStatus && (
