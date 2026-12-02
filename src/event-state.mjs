@@ -4,8 +4,8 @@ import { canonicalInputFormats } from './protocol.mjs'
 // In particular domain/changed.value is private and must never be projected.
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => value?.[key] !== undefined)
   .map(key => [key, value[key]]))
-const taskFields = ['id', 'kind', 'docId', 'state', 'progress', 'cursor', 'updatedAt']
-const documentFields = ['id', 'title', 'format', 'language', 'sourceAdapterId',
+const taskFields = ['id', 'kind', 'docId', 'projectId', 'state', 'progress', 'cursor', 'updatedAt']
+const documentFields = ['id', 'title', 'format', 'language', 'projectId', 'sourceAdapterId',
   'availableOutputs', 'unitCount', 'importedAt']
 const taskEventFields = ['taskId', 'unitId', 'targetLang', 'kind', 'stage', 'done', 'total', 'cursor', 'reused']
 
@@ -38,6 +38,11 @@ export function installEventState(ctx) {
     if (!records) return []
     return records.listTasks().filter(row => (!scope.docId || row.docId === scope.docId) &&
       (!scope.taskId || row.id === scope.taskId)).map(row => pick(row, taskFields))
+  })
+  read('projects', scope => {
+    if (scope.componentId) return []
+    const records = ctx.get('ivoraige.records')
+    return records?.listProjects() ?? []
   })
   read('settingsPages', () => ctx.get('ivoraige.settingsPages')?.list() ?? [])
   read('capabilities', () => ({

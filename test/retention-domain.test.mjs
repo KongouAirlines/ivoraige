@@ -242,6 +242,66 @@ test('existing SQLite with incompatible pinned layout fails closed without mater
   finally { check.close() }
 })
 
+test('version 4 without its project table is rejected before DSH can materialize an empty replacement', async t => {
+  const f = await fixture(t)
+  await f.app.records.createProject('A real stored project')
+  await f.close()
+  const db = new DatabaseSync(f.store)
+  try { db.exec('DROP TABLE u_ivoraige_records_projects') } finally { db.close() }
+  const before = await readFile(f.store)
+  assert.throws(() => inspectRetentionDomain(f.store), { code: 'PRECONDITION_FAILED',
+    message: 'Pinned DSH SQLite layout is incompatible or damaged' })
+  await assert.rejects(f.reopen(), { code: 'PRECONDITION_FAILED' })
+  const check = new DatabaseSync(f.store, { readOnly: true })
+  try { assert.equal(check.prepare("SELECT 1 FROM sqlite_master WHERE name = 'u_ivoraige_records_projects'").get(), undefined) }
+  finally { check.close() }
+  assert.equal(version(f.store), 4)
+  assert.deepEqual(await readFile(f.store), before)
+})
+
+for (const oldVersion of [1, 2, 3]) {
+  test(`version ${oldVersion} may legitimately open without a project table`, async t => {
+    const f = await fixture(t)
+    const doc = await document(f.app)
+    const before = structuredClone(f.app.records.record(doc.id))
+    await f.close()
+    const db = new DatabaseSync(f.store)
+    try { db.exec('DROP TABLE u_ivoraige_records_projects') } finally { db.close() }
+    stamp(f.store, oldVersion)
+    assert.equal(inspectRetentionDomain(f.store).version, oldVersion)
+    const app = await f.reopen()
+    assert.deepEqual(app.records.listProjects(), [])
+    assert.deepEqual(app.records.record(doc.id), before)
+    assert.equal(version(f.store), oldVersion)
+    const project = await app.records.createProject('First project')
+    assert.equal(version(f.store), 4)
+    assert.equal(app.records.getProject(project.id).id, project.id)
+  })
+}
+
+test('new SQLite files and new Records units still open with a project table', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ivoraige-project-layout-new-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  for (const kind of ['missing-file', 'empty-sqlite', 'new-unit']) {
+    const store = join(root, kind + '.sqlite')
+    if (kind !== 'missing-file') {
+      const db = new DatabaseSync(store)
+      if (kind === 'new-unit') db.exec(`PRAGMA user_version = 1;
+        CREATE TABLE units (name TEXT NOT NULL PRIMARY KEY, version INTEGER NOT NULL) STRICT;
+        CREATE TABLE unit_globals (unit TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) STRICT;`)
+      db.close()
+    }
+    assert.equal(inspectRetentionDomain(store).version, 2)
+    const app = await createApp({ store })
+    try {
+      assert.deepEqual(app.records.listProjects(), [])
+      const project = await app.records.createProject(kind)
+      assert.equal(version(store), 4)
+      assert.equal(app.records.getProject(project.id).id, project.id)
+    } finally { await app.dispose() }
+  }
+})
+
 test('unrelated SQLite file is not mistaken for a fresh DSH store', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-incompatible-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

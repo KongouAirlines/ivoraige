@@ -12,6 +12,7 @@ function capabilityHandlers(ctx, ops) {
       const components = parser?.componentStatus() ?? {}
       return { features: [
         ...(hasRecords ? ['documents', 'workbench'] : []),
+        ...(hasRecords ? ['projects'] : []),
         ...(hasTasks ? ['tasks'] : []),
         ...(ctx.get('ivoraige.components') ? ['component-installation'] : []),
         ...(settingsPages.length ? ['settings'] : []),
@@ -32,10 +33,24 @@ function recordHandlers(ctx, ops) {
   const tasks = () => ctx.get('ivoraige.tasks')
   return {
     importDocument: async p => {
-      const { language, origin, sourceId, externalRef, background, ...file } = p
-      return tasks().importDocument(file, { language, origin, sourceId, externalRef },
-        { wait: background ? false : undefined, waitForQueued: false, legacyWire: true })
+      const { language, origin, sourceId, externalRef, projectId, background, ...file } = p
+      if (projectId) records().getProject(projectId)
+      return tasks().importDocument(file, { language, origin, sourceId, externalRef, projectId },
+        { wait: projectId || background ? false : undefined, waitForQueued: false, legacyWire: true })
     },
+    createProject: async p => ({ project: await records().createProject(p.title) }),
+    listProjects: async p => paginate(records().listProjects().sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)), p),
+    getProject: async p => ({ project: records().getProject(p.projectId) }),
+    listProjectDocuments: async p => paginate(records().listProjectDocuments(p.projectId)
+      .sort((a, b) => b.importedAt.localeCompare(a.importedAt) || a.id.localeCompare(b.id)), p),
+    listProjectTasks: async p => paginate(records().listProjectTasks(p.projectId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).map(taskView), p),
+    getProjectTask: async (p, { signal }) => {
+      records().getProjectTask(p.projectId, p.taskId)
+      return { task: taskView(await ops.waitTask(p.taskId, p.waitSeconds, signal)) }
+    },
+    addProjectDocument: async p => ({ document: await records().addDocumentToProject(p.projectId, p.docId) }),
     listDocuments: async p => paginate(records().listDocuments().filter(item =>
       (!p.origin || item.origin === p.origin) && (!p.format || item.format === p.format)), p),
     getDocument: async p => ({ document: records().getDocument(p.docId) }),
@@ -120,12 +135,13 @@ function componentHandlers(ops) {
 const documentOps = new Set(['listDocuments', 'getDocument', 'listUnits', 'getUnit', 'listRevisions',
   'writeRevision', 'acceptRevision', 'unaccept', 'listArtifacts', 'listArtifactCleanup',
   'deleteArtifact', 'listSnapshots', 'getSnapshot',
-  'deleteSnapshot', 'listTasks'])
+  'deleteSnapshot', 'listTasks', 'createProject', 'listProjects', 'getProject', 'listProjectDocuments',
+  'listProjectTasks', 'getProjectTask', 'addProjectDocument'])
 const taskOps = new Set(['importDocument', 'translate', 'exportDocument', 'getTask', 'pauseTask',
   'resumeTask', 'cancelTask', 'abandonTask'])
 const taskAdmissions = new Set(['importDocument', 'translate', 'exportDocument', 'resumeTask',
   'componentInstall', 'componentLocal'])
-const requestWaits = new Set(['getTask'])
+const requestWaits = new Set(['getTask', 'getProjectTask'])
 
 export const inject = ['ivoraige.operationCatalog', 'ivoraige.operations']
 export function apply(ctx) {
