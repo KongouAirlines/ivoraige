@@ -40,6 +40,7 @@
   },
   "scripts": {
     "start": "node src/launch.mjs",
+    "desktop": "node scripts/desktop.mjs",
     "build:distribution": "npm run build && node scripts/build-distribution.mjs",
     "setup:dsh": "node scripts/setup-dsh.mjs",
     "build": "node scripts/build.mjs && node scripts/build-web.mjs",
@@ -72,6 +73,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
+    "fflate": "0.8.3",
     "jsdom": "27.4.0",
     "marked": "18.1.3",
     "marked-gfm-heading-id": "4.1.4",

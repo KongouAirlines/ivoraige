@@ -47,5 +47,3 @@ HostSession、TaskCapabilities、shutdown/drain、worker lease/idle-stop/final-d
 - 不做：不带文件管理器右键/自启/服务安装/自动升级；不默认预热业务引擎 GPU worker。框架图形 helper 不在此禁令内，其实际成本仍须计入进程树预算。
 - 验收：[D05 专项](../validation/desktop.md#d05)。
 - 回退：桌面壳独立禁用/卸载，继续 CLI/MCP/browser；保留数据及草稿日志。
-
-第一阶段同步迁移/重绘现有 UI、修复受影响问题与解耦，并以按需组合验收收口；后续继续沿共享 UI 壳补齐新页面/功能。共享 UI 宿主的具体机制仍待研究，不把组合验收视为整条产品路线完成。

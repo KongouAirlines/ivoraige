@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
+import { Icon } from './ui.jsx'
 import { settingsPageId } from './settings-navigation.mjs'
 
 export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, refreshKey,
@@ -35,7 +36,7 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
     cancelButton.current?.focus()
     return () => { if (previousFocus?.isConnected) previousFocus.focus() }
   }, [confirmation])
-  return <dialog ref={dialog} className="settings-window" aria-labelledby="settings-title"
+  return <dialog data-ui="dialog" ref={dialog} className="settings-window" aria-labelledby="settings-title"
     onKeyDown={event => {
       if (event.key !== 'Tab') return
       const area = confirmation ? dialog.current.querySelector('.settings-confirm') : dialog.current
@@ -52,9 +53,9 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
     onCancel={event => { event.preventDefault(); confirmation ? answerConfirmation(false) : close() }}>
     <div className="settings-main" inert={confirmation ? '' : undefined}>
     <header className="settings-window-header"><div><span className="eyebrow">PREFERENCES</span><h1 id="settings-title">设置</h1></div>
-      <button className="icon-button" aria-label="关闭设置" onClick={close}>×</button></header>
+      <button data-ui="icon" aria-label="关闭设置" onClick={close}><Icon name="close" /></button></header>
     <div className="settings-window-body"><nav className="settings-navigation" aria-label="设置导航">
-      {pages.map(item => <button key={item.id} aria-current={item.id === id ? 'page' : undefined}
+      {pages.map(item => <button key={item.id} data-ui="navigation" className={item.id === id ? 'selected' : undefined} aria-current={item.id === id ? 'page' : undefined}
         onClick={() => navigate(`/settings/${item.id}`)}>{item.label}</button>)}
       {!pages.length && <p className="muted">没有可用的设置页面</p>}
     </nav><section className="settings-content" aria-label={page?.label || '设置内容'}>
@@ -66,12 +67,12 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
         capabilities={capabilities.value} refreshCapabilities={refreshCapabilities}/>
         : <div className="settings-empty"><h2>{id ? '设置页面不可用' : '暂无设置页面'}</h2>
           <p>请从侧边栏选择已装配的设置页面，或关闭窗口返回工作台。</p>
-          <button onClick={refreshCapabilities}>刷新页面状态</button></div>}
+          <button data-ui="secondary" onClick={refreshCapabilities}>刷新页面状态</button></div>}
     </section></div></div>
     {confirmation && <div className="settings-confirm-overlay"><section className="settings-confirm" role="alertdialog" aria-modal="true" aria-labelledby="settings-confirm-title" aria-describedby="settings-confirm-message">
       <h2 id="settings-confirm-title">未保存的修改</h2><p id="settings-confirm-message">{confirmation}</p>
-      <div className="row"><button ref={cancelButton} className="secondary" onClick={() => answerConfirmation(false)}>继续编辑</button>
-        <button onClick={() => answerConfirmation(true)}>放弃修改</button></div>
+      <div className="row"><button ref={cancelButton} data-ui="secondary" onClick={() => answerConfirmation(false)}>继续编辑</button>
+        <button data-ui="quiet" onClick={() => answerConfirmation(true)}>放弃修改</button></div>
     </section></div>}
   </dialog>
 }

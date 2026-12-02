@@ -27,11 +27,10 @@
 | P09 | MinerU 自身重建及同译文 PDF 对照 | P06；受影响包依赖 P08 | 实验性同引擎冻结回放在 Linux 合成样本实测；BabelDOC 同译文对照和质量/成本验收未完成 | [PDF 与独立分发](packages/pdf.md#p09)；[局部证据](evidence/mineru-renderer-p09.md) |
 | P10 | 跨引擎来源映射与 PDF 重建 | P07、P09；单独批准实验范围 | 草案 | [PDF 与独立分发](packages/pdf.md#p10) |
 | D01 | 桌面 HostSession/任务/worker/退出契约探针 | P01；集成依赖 P04 | [契约](../../requirements/0.1.x/host-control-contract.md)与 A1/A2/A3 实现分支待集成；[生命周期](evidence/host-control-lifecycle.md)、[Windows pipe 边界](evidence/host-windows-pipe.md)、[入口验证及未完成门禁](evidence/host-owner-entries.md)：`4882a83c` 历史三平台全套/安装包 smoke 通过；上游安全/生命周期修正接续中，[域恢复](evidence/host-domain-review.md)与[传输/会话](evidence/host-transport-review.md)见各层证据，新组合原生 CI 尚待核验，跨账户验收仍未完成；[分块发送期限回归](evidence/host-owner-entries.md#bounded-chunk-delivery-lifetime-2026-11-16)已在分支验证；[后续接线边界](evidence/host-owner-entries.md#integration-handoff)，D01 不标完成 | [桌面生命周期](packages/desktop.md#d01) |
-
 | D02 | WebUI 草稿日志及恢复 | 可先用 D01 草案做夹具；接线依赖 D01/P04 | 草案 | [桌面生命周期](packages/desktop.md#d02) |
-| D03 | 首页先行、UI session 客户端、既有编辑迁移与事件定向失效 | P04/现有 Records；既有编辑不等待 W01/W02；测量与设计可并行 | [#107](https://github.com/KongouAirlines/ivoraige/pull/107) 修订与批量接受已合入，作为迁移基线；首页、逐页解耦与验收待实施 | [桌面生命周期](packages/desktop.md#d03) |
+| D03 | 首页先行、UI session 客户端、既有编辑迁移与事件定向失效 | P04/现有 Records；既有编辑不等待 W01/W02；测量与设计可并行 | [#107](https://github.com/KongouAirlines/ivoraige/pull/107) 修订与批量接受已合入，作为迁移基线；共享欢迎页、按 ID 恢复和浏览器验收已有[分支实测](evidence/desktop-welcome-0.1.x.md)。首页、文档、任务、审校与设置已在分支共用 [v1.4 淡彩控件](evidence/desktop-welcome-0.1.x.md#v14-淡彩控件)，其余页面待迁移 | [桌面生命周期](packages/desktop.md#d03) |
 | D04 | 现有 host/browser 性能和故障基线 | [测量协议](desktop.md)；可并行 | 草案 | [桌面生命周期](packages/desktop.md#d04) |
-| D05 | Tauri 3 桌面版、独立托盘与原生集成 | 探针并行；最小窗口接所需 D01/D03 接口，各交付按实际功能、平台引用 D01–D04 相关证据，见[渐进路线](desktop-ui-roadmap.md) | 草案 | [桌面生命周期](packages/desktop.md#d05) |
+| D05 | Tauri 3 桌面版、独立托盘与原生集成 | 探针并行；最小窗口接所需 D01/D03 接口，各交付按实际功能、平台引用 D01–D04 相关证据，见[渐进路线](desktop-ui-roadmap.md) | Windows Tauri 3/Wry 最小窗口和同域关窗重开已有[分支实测](evidence/desktop-welcome-0.1.x.md)，独立托盘、安装器及其他平台待验 | [桌面生命周期](packages/desktop.md#d05) |
 | W01 | 能力/产物/来源契约与默认链的真实组合证明 | P02、P03、P04；独立插件证据接 P05 | 草案 | [可组合工作流](packages/workflows.md#w01) |
 | W02 | 项目基础、可保存模板/实例版本、运行追溯与局部重跑 | [项目基础](packages/workflows.md#项目基础切片) 接 P02/P04 和现有 Records/Tasks，不等完整 W01；完整工作流依赖 W01，复用 P02/P04/P05；[admission-text@1](packages/workflows.md#w02-admission-text) 先行仅需现有 Records/Tasks/P04，外部另接 I01.shared | 草案 | [可组合工作流](packages/workflows.md#w02)；[W-V02.admission-text](validation/workflows.md#w-v02-admission-text) |
 | W03 | 新增项目/工作流内容工作台与卡片/参数编辑（既有编辑迁移属 D03） | W01、W02、D03；发布管理 UI 子交付 W03.publish-ui@1 另接 I01.callable@1；自动销毁另依赖 D02 | 草案 | [可组合工作流](packages/workflows.md#w03) |

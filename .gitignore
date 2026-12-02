@@ -26,6 +26,8 @@
 /vendor/
 /node_modules/
 /dist/
+/desktop/target/
+/desktop/gen/
 /.ivoraige/
 __pycache__/
 *.py[cod]

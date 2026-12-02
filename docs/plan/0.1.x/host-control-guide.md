@@ -1,6 +1,6 @@
 # Local owner and HostControl guide
 
-This page describes the current source implementation of the first HostControl@1 slice. It is not a desktop or tray release, and native owner transport and filesystem permissions still require platform verification.
+This page covers the local HostControl@1 owner, the browser launcher and the Windows desktop source preview.
 
 ## Start and attach
 
@@ -13,6 +13,20 @@ Updated owner and client entries negotiate chunked business/MCP responses over t
 HTTP MCP is off by default. For a single `serve` run, use `--mcp-enabled` to expose `/mcp` behind the same owner session; `--no-mcp` overrides it. There is no persisted MCP enable switch yet. An anonymous or independently launched HTTP MCP client cannot use the owner-only endpoint.
 
 Interrupting an attached CLI request or cancelling an MCP request stops its owner IPC wait and asks the request handler to cancel. Closing the stdio bridge cancels its outstanding requests without stopping the resident owner. Cancellation does not prove that a submitted operation was rolled back, and it does not automatically cancel an already admitted background task. Query that task or use its explicit cancel operation instead of blindly resubmitting it.
+
+## Windows desktop preview
+
+Build the source checkout with Node 26.13.0, `npm ci`, `npm run setup:dsh` and `npm run build`. Install a Rust MSVC toolchain with Cargo on PATH, the Visual Studio C++ build tools, a Windows SDK and the WebView2 runtime. The first `npm run desktop` compiles the pinned Tauri 3 alpha and Wry dependencies. The source launcher uses this checkout's Node executable and built web assets. The browser launcher remains `npm start`. [Tauri runtime documentation](https://v3.tauri.app/develop/webview-runtime/)
+
+Use `npm run desktop -- --data-dir "C:/path/to/data"` to select a data directory. The window attaches to the resident owner of that store and adopts its running configuration, or starts an owner with the launcher defaults. A single-use credential reaches the native process through its private child pipe. The window then pairs with the owner's loopback HTTP origin. It uses the same cookie, CSRF checks, API and event stream as the browser. Closing the window leaves the owner and its work running. Use the host exit command below to stop it.
+
+The resident owner serves the shared pages. After updating a source checkout, rebuild the web assets and restart an older owner to pick up the new import API.
+
+The theme button cycles through light, dark and system preferences. Keyboard focus follows the active theme. In a window up to 760 CSS pixels wide, open **段落目录** to find a paragraph, or press Esc to return to its trigger. [v1.4 watercolor controls and sidebar typography](../../requirements/0.1.x/ui-style.md)
+
+The Windows preview also opens model settings, accepts manual revisions in the shared workbench, and downloads frozen Markdown output. It keeps the main view on the paired origin. Use the browser entry for links that open a second window.
+
+Choose **后台导入** on the welcome or documents page to queue a file. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The tray, installers and native testing on additional platforms are later desktop milestones.
 
 ## Inspect and stop
 

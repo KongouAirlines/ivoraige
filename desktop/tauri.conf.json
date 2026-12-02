@@ -1,0 +1,8 @@
+{
+  "productName": "ivoraige",
+  "version": "0.1.0",
+  "identifier": "org.ivoraige.desktop",
+  "build": { "frontendDist": [] },
+  "app": { "windows": [], "security": { "capabilities": [] } },
+  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+}
