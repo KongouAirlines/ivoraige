@@ -3,7 +3,7 @@
 当前可执行示例：
 
 - `node examples/text-records.mjs [输出目录]`：先按根 README 完成构建；示例展示 TXT 持久化、录入译文、接受和同快照 MD／JSON 导出，默认输出到已忽略的 `evaluation/runs/text-records/`，没有模型请求。不想调用模型时优先使用此示例。
-- `node examples/translate-text.mjs <config.json> <source.txt> [outputDir] [targetLang] [sourceLang]`：使用显式翻译配置运行文本翻译与导出流程。先将 `examples/translation-config.example.json`（或 `examples/translation-deepseek.json`）复制到已忽略目录（如 `evaluation/private/translation.local.json`），填写实际端点与模型 ID，并按模板中的 `apiKeyEnv`（默认 `IVORAIGE_API_KEY`）通过环境变量提供密钥（切勿把真实 API Key 提交到仓库），再运行：
+- `node examples/translate-text.mjs <config.json> <source.txt> [outputDir] [targetLang] [sourceLang]`：使用显式翻译配置运行文本翻译与导出流程。先将 `examples/translation-config.example.json`（或 `examples/translation-deepseek.json`）复制到已忽略目录（如 `evaluation/private/translation.local.json`），填写实际端点与模型 ID，并按所选模板的 `apiKeyEnv` 提供密钥：通用模板使用 `IVORAIGE_API_KEY`，DeepSeek 模板使用 `DeepSeek_API_TOKEN`（区分大小写）（切勿把真实 API Key 提交到仓库），再运行：
 
   ```sh
   node examples/translate-text.mjs evaluation/private/translation.local.json examples/scientific-en.txt
