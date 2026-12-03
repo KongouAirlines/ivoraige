@@ -6,7 +6,7 @@ import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Button, Empty, ErrorBox, fmt, Icon, useRemote } from './ui.jsx'
 import './projects.css'
 
-export function Projects({ epoch }) {
+export function Projects({ epoch, captureRouteVisit }) {
   const projects = useRemote(() => allPages('/projects'), [epoch])
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -15,12 +15,13 @@ export function Projects({ epoch }) {
   async function create(event) {
     event.preventDefault()
     if (!title.trim() || submitting.current) return
+    const isCurrent = captureRouteVisit()
     submitting.current = true
     setBusy(true)
     setError('')
     try {
       const { project } = await api('/projects', { method: 'POST', body: { title: title.trim() } })
-      navigate(projectPath(project.id))
+      if (isCurrent()) navigate(projectPath(project.id))
     } catch (error) { setError(error.message) }
     finally { submitting.current = false; setBusy(false) }
   }
@@ -51,7 +52,7 @@ function ProjectTask({ projectId, taskId, epoch, TaskCard, refresh }) {
   </section>
 }
 
-export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mineruStatus, TaskCard, DocumentCard }) {
+export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mineruStatus, TaskCard, DocumentCard, captureRouteVisit }) {
   const [tick, setTick] = useState(0)
   const base = `/projects/${encodeURIComponent(id)}`
   const data = useRemote(async () => {
@@ -61,10 +62,11 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
     return { project, tasks, documents }
   }, [id, epoch, tick, taskId])
   const refresh = () => setTick(value => value + 1)
-  const imported = result => {
-    if (result.taskId) navigate(projectTaskPath(id, result.taskId))
-    else if (result.document?.id) navigate(documentPath(result.document.id))
-    else throw new Error('导入结果缺少任务编号。请刷新项目查看记录。')
+  const imported = (result, isCurrent) => {
+    const target = result.taskId ? projectTaskPath(id, result.taskId)
+      : result.document?.id ? documentPath(result.document.id) : null
+    if (!target) throw new Error('导入结果缺少任务编号。请刷新项目查看记录。')
+    if (isCurrent()) navigate(target)
     refresh()
   }
   return <main className="page project-detail">
@@ -72,7 +74,8 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
     {data.error ? <ErrorBox message={data.error} onRetry={refresh} /> : !data.value ?
       <p role="status">正在读取项目…</p> : <>
       <div className="page-head"><h1>{data.value.project.title}</h1><Button variant="quiet" onClick={refresh}>刷新</Button></div>
-      <Upload compact projectId={id} inputFormats={inputFormats} pdfStatus={pdfStatus} mineruStatus={mineruStatus} onDone={imported} />
+      <Upload compact projectId={id} inputFormats={inputFormats} pdfStatus={pdfStatus} mineruStatus={mineruStatus}
+        captureRouteVisit={captureRouteVisit} onDone={imported} />
       <section aria-label="加入已有文档"><h2>加入已有文档</h2>
         <ProjectDocumentJoin key={id} projectId={id} epoch={epoch} onJoined={refresh} onRefresh={refresh} />
       </section>

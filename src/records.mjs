@@ -193,6 +193,14 @@ export class Records {
     await this.projectTable.put(project.id, project)
     return clone(project)
   }
+  async #touchProjectRecency(projectId) {
+    try {
+      await this.projectTable.update(projectId, current => ({ ...current, updatedAt: now() }))
+    } catch {
+      // Recency only sorts the project list. Ownership or admission is already
+      // durable; do not report a failed mutation or prevent scheduler admission.
+    }
+  }
   listProjectDocuments(projectId) {
     this.getProject(projectId)
     return this.listDocuments().filter(document => document.projectId === projectId)
@@ -218,7 +226,7 @@ export class Records {
         throw new KernelError('CONFLICT', 'Document belongs to another project', { docId })
       return { ...current, document: { ...current.document, projectId } }
     })
-    if (document.projectId !== projectId) await this.projectTable.update(projectId, current => ({ ...current, updatedAt: now() }))
+    if (document.projectId !== projectId) await this.#touchProjectRecency(projectId)
     return this.getDocument(docId)
   }
   validateTranslation(record, unit, text) {
@@ -466,7 +474,7 @@ export class Records {
     assertJson(record)
     recordSchema.parse(record)
     await this.table.put(docId, record)
-    if (projectId) await this.projectTable.update(projectId, current => ({ ...current, updatedAt: now() }))
+    if (projectId) await this.#touchProjectRecency(projectId)
     return clone(this.table.get(docId).document)
   }
 
@@ -580,7 +588,7 @@ export class Records {
       artifacts: [], createdAt: stamp, updatedAt: stamp }
     importTaskSchema.parse(task)
     await this.importTable.put(task.id, task)
-    if (projectId) await this.projectTable.update(projectId, current => ({ ...current, updatedAt: now() }))
+    if (projectId) await this.#touchProjectRecency(projectId)
     return clone(task)
   }
   async recoverImportTask(taskId) {

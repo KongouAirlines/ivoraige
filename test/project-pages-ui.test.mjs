@@ -26,18 +26,26 @@ function mount(t, hash, state, saved = {}) {
     let code = 200
     if (path === '/api/capabilities') value = { features: ['projects', 'documents', 'tasks', 'workbench'], inputFormats: ['txt'], settingsPages: [] }
     else if (path === '/api/projects' && options.method === 'POST') {
-      state.creates.push(JSON.parse(options.body)); value = { project }
+      state.creates.push(JSON.parse(options.body))
+      await state.createGate?.promise
+      value = { project }
     } else if (path === '/api/projects') value.items = [project]
     else if (path === '/api/projects/' + project.id) value = { project }
     else if (path === '/api/documents/import') {
-      state.imports.push(JSON.parse(options.body)); value = { taskId: state.task.id }
+      state.imports.push(JSON.parse(options.body))
+      await state.importGate?.promise
+      value = { taskId: state.task.id }
     } else if (path === '/api/projects/' + project.id + '/tasks/' + state.task.id) {
       value = state.foreign ? { error: { message: 'Task not found' } } : { task: state.task }
       if (state.foreign) code = 404
     } else if (path === '/api/tasks/' + state.task.id) value = { task: state.task }
     else if (path.endsWith('/tasks')) value.items = state.foreign ? [] : [state.task]
     else if (path.endsWith('/documents')) value.items = state.documents ?? []
-    return { ok: code === 200, status: code, json: async () => value }
+    return { ok: code === 200, status: code, json: async () => {
+      if (path === '/api/projects' && options.method === 'POST') state.createReplied = true
+      if (path === '/api/documents/import') state.importReplied = true
+      return value
+    } }
   }
   mockOwnerSession(window)
   window.eval(bundle)
@@ -94,4 +102,57 @@ test('offline project UI reports a foreign task and shows no document or import 
   assert.equal(failed.doc.querySelector('a[href^="#/workbench/"]'), null)
   assert.equal([...failed.doc.querySelectorAll('.task-detail button')].some(button => button.textContent === '恢复'), false)
   assert.equal(state.imports.length, 0)
+})
+
+function holdResponse() {
+  let release
+  const promise = new Promise(resolve => { release = resolve })
+  return { promise, release }
+}
+const navigateTo = (window, path) =>
+  window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: path }))
+
+test('a late create response does not leave the page the user moved to', async t => {
+  const state = { ...initial(), createGate: holdResponse() }
+  const { window, doc } = mount(t, '#/projects', state)
+  const title = await until(() => doc.querySelector('#project-title'))
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(title, 'Reading')
+  title.dispatchEvent(new window.Event('input', { bubbles: true }))
+  await until(() => !doc.querySelector('.project-create button').disabled)
+  doc.querySelector('.project-create').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => state.creates.length === 1)
+
+  navigateTo(window, '/documents')
+  await until(() => window.location.hash === '#/documents' && !doc.querySelector('.project-create'))
+  state.createGate.release()
+  await until(() => state.createReplied)
+  assert.deepEqual(state.creates, [{ title: 'Reading' }])
+  assert.equal(window.location.hash, '#/documents')
+})
+
+test('a delayed project import keeps running without navigating after leaving and returning', async t => {
+  const state = { ...initial(), importGate: holdResponse() }
+  const { window, doc } = mount(t, '#/projects/project.a', state)
+  let readFile
+  window.FileReader = class extends window.FileReader {
+    readAsDataURL(file) { readFile = () => super.readAsDataURL(file) }
+  }
+  const input = await until(() => doc.querySelector('.project-detail input[type=file]'))
+  Object.defineProperty(input, 'files', { value: [new window.File(['Notes.'], 'notes.txt')] })
+  input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await until(() => readFile)
+  assert.equal(state.imports.length, 0)
+  navigateTo(window, '/documents')
+  await until(() => !doc.querySelector('.project-detail'))
+  navigateTo(window, '/projects/project.a')
+  await until(() => doc.querySelector('.project-detail input[type=file]'))
+  assert.equal(window.location.hash, '#/projects/project.a')
+
+  readFile()
+  await until(() => state.imports.length === 1)
+  state.importGate.release()
+  await until(() => state.importReplied)
+  assert.equal(state.imports[0].projectId, project.id)
+  assert.equal(window.location.hash, '#/projects/project.a')
+  assert.equal(doc.querySelector('.task-detail'), null)
 })

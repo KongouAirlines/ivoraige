@@ -167,3 +167,36 @@ test('document identity is only adopted explicitly; project imports cannot cross
   assert.ok(records.listProjectTasks(alpha.id).some(task => task.id === oldTask.id))
   await ctx.fiber.dispose()
 })
+
+test('failure to update project recency does not undo or hide committed imports or joins', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ivoraige-project-recency-'))
+  const store = join(root, 'records.sqlite')
+  let context
+  t.after(async () => { await context?.fiber.dispose(); await rm(root, { recursive: true, force: true }) })
+  const { ctx, records, tasks, operations } = await open(store, { tasks: true })
+  context = ctx
+  const invoke = (name, input) => operations.invoke(name, input)
+  const upload = content => ({ contentBase64: Buffer.from(content).toString('base64'), format: 'txt', language: 'en' })
+  const legacy = await invoke('importDocument', upload('Join me later.'))
+  const { project } = await invoke('createProject', { title: 'Recency can lag' })
+  const recency = t.mock.method(records.projectTable, 'update', async () => { throw new Error('injected recency failure') })
+
+  const { taskId } = await invoke('importDocument', { ...upload('Still admitted and parsed.'), projectId: project.id })
+  assert.ok(taskId)
+  const task = await tasks.wait(taskId)
+  assert.equal(task.state, 'succeeded', JSON.stringify(task.error))
+  assert.equal(task.result.document.projectId, project.id)
+  const joined = await records.addDocumentToProject(project.id, legacy.document.id)
+  assert.equal(joined.id, legacy.document.id)
+  assert.equal(joined.projectId, project.id)
+  assert.equal(records.getProject(project.id).updatedAt, project.updatedAt)
+  assert.equal(recency.mock.callCount(), 3, 'admission, document commit and explicit join hit the injected failure')
+
+  await context.fiber.dispose()
+  context = null
+  const reopened = await open(store)
+  context = reopened.ctx
+  assert.equal(reopened.records.getProjectTask(project.id, taskId).state, 'succeeded')
+  assert.deepEqual(reopened.records.listProjectDocuments(project.id).map(document => document.id).sort(),
+    [task.docId, legacy.document.id].sort())
+})

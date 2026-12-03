@@ -1286,6 +1286,10 @@ function App({ dataDomainRef }) {
   }, [dataDomainRef, taskId, projectLocation?.projectId])
   const settingsOpen = isSettingsPath(locationState.path)
   const locationRef = useRef(locationState)
+  const captureRouteVisit = useCallback(() => {
+    const visit = locationRef.current
+    return () => locationRef.current === visit && route() === visit.path
+  }, [])
   const historyRef = useRef(
     readSettingsHistory(history.state) ?? {
       index: 0,
@@ -1623,11 +1627,11 @@ function App({ dataDomainRef }) {
             {capabilities.error && <ErrorBox message={capabilities.error} />}
             {projectLocation && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
-                epoch={epoch} inputFormats={capabilities.value?.inputFormats}
+                captureRouteVisit={captureRouteVisit} epoch={epoch} inputFormats={capabilities.value?.inputFormats}
                 pdfStatus={capabilities.value?.components?.babeldoc} mineruStatus={capabilities.value?.components?.mineru}
                 TaskCard={TaskCard} DocumentCard={DocumentCard} />
             ) : path === '/projects' && features.includes('projects') ? (
-              <Projects epoch={epoch} />
+              <Projects epoch={epoch} captureRouteVisit={captureRouteVisit} />
             ) : path.startsWith('/workbench/') && features.includes('workbench') ? (
               <Workbench
                 docId={path.split('/')[2]?.split('?')[0]}

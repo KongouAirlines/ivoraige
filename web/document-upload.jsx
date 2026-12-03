@@ -3,7 +3,7 @@ import { resourcePolicy } from '../src/resource-policy.mjs'
 import { api } from './client.mjs'
 import { Button, ErrorBox, Icon, Select } from './ui.jsx'
 
-export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus, projectId }) {
+export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus, projectId, captureRouteVisit }) {
   const input = useRef()
   const submitting = useRef(false)
   const [drag, setDrag] = useState(false)
@@ -39,6 +39,7 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
       setError('文件超过当前接口的 7 MB 上传限额。')
       return
     }
+    const isCurrent = captureRouteVisit?.()
     submitting.current = true
     setBusy(true)
     setUploadingFormat(format)
@@ -62,7 +63,7 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
         },
         timeout: 300000,
       })
-      onDone?.(result)
+      onDone?.(result, isCurrent)
     } catch (e) {
       setError(e.message)
     } finally {
