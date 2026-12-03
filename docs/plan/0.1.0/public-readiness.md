@@ -102,7 +102,7 @@ DSH 的 MIT、MCP SDK 的 Apache-2.0 及 PDF 上游条款保持不变。[BabelDO
 - 原调查源码 `0a185d4`，增量核对至 `c8a146d`；当前准备基于 `dde75f5`。
 - 已撤下的 `v0.1.0` Release 对应源码 `cb7e4a4`，包含源码归档、npm 包及校验文件，共 5 个附件。
 - 已撤下的 `v0.1.0-dev.0` Release 共 4 个附件。tag 对应 `a6dcc2b`，更新后附件声明源码为 `bdd1854`；该历史差异保留在[安装记录](installation.md)和原调查文档。
-- 归档 MVP 保留 `codex/archive-mvp-0.0.0`／`v0.0.0`（`27eec14`）。后续问题状态继续在既有 follow-up 中维护。
+- 归档 MVP 保留 `codex/archive-mvp-0.0.0`（提交 `27eec14`）。后续问题状态继续在既有 follow-up 中维护。
 
 [visibility]: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility
 [artifacts]: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts

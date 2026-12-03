@@ -16,6 +16,6 @@
 - `pdf-windows.json`：可选 PDF sidecar 配置示例。先按 [PDF 开发参考](../docs/plan/0.1.0/pdf-development.md)准备 Python 组件，再按 [PDF 使用指南](../docs/plan/0.1.0/pdf-guide.md)操作；配置中的相对路径从此 JSON 文件所在目录解析，模型资产使用 BabelDOC 默认缓存。
 - `scientific-en.txt`、`scientific-zh.txt`：原创英汉文本样本，可用于工作台导入演示或本地回归测试。
 
-旧 CLI 的模型配置与术语条目示例已移至 `codex/archive-mvp-0.0.0`（标签 `v0.0.0`）；新配置应由接入的 DSH 插件与 v2.0 协议确定。
+旧 CLI 的模型配置与术语条目示例已移至 `codex/archive-mvp-0.0.0`（归档提交 `27eec14`）；新配置应由接入的 DSH 插件与 v2.0 协议确定。
 
 旧使用说明和命令可查阅[归档的 examples/README.md（`27eec14`）](https://github.com/KongouAirlines/ivoraige/blob/27eec146ad8e35032d6e8a23d144164d50b823fd/examples/README.md)。旧命令与测试报告仅属于归档实现。当前开发入口见 [根 README](../README.md)，进度见 [0.1.0 实施记录](../docs/plan/0.1.0/README.md)。

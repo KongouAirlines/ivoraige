@@ -22,11 +22,11 @@ Current `0.1.0` source line (prebuilt Releases were withdrawn on 2026-10-19 whil
 
 - Adopted split open-source licensing: core **LGPL-3.0-or-later**, listed business modules **MIT**, separate BabelDOC Python plugin **AGPL-3.0-only**, with DCO 1.1 sign-off for new contributions.
 - Tightened the supported Node.js security range to `>=24.22.1 <25 || >=26.12.1 <27`, with Node.js `26.13.0` as the default runtime and CI target across Linux, macOS and Windows.
-- Archived the retired MVP as `0.0.0` on independent branch `codex/archive-mvp-0.0.0` and tag `v0.0.0`, replacing the old business services, CLI and tests while retaining the pinned DSH bridge/build method, requirements and evaluation material.
+- Archived the retired MVP as `0.0.0` on independent branch `codex/archive-mvp-0.0.0` at commit `27eec14`, replacing the old business services, CLI and tests while retaining the pinned DSH bridge/build method, requirements and evaluation material.
 
 ## [0.0.0] - 2026-10-03
 
-MVP (M0–M4) historical implementation, retired and archived on `codex/archive-mvp-0.0.0` (tag `v0.0.0`, commit `27eec14`).
+MVP (M0–M4) historical implementation, retired and archived on `codex/archive-mvp-0.0.0` (commit `27eec14`).
 
 ### Added
 
@@ -45,4 +45,4 @@ MVP (M0–M4) historical implementation, retired and archived on `codex/archive-
 - Explicit revision acceptance required; automatic version selection and a second parser integration pending.
 - No Web UI, no external dictionary integration yet.
 
-[0.0.0]: https://github.com/KongouAirlines/ivoraige/tree/codex/archive-mvp-0.0.0
+[0.0.0]: https://github.com/KongouAirlines/ivoraige/tree/27eec146ad8e35032d6e8a23d144164d50b823fd
