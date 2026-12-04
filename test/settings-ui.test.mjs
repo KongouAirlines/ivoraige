@@ -14,7 +14,7 @@ const capabilities = {
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false } = {}) {
+function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false, pages = capabilities.settingsPages, initialSettings = modelSettings } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: `http://localhost/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -22,7 +22,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
   const calls = []
   const streams = [], snapshots = []
   let failures = modelReadFails
-  let settings = structuredClone(modelSettings)
+  let settings = structuredClone(initialSettings)
   let releaseSave
   window.structuredClone = structuredClone
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -47,7 +47,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       await new Promise(resolve => { releaseSave = resolve })
     }
     let data
-    if (path === '/capabilities') data = capabilities
+    if (path === '/capabilities') data = { ...capabilities, settingsPages: pages }
     else if (path === '/tasks' || path.startsWith('/tasks?')) data = { items: [], nextCursor: null }
     else if (path === '/settings/modelconfig') {
       if (options.method === 'PATCH') {
@@ -335,4 +335,81 @@ test('model form creates and reuses an independent connection through the existi
     assert.equal(body.baseURL, 'http://127.0.0.1:9090/v1')
     await until(() => new URLSearchParams(window.location.hash.split('?')[1]).get('model') === 'another-model' && btn('← 返回模型列表'), 'shared model detail did not open')
   } finally { close() }
+})
+
+const independentConnection = 'ivoraige-connection-fixture'
+const twoConnections = {
+  ...modelSettings,
+  routes: {
+    [independentConnection]: { baseURL: 'https://one.example/v1?token=not-visible', api: 'openai-completions' },
+    custom: { baseURL: 'https://two.example/v1', api: 'openai-completions' },
+  },
+  connections: [{ id: independentConnection, provider: 'custom', explicit: true }, { id: 'custom', provider: 'custom' }],
+  credentials: { [independentConnection]: { exists: true } },
+  savedModels: [{ provider: independentConnection, model: 'same/model' }, { provider: 'custom', model: 'different-model' }],
+}
+
+test('model sidebar and settings alias share one draft and preserve the unsaved workbench behind it', async () => {
+  const app = fixture({ initialSettings: twoConnections })
+  const { window, calls } = app
+  try {
+    const editor = await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench did not load')
+    const document = window.document
+    setInput(window, editor, 'Unsaved translation from this unit')
+    click(window, await until(() => document.querySelector('.workspace-nav a[href="#/models"]'), 'model sidebar did not register'))
+    await until(() => document.querySelector('dialog[open] .model-settings h2')?.textContent === '已保存的模型', 'manager list did not load')
+    assert.equal(window.location.hash, '#/models')
+    const model = [...document.querySelectorAll('.model-settings .saved-model')].find(node => node.querySelector('strong')?.textContent === 'same/model')
+    click(window, model.querySelector('button'))
+    const field = await until(() => document.querySelector('.model-settings input[placeholder="服务实际支持的模型 ID"]'), 'edit form did not load')
+    assert.equal(field.value, 'same/model')
+    setInput(window, field, 'edited-but-unsaved')
+    const detail = window.location.hash
+    assert.equal(detail, '#/models?provider=ivoraige-connection-fixture&model=same%2Fmodel')
+    window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: detail.replace('/models', '/settings/models') }))
+    await until(() => window.location.hash.startsWith('#/settings/models?'), 'alias transition did not finish')
+    assert.equal(document.querySelector('.model-settings input[placeholder="服务实际支持的模型 ID"]'), field)
+    assert.equal(field.value, 'edited-but-unsaved')
+    assert.equal(document.querySelector('.settings-confirm'), null)
+    window.history.back()
+    await until(() => window.location.hash === detail && document.querySelector('[aria-label="关闭模型管理"]'), 'alias Back did not keep the object')
+    assert.equal(field.value, 'edited-but-unsaved')
+    click(window, document.querySelector('[aria-label="关闭模型管理"]'))
+    const discard = await until(() => [...document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '放弃修改'), 'closing manager did not protect model draft')
+    click(window, discard)
+    await until(() => !document.querySelector('dialog[open]') && window.location.hash === '#/workbench/doc', 'origin not restored')
+    assert.equal(document.querySelector('textarea[aria-label="译文编辑"]'), editor)
+    assert.equal(editor.value, 'Unsaved translation from this unit')
+    assert.deepEqual(writes(calls), [])
+    assert.equal(calls.filter(call => call.path === '/settings/modelconfig').length, 1)
+  } finally { app.close() }
+})
+
+test('connection list uses configured route identities, does not expose query strings or write, and links to the existing edit form', async () => {
+  const app = fixture({ hash: '#/settings/models?tab=connections', initialSettings: twoConnections })
+  const { window, calls } = app
+  try {
+    const list = await until(() => window.document.querySelectorAll('.model-settings .saved-model').length === 2 && window.document.querySelector('.model-settings'), 'connections list did not load')
+    assert.equal(list.querySelector('h2').textContent, '提供商连接')
+    assert.match(list.textContent, /one\.example\/v1/)
+    assert.doesNotMatch(list.textContent, /not-visible/)
+    assert.match(list.textContent, /凭据已配置/)
+    assert.match(list.textContent, /凭据未配置/)
+    const open = [...list.querySelectorAll('button')].find(button => button.textContent === 'same/model')
+    click(window, open)
+    await until(() => window.document.querySelector('.model-settings h2')?.textContent === '编辑 same/model', 'bound model did not open')
+    assert.equal(window.location.hash, '#/settings/models?provider=ivoraige-connection-fixture&model=same%2Fmodel')
+    assert.deepEqual(writes(calls), [])
+  } finally { app.close() }
+})
+
+test('model manager does not advertise an entry when only PDF settings are mounted', async () => {
+  const app = fixture({ hash: '#/models', pages: capabilities.settingsPages.filter(page => page.id === 'pdf') })
+  try {
+    const { window, calls } = app
+    await until(() => window.document.querySelector('.settings-navigation button')?.textContent === 'PDF', 'PDF settings did not mount')
+    assert.equal(window.document.querySelector('.workspace-nav a[href="#/models"]'), null)
+    assert.match(window.document.querySelector('dialog[open]').textContent, /设置页面不可用/)
+    assert.ok(!calls.some(call => call.path === '/settings/modelconfig'))
+  } finally { app.close() }
 })

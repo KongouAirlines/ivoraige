@@ -1,5 +1,7 @@
 export const isSettingsPath = path => /^\/settings(?:\/|\?|$)/.test(path)
-export const settingsPageId = path => path.split('?')[0].split('/')[2] || ''
+export const isModelManagerPath = path => path.split('?')[0] === '/models'
+export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path)
+export const settingsPageId = path => isModelManagerPath(path) ? 'models' : path.split('?')[0].split('/')[2] || ''
 
 export function hashRoute(hash) {
   const path = hash.replace(/^#/, '') || '/'
@@ -11,11 +13,11 @@ export function hashRoute(hash) {
 
 // Settings is an overlay route; its background is a separate, mounted view.
 export function settingsLocation(previous, path) {
-  return { path, background: isSettingsPath(path) ? previous.background : path }
+  return { path, background: isSettingsOverlayPath(path) ? previous.background : path }
 }
 
 export function initialSettingsLocation(path) {
-  return { path, background: isSettingsPath(path) ? '/' : path }
+  return { path, background: isSettingsOverlayPath(path) ? '/' : path }
 }
 
 const HISTORY_KEY = '__ivoraigeSettings'
@@ -33,11 +35,11 @@ export function settingsHistoryState(state, meta) {
 }
 
 export function nextSettingsHistory(current, location, next, replace = false) {
-  const entering = !isSettingsPath(location.path) && isSettingsPath(next)
+  const entering = !isSettingsOverlayPath(location.path) && isSettingsOverlayPath(next)
   return {
     index: current.index + (replace ? 0 : 1),
-    origin: isSettingsPath(next) ? (entering ? current.index : current.origin) : null,
-    background: isSettingsPath(next) ? location.background : next,
+    origin: isSettingsOverlayPath(next) ? (entering ? current.index : current.origin) : null,
+    background: isSettingsOverlayPath(next) ? location.background : next,
   }
 }
 

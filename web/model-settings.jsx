@@ -6,6 +6,7 @@ import { emptyModelForm, modelDraftDirty, modelForm, modelSettingsPath, modelSet
   formForModelChange } from './model-settings-state.mjs'
 
 const LIST_PATH = '/settings/models'
+const CONNECTIONS_PATH = LIST_PATH + '?tab=connections'
 
 export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard }) {
@@ -15,6 +16,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const data = { value: settings, error: loadError, setValue: setSettings }
   const view = modelSettingsView(pagePath)
   const viewKey = JSON.stringify(view)
+  const editing = view.kind === 'edit' || view.kind === 'new'
   const [form, setForm] = useState(emptyModelForm)
   const [baseline, setBaseline] = useState(emptyModelForm)
   const [presetId, setPresetId] = useState('')
@@ -74,7 +76,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     setForm(next); setBaseline(next); setDraftRevisions(settings.revisions); setPresetId('')
   }, [settings, viewKey, available])
 
-  const dirty = view.kind !== 'list' && modelDraftDirty(form, baseline, secret)
+  const dirty = editing && modelDraftDirty(form, baseline, secret)
   useLayoutEffect(() => { onGuardChange?.({ dirty, busy: !!busy || confirming }) }, [dirty, busy, confirming, onGuardChange])
   useLayoutEffect(() => () => onGuardChange?.({ dirty: false, busy: false }), [onGuardChange])
   useEffect(() => {
@@ -260,7 +262,29 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     {message && <Toast>{message}</Toast>}
     {message && secret && <p className="hint">API Key 尚未保存，请在凭据分类中点击“保存凭据”。</p>}
     {!data.value ? <div className="skeleton">{!available ? '模型设置组件已卸载，无法读取设置。'
-      : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : view.kind === 'list' ? <>
+      : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : !editing ? <>
+      <nav className="tabs" aria-label="模型与连接">
+        {[['list', '模型', LIST_PATH], ['connections', '提供商连接', CONNECTIONS_PATH]].map(([kind, label, target]) =>
+          <button key={kind} type="button" data-ui="navigation" aria-pressed={view.kind === kind}
+            className={view.kind === kind ? 'selected' : undefined} disabled={!!busy || confirming}
+            onClick={() => { if (view.kind !== kind) void go(target) }}>{label}</button>)}
+      </nav>
+      {view.kind === 'connections' ? <>
+        <div className="settings-heading"><h2>提供商连接</h2><p>这里显示已配置的连接、凭据状态和引用它的模型。浏览不会测试连接。</p></div>
+        {connections.length === 0 && <p className="muted">尚无已配置连接。添加模型时可创建连接。</p>}
+        {connections.map(connection => {
+          const models = sharedRouteModels(data.value, connection.id)
+          const credential = data.value.credentials?.[connection.id]
+          return <div className="saved-model" key={connection.id}>
+            <div><strong>{connectionName(connection.id)}</strong><small>
+              {credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'} · {models.length} 个模型
+            </small></div>
+            <div className="row">{models.map(item => <Button variant="secondary" key={item.model}
+              disabled={!available || !!busy || confirming}
+              onClick={() => go(modelSettingsPath(item.provider, item.model))}>{item.model}</Button>)}</div>
+          </div>
+        })}
+      </> : <>
       <div className="settings-heading"><h2>已保存的模型</h2><p>当前翻译模型：{selected ? `${connectionName(selected.provider)} / ${selected.model}` : '尚未选择'}</p></div>
       <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>添加模型</Button></div>
       {(data.value.savedModels ?? []).map(item => {
@@ -273,6 +297,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
         </div>
       })}
       {!data.value.savedModels?.length && <p className="muted">尚无已保存模型。添加模型后可选择用于翻译。</p>}
+      </>}
     </> : <>
       <div className="settings-heading"><button data-ui="text-link" disabled={!!busy || confirming} onClick={() => go(LIST_PATH)}>← 返回模型列表</button>
         <h2>{view.kind === 'new' ? '添加模型' : `编辑 ${view.model}`}</h2>

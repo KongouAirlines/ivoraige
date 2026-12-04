@@ -1,11 +1,14 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Settings } from './model-settings.jsx'
+import { sameModelManagerView } from './model-settings-state.mjs'
 import { PdfSettings } from './pdf-settings.jsx'
 import { SettingsWindow } from './settings-window.jsx'
 import { createSettingsRuntime } from './settings-runtime.mjs'
 import {
   isSettingsPath,
+  isSettingsOverlayPath,
+  isModelManagerPath,
   initialSettingsLocation,
   settingsLocation,
   readSettingsHistory,
@@ -1234,7 +1237,7 @@ function App({ dataDomainRef }) {
     const path = route()
     const meta = readSettingsHistory(history.state)
     const initial = initialSettingsLocation(path)
-    return meta && isSettingsPath(path)
+    return meta && isSettingsOverlayPath(path)
       ? { ...initial, background: meta.background }
       : initial
   })
@@ -1271,7 +1274,8 @@ function App({ dataDomainRef }) {
     rememberTask(dataDomainRef, taskId, lastTask.current)
     lastTask.current = taskId
   }, [dataDomainRef, taskId])
-  const settingsOpen = isSettingsPath(locationState.path)
+  const settingsOpen = isSettingsOverlayPath(locationState.path)
+  const modelManagerOpen = isModelManagerPath(locationState.path)
   const locationRef = useRef(locationState)
   const historyRef = useRef(
     readSettingsHistory(history.state) ?? {
@@ -1286,6 +1290,7 @@ function App({ dataDomainRef }) {
   const [settingsRuntime] = useState(() =>
     createSettingsRuntime({ models: Settings, pdf: PdfSettings })
   )
+  const settingsPages = useSyncExternalStore(settingsRuntime.subscribe, settingsRuntime.getSnapshot)
   const [settingsError, setSettingsError] = useState('')
   const [confirmation, setConfirmation] = useState(null)
   const confirmationRef = useRef(null)
@@ -1327,7 +1332,8 @@ function App({ dataDomainRef }) {
       next = hashRoute(next)
       const current = locationRef.current
       if (next === current.path) return
-      if (isSettingsPath(current.path) && !confirmed && !(await allowSettingsExit())) return
+      if (isSettingsOverlayPath(current.path) && !confirmed &&
+        !sameModelManagerView(current.path, next) && !(await allowSettingsExit())) return
       const state = settingsLocation(current, next)
       const meta = nextSettingsHistory(historyRef.current, current, next, replace)
       history[replace ? 'replaceState' : 'pushState'](
@@ -1428,7 +1434,8 @@ function App({ dataDomainRef }) {
           return
         }
         if (
-          isSettingsPath(current.path) &&
+          isSettingsOverlayPath(current.path) &&
+          !sameModelManagerView(current.path, next) &&
           !confirmedTraversal &&
           !(await allowSettingsExit())
         ) {
@@ -1510,6 +1517,7 @@ function App({ dataDomainRef }) {
     ...(capabilities.value?.features?.includes('tasks')
       ? [['/tasks', '任务', 'tasks']]
       : []),
+    ...(settingsPages.some(page => page.id === 'models') ? [['/models', '模型', 'model']] : []),
   ]
 
   useEffect(() => {
@@ -1555,14 +1563,14 @@ function App({ dataDomainRef }) {
       <div className={`app-shell ${home ? 'welcome-shell' : ''} ${collapsed ? 'collapsed' : ''}`}>
         {home ? <header className="welcome-masthead">
           <Brand />
-          <WorkspaceNav pages={pages} path={path} active={active} />
+          <WorkspaceNav pages={pages} path={modelManagerOpen ? '/models' : path} active={active} />
           <div className="masthead-tools">
             {connection}{themeButton}
             {features.includes('settings') && <a data-ui="icon" href="#/settings" aria-label="设置" title="设置"><Icon name="settings" /></a>}
           </div>
         </header> : <aside className="sidebar">
           <Brand />
-          <WorkspaceNav pages={pages} path={path} active={active} />
+          <WorkspaceNav pages={pages} path={modelManagerOpen ? '/models' : path} active={active} />
           <div className="sidebar-bottom">
             <button
               data-ui="quiet" className="collapse-button" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
@@ -1573,7 +1581,7 @@ function App({ dataDomainRef }) {
             </button>
             {features.includes('settings') && (
               <a
-                data-ui="navigation" aria-current={settingsOpen ? 'page' : undefined} className={settingsOpen ? 'selected' : undefined}
+                data-ui="navigation" aria-current={isSettingsPath(locationState.path) ? 'page' : undefined} className={isSettingsPath(locationState.path) ? 'selected' : undefined}
                 href="#/settings"
                 onClick={event => {
                   event.preventDefault()

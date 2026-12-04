@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Icon } from './ui.jsx'
-import { settingsPageId } from './settings-navigation.mjs'
+import { isModelManagerPath, settingsPageId } from './settings-navigation.mjs'
 
 export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, refreshKey,
   confirmDiscard, confirmation, answerConfirmation,
@@ -9,6 +9,7 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   const dialog = useRef(null)
   const cancelButton = useRef(null)
   const lastPage = useRef(null)
+  const managerEntry = isModelManagerPath(path)
   const id = settingsPageId(path)
   const active = pages.find(page => page.id === id)
   useEffect(() => { if (active) lastPage.current = active }, [active])
@@ -52,18 +53,20 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
     }}
     onCancel={event => { event.preventDefault(); confirmation ? answerConfirmation(false) : close() }}>
     <div className="settings-main" inert={confirmation ? '' : undefined}>
-    <header className="settings-window-header"><div><span className="eyebrow">PREFERENCES</span><h1 id="settings-title">设置</h1></div>
-      <button data-ui="icon" aria-label="关闭设置" onClick={close}><Icon name="close" /></button></header>
+    <header className="settings-window-header"><div><span className="eyebrow">{managerEntry ? 'RESOURCES' : 'PREFERENCES'}</span><h1 id="settings-title">{managerEntry ? '模型与连接' : '设置'}</h1></div>
+      <button data-ui="icon" aria-label={managerEntry ? '关闭模型管理' : '关闭设置'} onClick={close}><Icon name="close" /></button></header>
     <div className="settings-window-body"><nav className="settings-navigation" aria-label="设置导航">
       {pages.map(item => <button key={item.id} data-ui="navigation" className={item.id === id ? 'selected' : undefined} aria-current={item.id === id ? 'page' : undefined}
-        onClick={() => navigate(`/settings/${item.id}`)}>{item.label}</button>)}
+        onClick={() => navigate(item.id === 'models' && id === 'models' ? path : `/settings/${item.id}`)}>{item.label}</button>)}
       {!pages.length && <p className="muted">没有可用的设置页面</p>}
     </nav><section className="settings-content" aria-label={page?.label || '设置内容'}>
       {capabilities.error && <ErrorBox message={capabilities.error}/>}
       {retained && <div role="alert" className="notice error">此设置插件已卸载，已禁止提交。可核对下方未保存内容后返回其他页面。</div>}
       {Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
         available={!!active} onGuardChange={onGuardChange} refreshKey={refreshKey} confirmDiscard={confirmDiscard}
-        pagePath={path} onPagePathChange={next => navigate(next, { confirmed: true })}
+        pagePath={path} onPagePathChange={next => navigate(
+          managerEntry ? next.replace(/^\/settings\/models(?=\?|$)/, '/models') : next,
+          { confirmed: true })}
         capabilities={capabilities.value} refreshCapabilities={refreshCapabilities}/>
         : <div className="settings-empty"><h2>{id ? '设置页面不可用' : '暂无设置页面'}</h2>
           <p>请从侧边栏选择已装配的设置页面，或关闭窗口返回工作台。</p>

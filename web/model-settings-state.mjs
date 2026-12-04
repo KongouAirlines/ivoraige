@@ -1,3 +1,5 @@
+import { isModelManagerPath } from './settings-navigation.mjs'
+
 export const emptyModelForm = () => ({ provider: '', model: '', api: '', baseURL: '',
   credentialRef: '', contextWindow: '', maxTokens: '', timeoutMs: 120_000,
   reasoning: '', thinkingFormat: '', reasoningEfforts: null, compat: {} })
@@ -83,7 +85,14 @@ export function modelSettingsView(path = '') {
   if (params.has('provider') && params.has('model')) {
     return { kind: 'edit', provider: params.get('provider'), model: params.get('model') }
   }
+  if (params.get('tab') === 'connections') return { kind: 'connections' }
   return { kind: 'list' }
+}
+
+export function sameModelManagerView(from, to) {
+  const isModelSettings = path => isModelManagerPath(path) || path.split('?')[0] === '/settings/models'
+  return isModelSettings(from) && isModelSettings(to) &&
+    JSON.stringify(modelSettingsView(from)) === JSON.stringify(modelSettingsView(to))
 }
 
 export function savedModelPathAfterSave(view, form) {
