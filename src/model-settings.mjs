@@ -542,9 +542,10 @@ export class ModelSettings extends Service {
       routePersisted = true
     }
     const existing = savedModels[savedIndex]
-    const inheritTimeout = timeoutMs === null || (timeoutMs === undefined && existing?.inheritTimeout === true)
+    const inheritTimeout = timeoutMs === null ||
+      (timeoutMs === undefined && (!existing || existing.inheritTimeout === true))
     // Keep the prior numeric field as a legacy-reader fallback, not as the live
-    // value of an inheriting model. Omitting timeout keeps the saved mode.
+    // value of an inheriting model. Omitting timeout keeps an existing mode.
     const storedTimeout = timeoutMs ?? existing?.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const nextSaved = savedModels.filter(entry => entry.provider !== provider || entry.model !== model)
     nextSaved.push({ provider, model, timeoutMs: storedTimeout, ...(inheritTimeout ? { inheritTimeout: true } : {}) })

@@ -92,6 +92,11 @@ test('HTTP owns a versioned global default; explicit models stay explicit, clear
   const { settings: omissionPreserved } = await f.app.operations.invoke('updateSettings', modelSettings(url))
   assert.deepEqual(omissionPreserved.selected, inherited.selected)
   assert.equal(omissionPreserved.savedModels[0].inheritTimeout, true)
+  const { settings: newWithoutOverride } = await f.app.operations.invoke('updateSettings', {
+    ...modelSettings(url), model: 'inherits-by-default', select: false,
+  })
+  assert.equal(newWithoutOverride.savedModels.find(item => item.model === 'inherits-by-default').inheritTimeout, true)
+  assert.deepEqual(newWithoutOverride.selected, inherited.selected)
   await f.open()
   assert.equal((await f.read()).translationTimeout.overrideMs, 9000)
   assert.deepEqual(f.app.settings.resolve(), inherited.selected)

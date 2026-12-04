@@ -153,7 +153,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     if (!(await guard())) return
     setPresetId(id); setSecret('')
     const selected = presets.find(item => item.id === id)
-    setForm(selected ? formForPresetChoice(data.value, selected) : emptyModelForm())
+    setForm(selected ? formForPresetChoice(data.value, selected) : emptyModelForm(!!data.value?.runtimeTimeout))
     setMessage(''); setError('')
   }
   const reload = async () => {
@@ -377,8 +377,9 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const changeConnection = async value => {
     if (!(await guard())) return
     setPresetId(''); setSecret(''); setMessage(''); setError('')
-    setForm(value === 'new' ? { ...emptyModelForm(), newConnection: true } :
-      value === 'legacy' ? emptyModelForm() : modelForm(data.value, value.slice('existing:'.length), ''))
+    const newForm = emptyModelForm(!!data.value?.runtimeTimeout)
+    setForm(value === 'new' ? { ...newForm, newConnection: true } :
+      value === 'legacy' ? newForm : modelForm(data.value, value.slice('existing:'.length), ''))
   }
   const providerField = connectionEdit || currentConnection?.explicit && !form.newConnection
     ? <p>连接：{connectionName(form.provider)}</p>
