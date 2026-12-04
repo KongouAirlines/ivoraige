@@ -54,7 +54,7 @@ export function modelSettingsRequest(form, revisions, select = false) {
   if (hasContext !== hasMaxTokens) throw new Error('上下文窗口与最大 token 必须同时填写，或同时留空。')
   const body = { provider: form.provider, model: form.model, select,
     routesRevision: revisions.routes, selectedRevision: revisions.selected,
-    timeoutMs: Number(form.timeoutMs) }
+    timeoutMs: Number(form.timeoutMs), ...(form.newConnection ? { newConnection: true } : {}) }
   for (const field of ['api', 'baseURL', 'credentialRef', 'reasoning']) {
     body[field] = form[field] || null
   }

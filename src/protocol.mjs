@@ -60,7 +60,7 @@ export const parameters = {
     maxTokens: z.number().int().positive().nullable().optional(),
     compat: z.unknown().optional(), reasoningEfforts: z.unknown().optional(),
     timeoutMs: z.number().int().positive().optional(),
-    select: z.boolean().optional(), selectOnly: z.boolean().optional(),
+    select: z.boolean().optional(), selectOnly: z.boolean().optional(), newConnection: z.boolean().optional(),
     routesRevision: z.number().int().min(0).optional(),
     selectedRevision: z.number().int().min(0).optional(),
   }),

@@ -110,16 +110,18 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     if (['provider', 'credentialRef'].includes(field)) setSecret('')
     if (['provider', 'model'].includes(field)) setPresetId('')
     setError(''); setMessage('')
-    setForm(current => field === 'provider'
-      ? formForProviderChange(data.value, data.value?.presets ?? [], current, value)
-      : field === 'model'
-        ? formForModelChange(data.value, current, value)
-        : { ...current, [field]: value })
+    setForm(current => {
+      if (!current.newConnection && field === 'provider')
+        return formForProviderChange(data.value, data.value?.presets ?? [], current, value)
+      if (!current.newConnection && field === 'model')
+        return formForModelChange(data.value, current, value)
+      return { ...current, [field]: value }
+    })
   }
   const presets = data.value?.presets ?? []
   const preset = presets.find(item => item.id === presetId)
   const providerPreset = presets.find(item => item.defaults.provider === form.provider)
-  const activePreset = preset ?? providerPreset
+  const activePreset = form.newConnection ? null : (preset ?? providerPreset)
   const catalogModel = activePreset?.models?.find(item => item.id === form.model)
   const choosePreset = async id => {
     if (!(await guard())) return
@@ -157,10 +159,11 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       data.setValue(result.settings)
       setLoadError('')
-      const next = modelForm(result.settings, form.provider, form.model)
+      const saved = { provider: result.settings.createdConnectionId ?? form.provider, model: form.model }
+      const next = modelForm(result.settings, saved.provider, saved.model)
       setForm(next); setBaseline(next); setDraftRevisions(result.settings.revisions); setReloadNeeded(false)
       setMessage(select ? '模型已保存，并设为当前翻译模型。' : '模型已保存；当前翻译模型保持原选择。')
-      const target = savedModelPathAfterSave(view, form)
+      const target = savedModelPathAfterSave(view, saved)
       if (target) {
         successNavigation.current = JSON.stringify(modelSettingsView(target))
         onPagePathChange?.(target)
@@ -187,7 +190,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       data.setValue(result.settings)
       setLoadError('')
-      setMessage(`当前翻译模型：${item.provider} / ${item.model}`)
+      setMessage(`当前翻译模型：${connectionName(item.provider)} / ${item.model}`)
     } catch (failure) {
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       setError(failure.message)
@@ -221,10 +224,31 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   }
 
   const selected = data.value?.selected
+  const connections = data.value?.connections ?? []
+  const currentConnection = connections.find(connection => connection.id === form.provider)
+  const connectionName = id => {
+    const connection = connections.find(item => item.id === id)
+    if (!connection?.explicit) return id
+    let endpoint = data.value?.routes?.[id]?.baseURL
+    try { const url = new URL(endpoint); endpoint = url.origin + url.pathname } catch { endpoint = '' }
+    return [connection.provider, endpoint, connection.id.slice('ivoraige-connection-'.length, 28)].filter(Boolean).join(' · ')
+  }
+  const changeConnection = async value => {
+    if (!(await guard())) return
+    setPresetId(''); setSecret(''); setMessage(''); setError('')
+    setForm(value === 'new' ? { ...emptyModelForm(), newConnection: true } :
+      value === 'legacy' ? emptyModelForm() : modelForm(data.value, value.slice('existing:'.length), ''))
+  }
+  const providerField = currentConnection?.explicit && !form.newConnection
+    ? <p>连接：{connectionName(form.provider)}</p>
+    : <label>{form.newConnection ? '提供商标识（可与其他连接相同）' : '提供商标识'}<input data-ui="input" value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
   const canSave = !!(form.provider.trim() && form.model.trim() && Number(form.timeoutMs) > 0) &&
+    (!form.newConnection || !!(form.api.trim() && form.baseURL.trim())) &&
     !busy && !confirming && !reloadNeeded && available
-  const credentialStatus = data.value?.credentials?.[form.provider]
-  const affected = sharedRouteModels(data.value, form.provider)
+  const savedCredentialRef = data.value?.routes?.[form.provider]?.apiKeyEnv
+  const credentialStatus = !form.newConnection && form.credentialRef === savedCredentialRef
+    ? data.value?.credentials?.[form.provider] : null
+  const affected = form.newConnection ? [] : sharedRouteModels(data.value, form.provider)
   const identityChanged = view.kind === 'edit' &&
     (view.provider !== form.provider || view.model !== form.model)
   const retryRead = () => { setLoadError(''); setReadTick(value => value + 1) }
@@ -237,13 +261,13 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     {message && secret && <p className="hint">API Key 尚未保存，请在凭据分类中点击“保存凭据”。</p>}
     {!data.value ? <div className="skeleton">{!available ? '模型设置组件已卸载，无法读取设置。'
       : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : view.kind === 'list' ? <>
-      <div className="settings-heading"><h2>已保存的模型</h2><p>当前翻译模型：{selected ? `${selected.provider} / ${selected.model}` : '尚未选择'}</p></div>
+      <div className="settings-heading"><h2>已保存的模型</h2><p>当前翻译模型：{selected ? `${connectionName(selected.provider)} / ${selected.model}` : '尚未选择'}</p></div>
       <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>添加模型</Button></div>
       {(data.value.savedModels ?? []).map(item => {
         const active = selected?.provider === item.provider && selected?.model === item.model
         const credential = data.value.credentials?.[item.provider]
         return <div className="saved-model" key={JSON.stringify([item.provider, item.model])}>
-          <div><strong>{item.model}</strong><small>{item.provider} · {credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'}{active ? ' · 当前翻译模型' : ''}</small></div>
+          <div><strong>{item.model}</strong><small>{connectionName(item.provider)} · {credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'}{active ? ' · 当前翻译模型' : ''}</small></div>
           <div className="row"><Button variant="secondary" disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath(item.provider, item.model))}>查看／编辑</Button>
             <Button variant="secondary" disabled={!available || active || !!busy || confirming || reloadNeeded} onClick={() => select(item)}>用于翻译</Button></div>
         </div>
@@ -252,7 +276,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     </> : <>
       <div className="settings-heading"><button data-ui="text-link" disabled={!!busy || confirming} onClick={() => go(LIST_PATH)}>← 返回模型列表</button>
         <h2>{view.kind === 'new' ? '添加模型' : `编辑 ${view.model}`}</h2>
-        <p>按模型、提供商和凭据分组编辑；同一提供商的模型共享端点和凭据设置。</p></div>
+        <p>同一个连接下的模型共享端点和凭据引用；同一个提供商可以配置多个独立连接。</p></div>
       {identityChanged && <p className="hint">更改提供商标识或模型 ID 会保存为另一个模型；原模型仍保留在列表中。</p>}
       <nav className="tabs" aria-label="模型设置分类">
         {[['model', '模型'], ['provider', '提供商'], ['credential', '凭据']].map(([id, label]) =>
@@ -260,11 +284,19 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
             onClick={() => setTab(id)}>{label}</button>)}
       </nav>
       {tab === 'model' && <div>
-        {view.kind === 'new' && <label className="preset-picker">提供商预设<Select value={presetId} disabled={!available || !!busy || confirming} onChange={event => choosePreset(event.target.value)}>
+        {view.kind === 'new' && <label className="preset-picker">连接<Select
+          value={form.newConnection ? 'new' : currentConnection ? 'existing:' + currentConnection.id : 'legacy'}
+          disabled={!available || !!busy || confirming} onChange={event => changeConnection(event.target.value)}>
+          <option value="legacy">使用提供商预设或手动配置</option>
+          <option value="new">新建独立连接</option>
+          {connections.map(connection => <option key={connection.id} value={'existing:' + connection.id}>{connectionName(connection.id)}</option>)}
+        </Select></label>}
+        {view.kind === 'new' && !form.newConnection && !currentConnection && <label className="preset-picker">提供商预设<Select value={presetId} disabled={!available || !!busy || confirming} onChange={event => choosePreset(event.target.value)}>
           <option value="">手动配置</option>{presets.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</Select></label>}
+        {form.newConnection && <p className="hint">填写模型 ID 和容量，再到“提供商”填写 API 类型、端点及所需的凭据引用。</p>}
         {activePreset?.note && <p className="hint">{activePreset.note}</p>}
         <fieldset className="model-fields" disabled={!available || !!busy || confirming}><div className="form-grid">
-          <label>提供商标识<input data-ui="input" value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
+          {providerField}
           <label>模型 ID<input data-ui="input" list="model-suggestions" value={form.model} onChange={event => update('model', event.target.value)} placeholder="服务实际支持的模型 ID"/>
             <datalist id="model-suggestions">{activePreset?.models?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</datalist></label>
           <label>请求超时 (ms)<input data-ui="input" type="number" min="1" value={form.timeoutMs} onChange={event => update('timeoutMs', event.target.value)}/></label>
@@ -273,9 +305,9 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
         </div></fieldset>
       </div>}
       {tab === 'provider' && <div>
-        <p className="hint">修改提供商配置会影响以下已保存模型：{affected.length ? affected.map(item => item.model).join('、') : '尚无已保存模型'}。</p>
+        <p className="hint">修改此连接会影响以下已保存模型：{affected.length ? affected.map(item => item.model).join('、') : '尚无已保存模型'}。</p>
         <fieldset className="model-fields" disabled={!available || !!busy || confirming}><div className="form-grid">
-          <label>提供商标识<input data-ui="input" value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
+          {providerField}
           <label>API 类型<input data-ui="input" value={form.api} onChange={event => update('api', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.api}` : '例如 openai-completions'}/></label>
           <label>端点 URL<input data-ui="input" value={form.baseURL} onChange={event => update('baseURL', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.baseURL}` : '自定义端点 URL'}/></label>
           <label>凭据引用<input data-ui="input" value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)} placeholder="例如 DEEPSEEK_API_KEY"/></label>
@@ -284,8 +316,8 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
         </div></fieldset>
       </div>}
       {tab === 'credential' && <div>
-        <p>凭据由内核保存，模型配置只引用名称。凭据保存成功后输入立即清空。</p>
-        <p className="credential"><code>{form.credentialRef || '尚未填写凭据引用'}</code><span>{credentialStatus?.exists || credentialStatus?.configured ? '✓ 已配置' : '○ 尚未配置'}</span></p>
+        <p>凭据由内核保存，模型配置只引用名称。共用同一个引用时，修改凭据会影响所有使用该引用的连接。</p>
+        <p className="credential"><code>{form.credentialRef || '尚未填写凭据引用'}</code><span>{credentialStatus?.exists || credentialStatus?.configured ? '✓ 已配置' : (form.credentialRef && (form.newConnection || form.credentialRef !== savedCredentialRef) ? '○ 未核对引用状态' : '○ 尚未配置')}</span></p>
         {activePreset?.placeholderCredential && <p><button data-ui="text-link" disabled={!available || !!busy || confirming} onClick={() => setSecret(activePreset.placeholderCredential)}>填入本地占位凭据 local</button>，然后保存凭据。</p>}
         <div className="credential-form"><label>凭据引用<input data-ui="input" disabled={!available || !!busy || confirming} value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)}/></label>
           <label>API Key<input data-ui="input" disabled={!available || !!busy || confirming} type="password" autoComplete="new-password" value={secret} onChange={event => setSecret(event.target.value)} placeholder="输入后保存"/></label>

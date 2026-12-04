@@ -494,3 +494,80 @@ test('native DSH CAS races map to public conflicts at both settings writes', asy
     assert.deepEqual(after.selected, before.selected)
   }
 })
+
+test('independent connections in one provider family keep actual requests and credentials disjoint', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-independent-connections-'))
+  const store = join(directory, 'records.sqlite')
+  const settingsDir = join(directory, 'settings')
+  const requests = []
+  const servers = []
+  let app
+  t.after(async () => {
+    if (app) await app.dispose()
+    await Promise.all(servers.map(server => {
+      server.closeAllConnections()
+      return new Promise(resolve => server.close(resolve))
+    }))
+    await rm(directory, { recursive: true, force: true })
+  })
+  async function endpoint(name) {
+    const server = createServer(async (request, response) => {
+      let body = ''
+      for await (const chunk of request) body += chunk
+      requests.push([name, request.headers.authorization, JSON.parse(body).model])
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.end([
+        { choices: [{ delta: { content: name }, index: 0, finish_reason: null }] },
+        { choices: [{ delta: {}, index: 0, finish_reason: 'stop' }] },
+      ].map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') + 'data: [DONE]\n\n')
+    })
+    servers.push(server)
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    return 'http://127.0.0.1:' + server.address().port + '/v1'
+  }
+  const legacyURL = await endpoint('legacy'), otherURL = await endpoint('other')
+  app = await createApp({ store, settingsDir })
+  const capacity = { contextWindow: 8192, maxTokens: 512 }
+  const legacy = await app.settings.update({ provider: 'local-family', model: 'same-model',
+    api: 'openai-completions', baseURL: legacyURL, credentialRef: 'IVORAIGE_A_KEY', ...capacity })
+  assert.deepEqual(legacy.connections, [{ id: 'local-family', provider: 'local-family', explicit: false }])
+  const newRequest = { provider: 'local-family', model: 'same-model', api: 'openai-completions',
+    baseURL: otherURL, credentialRef: 'IVORAIGE_B_KEY', newConnection: true, select: false, ...capacity,
+    routesRevision: legacy.revisions.routes, selectedRevision: legacy.revisions.selected }
+  const { settings: created } = await app.operations.invoke('updateSettings', newRequest)
+  const id = created.createdConnectionId
+  assert.notEqual(id, 'local-family')
+  assert.deepEqual(created.selected, legacy.selected)
+  assert.deepEqual(created.connections.find(connection => connection.id === id),
+    { id, provider: 'local-family', explicit: true })
+  assert.equal(created.routes['local-family'].baseURL, legacyURL)
+  assert.equal(created.routes[id].baseURL, otherURL)
+  await assert.rejects(app.operations.invoke('updateSettings', newRequest), { code: 'CONFLICT' })
+  const shared = await app.settings.update({ provider: id, model: 'extra-model', select: false, ...capacity })
+  assert.deepEqual(shared.routes[id].models.map(item => item.id), ['same-model', 'extra-model'])
+  assert.equal(shared.connections.length, 2)
+  assert.equal(shared.routes[id].apiKeyEnv, 'IVORAIGE_B_KEY')
+  await app.settings.setCredential({ ref: 'IVORAIGE_A_KEY', value: 'fixture-a-key' })
+  await app.settings.setCredential({ ref: 'IVORAIGE_B_KEY', value: 'fixture-b-key' })
+  assert.deepEqual(requests, [])
+  await app.dispose()
+  app = await createApp({ store, settingsDir })
+  assert.deepEqual((await app.settings.get()).connections, shared.connections)
+  assert.deepEqual(app.settings.resolve(), legacy.selected)
+  const basis = { sourceText: 'A test.', sourceLang: 'en', targetLang: 'zh-CN', effectiveContext: {},
+    effectiveTarget: {}, termConstraintSetId: 'none' }
+  const model = app.ctx.get('ivoraige.translationModel')
+  const pinned = await model.preflight({ basis })
+  assert.equal((await model.translate({ basis })).text, 'legacy')
+  await app.settings.update({ provider: id, model: 'same-model', selectOnly: true })
+  assert.notEqual(model.configuration().configurationId, pinned.configurationId)
+  await assert.rejects(model.translate({ basis, pinned }), { code: 'PRECONDITION_FAILED' })
+  assert.equal((await model.translate({ basis })).text, 'other')
+  await app.settings.update({ provider: id, model: 'extra-model', selectOnly: true })
+  assert.equal((await model.translate({ basis })).text, 'other')
+  assert.deepEqual(requests, [
+    ['legacy', 'Bearer fixture-a-key', 'same-model'],
+    ['other', 'Bearer fixture-b-key', 'same-model'],
+    ['other', 'Bearer fixture-b-key', 'extra-model'],
+  ])
+})

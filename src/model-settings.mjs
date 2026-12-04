@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -18,6 +19,23 @@ const MODEL_NS = 'ivoraige-model'
 const ROUTES_NS = 'llm-pi-ai'
 const PROFILE_BUNDLE = 'ivoraige-model-settings'
 const DEFAULT_TIMEOUT_MS = 120_000
+const CONNECTION_KEY = /^ivoraige-connection-([a-f0-9-]{36})--([A-Za-z0-9_-]+)$/
+
+// DSH remains the sole owner of routes and credentials. New connection keys
+// carry their provider family, even if the subsequent model save is interrupted.
+function connectionFor(key) {
+  const match = CONNECTION_KEY.exec(key)
+  if (!match) return { id: key, provider: key, explicit: false }
+  const provider = Buffer.from(match[2], 'base64url').toString('utf8')
+  if (!provider || Buffer.from(provider).toString('base64url') !== match[2]) {
+    return { id: key, provider: key, explicit: false }
+  }
+  return { id: key, provider, explicit: true }
+}
+
+function connectionKey(provider) {
+  return 'ivoraige-connection-' + randomUUID() + '--' + Buffer.from(provider).toString('base64url')
+}
 // Offered route-level switches in the pinned DSH pi-ai compat gates. Its
 // schemastery schema passes null members and undeclared keys to resolution.
 const COMPAT_FIELDS = new Set([
@@ -145,6 +163,7 @@ export class ModelSettings extends Service {
       savedModels: this.savedModels(providers),
       presets: structuredClone(modelPresets),
       routes: providers,
+      connections: Object.keys(providers).map(connectionFor),
       credentials,
       revisions: { routes: routeForm.revision, selected: modelForm.revision },
     }
@@ -155,8 +174,9 @@ export class ModelSettings extends Service {
   async update(input = {}) {
     let { provider, model, api, baseURL, credentialRef, contextWindow, maxTokens,
       reasoning, compat, reasoningEfforts, timeoutMs, select = true, selectOnly = false,
-      routesRevision, selectedRevision } = input
+      routesRevision, selectedRevision, newConnection = false } = input
     provider = nonempty(provider, 'provider')
+    if (typeof newConnection !== 'boolean') throw new KernelError('INVALID_ARGUMENT', 'newConnection must be a boolean')
     model = nonempty(model, 'model')
     if (routesRevision !== undefined && (!Number.isSafeInteger(routesRevision) || routesRevision < 0)) {
       throw new KernelError('INVALID_ARGUMENT', 'routesRevision must be a nonnegative integer')
@@ -188,8 +208,19 @@ export class ModelSettings extends Service {
         throw new KernelError('CONFLICT', `${ns} settings changed`, { expected, actual })
       }
     }
-    const currentRoute = forms.find(row => row.ns === ROUTES_NS)?.value?.providers?.[provider]
     const providers = forms.find(row => row.ns === ROUTES_NS)?.value?.providers ?? {}
+    if (newConnection) {
+      // Do not clone an existing connection (notably its credential) to a new endpoint.
+      if (routesRevision === undefined || selectedRevision === undefined) {
+        throw new KernelError('INVALID_ARGUMENT', 'Creating a connection requires current settings revisions')
+      }
+      api = nonempty(api, 'api')
+      baseURL = nonempty(baseURL, 'baseURL')
+      provider = connectionKey(provider)
+    } else if (!Object.hasOwn(providers, provider) && connectionFor(provider).explicit) {
+      throw new KernelError('INVALID_ARGUMENT', 'Connection is not configured')
+    }
+    const currentRoute = Object.hasOwn(providers, provider) ? providers[provider] : undefined
     const savedModels = this.savedModels(providers)
     const savedIndex = savedModels.findIndex(entry => entry.provider === provider && entry.model === model)
     if (selectOnly && savedIndex < 0) {
@@ -319,9 +350,11 @@ export class ModelSettings extends Service {
         'Provider route was saved, but the model list and any requested selection were not; reload settings before retrying',
         { ...conflict, partialSave: {
           persisted: 'routes', failed: 'selected', revisions: { routes: revision },
+          ...(newConnection ? { connectionId: provider } : {}),
         } }, { cause: error })
     }
-    return this.get()
+    const result = await this.get()
+    return newConnection ? { ...result, createdConnectionId: provider } : result
   }
 
   async setCredential({ ref, value } = {}) {

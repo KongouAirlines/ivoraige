@@ -52,9 +52,13 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
     else if (path === '/settings/modelconfig') {
       if (options.method === 'PATCH') {
         const body = JSON.parse(options.body)
+        const connectionId = body.newConnection ? 'ivoraige-connection-fixture' : body.provider
         settings = { ...settings,
-          routes: { ...settings.routes, [body.provider]: { apiKeyEnv: body.credentialRef } },
-          savedModels: [{ provider: body.provider, model: body.model, timeoutMs: body.timeoutMs }],
+          createdConnectionId: body.newConnection ? connectionId : undefined,
+          routes: { ...settings.routes, [connectionId]: { apiKeyEnv: body.credentialRef, api: body.api, baseURL: body.baseURL } },
+          connections: body.newConnection
+            ? [{ id: connectionId, provider: body.provider, explicit: true }] : settings.connections,
+          savedModels: [{ provider: connectionId, model: body.model, timeoutMs: body.timeoutMs }],
         }
       }
       data = { settings }
@@ -283,4 +287,52 @@ test('existing WebUI waits for the ready barrier and drains a final invalidation
     await until(() => f.window.document.querySelector('.connection.online'), 'quiescent state did not synchronize')
     assert.equal(f.snapshots.length, 2)
   } finally { f.close() }
+})
+
+
+test('model form creates and reuses an independent connection through the existing settings entry', async () => {
+  const { window, calls, close } = fixture({ hash: '#/settings/models?new=1' })
+  const doc = window.document
+  const btn = name => [...doc.querySelectorAll('dialog button')].find(node => node.textContent === name)
+  const input = title => [...doc.querySelectorAll('dialog label')].find(node => node.textContent.startsWith(title))?.querySelector('input')
+  function choose(value) {
+    const select = [...doc.querySelectorAll('dialog select')].find(node => [...node.options].some(option => option.value === value))
+    assert.ok(select, 'independent connection chooser')
+    select.value = value
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  try {
+    await until(() => input('模型 ID'), 'new model form did not open')
+    choose('new')
+    setInput(window, await until(() => input('提供商标识（'), 'independent provider field missing'), 'local-family')
+    setInput(window, input('模型 ID'), 'one-model')
+    setInput(window, input('上下文窗口'), '8192')
+    setInput(window, input('最大 token'), '512')
+    click(window, btn('提供商'))
+    setInput(window, await until(() => input('API 类型'), 'connection settings missing'), 'openai-completions')
+    setInput(window, input('端点 URL'), 'http://127.0.0.1:9090/v1')
+    assert.equal(input('凭据引用').value, '')
+    setInput(window, input('凭据引用'), 'OTHER_KEY')
+    click(window, btn('仅保存'))
+    await until(() => new URLSearchParams(window.location.hash.split('?')[1]).get('provider') === 'ivoraige-connection-fixture', 'new model must navigate with the returned identity')
+    const mutation = () => calls.filter(call => call.method === 'PATCH' && call.path === '/settings/modelconfig').map(call => JSON.parse(call.body))
+    assert.equal(mutation()[0].newConnection, true)
+    assert.equal(mutation()[0].select, false)
+    assert.equal(mutation()[0].provider, 'local-family')
+    click(window, await until(() => btn('← 返回模型列表'), 'saved model detail missing'))
+    click(window, await until(() => btn('添加模型'), 'model list missing'))
+    await until(() => input('模型 ID'), 'add-model form missing')
+    choose('existing:ivoraige-connection-fixture')
+    await until(() => [...doc.querySelectorAll('dialog .form-grid p')].some(node => node.textContent.includes('127.0.0.1:9090')), 'chosen connection identity missing')
+    setInput(window, input('模型 ID'), 'another-model')
+    setInput(window, input('上下文窗口'), '8192')
+    setInput(window, input('最大 token'), '512')
+    click(window, await until(() => !btn('仅保存')?.disabled && btn('仅保存'), 'shared model was not ready to save'))
+    const body = await until(() => mutation()[1], 'shared connection write missing')
+    assert.equal(body.provider, 'ivoraige-connection-fixture')
+    assert.equal(body.newConnection, undefined)
+    assert.equal(body.credentialRef, 'OTHER_KEY')
+    assert.equal(body.baseURL, 'http://127.0.0.1:9090/v1')
+    await until(() => new URLSearchParams(window.location.hash.split('?')[1]).get('model') === 'another-model' && btn('← 返回模型列表'), 'shared model detail did not open')
+  } finally { close() }
 })
