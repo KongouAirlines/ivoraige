@@ -78,16 +78,29 @@ export function modelSettingsRequest(form, revisions, select = false) {
   return body
 }
 
+export function changesSharedConnection(settings, form) {
+  if (form.newConnection || !Object.hasOwn(settings?.routes ?? {}, form.provider)) return false
+  const saved = modelForm(settings, form.provider, form.model)
+  return ['api', 'baseURL', 'credentialRef', 'reasoning', 'thinkingFormat'].some(field =>
+    String(form[field]).trim() !== String(saved[field]).trim())
+}
+
 export function modelSettingsPath(provider, model) {
   if (provider === undefined) return '/settings/models?new=1'
   const params = new URLSearchParams({ provider, model })
   return `/settings/models?${params}`
 }
 
+export function connectionSettingsPath(connectionId) {
+  return connectionId === undefined ? '/settings/models?new=connection' :
+    '/settings/models?' + new URLSearchParams({ connection: connectionId })
+}
+
 export function modelSettingsView(path = '') {
   const query = path.includes('?') ? path.slice(path.indexOf('?') + 1) : ''
   const params = new URLSearchParams(query)
-  if (params.has('new')) return { kind: 'new' }
+  if (params.has('new')) return params.get('new') === 'connection' ? { kind: 'new', connection: true } : { kind: 'new' }
+  if (params.has('connection')) return { kind: 'connection-edit', provider: params.get('connection') }
   if (params.has('provider') && params.has('model')) {
     return { kind: 'edit', provider: params.get('provider'), model: params.get('model') }
   }

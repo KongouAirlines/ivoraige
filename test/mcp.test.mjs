@@ -684,3 +684,75 @@ test('preview reference is written through the model settings API and cleared th
   assert.equal(cleared.previewDefault, null)
   assert.equal(cleared.selected, null)
 })
+
+test('connection impact and removal retain recorded references and shared credentials', async t => {
+  const f = await fixture(t, { settingsDir: true })
+  const connection = await f.connect()
+  const route = { api: 'openai-completions', baseURL: 'http://127.0.0.1:9999/v1',
+    credentialRef: 'SHARED_KEY', contextWindow: 8192, maxTokens: 512 }
+  await f.app.settings.setCredential({ ref: 'SHARED_KEY', value: 'local-test-key' })
+  let settings = await f.app.settings.update({ ...route, provider: 'local', model: 'common', select: true })
+  settings = await f.app.settings.update({ provider: 'local', model: 'another', select: false,
+    contextWindow: 8192, maxTokens: 512 })
+  settings = await f.app.settings.update({ ...route, provider: 'other', model: 'common', select: false })
+  const reference = { connectionId: 'local', model: 'common' }
+  settings = await f.app.settings.updatePreview({ reference, selectedRevision: settings.revisions.selected })
+  const { document } = await f.app.records.importDocument({ format: 'txt', content: 'Evidence.' },
+    { sourceId: 'settings:impact', language: 'en' })
+  const pending = await f.app.records.createTranslationTask(document.id, { targetLang: 'zh-CN' })
+  const history = await f.app.records.updateTask(pending.id, prev => ({ ...prev, state: 'paused',
+    promptSelection: { provider: 'local', model: 'common', configurationId: 'recorded-config' } }))
+
+  const response = await fetch(f.server.url + '/api/settings/modelconfig/impact', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ connectionId: 'local' }),
+  })
+  assert.equal(response.status, 200)
+  const { impact } = await response.json()
+  assert.deepEqual(impact.models.toSorted(), ['another', 'common'])
+  assert.deepEqual(impact.tasks, [{ id: history.id, model: 'common', state: 'paused' }])
+  assert.equal(impact.taskReferencesAvailable, true)
+  assert.deepEqual(impact.blockers, ['formal-default', 'preview-default'])
+  assert.doesNotMatch(JSON.stringify(impact), /local-test-key|Evidence/)
+  const remove = (target, view = impact) => ({ ...target, routesRevision: view.revisions.routes,
+    selectedRevision: view.revisions.selected })
+  await failure(connection, 'settings_model_remove', remove(reference), 'PRECONDITION_FAILED')
+  const endpoint = 'http://127.0.0.1:9898/v1'
+  await failure(connection, 'settings_connection_update',
+    { ...remove({ connectionId: 'local' }), baseURL: endpoint }, 'PRECONDITION_FAILED')
+  await failure(connection, 'settings_update',
+    { provider: 'local', model: 'common', baseURL: endpoint }, 'PRECONDITION_FAILED')
+  assert.equal((await f.app.settings.get()).routes.local.baseURL, route.baseURL)
+  const edited = await call(connection, 'settings_connection_update',
+    { ...remove({ connectionId: 'local' }), baseURL: endpoint, allowCredentialDestinationChange: true })
+  assert.equal(edited.settings.routes.local.baseURL, endpoint)
+  assert.deepEqual(edited.settings.routes.local.models.map(item => item.id).toSorted(), ['another', 'common'])
+  assert.equal(edited.settings.routes.other.baseURL, route.baseURL)
+  assert.equal(edited.settings.selected.provider, 'local')
+  assert.equal(edited.settings.previewDefault.connectionId, 'local')
+  assert.deepEqual(f.app.records.getTask(history.id), history)
+  const clear = await call(connection, 'settings_model_clear_selection',
+    { selectedRevision: edited.settings.revisions.selected })
+  assert.equal(clear.settings.selected, null)
+  assert.equal(clear.settings.previewDefault.connectionId, 'local')
+  await failure(connection, 'settings_model_remove', remove(reference), 'CONFLICT')
+  settings = await f.app.settings.updatePreview({ reference: null,
+    selectedRevision: clear.settings.revisions.selected })
+
+  const { impact: afterClear } = await call(connection, 'settings_model_impact', reference)
+  assert.deepEqual(afterClear.blockers, [])
+  const { settings: oneRemoved } = await call(connection, 'settings_model_remove', remove(reference, afterClear))
+  assert.deepEqual(oneRemoved.routes.local.models.map(item => item.id), ['another'])
+  assert.ok(oneRemoved.savedModels.some(row => row.provider === 'other' && row.model === 'common'))
+  assert.equal(oneRemoved.credentials.local.configured, true)
+  assert.deepEqual(f.app.records.getTask(history.id), history)
+  const { impact: lastModel } = await call(connection, 'settings_model_impact', { connectionId: 'local', model: 'another' })
+  assert.deepEqual(lastModel.blockers, ['last-declared-model'])
+  const { impact: whole } = await call(connection, 'settings_model_impact', { connectionId: 'local' })
+  const { settings: removed } = await call(connection, 'settings_model_remove', remove({ connectionId: 'local' }, whole))
+  assert.equal(Object.hasOwn(removed.routes, 'local'), false)
+  assert.equal(removed.savedModels.some(row => row.provider === 'local'), false)
+  assert.equal(removed.credentials.other.configured, true)
+  assert.deepEqual(f.app.records.getTask(history.id), history)
+  assert.equal(f.app.records.getTask(history.id).stats.llmCalls, 0)
+})

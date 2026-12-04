@@ -67,6 +67,7 @@ export const parameters = {
     compat: z.unknown().optional(), reasoningEfforts: z.unknown().optional(),
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).nullable().optional(),
     select: z.boolean().optional(), selectOnly: z.boolean().optional(), newConnection: z.boolean().optional(),
+    allowCredentialDestinationChange: z.boolean().optional(),
     routesRevision: z.number().int().min(0).optional(),
     selectedRevision: z.number().int().min(0).optional(),
   }),
@@ -75,6 +76,15 @@ export const parameters = {
     routesRevision: z.number().int().min(0).optional(),
     selectedRevision: z.number().int().min(0),
   }),
+  getModelReferenceImpact: shape({ connectionId: id, model: id.optional() }),
+  updateModelConnection: shape({ connectionId: id,
+    api: z.string().nullable().optional(), baseURL: z.string().nullable().optional(),
+    credentialRef: z.string().nullable().optional(), reasoning: z.string().nullable().optional(),
+    compat: z.unknown().optional(), allowCredentialDestinationChange: z.boolean().optional(),
+    routesRevision: z.number().int().nonnegative(), selectedRevision: z.number().int().nonnegative() }),
+  removeModelReference: shape({ connectionId: id, model: id.optional(),
+    routesRevision: z.number().int().nonnegative(), selectedRevision: z.number().int().nonnegative() }),
+  clearTranslationModel: shape({ selectedRevision: z.number().int().nonnegative() }),
   setCredential: shape({ ref: id, value: z.string().min(1) }),
 }
 
@@ -112,6 +122,10 @@ export const results = {
   updatePreviewSettings: result({ settings: anyObject }),
   getRuntimeSettings: result({ settings: anyObject }),
   updateRuntimeSettings: result({ settings: anyObject }),
+  getModelReferenceImpact: result({ impact: anyObject }),
+  updateModelConnection: result({ settings: anyObject }),
+  removeModelReference: result({ settings: anyObject }),
+  clearTranslationModel: result({ settings: anyObject }),
   setCredential: result({ configured: z.boolean() }),
 }
 

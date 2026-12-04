@@ -68,6 +68,20 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       }
       data = { settings }
     }
+    else if (path === '/settings/modelconfig/impact') {
+      const target = JSON.parse(options.body)
+      const matches = (provider, model) => provider === target.connectionId && (!target.model || target.model === model)
+      const formal = settings.selected && matches(settings.selected.provider, settings.selected.model)
+      data = { impact: { ...target, models: settings.savedModels.filter(row => matches(row.provider, row.model)).map(row => row.model),
+        formalModel: formal ? settings.selected.model : null, previewModel: null, taskCount: 1, resumableCount: 1,
+        tasks: [{ id: 'task.sample', model: 'alpha', state: 'paused' }],
+        taskReferencesAvailable: true, blockers: formal ? ['formal-default'] : [], revisions: settings.revisions } }
+    }
+    else if (path === '/settings/modelconfig/connection' && options.method === 'PATCH') {
+      const { connectionId, baseURL } = JSON.parse(options.body)
+      settings.routes[connectionId].baseURL = baseURL
+      data = { settings }
+    }
     else if (path === '/settings/modelconfig/preview' && options.method === 'PATCH') {
       const { reference } = JSON.parse(options.body)
       settings = { ...settings, previewDefault: reference && { ...reference, unavailableReason: null },
@@ -558,5 +572,38 @@ test('preview settings show a missing connection, then save the exact chosen con
     assert.deepEqual(patch()[1], ['/settings/modelconfig/preview', { reference: null, selectedRevision: 2 }])
     assert.equal(select.value, '')
     assert.ok(calls.every(x => x.method === 'GET' || x.path === '/settings/modelconfig/preview'))
+  } finally { app.close() }
+})
+
+test('shared connection edit puts impact before mutation, and a formal reference blocks removal', async () => {
+  const app = fixture({ hash: '#/settings/models?tab=connections',
+    initialSettings: { ...modelSettings, selected: { provider: 'local', model: 'alpha' },
+      routes: { local: { baseURL: 'http://127.0.0.1:9000/v1', api: 'openai-completions' } },
+      connections: [{ id: 'local', provider: 'local', explicit: false }],
+      savedModels: [{ provider: 'local', model: 'alpha' }, { provider: 'local', model: 'beta' }] } })
+  const { window, calls } = app
+  const btn = label => [...window.document.querySelectorAll('button')].find(item => item.textContent.trim() === label)
+  const panel = () => window.document.querySelector('[aria-label="连接引用影响"]')
+  try {
+    click(window, await until(() => btn('核对移除连接'), 'connection was not loaded'))
+    await until(panel, 'connection effect did not render')
+    assert.match(panel().textContent, /alpha.*beta/)
+    assert.match(panel().textContent, /task.sample/)
+    assert.equal(btn('确认移除').disabled, true)
+    assert.equal(writes(calls).some(call => call.path.endsWith('/remove')), false)
+    click(window, btn('取消确认'))
+    click(window, btn('编辑连接'))
+    const endpoint = await until(() => [...window.document.querySelectorAll('label')]
+      .find(label => label.textContent.includes('端点 URL'))?.querySelector('input'), 'connection editor was not opened')
+    setInput(window, endpoint, 'http://127.0.0.1:8000/v1')
+    click(window, await until(() => !btn('核对并保存连接')?.disabled && btn('核对并保存连接'), 'edit was not ready'))
+    await until(() => btn('确认影响并保存连接'), 'change effect did not render')
+    assert.equal(writes(calls).some(call => call.path.endsWith('/connection')), false)
+    click(window, btn('确认影响并保存连接'))
+    await until(() => writes(calls).find(call => call.path.endsWith('/connection')), 'connection save did not run')
+    const edit = writes(calls).find(call => call.path.endsWith('/connection'))
+    assert.deepEqual(JSON.parse(edit.body), { connectionId: 'local', routesRevision: 1, selectedRevision: 1,
+      baseURL: 'http://127.0.0.1:8000/v1', allowCredentialDestinationChange: true })
+    assert.equal(writes(calls).some(call => call.path.includes('/translate')), false)
   } finally { app.close() }
 })

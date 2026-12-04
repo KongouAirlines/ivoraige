@@ -92,6 +92,25 @@ async function mutateSettings(settings, namespace, changes, revision) {
   catch (error) { throw settingsError(error) }
 }
 
+function endpointOrigin(value) {
+  if (value === undefined) return null
+  try { return new URL(value).origin } catch { return value }
+}
+
+function assertCredentialDestinationChange(current, route, provider, input) {
+  if (!current || endpointOrigin(route.baseURL) === endpointOrigin(current.baseURL)) return
+  // A catalog adapter can discover an environment credential even without a
+  // named reference. An explicit destination override is not approval to reuse
+  // either type of credential on that origin.
+  const mayCarryCredential = route.apiKeyEnv || Object.keys(route.headers ?? {}).length ||
+    (route.baseURL !== undefined && getBuiltinModels(provider).length)
+  if (!mayCarryCredential) return
+  if (input.allowCredentialDestinationChange !== true ||
+      input.routesRevision === undefined || input.selectedRevision === undefined)
+    throw new KernelError('PRECONDITION_FAILED', 'Confirm credential use at the changed endpoint before saving',
+      { reason: 'credential-destination-changed' })
+}
+
 const nonempty = (value, field) => {
   if (typeof value !== 'string' || !value.trim()) {
     throw new KernelError('INVALID_ARGUMENT', `${field} must be a nonempty string`)
@@ -223,6 +242,149 @@ export class ModelSettings extends Service {
     }
   }
 
+  referenceForms() {
+    const forms = this.ctx.settings.describe({ redactSecrets: true })
+    const routeForm = forms.find(row => row.ns === ROUTES_NS)
+    const modelForm = forms.find(row => row.ns === MODEL_NS)
+    if (!routeForm || !modelForm) throw new KernelError('COMPONENT_MISSING', 'DSH model settings forms are unavailable')
+    return { routeForm, modelForm, providers: routeForm.value?.providers ?? {} }
+  }
+
+  referenceImpact({ connectionId, model }, { routeForm, modelForm, providers } = this.referenceForms()) {
+    const route = Object.hasOwn(providers, connectionId) ? providers[connectionId] : undefined
+    const models = this.savedModels(providers).filter(row => row.provider === connectionId &&
+      (model === undefined || row.model === model)).map(row => row.model)
+    const matches = (provider, id) => provider === connectionId && (model === undefined || model === id)
+    const selected = this.resolve()
+    const preview = this.config.previewDefault.get()
+    const usesSelected = !!selected && matches(selected.provider, selected.model)
+    const usesPreview = !!preview?.model && matches(preview.connectionId, preview.model)
+    const records = this.ctx.get('ivoraige.records')
+    const tasks = (records?.listTasks() ?? []).filter(task => {
+      const reference = task.modelAdmission ?? task.promptSelection
+      return task.kind === 'translate' && reference && matches(reference.provider, reference.model)
+    })
+    const taskCount = tasks.length
+    const resumableCount = tasks.filter(task => ['queued', 'running', 'paused', 'failed'].includes(task.state)).length
+    const blockers = []
+    if (model === undefined ? !route : !models.length) blockers.push('not-configured')
+    if (usesSelected) blockers.push('formal-default')
+    if (usesPreview) blockers.push('preview-default')
+    const inheritedRoute = routeForm.base?.providers?.[connectionId]
+    if ((model === undefined && inheritedRoute) || (model !== undefined &&
+        (inheritedRoute?.models?.some(item => item.id === model) ||
+        Object.hasOwn(inheritedRoute?.modelOverrides ?? {}, model)))) blockers.push('inherited')
+    if (model !== undefined && route?.models?.length === 1 &&
+        route.models[0].id === model) blockers.push('last-declared-model')
+    return {
+      connectionId, ...(model === undefined ? {} : { model }), models,
+      formalModel: usesSelected ? selected.model : null, previewModel: usesPreview ? preview.model : null,
+      taskCount, resumableCount,
+      tasks: tasks.slice(0, 25).map(task => ({ id: task.id, model: (task.modelAdmission ?? task.promptSelection).model,
+        state: task.state })),
+      taskReferencesAvailable: !!records, blockers,
+      revisions: { routes: routeForm.revision, selected: modelForm.revision },
+    }
+  }
+
+  assertReferenceRevisions({ routesRevision, selectedRevision }, forms) {
+    for (const [form, expected] of [[forms.routeForm, routesRevision], [forms.modelForm, selectedRevision]]) {
+      if (form.revision !== expected) throw new KernelError('CONFLICT', form.ns + ' settings changed',
+        { expected, actual: form.revision })
+    }
+  }
+
+  async clearSelection({ selectedRevision }) {
+    const { modelForm } = this.referenceForms()
+    if (modelForm.revision !== selectedRevision) throw new KernelError('CONFLICT', 'Model settings changed',
+      { expected: selectedRevision, actual: modelForm.revision })
+    await mutateSettings(this.ctx.settings, MODEL_NS, [
+      { op: 'set', path: ['provider'], value: '' }, { op: 'set', path: ['model'], value: '' },
+    ], selectedRevision)
+    return this.get()
+  }
+
+  async updateConnection(input) {
+    const { connectionId, routesRevision } = input
+    const forms = this.referenceForms()
+    this.assertReferenceRevisions(input, forms)
+    const providers = this.ctx.settings.describe().find(row => row.ns === ROUTES_NS)?.value?.providers ?? {}
+    if (!Object.hasOwn(providers, connectionId))
+      throw new KernelError('NOT_FOUND', 'Connection is not configured')
+    validateCompat(input.compat)
+    const route = structuredClone(providers[connectionId])
+    const changed = []
+    for (const [field, key] of [['api', 'api'], ['baseURL', 'baseURL'],
+      ['credentialRef', 'apiKeyEnv'], ['reasoning', 'reasoning'], ['compat', 'compat']]) {
+      const value = input[field]
+      if (value === undefined) continue
+      if (value === null) {
+        delete route[key]
+        changed.push({ op: 'unset', path: ['providers', connectionId, key] })
+        // DSH unset restores an inherited field if it exists. Validate the
+        // effective route that will result rather than a fictional blank value.
+        const inherited = forms.routeForm.base?.providers?.[connectionId]?.[key]
+        if (inherited !== undefined) route[key] = inherited
+      } else {
+        route[key] = key === 'compat' ? structuredClone(value) : nonempty(value, field)
+        changed.push({ op: 'set', path: ['providers', connectionId, key], value: route[key] })
+      }
+    }
+    assertCredentialDestinationChange(providers[connectionId], route, connectionId, input)
+    try {
+      const config = LlmPiAi.Config({ providers: { [connectionId]: route } })
+      resolvePiAiProfiles(config.providers.get())
+    } catch (error) {
+      if (error instanceof PiAiCatalogError)
+        throw new KernelError('INVALID_ARGUMENT', 'Invalid model route', {}, { cause: error })
+      throw settingsError(error)
+    }
+    if (changed.length) await mutateSettings(this.ctx.settings, ROUTES_NS, changed, routesRevision)
+    return this.get()
+  }
+
+  async removeReference(input) {
+    const { connectionId, model, selectedRevision, routesRevision } = input
+    const forms = this.referenceForms()
+    this.assertReferenceRevisions(input, forms)
+    const impact = this.referenceImpact(input, forms)
+    if (impact.blockers.length) throw new KernelError('PRECONDITION_FAILED',
+      'The model or connection cannot be removed until its current references are repaired', { blockers: impact.blockers })
+    const current = forms.providers[connectionId]
+    let routeChange
+    const path = ['providers', connectionId]
+    if (model === undefined) routeChange = { op: 'unset', path }
+    else if (current?.models?.some(row => row.id === model) ||
+        Object.hasOwn(current?.modelOverrides ?? {}, model)) {
+      // Do not re-serialize any redacted route fields. Use path mutations on the
+      // affected registry entry only. Catalog models remain in the DSH catalog.
+      const idx = current.models?.findIndex(row => row.id === model) ?? -1
+      routeChange = idx >= 0 ? { op: 'unset', path: [...path, 'models', idx] } :
+        { op: 'unset', path: [...path, 'modelOverrides', model] }
+    }
+    const oldSaved = this.config.savedModels.get()
+    const kept = oldSaved.filter(row => row.provider !== connectionId ||
+      (model !== undefined && row.model !== model))
+    const changedSaved = kept.length !== oldSaved.length
+    const settings = this.ctx.settings
+    // The current formal and preview references have already been checked and
+    // remain intact. If the second write fails, the route still owns its
+    // declarations, so those models remain discoverable rather than dangling.
+    if (changedSaved) await mutateSettings(settings, MODEL_NS,
+      [{ op: 'set', path: ['savedModels'], value: kept }], selectedRevision)
+    if (routeChange) {
+      try { await mutateSettings(settings, ROUTES_NS, [routeChange], routesRevision) }
+      catch (error) {
+        if (!changedSaved) throw error
+        const mapped = settingsError(error)
+        throw new KernelError(mapped.code === 'CONFLICT' ? 'CONFLICT' : 'UPSTREAM_FAILURE',
+          'Saved model metadata was updated, but the route removal did not finish; reload settings before retrying',
+          { partialSave: { persisted: 'selected', failed: 'routes' } }, { cause: error })
+      }
+    }
+    return this.get()
+  }
+
   // Route options use DSH's pi-ai schema. A route may be an installed provider
   // with catalog defaults, or a fully declared OpenAI-compatible endpoint.
   async update(input = {}) {
@@ -321,6 +483,7 @@ export class ModelSettings extends Service {
       if (value === null) delete route[target]
       else if (value !== undefined) route[target] = nonempty(value, field)
     }
+    assertCredentialDestinationChange(currentRoute, route, provider, input)
     if (compat === null) delete route.compat
     else if (compat !== undefined) route.compat = structuredClone(compat)
     if (existingModels.length || !catalogModels.length) {

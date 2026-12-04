@@ -86,6 +86,10 @@ function settingsHandlers(ctx, ops) {
     getSettings: async () => ({ settings: await ops.settings().get() }),
     updateSettings: async p => ({ settings: await ops.changeModel(() => ops.settings().update(p)) }),
     updatePreviewSettings: async p => ({ settings: await ops.withModelAdmission(() => ops.settings().updatePreview(p)) }),
+    getModelReferenceImpact: async p => ({ impact: ops.settings().referenceImpact(p) }),
+    updateModelConnection: async p => ({ settings: await ops.changeModel(() => ops.settings().updateConnection(p)) }),
+    removeModelReference: async p => ({ settings: await ops.changeModel(() => ops.settings().removeReference(p)) }),
+    clearTranslationModel: async p => ({ settings: await ops.changeModel(() => ops.settings().clearSelection(p)) }),
     setCredential: async p => ops.changeModel(() => ops.settings().setCredential(p)),
   }
 }
@@ -144,7 +148,8 @@ export function apply(ctx) {
         ['getPromptLibrary', 'copyPrompt', 'updatePrompt', 'bindPrompt', 'restorePrompt', 'resolvePrompt'].includes(id) ? ['ivoraige.prompts'] :
         id.startsWith('component') ? ['ivoraige.components'] :
           ['getRuntimeSettings', 'updateRuntimeSettings'].includes(id) ? ['ivoraige.runtimeSettings'] :
-          ['getSettings', 'updateSettings', 'updatePreviewSettings', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
+          ['getSettings', 'updateSettings', 'updatePreviewSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
+            'clearTranslationModel', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
             id === 'importDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.parse', 'ivoraige.import'] :
             ['writeRevision', 'acceptRevision'].includes(id) ? ['ivoraige.records', 'ivoraige.parse'] :
             id === 'exportDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.export', 'ivoraige.outputs'] :

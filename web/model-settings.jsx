@@ -4,12 +4,20 @@ import { isTranslationTimeout, MAX_TRANSLATION_TIMEOUT_MS } from '../src/request
 import { emptyModelForm, modelDraftDirty, modelForm, modelSettingsPath, modelSettingsRequest,
   modelSettingsView, formForPresetChoice, sharedRouteModels, shouldReplaceModelDraft,
   mayApplyModelRead, savedModelPathAfterSave, formForProviderChange,
-  formForModelChange } from './model-settings-state.mjs'
+  formForModelChange, changesSharedConnection, connectionSettingsPath } from './model-settings-state.mjs'
 
 const LIST_PATH = '/settings/models'
 const CONNECTIONS_PATH = LIST_PATH + '?tab=connections'
 const PREVIEW_PATH = LIST_PATH + '?tab=preview'
 const previewKey = ref => ref ? JSON.stringify([ref.connectionId, ref.model]) : ''
+const subsetLabel = impact => impact.tasks.length < impact.taskCount ? '（最多显示 25 条）' : ''
+const originLabel = value => {
+  if (!value) return '连接默认端点'
+  try { return new URL(value).origin } catch { return '无法识别的端点' }
+}
+const withDestinationConfirmation = (body, current) =>
+  body.baseURL !== undefined && originLabel(body.baseURL) !== originLabel(current?.baseURL)
+    ? { ...body, allowCredentialDestinationChange: true } : body
 
 export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard }) {
@@ -20,7 +28,11 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const data = { value: settings, error: loadError, setValue: setSettings }
   const view = modelSettingsView(pagePath)
   const viewKey = JSON.stringify(view)
-  const editing = view.kind === 'edit' || view.kind === 'new'
+  const connectionEdit = view.kind === 'connection-edit'
+  const editing = view.kind === 'edit' || view.kind === 'new' || connectionEdit
+  const viewForm = source => connectionEdit ? modelForm(source, view.provider, '') :
+    view.kind === 'edit' ? modelForm(source, view.provider, view.model) :
+      view.connection ? { ...emptyModelForm(!!source.runtimeTimeout), newConnection: true } : emptyModelForm(!!source.runtimeTimeout)
   const [form, setForm] = useState(emptyModelForm)
   const [baseline, setBaseline] = useState(emptyModelForm)
   const [presetId, setPresetId] = useState('')
@@ -31,11 +43,14 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [reloadNeeded, setReloadNeeded] = useState(false)
+  const [review, setReview] = useState(null)
   const [draftRevisions, setDraftRevisions] = useState(null)
   const initializedView = useRef('')
   const successNavigation = useRef('')
   const mountedView = useRef(false)
   const requestVersion = useRef(0)
+  const impactPanel = useRef(null)
+  const impactTrigger = useRef(null)
   const alive = useRef(true)
   const availableRef = useRef(available)
   availableRef.current = available
@@ -69,17 +84,18 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     const keepSuccess = successNavigation.current === viewKey
     successNavigation.current = ''
     // Saving changes the detail URL, but does not submit the credential draft.
-    if (!keepSuccess) { setSecret(''); setMessage(''); setTab('model'); setPreviewDraft(null) }
-    setBusy(''); setError(''); setReloadNeeded(false)
+    if (!keepSuccess) { setSecret(''); setMessage(''); setTab(connectionEdit ? 'provider' : 'model'); setPreviewDraft(null) }
+    setBusy(''); setError(''); setReloadNeeded(false); setReview(null)
   }, [viewKey])
   useLayoutEffect(() => {
     if (!shouldReplaceModelDraft({ available, settings, initializedView: initializedView.current,
       viewKey, form, baseline, secret })) return
-    const next = view.kind === 'edit' ? modelForm(settings, view.provider, view.model) : emptyModelForm(!!settings.runtimeTimeout)
+    const next = viewForm(settings)
     initializedView.current = viewKey
     setForm(next); setBaseline(next); setDraftRevisions(settings.revisions); setPresetId('')
   }, [settings, viewKey, available])
 
+  useEffect(() => { if (review) impactPanel.current?.focus() }, [review])
   const preview = data.value?.previewDefault
   const draftKey = previewDraft?.key ?? previewKey(preview)
   const changedPreview = view.kind === 'preview' && !!previewDraft && draftKey !== previewKey(preview)
@@ -119,7 +135,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const update = (field, value) => {
     if (['provider', 'credentialRef'].includes(field)) setSecret('')
     if (['provider', 'model'].includes(field)) setPresetId('')
-    setError(''); setMessage('')
+    setError(''); setMessage(''); setReview(null)
     setForm(current => {
       if (!current.newConnection && field === 'provider')
         return formForProviderChange(data.value, data.value?.presets ?? [], current, value)
@@ -149,7 +165,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       data.setValue(settings)
       setLoadError('')
-      const next = view.kind === 'edit' ? modelForm(settings, view.provider, view.model) : emptyModelForm(!!settings.runtimeTimeout)
+      const next = viewForm(settings)
       setForm(next); setBaseline(next); setDraftRevisions(settings.revisions); setSecret(''); setPresetId('')
       setReloadNeeded(false); setPreviewDraft(null)
       setMessage('已重新读取设置；请核对后再保存。')
@@ -157,11 +173,9 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       if (alive.current && version === requestVersion.current) setError(failure.message)
     } finally { if (alive.current && version === requestVersion.current) setBusy('') }
   }
-  const save = async select => {
+  const saveReviewed = async (select, body) => {
     if (!available || busy || confirmRef.current || !data.value || !draftRevisions) return
-    let body
-    try { body = modelSettingsRequest(form, draftRevisions, select) }
-    catch (failure) { setError(failure.message); return }
+    setReview(null)
     const version = ++requestVersion.current
     setBusy(select ? 'save-select' : 'save'); setError(''); setMessage('')
     try {
@@ -173,7 +187,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       const next = modelForm(result.settings, saved.provider, saved.model)
       setForm(next); setBaseline(next); setDraftRevisions(result.settings.revisions); setReloadNeeded(false)
       setMessage(select ? '模型已保存，并设为当前翻译模型。' : '模型已保存；当前翻译模型保持原选择。')
-      const target = savedModelPathAfterSave(view, saved)
+      const target = view.connection ? CONNECTIONS_PATH : savedModelPathAfterSave(view, saved)
       if (target) {
         successNavigation.current = JSON.stringify(modelSettingsView(target))
         onPagePathChange?.(target)
@@ -186,6 +200,101 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       setError(partial
         ? `提供商配置已写入，但模型记录${select ? '和当前选择' : ''}尚未完成写入。重读后模型仍可能出现在列表中；请核对设置与当前选择。${failure.message}`
         : stale ? `设置已在别处变更。${failure.message} 请重新读取并核对后再保存。` : failure.message)
+    } finally { if (alive.current && version === requestVersion.current) setBusy('') }
+  }
+  const inspect = async (kind, target, body) => {
+    if (!available || busy || confirmRef.current || !data.value || reloadNeeded) return
+    const version = ++requestVersion.current
+    impactTrigger.current = document.activeElement
+    setReview(null); setBusy('inspect'); setError(''); setMessage('')
+    try {
+      const { impact } = await api('/settings/modelconfig/impact', { method: 'POST', body: target })
+      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
+      if (body && (impact.revisions.routes !== body.routesRevision ||
+          impact.revisions.selected !== body.selectedRevision)) {
+        setReloadNeeded(true); setError('设置已在别处变更，请重新读取并核对后再保存。')
+        return
+      }
+      setReview({ kind, target, impact, body })
+    } catch (failure) {
+      if (alive.current && version === requestVersion.current) setError(failure.message)
+    } finally { if (alive.current && version === requestVersion.current) setBusy('') }
+  }
+  const save = async select => {
+    if (!available || busy || confirmRef.current || !data.value || !draftRevisions) return
+    let body
+    try { body = modelSettingsRequest(form, draftRevisions, select) }
+    catch (failure) { setError(failure.message); return }
+    if (changesSharedConnection(data.value, form)) {
+      return inspect('change', { connectionId: form.provider }, body)
+    }
+    return saveReviewed(select, body)
+  }
+  const inspectConnectionEdit = () => {
+    if (!draftRevisions) return
+    const body = { connectionId: view.provider, routesRevision: draftRevisions.routes, selectedRevision: draftRevisions.selected }
+    const saved = modelForm(data.value, view.provider, '')
+    for (const field of ['api', 'baseURL', 'credentialRef', 'reasoning']) {
+      if (form[field].trim() !== saved[field].trim()) body[field] = form[field].trim() || null
+    }
+    if (form.thinkingFormat.trim() !== saved.thinkingFormat.trim()) {
+      const compat = { ...form.compat }
+      if (form.thinkingFormat.trim()) compat.thinkingFormat = form.thinkingFormat.trim()
+      else delete compat.thinkingFormat
+      body.compat = compat
+    }
+    void inspect('connection-edit', { connectionId: view.provider }, body)
+  }
+  const saveConnection = async () => {
+    if (!available || busy || confirmRef.current || review?.kind !== 'connection-edit') return
+    const version = ++requestVersion.current
+    setBusy('connection-save'); setError(''); setMessage('')
+    try {
+      const result = await api('/settings/modelconfig/connection', { method: 'PATCH',
+        body: withDestinationConfirmation(review.body, data.value.routes?.[review.target.connectionId]) })
+      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
+      const next = viewForm(result.settings)
+      setReview(null); setSettings(result.settings); setLoadError('')
+      setForm(next); setBaseline(next); setDraftRevisions(result.settings.revisions); setMessage('已保存共享连接，模型选择不变。')
+    } catch (failure) {
+      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
+      setReview(null); setError(failure.message); setReloadNeeded(failure.code === 'CONFLICT')
+    } finally { if (alive.current && version === requestVersion.current) setBusy('') }
+  }
+  const removeReviewed = async () => {
+    if (!available || busy || confirmRef.current || !review || review.kind !== 'remove' ||
+        review.impact.blockers.length) return
+    const { target, impact } = review
+    const version = ++requestVersion.current
+    setBusy('remove'); setError(''); setMessage('')
+    try {
+      const result = await api('/settings/modelconfig/remove', { method: 'POST', body: {
+        ...target, selectedRevision: impact.revisions.selected, routesRevision: impact.revisions.routes,
+      } })
+      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
+      setReview(null); data.setValue(result.settings); setLoadError('')
+      setMessage(target.model ? '已移除此模型；连接和凭据未删除。' : '已移除此连接；历史记录和凭据未删除。')
+    } catch (failure) {
+      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
+      setReview(null); setError(failure.message)
+      setReloadNeeded(failure.code === 'CONFLICT' || failure.code === 'PRECONDITION_FAILED' ||
+        !!failure.details?.partialSave)
+    } finally { if (alive.current && version === requestVersion.current) setBusy('') }
+  }
+  const clearSelection = async () => {
+    if (!available || busy || confirmRef.current || !data.value || reloadNeeded) return
+    const version = ++requestVersion.current
+    setReview(null); setBusy('clear-selection'); setError(''); setMessage('')
+    try {
+      const result = await api('/settings/modelconfig/clear-selection', { method: 'POST', body: {
+        selectedRevision: data.value.revisions.selected,
+      } })
+      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
+      data.setValue(result.settings); setLoadError('')
+      setMessage('已清除当前翻译模型，即时预览设置不变。')
+    } catch (failure) {
+      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
+      setError(failure.message); setReloadNeeded(failure.code === 'CONFLICT')
     } finally { if (alive.current && version === requestVersion.current) setBusy('') }
   }
   const select = async item => {
@@ -271,7 +380,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     setForm(value === 'new' ? { ...emptyModelForm(), newConnection: true } :
       value === 'legacy' ? emptyModelForm() : modelForm(data.value, value.slice('existing:'.length), ''))
   }
-  const providerField = currentConnection?.explicit && !form.newConnection
+  const providerField = connectionEdit || currentConnection?.explicit && !form.newConnection
     ? <p>连接：{connectionName(form.provider)}</p>
     : <label>{form.newConnection ? '提供商标识（可与其他连接相同）' : '提供商标识'}<input data-ui="input" value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
   const canSave = !!(form.provider.trim() && form.model.trim() && (String(form.timeoutMs).trim() === '' || isTranslationTimeout(Number(form.timeoutMs)))) &&
@@ -290,6 +399,46 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     <ErrorBox message={error || data.error} onRetry={!error && data.error && available ? retryRead : undefined}/>
     {reloadNeeded && <Button variant="secondary" disabled={!available || !!busy || confirming} onClick={reload}>重新读取设置</Button>}
     {message && <Toast>{message}</Toast>}
+    {review && <section className="notice" aria-label="连接引用影响" tabIndex={-1} ref={impactPanel}>
+      <h3>{review.kind !== 'remove' ? '核对共享连接变更' : review.target.model ? '核对模型移除' : '核对连接移除'}</h3>
+      <p>{connectionName(review.target.connectionId)}{review.target.model ? ' / ' + review.target.model : ''}</p>
+      <p>引用此处的模型：{review.impact.models.join('、') || '无'}。</p>
+      {review.impact.formalModel && <p>当前翻译模型：{review.impact.formalModel}。</p>}
+      {review.impact.previewModel && <p>即时预览默认：{review.impact.previewModel}。配置变更不启用预览。</p>}
+      <p>{review.impact.taskReferencesAvailable
+        ? '已记录 ' + review.impact.taskCount + ' 条相关翻译任务（' + review.impact.resumableCount + ' 条未完成或可恢复）。'
+        : '当前内核未挂载任务记录，无法统计历史引用。'}</p>
+      {review.impact.tasks.length > 0 && <details><summary>查看记录的任务引用{subsetLabel(review.impact)}</summary>
+        <ul>{review.impact.tasks.map(task => <li key={task.id}>{task.id} · {task.model} · {task.state}</li>)}</ul></details>}
+      <p>历史记录及凭据原样保留。原配置变化或缺失时，已固定的任务可能无法继续。</p>
+      {review.kind !== 'remove' && review.body.baseURL !== undefined &&
+        originLabel(review.body.baseURL) !== originLabel(data.value?.routes?.[review.target.connectionId]?.baseURL) &&
+        <p>确认后，后续调用可向新地址 <strong>{originLabel(review.body.baseURL)}</strong> 使用此连接的凭据
+          {review.body.credentialRef || (review.body.credentialRef === undefined &&
+            data.value?.routes?.[review.target.connectionId]?.apiKeyEnv)
+            ? '（' + (review.body.credentialRef || data.value.routes[review.target.connectionId].apiKeyEnv) + '）'
+            : '（如适配器提供默认凭据）'}。保存本身不发出模型请求，也不启用预览。</p>}
+      {review.kind === 'remove' && review.impact.blockers.length > 0 && <ul>
+        {review.impact.blockers.map(reason => <li key={reason}>{({
+          'not-configured': '对象已不存在，请重新读取设置。',
+          'formal-default': '先在「模型」页切换或清除当前翻译模型。',
+          'preview-default': '先在「即时预览」页切换或清除预览默认。',
+          inherited: '此配置由宿主配置继承，请在其来源处修改。',
+          'last-declared-model': '当前连接无法保留空的模型列表。请先添加其他模型，或明确移除整个连接。',
+        })[reason]}</li>)}
+      </ul>}
+      <div className="row model-settings-actions">
+        {review.kind === 'change' ? <Button disabled={!available || !!busy}
+          onClick={() => saveReviewed(review.body.select,
+            withDestinationConfirmation(review.body, data.value.routes?.[review.target.connectionId]))}>
+          确认影响并保存{review.body.select ? '为当前翻译模型' : ''}</Button> :
+          review.kind === 'connection-edit' ? <Button disabled={!available || !!busy} onClick={saveConnection}>确认影响并保存连接</Button> :
+          <Button disabled={!available || !!busy || review.impact.blockers.length > 0} onClick={removeReviewed}>确认移除</Button>}
+        <Button variant="quiet" disabled={!!busy} onClick={() => {
+          setReview(null); impactTrigger.current?.focus()
+        }}>取消确认</Button>
+      </div>
+    </section>}
     {message && secret && <p className="hint">API Key 尚未保存，请在凭据分类中点击“保存凭据”。</p>}
     {!data.value ? <div className="skeleton">{!available ? '模型设置组件已卸载，无法读取设置。'
       : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : !editing ? <>
@@ -323,7 +472,9 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
         </div>
       </> : view.kind === 'connections' ? <>
         <div className="settings-heading"><h2>提供商连接</h2><p>这里显示已配置的连接、凭据状态和引用它的模型。浏览不会测试连接。</p></div>
-        {connections.length === 0 && <p className="muted">尚无已配置连接。添加模型时可创建连接。</p>}
+        <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming}
+          onClick={() => go(connectionSettingsPath())}>添加连接</Button></div>
+        {connections.length === 0 && <p className="muted">尚无已配置连接。</p>}
         {connections.map(connection => {
           const models = sharedRouteModels(data.value, connection.id)
           const credential = data.value.credentials?.[connection.id]
@@ -333,35 +484,46 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
             </small></div>
             <div className="row">{models.map(item => <Button variant="secondary" key={item.model}
               disabled={!available || !!busy || confirming}
-              onClick={() => go(modelSettingsPath(item.provider, item.model))}>{item.model}</Button>)}</div>
+              onClick={() => go(modelSettingsPath(item.provider, item.model))}>{item.model}</Button>)}
+              <Button variant="secondary" disabled={!available || !!busy || confirming}
+                onClick={() => go(connectionSettingsPath(connection.id))}>编辑连接</Button>
+              <Button variant="quiet" disabled={!available || !!busy || confirming || reloadNeeded}
+                onClick={() => inspect('remove', { connectionId: connection.id })}>核对移除连接</Button></div>
           </div>
         })}
       </> : <>
       <div className="settings-heading"><h2>已保存的模型</h2><p>当前翻译模型：{selected ? `${connectionName(selected.provider)} / ${selected.model}` : '尚未选择'}</p></div>
-      <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>添加模型</Button></div>
+      <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>添加模型</Button>
+        {selected && <Button variant="quiet" disabled={!available || !!busy || confirming || reloadNeeded}
+          onClick={clearSelection}>清除当前翻译模型</Button>}</div>
       {(data.value.savedModels ?? []).map(item => {
         const active = selected?.provider === item.provider && selected?.model === item.model
         const credential = data.value.credentials?.[item.provider]
         return <div className="saved-model" key={JSON.stringify([item.provider, item.model])}>
           <div><strong>{item.model}</strong><small>{connectionName(item.provider)} · {credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'}{active ? ' · 当前翻译模型' : ''}</small></div>
           <div className="row"><Button variant="secondary" disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath(item.provider, item.model))}>查看／编辑</Button>
-            <Button variant="secondary" disabled={!available || active || !!busy || confirming || reloadNeeded} onClick={() => select(item)}>用于翻译</Button></div>
+            <Button variant="secondary" disabled={!available || active || !!busy || confirming || reloadNeeded} onClick={() => select(item)}>用于翻译</Button>
+            <Button variant="quiet" disabled={!available || !!busy || confirming || reloadNeeded}
+              onClick={() => inspect('remove', { connectionId: item.provider, model: item.model })}>核对移除模型</Button></div>
         </div>
       })}
       {!data.value.savedModels?.length && <p className="muted">尚无已保存模型。添加模型后可选择用于翻译。</p>}
       </>}
     </> : <>
-      <div className="settings-heading"><button data-ui="text-link" disabled={!!busy || confirming} onClick={() => go(LIST_PATH)}>← 返回模型列表</button>
-        <h2>{view.kind === 'new' ? '添加模型' : `编辑 ${view.model}`}</h2>
+      <div className="settings-heading"><button data-ui="text-link" disabled={!!busy || confirming}
+        onClick={() => go(connectionEdit || view.connection ? CONNECTIONS_PATH : LIST_PATH)}>← 返回{connectionEdit || view.connection ? '连接' : '模型'}列表</button>
+        <h2>{connectionEdit ? '编辑连接' : view.connection ? '添加连接' : view.kind === 'new' ? '添加模型' : '编辑 ' + view.model}</h2>
         <p>同一个连接下的模型共享端点和凭据引用；同一个提供商可以配置多个独立连接。</p></div>
+      {connectionEdit && !currentConnection && <p role="status" className="notice">原连接不存在，请从连接列表重新选择。</p>}
       {identityChanged && <p className="hint">更改提供商标识或模型 ID 会保存为另一个模型；原模型仍保留在列表中。</p>}
       <nav className="tabs" aria-label="模型设置分类">
-        {[['model', '模型'], ['provider', '提供商'], ['credential', '凭据']].map(([id, label]) =>
+        {[[connectionEdit ? null : 'model', view.connection ? '初始模型' : '模型'], ['provider', '提供商'], ['credential', '凭据']]
+          .filter(([id]) => id).map(([id, label]) =>
           <button key={id} type="button" aria-pressed={tab === id} disabled={confirming} data-ui="navigation" className={tab === id ? 'selected' : undefined}
             onClick={() => setTab(id)}>{label}</button>)}
       </nav>
-      {tab === 'model' && <div>
-        {view.kind === 'new' && <label className="preset-picker">连接<Select
+      {tab === 'model' && !connectionEdit && <div>
+        {view.kind === 'new' && !view.connection && <label className="preset-picker">连接<Select
           value={form.newConnection ? 'new' : currentConnection ? 'existing:' + currentConnection.id : 'legacy'}
           disabled={!available || !!busy || confirming} onChange={event => changeConnection(event.target.value)}>
           <option value="legacy">使用提供商预设或手动配置</option>
@@ -370,7 +532,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
         </Select></label>}
         {view.kind === 'new' && !form.newConnection && !currentConnection && <label className="preset-picker">提供商预设<Select value={presetId} disabled={!available || !!busy || confirming} onChange={event => choosePreset(event.target.value)}>
           <option value="">手动配置</option>{presets.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</Select></label>}
-        {form.newConnection && <p className="hint">填写模型 ID 和容量，再到“提供商”填写 API 类型、端点及所需的凭据引用。</p>}
+        {form.newConnection && <p className="hint">连接需要至少一个已声明模型。填写模型 ID、容量，再到“提供商”填写 API 类型、端点及凭据引用。</p>}
         {activePreset?.note && <p className="hint">{activePreset.note}</p>}
         <fieldset className="model-fields" disabled={!available || !!busy || confirming}><div className="form-grid">
           {providerField}
@@ -404,9 +566,14 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
           <label>API Key<input data-ui="input" disabled={!available || !!busy || confirming} type="password" autoComplete="new-password" value={secret} onChange={event => setSecret(event.target.value)} placeholder="输入后保存"/></label>
           <Button variant="secondary" busy={busy === 'secret'} disabled={!available || !!busy || confirming || !secret || !form.credentialRef} onClick={saveSecret}>保存凭据</Button></div>
       </div>}
-      <div className="row model-settings-actions"><Button variant="secondary" busy={busy === 'save'} disabled={!canSave} onClick={() => save(false)}>仅保存</Button>
-        <Button busy={busy === 'save-select'} disabled={!canSave} onClick={() => save(true)}>保存并用于翻译</Button>
-        <Button variant="quiet" disabled={!!busy || confirming} onClick={() => go(LIST_PATH)}>取消</Button></div>
+      <div className="row model-settings-actions">
+        {connectionEdit ? <Button disabled={!currentConnection || !changesSharedConnection(data.value, form) || !available ||
+          !!busy || confirming || reloadNeeded} onClick={inspectConnectionEdit}>核对并保存连接</Button> :
+          <Button variant="secondary" busy={busy === 'save'} disabled={!canSave} onClick={() => save(false)}>{view.connection ? '保存连接' : '仅保存'}</Button>}
+        {!connectionEdit && !view.connection && <Button busy={busy === 'save-select'} disabled={!canSave}
+          onClick={() => save(true)}>保存并用于翻译</Button>}
+        <Button variant="quiet" disabled={!!busy || confirming}
+          onClick={() => go(connectionEdit || view.connection ? CONNECTIONS_PATH : LIST_PATH)}>取消</Button></div>
     </>}
   </div>
 }
