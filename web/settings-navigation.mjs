@@ -1,17 +1,23 @@
 export const isSettingsPath = path => /^\/settings(?:\/|\?|$)/.test(path)
 export const isModelManagerPath = path => path.split('?')[0] === '/models'
-export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path)
-export const settingsPageId = path => isModelManagerPath(path) ? 'models' : path.split('?')[0].split('/')[2] || ''
+export const pdfPluginPath = '/plugins/pdf'
+const isPdfPluginPath = path => path.split('?')[0] === pdfPluginPath
+const legacyPdfSettingsPath = '/settings/pdf'
+export const isLegacyPdfSettingsPath = path => path.split('?')[0] === legacyPdfSettingsPath
+export const canonicalPdfDetail = path => pdfPluginPath + path.slice(legacyPdfSettingsPath.length)
+export const isPdfDetailPath = path => isPdfPluginPath(path) || isLegacyPdfSettingsPath(path)
+export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path) || isPdfPluginPath(path)
+export const settingsPageId = path => isModelManagerPath(path) ? 'models'
+  : isPdfDetailPath(path) ? 'pdf' : path.split('?')[0].split('/')[2] || ''
+export const samePdfDetail = (current, next) => isPdfDetailPath(current) && isPdfDetailPath(next)
 
-// Presentation only: page identities, registration order and routes stay intact.
+// Application settings keep the same registration order and omit resource-only pages.
 // Unclassified contributions share one fallback instead of creating plugin tabs.
 export function settingsNavigationGroups(pages) {
   return [
-    { id: 'connections', label: '连接与运行', pages: pages.filter(page => page.id === 'models') },
-    { id: 'compatibility', label: '兼容设置',
-      description: 'PDF 保留原有设置与操作，尚未迁移至插件详情。',
-      pages: pages.filter(page => page.id === 'pdf') },
-    { id: 'other', label: '其他设置', pages: pages.filter(page => page.id !== 'models' && page.id !== 'pdf') },
+    { id: 'connections', label: '连接与运行',
+      pages: pages.filter(page => page.id === 'models' || page.id === 'runtime') },
+    { id: 'other', label: '其他设置', pages: pages.filter(page => !['models', 'runtime', 'pdf'].includes(page.id)) },
   ].filter(group => group.pages.length)
 }
 

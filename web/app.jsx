@@ -9,6 +9,7 @@ import {
   isSettingsPath,
   isSettingsOverlayPath,
   isModelManagerPath,
+  isPdfDetailPath, pdfPluginPath, samePdfDetail, settingsNavigationGroups,
   initialSettingsLocation,
   settingsLocation,
   readSettingsHistory,
@@ -1275,7 +1276,8 @@ function App({ dataDomainRef }) {
     lastTask.current = taskId
   }, [dataDomainRef, taskId])
   const settingsOpen = isSettingsOverlayPath(locationState.path)
-  const modelManagerOpen = isModelManagerPath(locationState.path)
+  const resourceEntry = isModelManagerPath(locationState.path) ? '/models'
+    : isPdfDetailPath(locationState.path) ? pdfPluginPath : path
   const locationRef = useRef(locationState)
   const historyRef = useRef(
     readSettingsHistory(history.state) ?? {
@@ -1291,6 +1293,7 @@ function App({ dataDomainRef }) {
     createSettingsRuntime({ models: Settings, pdf: PdfSettings })
   )
   const settingsPages = useSyncExternalStore(settingsRuntime.subscribe, settingsRuntime.getSnapshot)
+  const hasAppSettings = settingsNavigationGroups(settingsPages).length > 0
   const [settingsError, setSettingsError] = useState('')
   const [confirmation, setConfirmation] = useState(null)
   const confirmationRef = useRef(null)
@@ -1333,7 +1336,7 @@ function App({ dataDomainRef }) {
       const current = locationRef.current
       if (next === current.path) return
       if (isSettingsOverlayPath(current.path) && !confirmed &&
-        !sameModelManagerView(current.path, next) && !(await allowSettingsExit())) return
+        !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) && !(await allowSettingsExit())) return
       const state = settingsLocation(current, next)
       const meta = nextSettingsHistory(historyRef.current, current, next, replace)
       history[replace ? 'replaceState' : 'pushState'](
@@ -1435,7 +1438,7 @@ function App({ dataDomainRef }) {
         }
         if (
           isSettingsOverlayPath(current.path) &&
-          !sameModelManagerView(current.path, next) &&
+          !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) &&
           !confirmedTraversal &&
           !(await allowSettingsExit())
         ) {
@@ -1518,6 +1521,7 @@ function App({ dataDomainRef }) {
       ? [['/tasks', '任务', 'tasks']]
       : []),
     ...(settingsPages.some(page => page.id === 'models') ? [['/models', '模型', 'model']] : []),
+    ...(settingsPages.some(page => page.id === 'pdf') ? [[pdfPluginPath, 'PDF 组件', 'book']] : []),
   ]
 
   useEffect(() => {
@@ -1563,14 +1567,14 @@ function App({ dataDomainRef }) {
       <div className={`app-shell ${home ? 'welcome-shell' : ''} ${collapsed ? 'collapsed' : ''}`}>
         {home ? <header className="welcome-masthead">
           <Brand />
-          <WorkspaceNav pages={pages} path={modelManagerOpen ? '/models' : path} active={active} />
+          <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
           <div className="masthead-tools">
             {connection}{themeButton}
-            {features.includes('settings') && <a data-ui="icon" href="#/settings" aria-label="设置" title="设置"><Icon name="settings" /></a>}
+            {hasAppSettings && <a data-ui="icon" href="#/settings" aria-label="设置" title="设置"><Icon name="settings" /></a>}
           </div>
         </header> : <aside className="sidebar">
           <Brand />
-          <WorkspaceNav pages={pages} path={modelManagerOpen ? '/models' : path} active={active} />
+          <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
           <div className="sidebar-bottom">
             <button
               data-ui="quiet" className="collapse-button" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
@@ -1579,7 +1583,7 @@ function App({ dataDomainRef }) {
             >
               <Icon name={collapsed ? 'next' : 'back'} /><span>折叠侧栏</span>
             </button>
-            {features.includes('settings') && (
+            {hasAppSettings && (
               <a
                 data-ui="navigation" aria-current={isSettingsPath(locationState.path) ? 'page' : undefined} className={isSettingsPath(locationState.path) ? 'selected' : undefined}
                 href="#/settings"
