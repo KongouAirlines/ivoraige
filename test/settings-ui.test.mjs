@@ -607,3 +607,33 @@ test('shared connection edit puts impact before mutation, and a formal reference
     assert.equal(writes(calls).some(call => call.path.includes('/translate')), false)
   } finally { app.close() }
 })
+
+
+test('discarding a reviewed draft also discards its pending connection confirmation', async () => {
+  const app = fixture({ hash: '#/settings/models?new=1', initialSettings: twoConnections })
+  const { window, calls } = app
+  const btn = label => [...window.document.querySelectorAll('dialog button')].find(item => item.textContent.trim() === label)
+  const field = label => [...window.document.querySelectorAll('.model-settings label')]
+    .find(node => node.firstChild?.textContent?.trim().startsWith(label))
+  const choose = (select, value) => {
+    select.value = value
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  try {
+    const picker = await until(() => field('连接')?.querySelector('select'), 'connection picker missing')
+    choose(picker, 'existing:custom')
+    const model = await until(() => field('模型 ID')?.querySelector('input'), 'model input missing')
+    setInput(window, model, 'reviewed-model')
+    click(window, btn('提供商'))
+    const url = await until(() => field('端点 URL')?.querySelector('input'), 'endpoint input missing')
+    setInput(window, url, 'http://127.0.0.1:8765/v1')
+    click(window, await until(() => !btn('仅保存')?.disabled && btn('仅保存'), 'save not enabled'))
+    await until(() => btn('确认影响并保存'), 'impact panel was not shown')
+    click(window, [...window.document.querySelectorAll('.model-settings .tabs button')].find(item => item.textContent === '模型'))
+    choose(await until(() => field('连接')?.querySelector('select'), 'connection picker did not return'), 'existing:' + independentConnection)
+    click(window, await until(() => btn('放弃修改'), 'draft discard was not requested'))
+    await until(() => field('模型 ID')?.querySelector('input').value === '', 'new connection draft was not selected')
+    assert.equal(btn('确认影响并保存'), undefined)
+    assert.equal(writes(calls).some(call => call.method === 'PATCH'), false)
+  } finally { app.close() }
+})

@@ -73,6 +73,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   }, [api, available, refreshKey, readTick])
   useEffect(() => {
     if (!available) {
+      setReview(null)
       requestVersion.current += 1
       setSecret('')
       setBusy('')
@@ -91,6 +92,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     if (!shouldReplaceModelDraft({ available, settings, initializedView: initializedView.current,
       viewKey, form, baseline, secret })) return
     const next = viewForm(settings)
+    setReview(null)
     initializedView.current = viewKey
     setForm(next); setBaseline(next); setDraftRevisions(settings.revisions); setPresetId('')
   }, [settings, viewKey, available])
@@ -151,7 +153,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const catalogModel = activePreset?.models?.find(item => item.id === form.model)
   const choosePreset = async id => {
     if (!(await guard())) return
-    setPresetId(id); setSecret('')
+    setPresetId(id); setSecret(''); setReview(null)
     const selected = presets.find(item => item.id === id)
     setForm(selected ? formForPresetChoice(data.value, selected) : emptyModelForm(!!data.value?.runtimeTimeout))
     setMessage(''); setError('')
@@ -159,7 +161,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const reload = async () => {
     if (!available || busy || !(await guard())) return
     const version = ++requestVersion.current
-    setBusy('reload'); setError('')
+    setBusy('reload'); setError(''); setReview(null)
     try {
       const settings = (await api('/settings/modelconfig')).settings
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
@@ -183,7 +185,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       data.setValue(result.settings)
       setLoadError('')
-      const saved = { provider: result.settings.createdConnectionId ?? form.provider, model: form.model }
+      const saved = { provider: result.settings.createdConnectionId ?? body.provider, model: body.model }
       const next = modelForm(result.settings, saved.provider, saved.model)
       setForm(next); setBaseline(next); setDraftRevisions(result.settings.revisions); setReloadNeeded(false)
       setMessage(select ? '模型已保存，并设为当前翻译模型。' : '模型已保存；当前翻译模型保持原选择。')
@@ -376,7 +378,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   }
   const changeConnection = async value => {
     if (!(await guard())) return
-    setPresetId(''); setSecret(''); setMessage(''); setError('')
+    setPresetId(''); setSecret(''); setMessage(''); setError(''); setReview(null)
     const newForm = emptyModelForm(!!data.value?.runtimeTimeout)
     setForm(value === 'new' ? { ...newForm, newConnection: true } :
       value === 'legacy' ? newForm : modelForm(data.value, value.slice('existing:'.length), ''))
