@@ -119,12 +119,16 @@ test('second DSH mutation failure reports persisted route and preserves the fail
     provider: 'custom', model: 'scientific', unexpectedField: 'ignored before this fix',
   }), { code: 'INVALID_ARGUMENT' })
 
+  const destinationRevisions = async () => {
+    const { revisions } = await app.settings.get()
+    return { routesRevision: revisions.routes, selectedRevision: revisions.selected, allowCredentialDestinationChange: true }
+  }
   settings.mutate = (ns, ...args) => ns === 'ivoraige-model' ?
     Promise.reject(new KernelError('CONFLICT', 'selection changed',
       { expected: 0, actual: 1, secret: 'must-stay-private' })) : mutate(ns, ...args)
   try {
     await assert.rejects(app.operations.invoke('updateSettings', {
-      provider: 'custom', model: 'scientific', baseURL: 'http://127.0.0.1:9998/v1',
+      provider: 'custom', model: 'scientific', baseURL: 'http://127.0.0.1:9998/v1', ...await destinationRevisions(),
     }), error => {
       const envelope = errorEnvelope(error)
       assert.equal(envelope.status, 409)
@@ -139,7 +143,7 @@ test('second DSH mutation failure reports persisted route and preserves the fail
     Promise.reject(new KernelError('DSH_CUSTOM', 'internal detail')) : mutate(ns, ...args)
   try {
     await assert.rejects(app.operations.invoke('updateSettings', {
-      provider: 'custom', model: 'scientific', baseURL: 'http://127.0.0.1:9997/v1',
+      provider: 'custom', model: 'scientific', baseURL: 'http://127.0.0.1:9997/v1', ...await destinationRevisions(),
     }), error => {
       const envelope = errorEnvelope(error)
       assert.equal(envelope.status, 502)

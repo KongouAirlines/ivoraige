@@ -668,5 +668,6 @@ test('model creation recognizes first catalog route override and shows credentia
     click(window, btn('确认影响并保存'))
     const saved = await until(() => writes(calls).find(call => call.method === 'PATCH'), 'confirmed save did not run')
     assert.equal(JSON.parse(saved.body).allowCredentialDestinationChange, true)
+    await until(() => window.location.hash.includes('provider=deepseek&model=catalog-test'), 'confirmed save did not settle')
   } finally { app.close() }
 })

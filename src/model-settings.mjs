@@ -95,11 +95,11 @@ async function mutateSettings(settings, namespace, changes, revision) {
 // pi-ai's built-in adapters may resolve environment/OAuth credentials, and
 // DSH also looks up provider-scoped stored auth even if apiKeyEnv is absent.
 let catalogEndpoints
-function destinationImpact(current, route, provider) {
+function destinationImpact(current, route, provider, storedProviderAuth = false) {
   if (current?.baseURL === route.baseURL) return null
   const known = (catalogEndpoints ??= new Map(builtinProviders().map(item => [item.id, item.baseUrl])))
   const catalog = getBuiltinModels(provider)
-  if (!current && !known.has(provider) && !catalog.length) return null // First binding for a custom identity.
+  if (!current && !known.has(provider) && !catalog.length && !storedProviderAuth) return null // First binding for a custom identity.
   const classify = value => {
     try {
       const url = new URL(value)
@@ -119,8 +119,8 @@ function destinationImpact(current, route, provider) {
   return { requiresConfirmation: true, origins: [...new Set(after.map(entry => entry.origin))] }
 }
 
-function assertCredentialDestinationChange(current, route, provider, input) {
-  if (!destinationImpact(current, route, provider)) return
+function assertCredentialDestinationChange(current, route, provider, input, storedProviderAuth = false) {
+  if (!destinationImpact(current, route, provider, storedProviderAuth)) return
   if (input.allowCredentialDestinationChange !== true ||
       input.routesRevision === undefined || input.selectedRevision === undefined)
     throw new KernelError('PRECONDITION_FAILED', 'Confirm credential use at the changed endpoint before saving',
@@ -266,7 +266,15 @@ export class ModelSettings extends Service {
     return { routeForm, modelForm, providers: routeForm.value?.providers ?? {} }
   }
 
-  referenceImpact({ connectionId, model, candidateBaseURL }, { routeForm, modelForm, providers } = this.referenceForms()) {
+  async providerAuthRetained(provider) {
+    // DSH's pi-ai credential records are keyed by provider identity. Read
+    // existence only: a removed route may still own an earlier auth record.
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(provider)) return false
+    const info = await this.ctx.credentials.describeRecord?.('llm-pi-ai/' + provider)
+    return info?.configured === true
+  }
+
+  async referenceImpact({ connectionId, model, candidateBaseURL }, { routeForm, modelForm, providers } = this.referenceForms()) {
     const route = Object.hasOwn(providers, connectionId) ? providers[connectionId] : undefined
     const models = this.savedModels(providers).filter(row => row.provider === connectionId &&
       (model === undefined || row.model === model)).map(row => row.model)
@@ -288,7 +296,8 @@ export class ModelSettings extends Service {
     if (usesPreview) blockers.push('preview-default')
     const inheritedRoute = routeForm.base?.providers?.[connectionId]
     const destination = candidateBaseURL === undefined ? null : destinationImpact(route,
-      { ...route, baseURL: candidateBaseURL === null ? inheritedRoute?.baseURL : nonempty(candidateBaseURL, 'baseURL') }, connectionId)
+      { ...route, baseURL: candidateBaseURL === null ? inheritedRoute?.baseURL : nonempty(candidateBaseURL, 'baseURL') },
+      connectionId, !route && await this.providerAuthRetained(connectionId))
     if ((model === undefined && inheritedRoute) || (model !== undefined &&
         (inheritedRoute?.models?.some(item => item.id === model) ||
         Object.hasOwn(inheritedRoute?.modelOverrides ?? {}, model)))) blockers.push('inherited')
@@ -365,7 +374,7 @@ export class ModelSettings extends Service {
     const { connectionId, model, selectedRevision, routesRevision } = input
     const forms = this.referenceForms()
     this.assertReferenceRevisions(input, forms)
-    const impact = this.referenceImpact(input, forms)
+    const impact = await this.referenceImpact(input, forms)
     if (impact.blockers.length) throw new KernelError('PRECONDITION_FAILED',
       'The model or connection cannot be removed until its current references are repaired', { blockers: impact.blockers })
     const current = forms.providers[connectionId]
@@ -503,7 +512,8 @@ export class ModelSettings extends Service {
     }
     const inheritedBaseURL = forms.find(row => row.ns === ROUTES_NS)?.base?.providers?.[provider]?.baseURL
     assertCredentialDestinationChange(currentRoute,
-      { ...route, baseURL: route.baseURL ?? inheritedBaseURL }, provider, input)
+      { ...route, baseURL: route.baseURL ?? inheritedBaseURL }, provider, input,
+      !currentRoute && !newConnection && await this.providerAuthRetained(provider))
     if (compat === null) delete route.compat
     else if (compat !== undefined) route.compat = structuredClone(compat)
     if (existingModels.length || !catalogModels.length) {

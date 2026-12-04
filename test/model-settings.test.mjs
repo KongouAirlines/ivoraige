@@ -624,7 +624,7 @@ test('first built-in override and existing provider auth require explicit cross-
   const getRevisions = view => ({ routesRevision: view.revisions.routes, selectedRevision: view.revisions.selected })
   const fresh = await app.settings.get()
   assert.equal(fresh.routes.deepseek, undefined)
-  const first = app.settings.referenceImpact({ connectionId: 'deepseek', candidateBaseURL: override })
+  const first = await app.settings.referenceImpact({ connectionId: 'deepseek', candidateBaseURL: override })
   assert.deepEqual(first.destination, { requiresConfirmation: true, origins: ['https://other.example'] })
   assert.doesNotMatch(JSON.stringify(first), /fake-user|secret|token=hidden/)
   const change = { ...selected, baseURL: 'https://other.example/v2' }
@@ -638,17 +638,18 @@ test('first built-in override and existing provider auth require explicit cross-
   // An ordinary built-in default or explicit path on the identical origin is
   // not sent through the credential reauthorization gate.
   const sameOrigin = new URL('/some-path', builtin.baseUrl).href
-  assert.equal(app.settings.referenceImpact({ connectionId: 'deepseek', candidateBaseURL: sameOrigin }).destination, null)
+  assert.equal((await app.settings.referenceImpact({ connectionId: 'deepseek', candidateBaseURL: sameOrigin })).destination, null)
   const existing = await app.settings.update({ ...selected, baseURL: sameOrigin })
   assert.equal(existing.routes.deepseek.apiKeyEnv, undefined)
-  const explicit = await app.settings.update({ ...change, ...getRevisions(existing), allowCredentialDestinationChange: true })
+  const explicit = await app.settings.updateConnection({ connectionId: 'deepseek', baseURL: change.baseURL,
+    ...getRevisions(existing), allowCredentialDestinationChange: true })
   assert.equal(new URL(explicit.routes.deepseek.baseURL).origin, 'https://other.example')
 
   // Existing custom routes may also have provider-scoped auth when no
   // apiKeyEnv field exists. New explicit custom identities remain allowed.
   const created = await app.settings.update({ provider: 'fresh-custom', model: 'm', newConnection: true,
     api: 'openai-completions', baseURL: 'http://127.0.0.1:8120', contextWindow: 8192, maxTokens: 256,
-    ...getRevisions(explicit) })
+    ...getRevisions(await app.settings.get()) })
   const connectionId = created.createdConnectionId
   const edit = { connectionId, baseURL: 'http://127.0.0.1:8121', ...getRevisions(created) }
   assert.equal(created.routes[connectionId].apiKeyEnv, undefined)
@@ -656,4 +657,23 @@ test('first built-in override and existing provider auth require explicit cross-
   assert.equal((await app.settings.get()).routes[connectionId].baseURL, 'http://127.0.0.1:8120')
   assert.equal((await app.settings.updateConnection({ ...edit, allowCredentialDestinationChange: true }))
     .routes[connectionId].baseURL, 'http://127.0.0.1:8121')
+})
+
+
+test('a legacy custom identity with retained DSH auth is not treated as a new connection', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-retained-provider-auth-'))
+  const app = await bootModelSettings({ directory })
+  t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
+  const provider = 'removed-local'
+  await app.ctx.credentials.modifyRecord('llm-pi-ai/' + provider, () => ({ kind: 'api-key', key: 'synthetic-local-fixture' }))
+  const baseURL = 'http://127.0.0.1:8400/v1'
+  const { destination, revisions } = await app.settings.referenceImpact({ connectionId: provider, candidateBaseURL: baseURL })
+  assert.deepEqual(destination, { requiresConfirmation: true, origins: ['http://127.0.0.1:8400'] })
+  const request = { provider, model: 'fixture', api: 'openai-completions', baseURL, contextWindow: 8192, maxTokens: 256,
+    routesRevision: revisions.routes, selectedRevision: revisions.selected }
+  await assert.rejects(app.settings.update(request), { code: 'PRECONDITION_FAILED' })
+  assert.equal((await app.settings.get()).routes[provider], undefined)
+  const saved = await app.settings.update({ ...request, allowCredentialDestinationChange: true })
+  assert.equal(saved.routes[provider].baseURL, baseURL)
+  assert.doesNotMatch(JSON.stringify(saved), /synthetic-local-fixture/)
 })

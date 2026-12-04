@@ -86,7 +86,7 @@ function settingsHandlers(ctx, ops) {
     getSettings: async () => ({ settings: await ops.settings().get() }),
     updateSettings: async p => ({ settings: await ops.changeModel(() => ops.settings().update(p)) }),
     updatePreviewSettings: async p => ({ settings: await ops.withModelAdmission(() => ops.settings().updatePreview(p)) }),
-    getModelReferenceImpact: async p => ({ impact: ops.settings().referenceImpact(p) }),
+    getModelReferenceImpact: async p => ({ impact: await ops.settings().referenceImpact(p) }),
     updateModelConnection: async p => ({ settings: await ops.changeModel(() => ops.settings().updateConnection(p)) }),
     removeModelReference: async p => ({ settings: await ops.changeModel(() => ops.settings().removeReference(p)) }),
     clearTranslationModel: async p => ({ settings: await ops.changeModel(() => ops.settings().clearSelection(p)) }),
