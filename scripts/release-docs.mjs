@@ -8,7 +8,7 @@ export const guideNames = ['installation-guide.md', 'workbench-guide.md', 'pdf-g
 export const rootNames = ['README.md', 'README.zh-CN.md', 'THIRD_PARTY.md', 'CONTRIBUTING.md', 'SECURITY.md']
 export const licenseNames = ['LICENSE', 'COPYING', 'COPYING.LESSER']
 export const guideDir = 'docs/plan/0.1.0'
-const origin = 'https://github.com/KongouAirlines/ivaraige'
+const origin = 'https://github.com/KongouAirlines/ivoraige'
 
 function git(root, ...args) { return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() }
 export async function releaseInfo(root) {
@@ -125,7 +125,7 @@ export async function validatePackagedLinks(destination, info = null) {
   const failures = []
   for (const name of docs) {
     const content = await readFile(join(destination, name), 'utf8')
-    if (info?.sourceCommit && new RegExp(`https://github\\.com/KongouAirlines/ivaraige/(?:blob|tree)/main/`).test(content))
+    if (info?.sourceCommit && new RegExp(`https://github\\.com/KongouAirlines/ivoraige/(?:blob|tree)/main/`).test(content))
       failures.push(`${name}: mutable main source link remains`)
     for (const match of content.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
       const href = match[1].split('#')[0]

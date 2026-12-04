@@ -2,9 +2,9 @@
 
 - ID: pdf-store-relocation
 - 状态: 处理中
-- 实施分支／PR: codex/0.1.0-pdf-source-ownership；[PR #10](https://github.com/KongouAirlines/ivaraige/pull/10)、[PR #12](https://github.com/KongouAirlines/ivaraige/pull/12)；安装验证 codex/0.1.0-installation；MCP 与数据根搬迁验证 codex/0.1.0-mcp
+- 实施分支／PR: codex/0.1.0-pdf-source-ownership；[PR #10](https://github.com/KongouAirlines/ivoraige/pull/10)、[PR #12](https://github.com/KongouAirlines/ivoraige/pull/12)；安装验证 codex/0.1.0-installation；MCP 与数据根搬迁验证 codex/0.1.0-mcp
 - 类型: 改进
-- 发现依据: 2026-10-08，审阅已合入的 [PDF PR #7](https://github.com/KongouAirlines/ivaraige/pull/7) 与本地 `src/adapters/pdf.mjs`、`test/pdf-import-tasks.test.mjs`；本次为代码路径推断，未执行跨目录迁移验收。
+- 发现依据: 2026-10-08，审阅已合入的 [PDF PR #7](https://github.com/KongouAirlines/ivoraige/pull/7) 与本地 `src/adapters/pdf.mjs`、`test/pdf-import-tasks.test.mjs`；本次为代码路径推断，未执行跨目录迁移验收。
 - 目标分支: main
 
 ## 问题与影响

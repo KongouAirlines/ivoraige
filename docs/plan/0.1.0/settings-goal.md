@@ -1,6 +1,6 @@
 # 独立设置窗口与插件设置页面规划
 
-2026-10-07 修订。分支 `codex/0.1.0-settings` 的规划提交已重放到本次 fetch 后的远端 `main`：`a683f9b`，包含已合并的 [模型修复 PR #6](https://github.com/KongouAirlines/ivaraige/pull/6)、[PDF PR #7](https://github.com/KongouAirlines/ivaraige/pull/7) 和版本命名规则 PR #8。只重放设置规划提交，不重复带入已 squash 合并的修复历史。后续实现与验收在本分支持续推进，实际结果见文末。
+2026-10-07 修订。分支 `codex/0.1.0-settings` 的规划提交已重放到本次 fetch 后的远端 `main`：`a683f9b`，包含已合并的 [模型修复 PR #6](https://github.com/KongouAirlines/ivoraige/pull/6)、[PDF PR #7](https://github.com/KongouAirlines/ivoraige/pull/7) 和版本命名规则 PR #8。只重放设置规划提交，不重复带入已 squash 合并的修复历史。后续实现与验收在本分支持续推进，实际结果见文末。
 
 事项的当前状态、认领范围和处理记录统一见 [plugin-settings-window](../follow-ups/plugin-settings-window.md)。本文件维护方案、阶段和验收清单，不另维护后续事项状态表；开始阶段时按 [跟踪规则](../follow-ups/README.md) 核对目标和参与分支的已提交快照。
 
@@ -81,4 +81,4 @@ ivoraige 当前是静态 React SPA＋REST/SSE，不是完整 DSH client composit
 - [x] 键盘、焦点、主题及窄屏检查通过。
 - [x] 验证及限制更新入文档，提供体验 PR；Merge 等用户确认。
 
-实施进展：已完成 [DSH 最小装配与依赖验证](settings-dsh.md) 及本机自动化、浏览器与安装包验收。实际结果见 [实施记录](README.md)；实现提交三系统 Node 24 CI 通过，已创建 [PR #9](https://github.com/KongouAirlines/ivaraige/pull/9)，等待人工验收与 Merge，最终检查以 PR 状态为准。PDF 浏览器检查使用协议夹具验证页码和编辑状态，不重复声称原生 PDF 排版验收。
+实施进展：已完成 [DSH 最小装配与依赖验证](settings-dsh.md) 及本机自动化、浏览器与安装包验收。实际结果见 [实施记录](README.md)；实现提交三系统 Node 24 CI 通过，已创建 [PR #9](https://github.com/KongouAirlines/ivoraige/pull/9)，等待人工验收与 Merge，最终检查以 PR 状态为准。PDF 浏览器检查使用协议夹具验证页码和编辑状态，不重复声称原生 PDF 排版验收。
