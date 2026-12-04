@@ -174,13 +174,19 @@ test('actual queued model request keeps admitted timeout through global edit, pa
   assert.equal(f.app.records.getTask(second).state, 'paused')
   assert.deepEqual(f.app.records.getTask(second).modelAdmission, admitted.modelAdmission)
   const alternate = 'http://127.0.0.1:1/v1'
-  await f.app.settings.update(modelSettings(alternate, null))
+  const changeDestination = async baseURL => {
+    const { revisions } = await f.app.settings.get()
+    return f.app.settings.update({ ...modelSettings(baseURL, null),
+      allowCredentialDestinationChange: true, routesRevision: revisions.routes, selectedRevision: revisions.selected })
+  }
+  await assert.rejects(f.app.settings.update(modelSettings(alternate, null)), { code: 'PRECONDITION_FAILED' })
+  await changeDestination(alternate)
   await f.app.operations.invoke('resumeTask', { taskId: second })
   const mismatch = await f.app.tasks.wait(second)
   assert.equal(mismatch.state, 'failed')
   assert.equal(mismatch.stats.llmCalls, 0)
   assert.match(mismatch.error.message, /Model configuration changed since task admission/)
-  await f.app.settings.update(modelSettings(url, null))
+  await changeDestination(url)
   await f.app.operations.invoke('resumeTask', { taskId: second })
   const resumed = await f.app.tasks.wait(second)
   assert.equal(resumed.state, 'succeeded', JSON.stringify(resumed.error))
