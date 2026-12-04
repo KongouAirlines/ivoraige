@@ -251,12 +251,14 @@ test('clearing route fields and catalog capacity restores installed defaults', a
     await rm(directory, { recursive: true, force: true })
   })
   const model = getBuiltinModels('deepseek')[0].id
-  await app.settings.update({ provider: 'deepseek', model, api: 'openai-completions',
+  const consent = settings => ({ allowCredentialDestinationChange: true,
+    routesRevision: settings.revisions.routes, selectedRevision: settings.revisions.selected })
+  const configured = await app.settings.update({ provider: 'deepseek', model, api: 'openai-completions',
     baseURL: 'https://example.invalid/v1', credentialRef: 'DEEPSEEK_TEST_KEY',
-    reasoning: 'medium', contextWindow: 65536, maxTokens: 4096 })
+    reasoning: 'medium', contextWindow: 65536, maxTokens: 4096, ...consent(await app.settings.get()) })
   const cleared = await app.settings.update({ provider: 'deepseek', model,
     api: null, baseURL: null, credentialRef: null, reasoning: null,
-    contextWindow: null, maxTokens: null, reasoningEfforts: null })
+    contextWindow: null, maxTokens: null, reasoningEfforts: null, ...consent(configured) })
   assert.equal(cleared.routes.deepseek.api, undefined)
   assert.equal(cleared.routes.deepseek.baseURL, undefined)
   assert.equal(cleared.routes.deepseek.apiKeyEnv, undefined)
@@ -493,4 +495,185 @@ test('native DSH CAS races map to public conflicts at both settings writes', asy
     assert.equal(Boolean(after.routes.local), phase === 'selected')
     assert.deepEqual(after.selected, before.selected)
   }
+})
+
+test('independent connections in one provider family keep actual requests and credentials disjoint', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-independent-connections-'))
+  const store = join(directory, 'records.sqlite')
+  const settingsDir = join(directory, 'settings')
+  const requests = []
+  const servers = []
+  let app
+  t.after(async () => {
+    if (app) await app.dispose()
+    await Promise.all(servers.map(server => {
+      server.closeAllConnections()
+      return new Promise(resolve => server.close(resolve))
+    }))
+    await rm(directory, { recursive: true, force: true })
+  })
+  async function endpoint(name) {
+    const server = createServer(async (request, response) => {
+      let body = ''
+      for await (const chunk of request) body += chunk
+      requests.push([name, request.headers.authorization, JSON.parse(body).model])
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.end([
+        { choices: [{ delta: { content: name }, index: 0, finish_reason: null }] },
+        { choices: [{ delta: {}, index: 0, finish_reason: 'stop' }] },
+      ].map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') + 'data: [DONE]\n\n')
+    })
+    servers.push(server)
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    return 'http://127.0.0.1:' + server.address().port + '/v1'
+  }
+  const legacyURL = await endpoint('legacy'), otherURL = await endpoint('other')
+  app = await createApp({ store, settingsDir })
+  const capacity = { contextWindow: 8192, maxTokens: 512 }
+  const legacy = await app.settings.update({ provider: 'local-family', model: 'same-model',
+    api: 'openai-completions', baseURL: legacyURL, credentialRef: 'IVORAIGE_A_KEY', ...capacity })
+  assert.deepEqual(legacy.connections, [{ id: 'local-family', provider: 'local-family', explicit: false }])
+  const newRequest = { provider: 'local-family', model: 'same-model', api: 'openai-completions',
+    baseURL: otherURL, credentialRef: 'IVORAIGE_B_KEY', newConnection: true, select: false, ...capacity,
+    routesRevision: legacy.revisions.routes, selectedRevision: legacy.revisions.selected }
+  const { settings: created } = await app.operations.invoke('updateSettings', newRequest)
+  const id = created.createdConnectionId
+  assert.notEqual(id, 'local-family')
+  assert.deepEqual(created.selected, legacy.selected)
+  assert.deepEqual(created.connections.find(connection => connection.id === id),
+    { id, provider: 'local-family', explicit: true })
+  assert.equal(created.routes['local-family'].baseURL, legacyURL)
+  assert.equal(created.routes[id].baseURL, otherURL)
+  await assert.rejects(app.operations.invoke('updateSettings', newRequest), { code: 'CONFLICT' })
+  const shared = await app.settings.update({ provider: id, model: 'extra-model', select: false, ...capacity })
+  assert.deepEqual(shared.routes[id].models.map(item => item.id), ['same-model', 'extra-model'])
+  assert.equal(shared.connections.length, 2)
+  assert.equal(shared.routes[id].apiKeyEnv, 'IVORAIGE_B_KEY')
+  await app.settings.setCredential({ ref: 'IVORAIGE_A_KEY', value: 'fixture-a-key' })
+  await app.settings.setCredential({ ref: 'IVORAIGE_B_KEY', value: 'fixture-b-key' })
+  const reference = { connectionId: id, model: 'same-model' }
+  const initial = await app.settings.get()
+  assert.equal(initial.previewDefault, null)
+  assert.ok(initial.previewOptions.some(item => item.connectionId === 'local-family' && item.model === 'same-model'))
+  const { settings: withPreview } = await app.operations.invoke('updatePreviewSettings', {
+    reference, selectedRevision: initial.revisions.selected, routesRevision: initial.revisions.routes,
+  })
+  assert.deepEqual(withPreview.previewDefault, { ...reference, unavailableReason: null })
+  assert.deepEqual(withPreview.selected, initial.selected)
+  assert.deepEqual(withPreview.routes, initial.routes)
+  assert.deepEqual(withPreview.savedModels, initial.savedModels)
+  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
+    reference: null, selectedRevision: initial.revisions.selected,
+  }), { code: 'CONFLICT' })
+  assert.deepEqual(requests, [])
+  await app.dispose()
+  app = await createApp({ store, settingsDir })
+  assert.deepEqual((await app.settings.get()).connections, shared.connections)
+  assert.deepEqual((await app.settings.get()).previewDefault, { ...reference, unavailableReason: null })
+  assert.deepEqual(app.settings.resolve(), legacy.selected)
+  const basis = { sourceText: 'A test.', sourceLang: 'en', targetLang: 'zh-CN', effectiveContext: {},
+    effectiveTarget: {}, termConstraintSetId: 'none' }
+  const model = app.ctx.get('ivoraige.translationModel')
+  const pinned = await model.preflight({ basis })
+  assert.equal((await model.translate({ basis })).text, 'legacy')
+  await app.settings.update({ provider: id, model: 'same-model', selectOnly: true })
+  assert.notEqual(model.configuration().configurationId, pinned.configurationId)
+  await assert.rejects(model.translate({ basis, pinned }), { code: 'PRECONDITION_FAILED' })
+  assert.equal((await model.translate({ basis })).text, 'other')
+  await app.settings.update({ provider: id, model: 'extra-model', selectOnly: true })
+  assert.deepEqual((await app.settings.get()).previewDefault, { ...reference, unavailableReason: null })
+  assert.equal((await model.translate({ basis })).text, 'other')
+  assert.deepEqual(requests, [
+    ['legacy', 'Bearer fixture-a-key', 'same-model'],
+    ['other', 'Bearer fixture-b-key', 'same-model'],
+    ['other', 'Bearer fixture-b-key', 'extra-model'],
+  ])
+
+  const beforeRemoval = await app.settings.get()
+  await app.settings.update({ provider: 'local-family', model: 'same-model', selectOnly: true })
+  const form = app.ctx.settings.describe().find(item => item.ns === 'llm-pi-ai')
+  const { [id]: removed, ...remaining } = form.value.providers
+  await app.ctx.settings.mutate('llm-pi-ai', [{ op: 'set', path: ['providers'], value: remaining }], form.revision)
+  const unavailable = await app.settings.get()
+  assert.deepEqual(unavailable.previewDefault, { ...reference, unavailableReason: 'connection-missing' })
+  assert.ok(!unavailable.previewOptions.some(item => item.connectionId === id))
+  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
+    reference, selectedRevision: unavailable.revisions.selected, routesRevision: beforeRemoval.revisions.routes,
+  }), { code: 'CONFLICT' })
+  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
+    reference, selectedRevision: unavailable.revisions.selected, routesRevision: unavailable.revisions.routes,
+  }), { code: 'PRECONDITION_FAILED' })
+  const { settings: cleared } = await app.operations.invoke('updatePreviewSettings', {
+    reference: null, selectedRevision: unavailable.revisions.selected,
+  })
+  assert.equal(cleared.previewDefault, null)
+  assert.deepEqual(cleared.selected, unavailable.selected)
+  assert.equal(requests.length, 3)
+  await app.dispose()
+  app = await createApp({ store, settingsDir })
+  assert.equal((await app.settings.get()).previewDefault, null)
+})
+
+test('first built-in override and existing provider auth require explicit cross-origin confirmation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-catalog-auth-impact-'))
+  const app = await bootModelSettings({ directory })
+  t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
+  const builtin = getBuiltinModels('deepseek')[0]
+  const selected = { provider: 'deepseek', model: builtin.id }
+  const override = 'https://fake-user:secret@other.example/v2?token=hidden'
+  const getRevisions = view => ({ routesRevision: view.revisions.routes, selectedRevision: view.revisions.selected })
+  const fresh = await app.settings.get()
+  assert.equal(fresh.routes.deepseek, undefined)
+  const first = await app.settings.referenceImpact({ connectionId: 'deepseek', candidateBaseURL: override })
+  assert.deepEqual(first.destination, { requiresConfirmation: true, origins: ['https://other.example'] })
+  assert.doesNotMatch(JSON.stringify(first), /fake-user|secret|token=hidden/)
+  const change = { ...selected, baseURL: 'https://other.example/v2' }
+  await assert.rejects(app.settings.update({ ...change, ...getRevisions(fresh) }), {
+    code: 'PRECONDITION_FAILED',
+  })
+  await assert.rejects(app.settings.update({ ...change, allowCredentialDestinationChange: true }), {
+    code: 'PRECONDITION_FAILED',
+  })
+  assert.equal((await app.settings.get()).routes.deepseek, undefined)
+  // An ordinary built-in default or explicit path on the identical origin is
+  // not sent through the credential reauthorization gate.
+  const sameOrigin = new URL('/some-path', builtin.baseUrl).href
+  assert.equal((await app.settings.referenceImpact({ connectionId: 'deepseek', candidateBaseURL: sameOrigin })).destination, null)
+  const existing = await app.settings.update({ ...selected, baseURL: sameOrigin })
+  assert.equal(existing.routes.deepseek.apiKeyEnv, undefined)
+  const explicit = await app.settings.updateConnection({ connectionId: 'deepseek', baseURL: change.baseURL,
+    ...getRevisions(existing), allowCredentialDestinationChange: true })
+  assert.equal(new URL(explicit.routes.deepseek.baseURL).origin, 'https://other.example')
+
+  // Existing custom routes may also have provider-scoped auth when no
+  // apiKeyEnv field exists. New explicit custom identities remain allowed.
+  const created = await app.settings.update({ provider: 'fresh-custom', model: 'm', newConnection: true,
+    api: 'openai-completions', baseURL: 'http://127.0.0.1:8120', contextWindow: 8192, maxTokens: 256,
+    ...getRevisions(await app.settings.get()) })
+  const connectionId = created.createdConnectionId
+  const edit = { connectionId, baseURL: 'http://127.0.0.1:8121', ...getRevisions(created) }
+  assert.equal(created.routes[connectionId].apiKeyEnv, undefined)
+  await assert.rejects(app.settings.updateConnection(edit), { code: 'PRECONDITION_FAILED' })
+  assert.equal((await app.settings.get()).routes[connectionId].baseURL, 'http://127.0.0.1:8120')
+  assert.equal((await app.settings.updateConnection({ ...edit, allowCredentialDestinationChange: true }))
+    .routes[connectionId].baseURL, 'http://127.0.0.1:8121')
+})
+
+
+test('a legacy custom identity with retained DSH auth is not treated as a new connection', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-retained-provider-auth-'))
+  const app = await bootModelSettings({ directory })
+  t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
+  const provider = 'removed-local'
+  await app.ctx.credentials.modifyRecord('llm-pi-ai/' + provider, () => ({ kind: 'api-key', key: 'synthetic-local-fixture' }))
+  const baseURL = 'http://127.0.0.1:8400/v1'
+  const { destination, revisions } = await app.settings.referenceImpact({ connectionId: provider, candidateBaseURL: baseURL })
+  assert.deepEqual(destination, { requiresConfirmation: true, origins: ['http://127.0.0.1:8400'] })
+  const request = { provider, model: 'fixture', api: 'openai-completions', baseURL, contextWindow: 8192, maxTokens: 256,
+    routesRevision: revisions.routes, selectedRevision: revisions.selected }
+  await assert.rejects(app.settings.update(request), { code: 'PRECONDITION_FAILED' })
+  assert.equal((await app.settings.get()).routes[provider], undefined)
+  const saved = await app.settings.update({ ...request, allowCredentialDestinationChange: true })
+  assert.equal(saved.routes[provider].baseURL, baseURL)
+  assert.doesNotMatch(JSON.stringify(saved), /synthetic-local-fixture/)
 })

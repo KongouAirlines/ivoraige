@@ -76,10 +76,20 @@ function recordHandlers(ctx, ops) {
   }
 }
 
-function settingsHandlers(ops) {
+function settingsHandlers(ctx, ops) {
+  const runtime = () => ctx.get('ivoraige.runtimeSettings')
   return {
+    getRuntimeSettings: async () => ({ settings: runtime().get() }),
+    // Translation admission and default edits share ordering, but editing a
+    // default does not mutate the pinned settings of an active task.
+    updateRuntimeSettings: async p => ({ settings: await ops.withModelAdmission(() => runtime().update(p)) }),
     getSettings: async () => ({ settings: await ops.settings().get() }),
     updateSettings: async p => ({ settings: await ops.changeModel(() => ops.settings().update(p)) }),
+    updatePreviewSettings: async p => ({ settings: await ops.withModelAdmission(() => ops.settings().updatePreview(p)) }),
+    getModelReferenceImpact: async p => ({ impact: await ops.settings().referenceImpact(p) }),
+    updateModelConnection: async p => ({ settings: await ops.changeModel(() => ops.settings().updateConnection(p)) }),
+    removeModelReference: async p => ({ settings: await ops.changeModel(() => ops.settings().removeReference(p)) }),
+    clearTranslationModel: async p => ({ settings: await ops.changeModel(() => ops.settings().clearSelection(p)) }),
     setCredential: async p => ops.changeModel(() => ops.settings().setCredential(p)),
   }
 }
@@ -132,12 +142,14 @@ export function apply(ctx) {
     const catalog = ctx.get('ivoraige.operationCatalog')
     const ops = ctx.get('ivoraige.operations')
     const handlers = { ...capabilityHandlers(ctx, ops), ...recordHandlers(ctx, ops),
-      ...settingsHandlers(ops), ...promptHandlers(ctx), ...componentHandlers(ops) }
+      ...settingsHandlers(ctx, ops), ...promptHandlers(ctx), ...componentHandlers(ops) }
     for (const [id, handler] of Object.entries(handlers)) {
       const requires = id === 'capabilities' ? ['ivoraige.outputs'] :
         ['getPromptLibrary', 'copyPrompt', 'updatePrompt', 'bindPrompt', 'restorePrompt', 'resolvePrompt'].includes(id) ? ['ivoraige.prompts'] :
         id.startsWith('component') ? ['ivoraige.components'] :
-          ['getSettings', 'updateSettings', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
+          ['getRuntimeSettings', 'updateRuntimeSettings'].includes(id) ? ['ivoraige.runtimeSettings'] :
+          ['getSettings', 'updateSettings', 'updatePreviewSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
+            'clearTranslationModel', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
             id === 'importDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.parse', 'ivoraige.import'] :
             ['writeRevision', 'acceptRevision'].includes(id) ? ['ivoraige.records', 'ivoraige.parse'] :
             id === 'exportDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.export', 'ivoraige.outputs'] :

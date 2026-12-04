@@ -42,9 +42,9 @@ test('capabilities settings entry follows model and PDF pages independently', as
   t.after(() => rm(directory, { recursive: true, force: true }))
   const cases = [
     [{}, []],
-    [{ settingsDir: join(directory, 'models') }, ['models']],
+    [{ settingsDir: join(directory, 'models') }, ['models', 'runtime']],
     [{ pdf: { command: 'missing' } }, ['pdf']],
-    [{ settingsDir: join(directory, 'both'), pdf: { command: 'missing' } }, ['models', 'pdf']],
+    [{ settingsDir: join(directory, 'both'), pdf: { command: 'missing' } }, ['models', 'runtime', 'pdf']],
   ]
   for (const [options, expected] of cases) {
     const app = await createApp({ store: join(directory, `${expected.join('-') || 'none'}.sqlite`), ...options })
@@ -73,7 +73,8 @@ test('a profile created before settings pages upgrades without losing its saved 
   const bundle = join(directory, 'node_modules', 'ivoraige-model-settings', 'cordis.patch.yml')
   const patch = JSON.parse(await readFile(bundle, 'utf8'))
   patch[0].insert = patch[0].insert.filter(item => item.id !== 'settings-pages')
-  await writeFile(bundle, JSON.stringify(patch) + '\n')
+  const savedPatch = patch.filter(step => !step.insert?.some(item => item.id === 'ivoraige-runtime'))
+  await writeFile(bundle, JSON.stringify(savedPatch) + '\n')
 
   boot = await bootModelSettings({ directory })
   const upgraded = JSON.parse(await readFile(bundle, 'utf8'))[0].insert
@@ -84,10 +85,10 @@ test('a profile created before settings pages upgrades without losing its saved 
   assert.deepEqual(after.selected, before.selected)
   assert.deepEqual(after.savedModels, before.savedModels)
   assert.deepEqual(after.routes, before.routes)
-  assert.deepEqual(boot.ctx.get('ivoraige.settingsPages').list().map(page => page.id), ['models'])
+  assert.deepEqual(boot.ctx.get('ivoraige.settingsPages').list().map(page => page.id), ['models', 'runtime'])
   await boot.dispose()
   boot = await bootModelSettings({ directory })
-  assert.equal(boot.ctx.get('ivoraige.settingsPages').list().length, 1)
+  assert.deepEqual(boot.ctx.get('ivoraige.settingsPages').list().map(page => page.id), ['models', 'runtime'])
 })
 
 test('second DSH mutation failure reports persisted route and preserves the failed selection', async t => {
@@ -118,12 +119,16 @@ test('second DSH mutation failure reports persisted route and preserves the fail
     provider: 'custom', model: 'scientific', unexpectedField: 'ignored before this fix',
   }), { code: 'INVALID_ARGUMENT' })
 
+  const destinationRevisions = async () => {
+    const { revisions } = await app.settings.get()
+    return { routesRevision: revisions.routes, selectedRevision: revisions.selected, allowCredentialDestinationChange: true }
+  }
   settings.mutate = (ns, ...args) => ns === 'ivoraige-model' ?
     Promise.reject(new KernelError('CONFLICT', 'selection changed',
       { expected: 0, actual: 1, secret: 'must-stay-private' })) : mutate(ns, ...args)
   try {
     await assert.rejects(app.operations.invoke('updateSettings', {
-      provider: 'custom', model: 'scientific', baseURL: 'http://127.0.0.1:9998/v1',
+      provider: 'custom', model: 'scientific', baseURL: 'http://127.0.0.1:9998/v1', ...await destinationRevisions(),
     }), error => {
       const envelope = errorEnvelope(error)
       assert.equal(envelope.status, 409)
@@ -138,7 +143,7 @@ test('second DSH mutation failure reports persisted route and preserves the fail
     Promise.reject(new KernelError('DSH_CUSTOM', 'internal detail')) : mutate(ns, ...args)
   try {
     await assert.rejects(app.operations.invoke('updateSettings', {
-      provider: 'custom', model: 'scientific', baseURL: 'http://127.0.0.1:9997/v1',
+      provider: 'custom', model: 'scientific', baseURL: 'http://127.0.0.1:9997/v1', ...await destinationRevisions(),
     }), error => {
       const envelope = errorEnvelope(error)
       assert.equal(envelope.status, 502)

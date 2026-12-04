@@ -1,3 +1,4 @@
+import { pdfPluginPath } from './settings-navigation.mjs'
 import React, { useEffect, useState } from 'react'
 import { allPages } from './client.mjs'
 import { documentPath, openImported, taskPath } from './navigation.mjs'
@@ -90,8 +91,8 @@ export function Welcome({ epoch, capabilities, tasks, documents }) {
         {hasDocs && !docs.loading && !docs.error && recent.length === 0 && pdfHelp &&
           capabilities.features.includes('component-installation') && !capabilities.inputFormats?.includes('pdf') &&
           <aside className="quiet-panel welcome-setup">
-            <p>PDF 组件按需安装。翻译前可在设置中选择模型。</p>
-            <div><a data-ui="text-link" href="#/settings/models">配置模型</a><a data-ui="text-link" href="#/settings/pdf">安装 PDF</a>
+            <p>PDF 组件按需安装。</p>
+            <div>{capabilities.settingsPages?.some(page => page.id === 'models') && <a data-ui="text-link" href="#/settings/models">配置模型</a>}<a data-ui="text-link" href={`#${pdfPluginPath}`}>安装 PDF</a>
               <button data-ui="quiet" onClick={() => {
                 setPdfHelp(false)
                 writePreference('ivoraige.0.1.0.pdf-onboarding-dismissed', '1')

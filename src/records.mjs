@@ -19,6 +19,10 @@ const keyFor = (unitId, targetLang) => `${unitId}\u0000${targetLang}`
 const sourceIdentity = (format, language, units, chapters, resources) =>
   digest({ format, language, units, chapters, resources })
 const activeTask = state => ['queued', 'running', 'paused'].includes(state)
+const modelAdmissionSchema = z.object({
+  provider: z.string().min(1), model: z.string().min(1), configurationId: z.string().min(1),
+  timeoutMs: z.number().int().positive(), timeoutSource: z.enum(['built-in', 'global', 'model', 'startup']),
+}).strict()
 const taskSchema = z.object({
   id: z.string(), kind: z.literal('translate'), docId: z.string(), targetLang: z.string(),
   mode: z.enum(['fast', 'careful']), unitIds: z.array(z.string()),
@@ -32,9 +36,10 @@ const taskSchema = z.object({
   artifacts: z.array(z.unknown()), createdAt: z.string(), updatedAt: z.string(),
   warnings: z.array(z.string()).optional(),
   promptTemplateId: z.string().optional(), promptSelection: z.record(z.string(), z.unknown()).optional(),
+  modelAdmission: modelAdmissionSchema.nullable().optional(),
   profileId: z.string().optional(), error: z.object({ stage: z.string(), unitId: z.string().optional(), message: z.string(), traceId: z.string().optional() }).optional(),
 })
-const operationTaskSchema = taskSchema.omit({ mode: true, unitIds: true, checkpoints: true, profileId: true })
+const operationTaskSchema = taskSchema.omit({ mode: true, unitIds: true, checkpoints: true, profileId: true, modelAdmission: true })
   .extend({ kind: z.enum(['import', 'export']), targetLang: z.string().optional(),
     adapterId: z.string().optional(), adapterVersion: z.string().optional(),
     snapshotId: z.string().optional(), outputs: z.array(z.object({ format: z.string(), adapterId: z.string().optional(),
@@ -445,7 +450,7 @@ export class Records {
     return null
   }
 
-  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', profileId, promptTemplateId } = {}) {
+  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', profileId, promptTemplateId, modelAdmission } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
     required(['fast', 'careful'].includes(mode), 'Invalid translation mode')
@@ -467,6 +472,7 @@ export class Records {
       const timestamp = now()
       created = { id: `${docId}.${id()}`, kind: 'translate', docId, targetLang, mode,
         ...(promptTemplateId ? { promptTemplateId } : {}),
+        ...(modelAdmission !== undefined ? { modelAdmission: modelAdmissionSchema.nullable().parse(modelAdmission) } : {}),
         unitIds: ordered, state: 'queued',
         progress: { stage: 'translate', done: 0, total: ordered.length }, cursor: 0,
         checkpoints: [], stats: { stageDurationsMs: {}, llmCalls: 0, reusedUnits: 0,
