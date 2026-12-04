@@ -176,10 +176,12 @@ test('actual queued model request keeps admitted timeout through global edit, pa
   const alternate = 'http://127.0.0.1:1/v1'
   const changeDestination = async baseURL => {
     const { revisions } = await f.app.settings.get()
-    return f.app.settings.update({ ...modelSettings(baseURL, null),
+    return f.app.operations.invoke('updateModelConnection', { connectionId: 'local', baseURL,
       allowCredentialDestinationChange: true, routesRevision: revisions.routes, selectedRevision: revisions.selected })
   }
-  await assert.rejects(f.app.settings.update(modelSettings(alternate, null)), { code: 'PRECONDITION_FAILED' })
+  const rev = (await f.app.settings.get()).revisions
+  await assert.rejects(f.app.operations.invoke('updateModelConnection', { connectionId: 'local', baseURL: alternate,
+    routesRevision: rev.routes, selectedRevision: rev.selected }), { code: 'PRECONDITION_FAILED' })
   await changeDestination(alternate)
   await f.app.operations.invoke('resumeTask', { taskId: second })
   const mismatch = await f.app.tasks.wait(second)
