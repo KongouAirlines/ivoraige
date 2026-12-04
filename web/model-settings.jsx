@@ -11,13 +11,8 @@ const CONNECTIONS_PATH = LIST_PATH + '?tab=connections'
 const PREVIEW_PATH = LIST_PATH + '?tab=preview'
 const previewKey = ref => ref ? JSON.stringify([ref.connectionId, ref.model]) : ''
 const subsetLabel = impact => impact.tasks.length < impact.taskCount ? '（最多显示 25 条）' : ''
-const originLabel = value => {
-  if (!value) return '连接默认端点'
-  try { return new URL(value).origin } catch { return '无法识别的端点' }
-}
-const withDestinationConfirmation = (body, current) =>
-  body.baseURL !== undefined && originLabel(body.baseURL) !== originLabel(current?.baseURL)
-    ? { ...body, allowCredentialDestinationChange: true } : body
+const withDestinationConfirmation = (body, impact) =>
+  impact.destination?.requiresConfirmation ? { ...body, allowCredentialDestinationChange: true } : body
 
 export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard }) {
@@ -204,19 +199,22 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
         : stale ? `设置已在别处变更。${failure.message} 请重新读取并核对后再保存。` : failure.message)
     } finally { if (alive.current && version === requestVersion.current) setBusy('') }
   }
-  const inspect = async (kind, target, body) => {
+  const inspect = async (kind, target, body, onlyDestination = false) => {
     if (!available || busy || confirmRef.current || !data.value || reloadNeeded) return
     const version = ++requestVersion.current
     impactTrigger.current = document.activeElement
     setReview(null); setBusy('inspect'); setError(''); setMessage('')
     try {
-      const { impact } = await api('/settings/modelconfig/impact', { method: 'POST', body: target })
+      const { impact } = await api('/settings/modelconfig/impact', { method: 'POST', body: {
+        ...target, ...(body?.baseURL !== undefined ? { candidateBaseURL: body.baseURL } : {}),
+      } })
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       if (body && (impact.revisions.routes !== body.routesRevision ||
           impact.revisions.selected !== body.selectedRevision)) {
         setReloadNeeded(true); setError('设置已在别处变更，请重新读取并核对后再保存。')
         return
       }
+      if (onlyDestination && !impact.destination?.requiresConfirmation) return saveReviewed(body.select, body)
       setReview({ kind, target, impact, body })
     } catch (failure) {
       if (alive.current && version === requestVersion.current) setError(failure.message)
@@ -229,6 +227,11 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     catch (failure) { setError(failure.message); return }
     if (changesSharedConnection(data.value, form)) {
       return inspect('change', { connectionId: form.provider }, body)
+    }
+    // A provider may inherit a catalog destination and auth before its
+    // first ivoraige route is saved. Ask the kernel even when routes is empty.
+    if (!body.newConnection && body.baseURL && !Object.hasOwn(data.value.routes ?? {}, form.provider)) {
+      return inspect('change', { connectionId: form.provider }, body, true)
     }
     return saveReviewed(select, body)
   }
@@ -253,7 +256,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     setBusy('connection-save'); setError(''); setMessage('')
     try {
       const result = await api('/settings/modelconfig/connection', { method: 'PATCH',
-        body: withDestinationConfirmation(review.body, data.value.routes?.[review.target.connectionId]) })
+        body: withDestinationConfirmation(review.body, review.impact) })
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       const next = viewForm(result.settings)
       setReview(null); setSettings(result.settings); setLoadError('')
@@ -414,13 +417,13 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       {review.impact.tasks.length > 0 && <details><summary>查看记录的任务引用{subsetLabel(review.impact)}</summary>
         <ul>{review.impact.tasks.map(task => <li key={task.id}>{task.id} · {task.model} · {task.state}</li>)}</ul></details>}
       <p>历史记录及凭据原样保留。原配置变化或缺失时，已固定的任务可能无法继续。</p>
-      {review.kind !== 'remove' && review.body.baseURL !== undefined &&
-        originLabel(review.body.baseURL) !== originLabel(data.value?.routes?.[review.target.connectionId]?.baseURL) &&
-        <p>确认后，后续调用可向新地址 <strong>{originLabel(review.body.baseURL)}</strong> 使用此连接的凭据
+      {review.kind !== 'remove' && review.impact.destination?.requiresConfirmation &&
+        <p>确认后，后续调用可向新地址 <strong>{review.impact.destination.origins
+          .map(origin => origin ?? '由提供商解析的端点').join('、')}</strong> 使用此连接的凭据
           {review.body.credentialRef || (review.body.credentialRef === undefined &&
             data.value?.routes?.[review.target.connectionId]?.apiKeyEnv)
             ? '（' + (review.body.credentialRef || data.value.routes[review.target.connectionId].apiKeyEnv) + '）'
-            : '（如适配器提供默认凭据）'}。保存本身不发出模型请求，也不启用预览。</p>}
+            : '（包括适配器可取得的账户或环境凭据）'}。保存本身不发出模型请求，也不启用预览。</p>}
       {review.kind === 'remove' && review.impact.blockers.length > 0 && <ul>
         {review.impact.blockers.map(reason => <li key={reason}>{({
           'not-configured': '对象已不存在，请重新读取设置。',
@@ -433,7 +436,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       <div className="row model-settings-actions">
         {review.kind === 'change' ? <Button disabled={!available || !!busy}
           onClick={() => saveReviewed(review.body.select,
-            withDestinationConfirmation(review.body, data.value.routes?.[review.target.connectionId]))}>
+            withDestinationConfirmation(review.body, review.impact))}>
           确认影响并保存{review.body.select ? '为当前翻译模型' : ''}</Button> :
           review.kind === 'connection-edit' ? <Button disabled={!available || !!busy} onClick={saveConnection}>确认影响并保存连接</Button> :
           <Button disabled={!available || !!busy || review.impact.blockers.length > 0} onClick={removeReviewed}>确认移除</Button>}

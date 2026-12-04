@@ -251,12 +251,14 @@ test('clearing route fields and catalog capacity restores installed defaults', a
     await rm(directory, { recursive: true, force: true })
   })
   const model = getBuiltinModels('deepseek')[0].id
-  await app.settings.update({ provider: 'deepseek', model, api: 'openai-completions',
+  const consent = settings => ({ allowCredentialDestinationChange: true,
+    routesRevision: settings.revisions.routes, selectedRevision: settings.revisions.selected })
+  const configured = await app.settings.update({ provider: 'deepseek', model, api: 'openai-completions',
     baseURL: 'https://example.invalid/v1', credentialRef: 'DEEPSEEK_TEST_KEY',
-    reasoning: 'medium', contextWindow: 65536, maxTokens: 4096 })
+    reasoning: 'medium', contextWindow: 65536, maxTokens: 4096, ...consent(await app.settings.get()) })
   const cleared = await app.settings.update({ provider: 'deepseek', model,
     api: null, baseURL: null, credentialRef: null, reasoning: null,
-    contextWindow: null, maxTokens: null, reasoningEfforts: null })
+    contextWindow: null, maxTokens: null, reasoningEfforts: null, ...consent(configured) })
   assert.equal(cleared.routes.deepseek.api, undefined)
   assert.equal(cleared.routes.deepseek.baseURL, undefined)
   assert.equal(cleared.routes.deepseek.apiKeyEnv, undefined)
@@ -610,4 +612,48 @@ test('independent connections in one provider family keep actual requests and cr
   await app.dispose()
   app = await createApp({ store, settingsDir })
   assert.equal((await app.settings.get()).previewDefault, null)
+})
+
+test('first built-in override and existing provider auth require explicit cross-origin confirmation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-catalog-auth-impact-'))
+  const app = await bootModelSettings({ directory })
+  t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
+  const builtin = getBuiltinModels('deepseek')[0]
+  const selected = { provider: 'deepseek', model: builtin.id }
+  const override = 'https://fake-user:secret@other.example/v2?token=hidden'
+  const getRevisions = view => ({ routesRevision: view.revisions.routes, selectedRevision: view.revisions.selected })
+  const fresh = await app.settings.get()
+  assert.equal(fresh.routes.deepseek, undefined)
+  const first = app.settings.referenceImpact({ connectionId: 'deepseek', candidateBaseURL: override })
+  assert.deepEqual(first.destination, { requiresConfirmation: true, origins: ['https://other.example'] })
+  assert.doesNotMatch(JSON.stringify(first), /fake-user|secret|token=hidden/)
+  const change = { ...selected, baseURL: 'https://other.example/v2' }
+  await assert.rejects(app.settings.update({ ...change, ...getRevisions(fresh) }), {
+    code: 'PRECONDITION_FAILED',
+  })
+  await assert.rejects(app.settings.update({ ...change, allowCredentialDestinationChange: true }), {
+    code: 'PRECONDITION_FAILED',
+  })
+  assert.equal((await app.settings.get()).routes.deepseek, undefined)
+  // An ordinary built-in default or explicit path on the identical origin is
+  // not sent through the credential reauthorization gate.
+  const sameOrigin = new URL('/some-path', builtin.baseUrl).href
+  assert.equal(app.settings.referenceImpact({ connectionId: 'deepseek', candidateBaseURL: sameOrigin }).destination, null)
+  const existing = await app.settings.update({ ...selected, baseURL: sameOrigin })
+  assert.equal(existing.routes.deepseek.apiKeyEnv, undefined)
+  const explicit = await app.settings.update({ ...change, ...getRevisions(existing), allowCredentialDestinationChange: true })
+  assert.equal(new URL(explicit.routes.deepseek.baseURL).origin, 'https://other.example')
+
+  // Existing custom routes may also have provider-scoped auth when no
+  // apiKeyEnv field exists. New explicit custom identities remain allowed.
+  const created = await app.settings.update({ provider: 'fresh-custom', model: 'm', newConnection: true,
+    api: 'openai-completions', baseURL: 'http://127.0.0.1:8120', contextWindow: 8192, maxTokens: 256,
+    ...getRevisions(explicit) })
+  const connectionId = created.createdConnectionId
+  const edit = { connectionId, baseURL: 'http://127.0.0.1:8121', ...getRevisions(created) }
+  assert.equal(created.routes[connectionId].apiKeyEnv, undefined)
+  await assert.rejects(app.settings.updateConnection(edit), { code: 'PRECONDITION_FAILED' })
+  assert.equal((await app.settings.get()).routes[connectionId].baseURL, 'http://127.0.0.1:8120')
+  assert.equal((await app.settings.updateConnection({ ...edit, allowCredentialDestinationChange: true }))
+    .routes[connectionId].baseURL, 'http://127.0.0.1:8121')
 })

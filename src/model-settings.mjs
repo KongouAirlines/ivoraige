@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
+import { builtinProviders, getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { AppBoot, ConfigEditor, Context, DshSchema as z, LlmPiAi, LlmRuntime,
   PiAiCatalogError, resolvePiAiProfiles,
   LocalCredentialProvider, Service, SettingsForms } from '../dist/dsh.mjs'
@@ -92,19 +92,35 @@ async function mutateSettings(settings, namespace, changes, revision) {
   catch (error) { throw settingsError(error) }
 }
 
-function endpointOrigin(value) {
-  if (value === undefined) return null
-  try { return new URL(value).origin } catch { return value }
+// pi-ai's built-in adapters may resolve environment/OAuth credentials, and
+// DSH also looks up provider-scoped stored auth even if apiKeyEnv is absent.
+let catalogEndpoints
+function destinationImpact(current, route, provider) {
+  if (current?.baseURL === route.baseURL) return null
+  const known = (catalogEndpoints ??= new Map(builtinProviders().map(item => [item.id, item.baseUrl])))
+  const catalog = getBuiltinModels(provider)
+  if (!current && !known.has(provider) && !catalog.length) return null // First binding for a custom identity.
+  const classify = value => {
+    try {
+      const url = new URL(value)
+      if (url.protocol === 'https:' || url.protocol === 'http:') return { key: url.origin, origin: url.origin }
+    } catch {}
+    // Compare unknown destinations conservatively without reflecting the raw
+    // URL, path, query, credentials, or other supplied value in the response.
+    return { key: value == null ? 'implicit' : 'unknown:' + value, origin: null }
+  }
+  const origins = value => value?.baseURL !== undefined ? [classify(value.baseURL)] :
+    (value?.models?.length ? value.models : catalog.length ? catalog : [{}]).map(item =>
+      classify(catalog.find(model => model.id === item.id)?.baseUrl ?? known.get(provider)))
+  const before = origins(current)
+  const after = origins(route)
+  const keys = entries => JSON.stringify([...new Set(entries.map(entry => entry.key))].sort())
+  if (keys(before) === keys(after)) return null
+  return { requiresConfirmation: true, origins: [...new Set(after.map(entry => entry.origin))] }
 }
 
 function assertCredentialDestinationChange(current, route, provider, input) {
-  if (!current || endpointOrigin(route.baseURL) === endpointOrigin(current.baseURL)) return
-  // A catalog adapter can discover an environment credential even without a
-  // named reference. An explicit destination override is not approval to reuse
-  // either type of credential on that origin.
-  const mayCarryCredential = route.apiKeyEnv || Object.keys(route.headers ?? {}).length ||
-    (route.baseURL !== undefined && getBuiltinModels(provider).length)
-  if (!mayCarryCredential) return
+  if (!destinationImpact(current, route, provider)) return
   if (input.allowCredentialDestinationChange !== true ||
       input.routesRevision === undefined || input.selectedRevision === undefined)
     throw new KernelError('PRECONDITION_FAILED', 'Confirm credential use at the changed endpoint before saving',
@@ -250,7 +266,7 @@ export class ModelSettings extends Service {
     return { routeForm, modelForm, providers: routeForm.value?.providers ?? {} }
   }
 
-  referenceImpact({ connectionId, model }, { routeForm, modelForm, providers } = this.referenceForms()) {
+  referenceImpact({ connectionId, model, candidateBaseURL }, { routeForm, modelForm, providers } = this.referenceForms()) {
     const route = Object.hasOwn(providers, connectionId) ? providers[connectionId] : undefined
     const models = this.savedModels(providers).filter(row => row.provider === connectionId &&
       (model === undefined || row.model === model)).map(row => row.model)
@@ -271,6 +287,8 @@ export class ModelSettings extends Service {
     if (usesSelected) blockers.push('formal-default')
     if (usesPreview) blockers.push('preview-default')
     const inheritedRoute = routeForm.base?.providers?.[connectionId]
+    const destination = candidateBaseURL === undefined ? null : destinationImpact(route,
+      { ...route, baseURL: candidateBaseURL === null ? inheritedRoute?.baseURL : nonempty(candidateBaseURL, 'baseURL') }, connectionId)
     if ((model === undefined && inheritedRoute) || (model !== undefined &&
         (inheritedRoute?.models?.some(item => item.id === model) ||
         Object.hasOwn(inheritedRoute?.modelOverrides ?? {}, model)))) blockers.push('inherited')
@@ -282,7 +300,7 @@ export class ModelSettings extends Service {
       taskCount, resumableCount,
       tasks: tasks.slice(0, 25).map(task => ({ id: task.id, model: (task.modelAdmission ?? task.promptSelection).model,
         state: task.state })),
-      taskReferencesAvailable: !!records, blockers,
+      taskReferencesAvailable: !!records, blockers, ...(candidateBaseURL === undefined ? {} : { destination }),
       revisions: { routes: routeForm.revision, selected: modelForm.revision },
     }
   }
@@ -483,7 +501,9 @@ export class ModelSettings extends Service {
       if (value === null) delete route[target]
       else if (value !== undefined) route[target] = nonempty(value, field)
     }
-    assertCredentialDestinationChange(currentRoute, route, provider, input)
+    const inheritedBaseURL = forms.find(row => row.ns === ROUTES_NS)?.base?.providers?.[provider]?.baseURL
+    assertCredentialDestinationChange(currentRoute,
+      { ...route, baseURL: route.baseURL ?? inheritedBaseURL }, provider, input)
     if (compat === null) delete route.compat
     else if (compat !== undefined) route.compat = structuredClone(compat)
     if (existingModels.length || !catalogModels.length) {

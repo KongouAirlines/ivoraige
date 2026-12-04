@@ -243,7 +243,7 @@ interface RagChunk {
 | PATCH | `/api/settings/modelconfig/preview` | `{ reference: { connectionId, model } \| null, selectedRevision, routesRevision? }` | `{ settings }`；保存或清除独立即时预览默认，不切换正式模型、不触发预览；已存引用不可用时保留其身份及原因，不回退到另一模型 |
 | GET | `/api/settings/runtime` | — | `{ settings: { revision, translationTimeout: { overrideMs, effectiveMs, source, builtInMs, maximumMs } } }`；读取正式翻译全局请求超时 |
 | PATCH | `/api/settings/runtime` | `{ timeoutMs: number \| null, revision }` | `{ settings }`；正整数不得超过运行时计时器上限，`null` 恢复内置默认，不影响在途或历史任务 |
-| POST | `/api/settings/modelconfig/impact` | `{ connectionId, model? }` | `{ impact }`；只读，列出关联模型、现用/预览引用、已有任务引用和移除阻塞；包含两项设置修订，不回传凭据值 |
+| POST | `/api/settings/modelconfig/impact` | `{ connectionId, model?, candidateBaseURL? }` | `{ impact }`；只读，列出关联模型、现用/预览引用、已有任务引用和移除阻塞；包含两项设置修订；候选端点若改变实际来源，仅返回确认要求及来源，不回传凭据值或 URL 详细成分 |
 | PATCH | `/api/settings/modelconfig/connection` | `{ connectionId, api?, baseURL?, credentialRef?, reasoning?, compat?, allowCredentialDestinationChange?, routesRevision, selectedRevision }` | `{ settings }`；只写共享连接，省略项不改，`null` 恢复继承或清除，校验 DSH 路由；可能将凭据改送到另一来源时需显式提供 `allowCredentialDestinationChange: true` |
 | POST | `/api/settings/modelconfig/remove` | `{ connectionId, model?, routesRevision, selectedRevision }` | `{ settings }`；未传模型时是移除整个连接，已用默认与宿主继承阻止移除，不改凭据或历史；第二步路由移除失败时报告 `details.partialSave: { persisted: "selected", failed: "routes" }`，重新读取后核对 |
 | POST | `/api/settings/modelconfig/clear-selection` | `{ selectedRevision }` | `{ settings }`；仅清除当前翻译模型，不改预览引用或连接 |

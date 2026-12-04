@@ -72,7 +72,12 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       const target = JSON.parse(options.body)
       const matches = (provider, model) => provider === target.connectionId && (!target.model || target.model === model)
       const formal = settings.selected && matches(settings.selected.provider, settings.selected.model)
-      data = { impact: { ...target, models: settings.savedModels.filter(row => matches(row.provider, row.model)).map(row => row.model),
+      const candidate = target.candidateBaseURL ? new URL(target.candidateBaseURL).origin : null
+      const before = settings.routes[target.connectionId]?.baseURL ??
+        settings.presets?.find(item => item.defaults.provider === target.connectionId)?.models[0]?.baseURL
+      const destination = before && candidate && new URL(before).origin !== candidate
+        ? { requiresConfirmation: true, origins: [candidate] } : null
+      data = { impact: { connectionId: target.connectionId, destination, models: settings.savedModels.filter(row => matches(row.provider, row.model)).map(row => row.model),
         formalModel: formal ? settings.selected.model : null, previewModel: null, taskCount: 1, resumableCount: 1,
         tasks: [{ id: 'task.sample', model: 'alpha', state: 'paused' }],
         taskReferencesAvailable: true, blockers: formal ? ['formal-default'] : [], revisions: settings.revisions } }
@@ -635,5 +640,33 @@ test('discarding a reviewed draft also discards its pending connection confirmat
     await until(() => field('模型 ID')?.querySelector('input').value === '', 'new connection draft was not selected')
     assert.equal(btn('确认影响并保存'), undefined)
     assert.equal(writes(calls).some(call => call.method === 'PATCH'), false)
+  } finally { app.close() }
+})
+
+test('model creation recognizes first catalog route override and shows credential destination before saving', async () => {
+  const app = fixture({ hash: '#/settings/models?new=1',
+    initialSettings: { ...modelSettings, presets: [{ id: 'deepseek', label: 'DeepSeek',
+      defaults: { provider: 'deepseek', model: 'catalog-test', timeoutMs: 120_000 },
+      models: [{ id: 'catalog-test', name: 'Catalog Test', baseURL: 'https://catalog.example/v1' }] }] } })
+  const { window, calls } = app
+  const btn = label => [...window.document.querySelectorAll('button')].find(item => item.textContent.trim() === label)
+  const panel = () => window.document.querySelector('[aria-label="连接引用影响"]')
+  try {
+    const preset = await until(() => [...window.document.querySelectorAll('select')]
+      .find(select => [...select.options].some(option => option.value === 'deepseek')), 'preset was not loaded')
+    preset.value = 'deepseek'
+    preset.dispatchEvent(new window.Event('change', { bubbles: true }))
+    click(window, await until(() => btn('提供商'), 'provider tab is missing'))
+    const endpoint = await until(() => [...window.document.querySelectorAll('label')]
+      .find(label => label.textContent.includes('端点 URL'))?.querySelector('input'), 'endpoint field is missing')
+    setInput(window, endpoint, 'https://override.example/v1?secret=never-shown')
+    click(window, await until(() => !btn('仅保存')?.disabled && btn('仅保存'), 'save did not become ready'))
+    await until(panel, 'first catalog redirect impact was not shown')
+    assert.match(panel().textContent, /https:\/\/override\.example/)
+    assert.doesNotMatch(panel().textContent, /never-shown/)
+    assert.equal(writes(calls).some(call => call.method === 'PATCH'), false)
+    click(window, btn('确认影响并保存'))
+    const saved = await until(() => writes(calls).find(call => call.method === 'PATCH'), 'confirmed save did not run')
+    assert.equal(JSON.parse(saved.body).allowCredentialDestinationChange, true)
   } finally { app.close() }
 })
