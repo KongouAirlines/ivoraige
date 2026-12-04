@@ -19,6 +19,7 @@ const MODEL_NS = 'ivoraige-model'
 const ROUTES_NS = 'llm-pi-ai'
 const PROFILE_BUNDLE = 'ivoraige-model-settings'
 const DEFAULT_TIMEOUT_MS = 120_000
+const UNSET_PREVIEW = { connectionId: '', model: '' }
 const CONNECTION_KEY = /^ivoraige-connection-([a-f0-9-]{36})--([A-Za-z0-9_-]+)$/
 
 // DSH remains the sole owner of routes and credentials. New connection keys
@@ -105,6 +106,8 @@ export class ModelSettings extends Service {
     provider: z.string().default('').volatile(),
     model: z.string().default('').volatile(),
     timeoutMs: z.number().min(1).default(DEFAULT_TIMEOUT_MS).volatile(),
+    previewDefault: z.object({ connectionId: z.string(), model: z.string() })
+      .default(UNSET_PREVIEW).volatile(),
     savedModels: z.array(z.object({
       provider: z.string(), model: z.string(), timeoutMs: z.number().min(1),
     })).default([]).volatile(),
@@ -146,12 +149,51 @@ export class ModelSettings extends Service {
     return [...saved.values()]
   }
 
+  previewOptions(providers, savedModels) {
+    return savedModels.flatMap(({ provider, model }) => {
+      if (!Object.hasOwn(providers, provider)) return []
+      const declared = providers[provider]?.models
+      const models = Array.isArray(declared) && declared.length ? declared : getBuiltinModels(provider)
+      return models.some(item => item.id === model) ? [{ connectionId: provider, model }] : []
+    })
+  }
+
+  async updatePreview({ reference, selectedRevision, routesRevision }) {
+    const forms = this.ctx.settings.describe({ redactSecrets: true })
+    const routes = forms.find(row => row.ns === ROUTES_NS)
+    const model = forms.find(row => row.ns === MODEL_NS)
+    if (!routes || !model) throw new KernelError('COMPONENT_MISSING', 'DSH model settings forms are unavailable')
+    if (reference !== null) {
+      if (routesRevision !== undefined && routes.revision !== routesRevision) {
+        throw new KernelError('CONFLICT', 'Model connections changed',
+          { expected: routesRevision, actual: routes.revision })
+      }
+      const providers = routes.value?.providers ?? {}
+      if (!this.previewOptions(providers, this.savedModels(providers)).some(item =>
+        item.connectionId === reference.connectionId && item.model === reference.model)) {
+        throw new KernelError('PRECONDITION_FAILED', 'The saved preview model or its connection is unavailable')
+      }
+    }
+    await mutateSettings(this.ctx.settings, MODEL_NS,
+      [{ op: 'set', path: ['previewDefault'], value: reference ?? UNSET_PREVIEW }], selectedRevision)
+    return this.get()
+  }
+
   async get() {
     const descriptors = this.ctx.settings.describe({ redactSecrets: true })
     const routeForm = descriptors.find(row => row.ns === ROUTES_NS)
     const modelForm = descriptors.find(row => row.ns === MODEL_NS)
     if (!routeForm || !modelForm) throw new KernelError('COMPONENT_MISSING', 'DSH model settings forms are unavailable')
     const providers = routeForm.value?.providers ?? {}
+    const selected = this.resolve()
+    const savedModels = this.savedModels(providers)
+    const previewOptions = this.previewOptions(providers, savedModels)
+    const storedPreview = this.config.previewDefault.get()
+    const reference = storedPreview?.connectionId && storedPreview?.model ? storedPreview : null
+    const previewReason = reference && !previewOptions.some(item =>
+      item.connectionId === reference.connectionId && item.model === reference.model)
+      ? Object.hasOwn(providers, reference.connectionId) ? 'model-missing' : 'connection-missing'
+      : null
     const credentials = {}
     for (const [provider, route] of Object.entries(providers)) {
       if (route && typeof route.apiKeyEnv === 'string') {
@@ -159,8 +201,10 @@ export class ModelSettings extends Service {
       }
     }
     return {
-      selected: this.resolve(),
-      savedModels: this.savedModels(providers),
+      selected,
+      savedModels,
+      previewDefault: reference ? { ...reference, unavailableReason: previewReason } : null,
+      previewOptions,
       presets: structuredClone(modelPresets),
       routes: providers,
       connections: Object.keys(providers).map(connectionFor),

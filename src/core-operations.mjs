@@ -80,6 +80,7 @@ function settingsHandlers(ops) {
   return {
     getSettings: async () => ({ settings: await ops.settings().get() }),
     updateSettings: async p => ({ settings: await ops.changeModel(() => ops.settings().update(p)) }),
+    updatePreviewSettings: async p => ({ settings: await ops.withModelAdmission(() => ops.settings().updatePreview(p)) }),
     setCredential: async p => ops.changeModel(() => ops.settings().setCredential(p)),
   }
 }
@@ -137,7 +138,7 @@ export function apply(ctx) {
       const requires = id === 'capabilities' ? ['ivoraige.outputs'] :
         ['getPromptLibrary', 'copyPrompt', 'updatePrompt', 'bindPrompt', 'restorePrompt', 'resolvePrompt'].includes(id) ? ['ivoraige.prompts'] :
         id.startsWith('component') ? ['ivoraige.components'] :
-          ['getSettings', 'updateSettings', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
+          ['getSettings', 'updateSettings', 'updatePreviewSettings', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
             id === 'importDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.parse', 'ivoraige.import'] :
             ['writeRevision', 'acceptRevision'].includes(id) ? ['ivoraige.records', 'ivoraige.parse'] :
             id === 'exportDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.export', 'ivoraige.outputs'] :

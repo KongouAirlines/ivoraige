@@ -659,3 +659,28 @@ test('stdio stops when the SDK closes a broken output transport', async t => {
     })])
   } finally { clearTimeout(timeout); stdin.end(); await running; stdout.destroy() }
 })
+
+
+test('preview reference is written through the model settings API and cleared through the same kernel operation', async t => {
+  const f = await fixture(t, { settingsDir: true })
+  const connection = await f.connect()
+  const initial = await f.app.settings.update({ provider: 'local', model: 'science', select: false,
+    api: 'openai-completions', baseURL: 'http://127.0.0.1:9999/v1', contextWindow: 8192, maxTokens: 512 })
+  const reference = { connectionId: 'local', model: 'science' }
+  const response = await fetch(f.server.url + '/api/settings/modelconfig/preview', {
+    method: 'PATCH', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ reference, selectedRevision: initial.revisions.selected }),
+  })
+  assert.equal(response.status, 200)
+  const { settings } = await response.json()
+  assert.deepEqual(settings.previewDefault, { ...reference, unavailableReason: null })
+  assert.equal(settings.selected, null)
+  await failure(connection, 'settings_preview_update', {
+    reference: null, selectedRevision: initial.revisions.selected,
+  }, 'CONFLICT')
+  const { settings: cleared } = await call(connection, 'settings_preview_update', {
+    reference: null, selectedRevision: settings.revisions.selected,
+  })
+  assert.equal(cleared.previewDefault, null)
+  assert.equal(cleared.selected, null)
+})

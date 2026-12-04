@@ -29,6 +29,7 @@ const aliases = {
   abandonTask: ['task_abandon', 'Explicitly abandon a failed persistent task and release its snapshot reference.'],
   getSettings: ['settings_get', 'Read model settings without credential values.'],
   updateSettings: ['settings_update', 'Update model settings using optimistic lock fields.'],
+  updatePreviewSettings: ['settings_preview_update', 'Set or clear the independent preview model reference when explicitly requested; does not start generation.'],
   setCredential: ['credential_set', 'Store a user-authorized model credential through DSH.'],
   componentStatus: ['component_status', 'Read optional component status.'],
   componentCatalog: ['component_catalog', 'Query the configured release catalog.'],

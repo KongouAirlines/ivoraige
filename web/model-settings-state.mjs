@@ -86,6 +86,7 @@ export function modelSettingsView(path = '') {
     return { kind: 'edit', provider: params.get('provider'), model: params.get('model') }
   }
   if (params.get('tab') === 'connections') return { kind: 'connections' }
+  if (params.get('tab') === 'preview') return { kind: 'preview' }
   return { kind: 'list' }
 }
 

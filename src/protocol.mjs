@@ -64,6 +64,11 @@ export const parameters = {
     routesRevision: z.number().int().min(0).optional(),
     selectedRevision: z.number().int().min(0).optional(),
   }),
+  updatePreviewSettings: shape({
+    reference: shape({ connectionId: id, model: id }).nullable(),
+    routesRevision: z.number().int().min(0).optional(),
+    selectedRevision: z.number().int().min(0),
+  }),
   setCredential: shape({ ref: id, value: z.string().min(1) }),
 }
 
@@ -98,6 +103,7 @@ export const results = {
   listTasks: pageResult, getTask: taskResult, pauseTask: taskResult,
   resumeTask: taskResult, cancelTask: taskResult, abandonTask: taskResult,
   getSettings: result({ settings: anyObject }), updateSettings: result({ settings: anyObject }),
+  updatePreviewSettings: result({ settings: anyObject }),
   setCredential: result({ configured: z.boolean() }),
 }
 

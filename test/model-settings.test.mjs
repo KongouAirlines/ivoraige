@@ -549,10 +549,25 @@ test('independent connections in one provider family keep actual requests and cr
   assert.equal(shared.routes[id].apiKeyEnv, 'IVORAIGE_B_KEY')
   await app.settings.setCredential({ ref: 'IVORAIGE_A_KEY', value: 'fixture-a-key' })
   await app.settings.setCredential({ ref: 'IVORAIGE_B_KEY', value: 'fixture-b-key' })
+  const reference = { connectionId: id, model: 'same-model' }
+  const initial = await app.settings.get()
+  assert.equal(initial.previewDefault, null)
+  assert.ok(initial.previewOptions.some(item => item.connectionId === 'local-family' && item.model === 'same-model'))
+  const { settings: withPreview } = await app.operations.invoke('updatePreviewSettings', {
+    reference, selectedRevision: initial.revisions.selected, routesRevision: initial.revisions.routes,
+  })
+  assert.deepEqual(withPreview.previewDefault, { ...reference, unavailableReason: null })
+  assert.deepEqual(withPreview.selected, initial.selected)
+  assert.deepEqual(withPreview.routes, initial.routes)
+  assert.deepEqual(withPreview.savedModels, initial.savedModels)
+  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
+    reference: null, selectedRevision: initial.revisions.selected,
+  }), { code: 'CONFLICT' })
   assert.deepEqual(requests, [])
   await app.dispose()
   app = await createApp({ store, settingsDir })
   assert.deepEqual((await app.settings.get()).connections, shared.connections)
+  assert.deepEqual((await app.settings.get()).previewDefault, { ...reference, unavailableReason: null })
   assert.deepEqual(app.settings.resolve(), legacy.selected)
   const basis = { sourceText: 'A test.', sourceLang: 'en', targetLang: 'zh-CN', effectiveContext: {},
     effectiveTarget: {}, termConstraintSetId: 'none' }
@@ -564,10 +579,35 @@ test('independent connections in one provider family keep actual requests and cr
   await assert.rejects(model.translate({ basis, pinned }), { code: 'PRECONDITION_FAILED' })
   assert.equal((await model.translate({ basis })).text, 'other')
   await app.settings.update({ provider: id, model: 'extra-model', selectOnly: true })
+  assert.deepEqual((await app.settings.get()).previewDefault, { ...reference, unavailableReason: null })
   assert.equal((await model.translate({ basis })).text, 'other')
   assert.deepEqual(requests, [
     ['legacy', 'Bearer fixture-a-key', 'same-model'],
     ['other', 'Bearer fixture-b-key', 'same-model'],
     ['other', 'Bearer fixture-b-key', 'extra-model'],
   ])
+
+  const beforeRemoval = await app.settings.get()
+  await app.settings.update({ provider: 'local-family', model: 'same-model', selectOnly: true })
+  const form = app.ctx.settings.describe().find(item => item.ns === 'llm-pi-ai')
+  const { [id]: removed, ...remaining } = form.value.providers
+  await app.ctx.settings.mutate('llm-pi-ai', [{ op: 'set', path: ['providers'], value: remaining }], form.revision)
+  const unavailable = await app.settings.get()
+  assert.deepEqual(unavailable.previewDefault, { ...reference, unavailableReason: 'connection-missing' })
+  assert.ok(!unavailable.previewOptions.some(item => item.connectionId === id))
+  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
+    reference, selectedRevision: unavailable.revisions.selected, routesRevision: beforeRemoval.revisions.routes,
+  }), { code: 'CONFLICT' })
+  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
+    reference, selectedRevision: unavailable.revisions.selected, routesRevision: unavailable.revisions.routes,
+  }), { code: 'PRECONDITION_FAILED' })
+  const { settings: cleared } = await app.operations.invoke('updatePreviewSettings', {
+    reference: null, selectedRevision: unavailable.revisions.selected,
+  })
+  assert.equal(cleared.previewDefault, null)
+  assert.deepEqual(cleared.selected, unavailable.selected)
+  assert.equal(requests.length, 3)
+  await app.dispose()
+  app = await createApp({ store, settingsDir })
+  assert.equal((await app.settings.get()).previewDefault, null)
 })

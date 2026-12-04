@@ -68,6 +68,12 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       }
       data = { settings }
     }
+    else if (path === '/settings/modelconfig/preview' && options.method === 'PATCH') {
+      const { reference } = JSON.parse(options.body)
+      settings = { ...settings, previewDefault: reference && { ...reference, unavailableReason: null },
+        revisions: { ...settings.revisions, selected: settings.revisions.selected + 1 } }
+      data = { settings }
+    }
     else if (path === '/documents/doc') data = { document: {
       id: 'doc', title: 'Test document', language: 'en', format: 'txt', unitCount: 1,
       availableOutputs: ['md'],
@@ -518,5 +524,39 @@ test('model manager does not advertise an entry when only PDF settings are mount
     assert.equal(window.document.querySelector('.workspace-nav a[href="#/models"]'), null)
     assert.match(window.document.querySelector('dialog[open]').textContent, /设置页面不可用/)
     assert.ok(!calls.some(call => call.path === '/settings/modelconfig'))
+  } finally { app.close() }
+})
+
+
+test('preview settings show a missing connection, then save the exact chosen connection and clear it', async () => {
+  const stored = { connectionId: 'missing-route', model: 'same/model', unavailableReason: 'connection-missing' }
+  const first = { connectionId: 'custom', model: 'same/model' }
+  const second = { connectionId: independentConnection, model: 'same/model' }
+  const app = fixture({ hash: '#/settings/models?tab=preview', initialSettings: {
+    ...twoConnections, previewDefault: stored, previewOptions: [first, second],
+  } })
+  const { window, calls } = app
+  const doc = window.document
+  const button = label => [...doc.querySelectorAll('dialog button')].find(node => node.textContent === label)
+  const patch = () => calls.filter(x => x.method === 'PATCH').map(x => [x.path, JSON.parse(x.body)])
+  try {
+    const select = await until(() => doc.querySelector('dialog .model-settings select'), 'preview model selector did not load')
+    assert.match(doc.querySelector('dialog .model-settings').textContent, /原连接不存在/)
+    assert.equal(select.value, '')
+    assert.equal(button('保存预览默认').disabled, true)
+    select.value = JSON.stringify([second.connectionId, second.model])
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => !button('保存预览默认')?.disabled, 'saving a changed reference remained disabled')
+    assert.deepEqual(patch(), [])
+    click(window, button('保存预览默认'))
+    await until(() => doc.querySelector('dialog .model-settings')?.textContent.includes('未开启预览'), 'preview save did not settle')
+    assert.deepEqual(patch(), [['/settings/modelconfig/preview', {
+      reference: second, selectedRevision: 1, routesRevision: 1,
+    }]])
+    click(window, button('清除预览默认'))
+    await until(() => !button('清除预览默认'), 'preview clear did not settle')
+    assert.deepEqual(patch()[1], ['/settings/modelconfig/preview', { reference: null, selectedRevision: 2 }])
+    assert.equal(select.value, '')
+    assert.ok(calls.every(x => x.method === 'GET' || x.path === '/settings/modelconfig/preview'))
   } finally { app.close() }
 })

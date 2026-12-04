@@ -23,3 +23,11 @@ Windows Edge（独立临时配置、真实本机 Host），1280 px 与 390 px �
 ## 与设置分组组合验证
 
 Windows Node 26.12.1：重建 WebUI，复用与两条分支一致的固定 DSH 构建产物。八套设置／模型回归共 89 项通过；实际 Windows Edge 1280 px 与 390 px 均通过双入口、连接页签、草稿保留和返回路径。组合版未在本机重建 DSH。
+
+## 独立预览默认模型（设置侧）
+
+在同一模型管理器的「即时预览」页签选择并保存已配置的连接／模型，或显式清除，不更改正式翻译模型。可用候选按连接 ID 和模型 ID 区分，已保存引用缺失时显示原因并保留清除操作。设置不会开启预览，也不调用模型。`#/settings/models?tab=preview` 和 `#/models?tab=preview` 定位同一页签。
+
+`PATCH /api/settings/modelconfig/preview` 只修改原 DSH 模型设置中的独立引用；保存传 `reference: { connectionId, model }`，清除传 `reference: null`，用 `selectedRevision` 保护写入，选择时 WebUI 同时带 `routesRevision`。原正式模型更新和凭据保护不变。此切片不包含普通翻译页接点、外发授权或预览运行，不代表 U-V02.preview-settings 通过。
+
+验证：真实 DSH 设置中，同一个模型 ID 可分别绑定两条同族连接；保留选中的连接 ID，重启读回，切换正式默认不改预览，旧修订被拒，原连接缺失不回退且仍可清除。真实 Windows Edge 1280 px 与 390 px 均通过从设置深链选择、保存和清除，正式默认不变，回环模型端点收到零请求。
