@@ -92,7 +92,7 @@ export class Tasks extends Service {
       'Translation profiles are not implemented')
     const admission = (async () => {
       const model = this.ctx.get('ivoraige.translationModel')
-      const modelAdmission = model?.freezeAdmission?.() ?? undefined
+      const modelAdmission = model?.freezeAdmission?.()
       const task = await this.records.createTranslationTask(docId, { ...options, modelAdmission })
       if (this.closing) {
         await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
@@ -447,11 +447,16 @@ export class Tasks extends Service {
         if ((claimsPrompts || resolvesPrompts) && (!resolvesPrompts || !checksBasis))
           throw new KernelError('COMPONENT_MISSING', 'Translation model prompt contract requires selection and preflight')
         let selection = task.promptSelection
-        const configurationMissing = (claimsPrompts || resolvesPrompts) && model?.configuration?.() === null
+        const frozenWithoutModel = task.modelAdmission === null
+        const liveConfigurationMissing = (claimsPrompts || resolvesPrompts) && model?.configuration?.() === null
+        const configurationMissing = frozenWithoutModel || liveConfigurationMissing
         const noConfiguredModel = !task.promptTemplateId && !task.promptSelection && !task.modelAdmission &&
           configurationMissing
+        const missingMessage = frozenWithoutModel && model && !liveConfigurationMissing
+          ? 'No translation model was configured when this task was admitted; start a new translation to generate'
+          : 'No translation model configured'
         if (configurationMissing && !noConfiguredModel)
-          throw new KernelError('COMPONENT_MISSING', 'No translation model configured')
+          throw new KernelError('COMPONENT_MISSING', missingMessage)
         // Resolve the selected prompt before reuse; basis preflight is only for an actual model call.
         if (resolvesPrompts && !noConfiguredModel) {
           selection = await model.resolvePromptSelection({ docId: task.docId,
@@ -475,7 +480,7 @@ export class Tasks extends Service {
           // Optional capabilities are resolved per unit so later plugin mounts
           // and replacements take effect without restarting the task service.
           if (!model) throw new KernelError('COMPONENT_MISSING', 'Configure a translation model before translating')
-          if (configurationMissing) throw new KernelError('COMPONENT_MISSING', 'No translation model configured')
+          if (configurationMissing) throw new KernelError('COMPONENT_MISSING', missingMessage)
           await model.preflight?.({ basis, signal: controller.signal, docId: task.docId,
             promptTemplateId: task.promptTemplateId, pinned })
           if (this.tearingDown) return

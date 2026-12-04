@@ -203,3 +203,35 @@ test('actual queued model request keeps admitted timeout through global edit, pa
     setTimeout(() => resolve(false), 2000).unref())]), true)
   assert.deepEqual(seen, ['First source.', 'Second source.', 'Third source.'])
 })
+
+
+test('new task admitted without a model cannot pick up a later default on resume', async t => {
+  const f = await fixture(t)
+  let calls = 0
+  const server = createServer((_request, response) => { calls++; output(response, '不应生成') })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+  })
+  const url = 'http://127.0.0.1:' + server.address().port + '/v1'
+  const { document } = await f.app.records.importDocument({ format: 'txt', content: 'Only a new task may generate.' },
+    { language: 'en', sourceId: 'runtime:unconfigured-at-admission' })
+  const old = await f.submit(document.id)
+  const firstResult = await f.app.tasks.wait(old)
+  assert.equal(firstResult.state, 'failed')
+  assert.equal(f.app.records.getTask(old).modelAdmission, null)
+  await f.open()
+  assert.equal(f.app.records.getTask(old).modelAdmission, null)
+  await f.app.settings.update(modelSettings(url, null))
+  await f.app.settings.setCredential({ ref: 'IVORAIGE_RUNTIME_FIXTURE', value: 'fixture-local-only' })
+  await f.app.operations.invoke('resumeTask', { taskId: old })
+  const resumed = await f.app.tasks.wait(old)
+  assert.equal(resumed.state, 'failed')
+  assert.match(resumed.error.message, /start a new translation/)
+  assert.equal(resumed.stats.llmCalls, 0)
+  assert.equal(calls, 0)
+  const fresh = await f.submit(document.id)
+  assert.equal((await f.app.tasks.wait(fresh)).state, 'succeeded')
+  assert.equal(calls, 1)
+})

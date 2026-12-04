@@ -36,7 +36,7 @@ const taskSchema = z.object({
   artifacts: z.array(z.unknown()), createdAt: z.string(), updatedAt: z.string(),
   warnings: z.array(z.string()).optional(),
   promptTemplateId: z.string().optional(), promptSelection: z.record(z.string(), z.unknown()).optional(),
-  modelAdmission: modelAdmissionSchema.optional(),
+  modelAdmission: modelAdmissionSchema.nullable().optional(),
   profileId: z.string().optional(), error: z.object({ stage: z.string(), unitId: z.string().optional(), message: z.string(), traceId: z.string().optional() }).optional(),
 })
 const operationTaskSchema = taskSchema.omit({ mode: true, unitIds: true, checkpoints: true, profileId: true, modelAdmission: true })
@@ -472,7 +472,7 @@ export class Records {
       const timestamp = now()
       created = { id: `${docId}.${id()}`, kind: 'translate', docId, targetLang, mode,
         ...(promptTemplateId ? { promptTemplateId } : {}),
-        ...(modelAdmission ? { modelAdmission: modelAdmissionSchema.parse(modelAdmission) } : {}),
+        ...(modelAdmission !== undefined ? { modelAdmission: modelAdmissionSchema.nullable().parse(modelAdmission) } : {}),
         unitIds: ordered, state: 'queued',
         progress: { stage: 'translate', done: 0, total: ordered.length }, cursor: 0,
         checkpoints: [], stats: { stageDurationsMs: {}, llmCalls: 0, reusedUnits: 0,
