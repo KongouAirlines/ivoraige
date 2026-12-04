@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
+import { build } from 'esbuild'
+import { fileURLToPath } from 'node:url'
 import { mockOwnerSession } from './fixtures/browser-owner.mjs'
+import { createSettingsRuntime } from '../dist/settings-runtime-test.mjs'
+import { settingsNavigationGroups } from '../web/settings-navigation.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
@@ -14,7 +18,8 @@ const capabilities = {
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false, pages = capabilities.settingsPages, initialSettings = modelSettings } = {}) {
+function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false,
+  settingsPages = capabilities.settingsPages, initialSettings = modelSettings } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: `http://localhost/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -47,7 +52,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       await new Promise(resolve => { releaseSave = resolve })
     }
     let data
-    if (path === '/capabilities') data = { ...capabilities, settingsPages: pages }
+    if (path === '/capabilities') data = { ...capabilities, settingsPages }
     else if (path === '/tasks' || path.startsWith('/tasks?')) data = { items: [], nextCursor: null }
     else if (path === '/settings/modelconfig') {
       if (options.method === 'PATCH') {
@@ -182,12 +187,114 @@ test('ordinary hash links establish the background and close skips settings page
     await until(() => window.location.hash === '#/documents', 'ordinary document link did not navigate')
     click(window, window.document.querySelector('a[title="设置"]'))
     await until(() => window.location.hash === '#/settings/models', 'settings did not open from documents')
+    const groups = [...window.document.querySelectorAll('.settings-navigation-group')]
+    assert.deepEqual(groups.map(group => group.querySelector('h2').textContent), ['连接与运行', '兼容设置'])
+    assert.equal(groups[0].querySelector('button').textContent, '模型')
+    assert.equal(groups[0].querySelector('button').getAttribute('aria-current'), 'page')
+    assert.match(groups[1].textContent, /尚未迁移至插件详情/)
     const pdf = await until(() => [...window.document.querySelectorAll('.settings-navigation button')].find(button => button.textContent === 'PDF'), 'PDF page did not register')
     click(window, pdf)
     await until(() => window.location.hash === '#/settings/pdf', 'nested PDF route did not open')
+    assert.equal(window.document.querySelector('.settings-navigation [aria-current="page"]').textContent, 'PDF')
     click(window, window.document.querySelector('button[aria-label="关闭设置"]'))
     await until(() => window.location.hash === '#/documents' && !window.document.querySelector('dialog[open]'), 'close did not return to document history entry')
     assert.ok(window.document.querySelector('.page-head h1')?.textContent.includes('文档'))
+  } finally { app.close() }
+})
+
+test('settings grouping keeps identities and contribution order without empty or per-plugin groups', () => {
+  const future = Array.from({ length: 12 }, (_, order) => ({ id: `future-${order}`, label: `Future ${order}`, order }))
+  const pages = Object.freeze([capabilities.settingsPages[1], ...future, capabilities.settingsPages[0]])
+  const groups = settingsNavigationGroups(pages)
+  assert.deepEqual(groups.map(group => group.label), ['连接与运行', '兼容设置', '其他设置'])
+  assert.equal(groups[0].pages[0], pages.at(-1))
+  assert.equal(groups[1].pages[0], pages[0])
+  assert.deepEqual(groups[2].pages, future)
+  assert.deepEqual(settingsNavigationGroups([]), [])
+  assert.deepEqual(settingsNavigationGroups(future).map(group => group.label), ['其他设置'])
+})
+
+// Exercise future contributions through the real window and DSH runtime without
+// adding them to the application's installed component catalog.
+const windowBuild = await build({
+  stdin: { contents: `export { default as React } from 'react';
+    export { createRoot } from 'react-dom/client';
+    export { SettingsWindow } from './settings-window.jsx'`,
+    resolveDir: fileURLToPath(new URL('../web/', import.meta.url)) },
+  bundle: true, write: false, outfile: 'settings-window-test.js',
+  format: 'iife', globalName: 'SettingsWindowTest', platform: 'browser', target: 'es2022',
+})
+const windowBundle = windowBuild.outputFiles.find(file => file.path.endsWith('.js')).text
+
+test('future pages stay clickable and dynamic removal retains the active draft without empty groups', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true,
+  })
+  const { window } = dom
+  window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+  window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+  window.eval(windowBundle)
+  const { React, createRoot, SettingsWindow } = window.SettingsWindowTest
+  const Page = ({ available }) => React.createElement('input', { 'aria-label': 'contribution draft',
+    defaultValue: 'unsaved draft', disabled: !available })
+  const runtime = createSettingsRuntime({ models: Page, pdf: Page, future: Page, another: Page })
+  const pdf = { id: 'pdf', label: 'PDF', order: 10 }
+  const future = { id: 'future', label: 'Future contribution', order: 20 }
+  const another = { id: 'another', label: 'Another contribution', order: 30 }
+  let path = '/settings'
+  const navigations = []
+  function Harness() {
+    const [current, setCurrent] = React.useState(path)
+    return React.createElement(SettingsWindow, { runtime, path: current,
+      navigate: next => { path = next; navigations.push(next); setCurrent(next) },
+      capabilities: {}, close() {}, refreshCapabilities() {} })
+  }
+  const root = createRoot(window.document.getElementById('root'))
+  const headings = () => [...window.document.querySelectorAll('.settings-navigation-group h2')].map(node => node.textContent)
+  const navButton = label => [...window.document.querySelectorAll('.settings-navigation button')].find(node => node.textContent === label)
+  try {
+    await runtime.sync([pdf])
+    root.render(React.createElement(Harness))
+    await until(() => navButton('PDF')?.getAttribute('aria-current') === 'page', 'PDF-only default entry missing')
+    assert.equal(path, '/settings/pdf')
+    assert.deepEqual(headings(), ['兼容设置'])
+    await runtime.sync([pdf, future, another])
+    click(window, await until(() => navButton('Future contribution'), 'future contribution missing'))
+    await until(() => navButton('Future contribution')?.getAttribute('aria-current') === 'page', 'future page not selected')
+    assert.equal(path, '/settings/future')
+    assert.deepEqual(headings(), ['兼容设置', '其他设置'])
+    const draft = window.document.querySelector('input[aria-label="contribution draft"]')
+    draft.value = 'keep this draft'
+    await runtime.sync([pdf])
+    await until(() => draft.disabled, 'removed page must disable its retained form')
+    assert.match(window.document.querySelector('[role="alert"]').textContent, /已卸载/)
+    assert.equal(draft.value, 'keep this draft')
+    assert.deepEqual(headings(), ['兼容设置'])
+    assert.equal(path, '/settings/future')
+    assert.deepEqual(navigations, ['/settings/pdf', '/settings/future'])
+    click(window, navButton('PDF'))
+    await until(() => path === '/settings/pdf' && !window.document.querySelector('[role="alert"]'), 'remaining page inaccessible')
+    await runtime.sync([])
+    await until(() => headings().length === 0, 'empty compatibility group remained')
+    assert.match(window.document.querySelector('nav').textContent, /没有可用的设置页面/)
+  } finally {
+    root.unmount()
+    await runtime.dispose()
+    dom.window.close()
+  }
+})
+
+test('a missing models deep link keeps its query and exposes only the installed PDF group', async () => {
+  const app = fixture({ hash: '#/settings/models?provider=missing&model=literal%252Fvalue',
+    settingsPages: [capabilities.settingsPages[1]] })
+  try {
+    await until(() => app.window.document.querySelector('.settings-navigation button'), 'PDF navigation missing')
+    assert.equal(app.window.location.hash, '#/settings/models?provider=missing&model=literal%252Fvalue')
+    assert.match(app.window.document.querySelector('.settings-content').textContent, /设置页面不可用/)
+    assert.deepEqual([...app.window.document.querySelectorAll('.settings-navigation-group h2')].map(node => node.textContent), ['兼容设置'])
+    click(app.window, app.window.document.querySelector('.settings-navigation button'))
+    await until(() => app.window.location.hash === '#/settings/pdf', 'PDF fallback not clickable')
+    assert.deepEqual(writes(app.calls), [])
   } finally { app.close() }
 })
 
@@ -404,7 +511,7 @@ test('connection list uses configured route identities, does not expose query st
 })
 
 test('model manager does not advertise an entry when only PDF settings are mounted', async () => {
-  const app = fixture({ hash: '#/models', pages: capabilities.settingsPages.filter(page => page.id === 'pdf') })
+  const app = fixture({ hash: '#/models', settingsPages: capabilities.settingsPages.filter(page => page.id === 'pdf') })
   try {
     const { window, calls } = app
     await until(() => window.document.querySelector('.settings-navigation button')?.textContent === 'PDF', 'PDF settings did not mount')

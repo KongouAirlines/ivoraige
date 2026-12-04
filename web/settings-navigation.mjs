@@ -3,6 +3,18 @@ export const isModelManagerPath = path => path.split('?')[0] === '/models'
 export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path)
 export const settingsPageId = path => isModelManagerPath(path) ? 'models' : path.split('?')[0].split('/')[2] || ''
 
+// Presentation only: page identities, registration order and routes stay intact.
+// Unclassified contributions share one fallback instead of creating plugin tabs.
+export function settingsNavigationGroups(pages) {
+  return [
+    { id: 'connections', label: '连接与运行', pages: pages.filter(page => page.id === 'models') },
+    { id: 'compatibility', label: '兼容设置',
+      description: 'PDF 保留原有设置与操作，尚未迁移至插件详情。',
+      pages: pages.filter(page => page.id === 'pdf') },
+    { id: 'other', label: '其他设置', pages: pages.filter(page => page.id !== 'models' && page.id !== 'pdf') },
+  ].filter(group => group.pages.length)
+}
+
 export function hashRoute(hash) {
   const path = hash.replace(/^#/, '') || '/'
   if (!path.startsWith('/')) return '/'

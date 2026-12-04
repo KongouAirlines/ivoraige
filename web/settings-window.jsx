@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Icon } from './ui.jsx'
-import { isModelManagerPath, settingsPageId } from './settings-navigation.mjs'
+import { isModelManagerPath, settingsNavigationGroups, settingsPageId } from './settings-navigation.mjs'
+import './settings-window.css'
 
 export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, refreshKey,
   confirmDiscard, confirmation, answerConfirmation,
@@ -56,8 +57,13 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
     <header className="settings-window-header"><div><span className="eyebrow">{managerEntry ? 'RESOURCES' : 'PREFERENCES'}</span><h1 id="settings-title">{managerEntry ? '模型与连接' : '设置'}</h1></div>
       <button data-ui="icon" aria-label={managerEntry ? '关闭模型管理' : '关闭设置'} onClick={close}><Icon name="close" /></button></header>
     <div className="settings-window-body"><nav className="settings-navigation" aria-label="设置导航">
-      {pages.map(item => <button key={item.id} data-ui="navigation" className={item.id === id ? 'selected' : undefined} aria-current={item.id === id ? 'page' : undefined}
-        onClick={() => navigate(item.id === 'models' && id === 'models' ? path : `/settings/${item.id}`)}>{item.label}</button>)}
+      {settingsNavigationGroups(pages).map(group => <section key={group.id} className="settings-navigation-group"
+        aria-labelledby={`settings-group-${group.id}`}>
+        <h2 id={`settings-group-${group.id}`}>{group.label}</h2>
+        {group.description && <p className="settings-navigation-description">{group.description}</p>}
+        {group.pages.map(item => <button key={item.id} data-ui="navigation" className={item.id === id ? 'selected' : undefined} aria-current={item.id === id ? 'page' : undefined}
+          onClick={() => navigate(item.id === 'models' && id === 'models' ? path : `/settings/${item.id}`)}>{item.label}</button>)}
+      </section>)}
       {!pages.length && <p className="muted">没有可用的设置页面</p>}
     </nav><section className="settings-content" aria-label={page?.label || '设置内容'}>
       {capabilities.error && <ErrorBox message={capabilities.error}/>}
