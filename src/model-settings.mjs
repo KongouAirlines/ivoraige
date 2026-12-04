@@ -10,6 +10,8 @@ import { isPublicErrorCode, KernelError } from './errors.mjs'
 import { modelPresets } from './model-presets.mjs'
 import { SettingsPages } from './settings-pages.mjs'
 import { ComponentsSettings } from './component-settings.mjs'
+import { RuntimeSettings, RUNTIME_SETTINGS_NS } from './runtime-settings.mjs'
+import { DEFAULT_TRANSLATION_TIMEOUT_MS as DEFAULT_TIMEOUT_MS, isTranslationTimeout } from './request-timeout.mjs'
 import { Outputs } from './outputs.mjs'
 import { Parse } from './parse.mjs'
 import { SidecarFactory } from './sidecar-factory.mjs'
@@ -18,7 +20,6 @@ import { acquireHostProfile, ownsProfile, recoverProfile } from './plugin-profil
 const MODEL_NS = 'ivoraige-model'
 const ROUTES_NS = 'llm-pi-ai'
 const PROFILE_BUNDLE = 'ivoraige-model-settings'
-const DEFAULT_TIMEOUT_MS = 120_000
 const UNSET_PREVIEW = { connectionId: '', model: '' }
 const CONNECTION_KEY = /^ivoraige-connection-([a-f0-9-]{36})--([A-Za-z0-9_-]+)$/
 
@@ -106,10 +107,12 @@ export class ModelSettings extends Service {
     provider: z.string().default('').volatile(),
     model: z.string().default('').volatile(),
     timeoutMs: z.number().min(1).default(DEFAULT_TIMEOUT_MS).volatile(),
+    inheritTimeout: z.boolean().default(false).volatile(),
     previewDefault: z.object({ connectionId: z.string(), model: z.string() })
       .default(UNSET_PREVIEW).volatile(),
     savedModels: z.array(z.object({
       provider: z.string(), model: z.string(), timeoutMs: z.number().min(1),
+      inheritTimeout: z.boolean().default(false),
     })).default([]).volatile(),
   })
 
@@ -122,22 +125,28 @@ export class ModelSettings extends Service {
   resolve() {
     const provider = this.config.provider.get()
     const model = this.config.model.get()
-    return provider && model ? { provider, model, timeoutMs: this.config.timeoutMs.get() } : null
+    if (!provider || !model) return null
+    return { provider, model, ...(this.config.inheritTimeout.get() ? this.runtimeTimeout()
+      : { timeoutMs: this.config.timeoutMs.get() }) }
+  }
+
+  runtimeTimeout() {
+    return this.ctx.get('ivoraige.runtimeSettings')?.resolveTimeout() ??
+      { timeoutMs: DEFAULT_TIMEOUT_MS, timeoutSource: 'built-in' }
   }
 
   savedModels(providers = {}) {
     const configuredModels = this.config.savedModels.get()
     const saved = new Map()
-    const add = (provider, model, timeoutMs) => {
+    const add = (provider, model, timeoutMs, inheritTimeout = false) => {
       if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) return
       const key = JSON.stringify([provider, model])
-      if (!saved.has(key)) saved.set(key, { provider, model, timeoutMs })
+      if (!saved.has(key)) saved.set(key, { provider, model, timeoutMs, ...(inheritTimeout ? { inheritTimeout: true } : {}) })
     }
     for (const entry of configuredModels) {
-      add(entry.provider, entry.model, entry.timeoutMs)
+      add(entry.provider, entry.model, entry.timeoutMs, entry.inheritTimeout)
     }
-    const selected = this.resolve()
-    if (selected) add(selected.provider, selected.model, selected.timeoutMs)
+    add(this.config.provider.get(), this.config.model.get(), this.config.timeoutMs.get(), this.config.inheritTimeout.get())
     for (const [provider, route] of Object.entries(providers)) {
       for (const entry of Array.isArray(route?.models) ? route.models : []) {
         add(provider, entry.id, DEFAULT_TIMEOUT_MS)
@@ -203,6 +212,7 @@ export class ModelSettings extends Service {
     return {
       selected,
       savedModels,
+      runtimeTimeout: this.runtimeTimeout(),
       previewDefault: reference ? { ...reference, unavailableReason: previewReason } : null,
       previewOptions,
       presets: structuredClone(modelPresets),
@@ -228,8 +238,8 @@ export class ModelSettings extends Service {
     if (selectedRevision !== undefined && (!Number.isSafeInteger(selectedRevision) || selectedRevision < 0)) {
       throw new KernelError('INVALID_ARGUMENT', 'selectedRevision must be a nonnegative integer')
     }
-    if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)) {
-      throw new KernelError('INVALID_ARGUMENT', 'timeoutMs must be a positive integer')
+    if (timeoutMs !== undefined && timeoutMs !== null && !isTranslationTimeout(timeoutMs)) {
+      throw new KernelError('INVALID_ARGUMENT', 'timeoutMs is outside the runtime timer range')
     }
     if (typeof select !== 'boolean' || typeof selectOnly !== 'boolean') {
       throw new KernelError('INVALID_ARGUMENT', 'select and selectOnly must be booleans')
@@ -276,6 +286,7 @@ export class ModelSettings extends Service {
         { op: 'set', path: ['provider'], value: provider },
         { op: 'set', path: ['model'], value: model },
         { op: 'set', path: ['timeoutMs'], value: saved.timeoutMs },
+        { op: 'set', path: ['inheritTimeout'], value: saved.inheritTimeout === true },
       ], selectedRevision)
       return this.get()
     }
@@ -368,16 +379,20 @@ export class ModelSettings extends Service {
       routePersisted = true
     }
     const existing = savedModels[savedIndex]
-    const effectiveTimeout = timeoutMs ?? existing?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const inheritTimeout = timeoutMs === null || (timeoutMs === undefined && existing?.inheritTimeout === true)
+    // Keep the prior numeric field as a legacy-reader fallback, not as the live
+    // value of an inheriting model. Omitting timeout keeps the saved mode.
+    const storedTimeout = timeoutMs ?? existing?.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const nextSaved = savedModels.filter(entry => entry.provider !== provider || entry.model !== model)
-    nextSaved.push({ provider, model, timeoutMs: effectiveTimeout })
+    nextSaved.push({ provider, model, timeoutMs: storedTimeout, ...(inheritTimeout ? { inheritTimeout: true } : {}) })
     try {
       await mutateSettings(this.ctx.settings, MODEL_NS, [
         { op: 'set', path: ['savedModels'], value: nextSaved },
         ...(select ? [
           { op: 'set', path: ['provider'], value: provider },
           { op: 'set', path: ['model'], value: model },
-          { op: 'set', path: ['timeoutMs'], value: effectiveTimeout },
+          { op: 'set', path: ['timeoutMs'], value: storedTimeout },
+          { op: 'set', path: ['inheritTimeout'], value: inheritTimeout },
         ] : []),
       ], selectedRevision)
     } catch (error) {
@@ -451,6 +466,10 @@ export async function ensureProfile(directory) {
     componentPatch.push({ insert: [{ id: 'ivoraige-components', name: 'cordis:componentsSettings' }] })
     await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
   }
+  if (!componentPatch.some(step => step.insert?.some(item => item.id === RUNTIME_SETTINGS_NS))) {
+    componentPatch.push({ insert: [{ id: RUNTIME_SETTINGS_NS, name: 'cordis:runtimeSettings' }] })
+    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
+  }
   if (!existsSync(configPath)) await writeFile(configPath, '[]\n')
   return { profileDir, configPath, patchPath: join(profileDir, 'cordis.patch.yml') }
 }
@@ -486,7 +505,7 @@ export async function bootProfile({ directory, storePath, prepared = false } = {
     Object.assign(root.loader.builtins, {
       credentials: LocalCredentialProvider, llm: LlmRuntime, piAi: LlmPiAi,
       editor: ConfigEditor, settings: SettingsForms, settingsPages: SettingsPages, modelSettings: ModelSettings,
-      componentsSettings: ComponentsSettings,
+      componentsSettings: ComponentsSettings, runtimeSettings: RuntimeSettings,
     })
     // User-selected source packages in the DSH profile may inject the source
     // catalog. Provide it before AppBoot audits the profile entry tree.

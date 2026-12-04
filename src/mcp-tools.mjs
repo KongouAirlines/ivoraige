@@ -27,6 +27,8 @@ const aliases = {
   resumeTask: ['task_resume', 'Resume a paused task; translation may incur model usage.'],
   cancelTask: ['task_cancel', 'Explicitly cancel a persistent task.'],
   abandonTask: ['task_abandon', 'Explicitly abandon a failed persistent task and release its snapshot reference.'],
+  getRuntimeSettings: ['runtime_settings_get', 'Read the effective translation request timeout default and its source.'],
+  updateRuntimeSettings: ['runtime_settings_update', 'Set or clear the default timeout for future inherited translation requests. Does not generate.'],
   getSettings: ['settings_get', 'Read model settings without credential values.'],
   updateSettings: ['settings_update', 'Update model settings using optimistic lock fields.'],
   updatePreviewSettings: ['settings_preview_update', 'Set or clear the independent preview model reference when explicitly requested; does not start generation.'],

@@ -41,6 +41,8 @@ const routes = [
   ['POST', new RegExp(`^/api/tasks/${id}/resume$`), 'resumeTask', ['taskId']],
   ['POST', new RegExp(`^/api/tasks/${id}/cancel$`), 'cancelTask', ['taskId']],
   ['POST', new RegExp(`^/api/tasks/${id}/abandon$`), 'abandonTask', ['taskId']],
+  ['GET', /^\/api\/settings\/runtime$/, 'getRuntimeSettings'],
+  ['PATCH', /^\/api\/settings\/runtime$/, 'updateRuntimeSettings'],
   ['GET', /^\/api\/settings\/modelconfig$/, 'getSettings'],
   ['PATCH', /^\/api\/settings\/modelconfig$/, 'updateSettings'],
   ['PATCH', /^\/api\/settings\/modelconfig\/preview$/, 'updatePreviewSettings'],

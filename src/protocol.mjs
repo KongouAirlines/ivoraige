@@ -1,5 +1,6 @@
 import { reportFailure } from './diagnostics.mjs'
 import { z } from '../dist/dsh.mjs'
+import { MAX_TRANSLATION_TIMEOUT_MS } from './request-timeout.mjs'
 import { ERROR_STATUSES, KernelError } from './errors.mjs'
 
 export const API_VERSION = '2.0'
@@ -52,6 +53,11 @@ export const parameters = {
   getTask: shape({ taskId: id, waitSeconds: z.coerce.number().min(0).max(60).optional() }),
   pauseTask: shape({ taskId: id }), resumeTask: shape({ taskId: id }), cancelTask: shape({ taskId: id }),
   abandonTask: shape({ taskId: id }),
+  getRuntimeSettings: shape({}),
+  updateRuntimeSettings: shape({
+    timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).nullable(),
+    revision: z.number().int().min(0),
+  }),
   getSettings: shape({}), updateSettings: shape({
     provider: id, model: id,
     api: z.string().nullable().optional(), baseURL: z.string().nullable().optional(),
@@ -59,7 +65,7 @@ export const parameters = {
     contextWindow: z.number().int().positive().nullable().optional(),
     maxTokens: z.number().int().positive().nullable().optional(),
     compat: z.unknown().optional(), reasoningEfforts: z.unknown().optional(),
-    timeoutMs: z.number().int().positive().optional(),
+    timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).nullable().optional(),
     select: z.boolean().optional(), selectOnly: z.boolean().optional(), newConnection: z.boolean().optional(),
     routesRevision: z.number().int().min(0).optional(),
     selectedRevision: z.number().int().min(0).optional(),
@@ -104,6 +110,8 @@ export const results = {
   resumeTask: taskResult, cancelTask: taskResult, abandonTask: taskResult,
   getSettings: result({ settings: anyObject }), updateSettings: result({ settings: anyObject }),
   updatePreviewSettings: result({ settings: anyObject }),
+  getRuntimeSettings: result({ settings: anyObject }),
+  updateRuntimeSettings: result({ settings: anyObject }),
   setCredential: result({ configured: z.boolean() }),
 }
 

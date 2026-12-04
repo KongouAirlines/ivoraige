@@ -145,7 +145,7 @@ MCP HTTP 任务轮询断连会释放该请求的订阅，不取消持久任务�
 
 ## 了解更多与参与
 
-[工作台使用](docs/plan/0.1.0/workbench-guide.md) · [模型与连接管理](docs/plan/0.1.0/settings-guide.md) · [开发指南](docs/plan/0.1.0/development-guide.md) · [问题反馈](https://github.com/KongouAirlines/ivoraige/issues)
+[工作台使用](docs/plan/0.1.0/workbench-guide.md) · [模型、连接及全局运行设置](docs/plan/0.1.0/settings-guide.md) · [开发指南](docs/plan/0.1.0/development-guide.md) · [问题反馈](https://github.com/KongouAirlines/ivoraige/issues)
 
 欢迎告诉我们你想翻译或处理什么、在哪一步遇到困难，以及希望组合哪些工具。可以复现的反馈与原创或可分享的样本尤其有帮助。
 

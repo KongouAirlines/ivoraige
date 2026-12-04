@@ -1,7 +1,8 @@
 import { isModelManagerPath } from './settings-navigation.mjs'
+import { isTranslationTimeout } from '../src/request-timeout.mjs'
 
-export const emptyModelForm = () => ({ provider: '', model: '', api: '', baseURL: '',
-  credentialRef: '', contextWindow: '', maxTokens: '', timeoutMs: 120_000,
+export const emptyModelForm = (inherit = false) => ({ provider: '', model: '', api: '', baseURL: '',
+  credentialRef: '', contextWindow: '', maxTokens: '', timeoutMs: inherit ? '' : 120_000,
   reasoning: '', thinkingFormat: '', reasoningEfforts: null, compat: {} })
 
 export function modelForm(settings, provider = settings.selected?.provider, model = settings.selected?.model) {
@@ -11,8 +12,10 @@ export function modelForm(settings, provider = settings.selected?.provider, mode
   return { ...emptyModelForm(), provider: provider ?? '', model: model ?? '',
     api: route.api ?? '', baseURL: route.baseURL ?? '', credentialRef: route.apiKeyEnv ?? '',
     contextWindow: declared.contextWindow ?? '', maxTokens: declared.maxTokens ?? '',
-    timeoutMs: saved?.timeoutMs ?? (settings.selected?.provider === provider && settings.selected?.model === model
-      ? settings.selected.timeoutMs : 120_000),
+    timeoutMs: saved ? (saved.inheritTimeout ? '' : saved.timeoutMs) :
+      (settings.selected?.provider === provider && settings.selected?.model === model
+        ? settings.selected.timeoutSource ? '' : settings.selected.timeoutMs
+        : settings.runtimeTimeout ? '' : 120_000),
     reasoning: route.reasoning ?? '', thinkingFormat: route.compat?.thinkingFormat ?? '',
     reasoningEfforts: declared.reasoningEfforts ?? null, compat: { ...route.compat } }
 }
@@ -27,7 +30,7 @@ export function formForPresetChoice(settings, preset) {
   const { provider, model } = preset.defaults
   return settings?.routes?.[provider]
     ? modelForm(settings, provider, model)
-    : presetForm(preset)
+    : { ...presetForm(preset), ...(settings?.runtimeTimeout ? { timeoutMs: '' } : {}) }
 }
 
 // Identity changes must read destination scope before constructing a request.
@@ -39,9 +42,10 @@ export function formForProviderChange(settings, presets, form, provider) {
   const preset = presets.find(item => item.defaults.provider === provider)
   if (preset) {
     const target = presetForm(preset)
-    return { ...target, model, contextWindow: '', maxTokens: '', reasoningEfforts: null }
+    return { ...target, model, contextWindow: '', maxTokens: '', reasoningEfforts: null,
+      ...(settings?.runtimeTimeout ? { timeoutMs: '' } : {}) }
   }
-  return { ...emptyModelForm(), provider, model }
+  return { ...emptyModelForm(!!settings?.runtimeTimeout), provider, model }
 }
 
 export function formForModelChange(settings, form, model) {
@@ -54,9 +58,11 @@ export function modelSettingsRequest(form, revisions, select = false) {
   const hasContext = String(form.contextWindow).trim() !== ''
   const hasMaxTokens = String(form.maxTokens).trim() !== ''
   if (hasContext !== hasMaxTokens) throw new Error('上下文窗口与最大 token 必须同时填写，或同时留空。')
+  const timeoutMs = String(form.timeoutMs).trim() === '' ? null : Number(form.timeoutMs)
+  if (timeoutMs !== null && !isTranslationTimeout(timeoutMs)) throw new Error('请求超时必须是运行时范围内的正整数。')
   const body = { provider: form.provider, model: form.model, select,
     routesRevision: revisions.routes, selectedRevision: revisions.selected,
-    timeoutMs: Number(form.timeoutMs), ...(form.newConnection ? { newConnection: true } : {}) }
+    timeoutMs, ...(form.newConnection ? { newConnection: true } : {}) }
   for (const field of ['api', 'baseURL', 'credentialRef', 'reasoning']) {
     body[field] = form[field] || null
   }

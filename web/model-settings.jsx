@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Select, Toast } from './ui.jsx'
+import { isTranslationTimeout, MAX_TRANSLATION_TIMEOUT_MS } from '../src/request-timeout.mjs'
 import { emptyModelForm, modelDraftDirty, modelForm, modelSettingsPath, modelSettingsRequest,
   modelSettingsView, formForPresetChoice, sharedRouteModels, shouldReplaceModelDraft,
   mayApplyModelRead, savedModelPathAfterSave, formForProviderChange,
@@ -74,7 +75,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   useLayoutEffect(() => {
     if (!shouldReplaceModelDraft({ available, settings, initializedView: initializedView.current,
       viewKey, form, baseline, secret })) return
-    const next = view.kind === 'edit' ? modelForm(settings, view.provider, view.model) : emptyModelForm()
+    const next = view.kind === 'edit' ? modelForm(settings, view.provider, view.model) : emptyModelForm(!!settings.runtimeTimeout)
     initializedView.current = viewKey
     setForm(next); setBaseline(next); setDraftRevisions(settings.revisions); setPresetId('')
   }, [settings, viewKey, available])
@@ -148,7 +149,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       data.setValue(settings)
       setLoadError('')
-      const next = view.kind === 'edit' ? modelForm(settings, view.provider, view.model) : emptyModelForm()
+      const next = view.kind === 'edit' ? modelForm(settings, view.provider, view.model) : emptyModelForm(!!settings.runtimeTimeout)
       setForm(next); setBaseline(next); setDraftRevisions(settings.revisions); setSecret(''); setPresetId('')
       setReloadNeeded(false); setPreviewDraft(null)
       setMessage('已重新读取设置；请核对后再保存。')
@@ -273,7 +274,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const providerField = currentConnection?.explicit && !form.newConnection
     ? <p>连接：{connectionName(form.provider)}</p>
     : <label>{form.newConnection ? '提供商标识（可与其他连接相同）' : '提供商标识'}<input data-ui="input" value={form.provider} onChange={event => update('provider', event.target.value)} placeholder="例如 deepseek"/></label>
-  const canSave = !!(form.provider.trim() && form.model.trim() && Number(form.timeoutMs) > 0) &&
+  const canSave = !!(form.provider.trim() && form.model.trim() && (String(form.timeoutMs).trim() === '' || isTranslationTimeout(Number(form.timeoutMs)))) &&
     (!form.newConnection || !!(form.api.trim() && form.baseURL.trim())) &&
     !busy && !confirming && !reloadNeeded && available
   const savedCredentialRef = data.value?.routes?.[form.provider]?.apiKeyEnv
@@ -375,7 +376,11 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
           {providerField}
           <label>模型 ID<input data-ui="input" list="model-suggestions" value={form.model} onChange={event => update('model', event.target.value)} placeholder="服务实际支持的模型 ID"/>
             <datalist id="model-suggestions">{activePreset?.models?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</datalist></label>
-          <label>请求超时 (ms)<input data-ui="input" type="number" min="1" value={form.timeoutMs} onChange={event => update('timeoutMs', event.target.value)}/></label>
+          <label>请求超时 (ms)<input data-ui="input" type="number" min="1" max={MAX_TRANSLATION_TIMEOUT_MS}
+            value={form.timeoutMs} onChange={event => update('timeoutMs', event.target.value)}/>
+            {settings?.runtimeTimeout && <small className="muted">{form.timeoutMs === ''
+              ? `继承${settings.runtimeTimeout.timeoutSource === 'global' ? '全局' : '内置'}默认：${settings.runtimeTimeout.timeoutMs} ms`
+              : '当前模型的显式超时；留空可恢复继承。'}</small>}</label>
           <label>上下文窗口<input data-ui="input" type="number" min="1" value={form.contextWindow} onChange={event => update('contextWindow', event.target.value)} placeholder={catalogModel ? '可使用目录默认' : '自定义模型填写实际容量'}/></label>
           <label>最大 token<input data-ui="input" type="number" min="1" value={form.maxTokens} onChange={event => update('maxTokens', event.target.value)} placeholder={catalogModel ? '可使用目录默认' : '自定义模型填写实际容量'}/></label>
         </div></fieldset>

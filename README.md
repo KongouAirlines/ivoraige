@@ -137,7 +137,7 @@ Optional formats and file-processing tools, persistent terminology, richer revie
 
 ## Explore and contribute
 
-[Using the workbench (中文)](docs/plan/0.1.0/workbench-guide.md) · [Model and connection management (中文)](docs/plan/0.1.0/settings-guide.md) · [Development](docs/plan/0.1.0/development-guide.md) · [Issues](https://github.com/KongouAirlines/ivoraige/issues)
+[Using the workbench (中文)](docs/plan/0.1.0/workbench-guide.md) · [Model, connection and runtime settings (中文)](docs/plan/0.1.0/settings-guide.md) · [Development](docs/plan/0.1.0/development-guide.md) · [Issues](https://github.com/KongouAirlines/ivoraige/issues)
 
 Tell us what you are trying to translate or process, where the workflow gets in your way, and which tools you would like to combine. Reproducible reports and original or shareable samples are especially useful.
 
