@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Settings } from './model-settings.jsx'
+import { RuntimeSettings } from './runtime-settings.jsx'
 import { sameModelManagerView } from './model-settings-state.mjs'
 import { PdfSettings } from './pdf-settings.jsx'
 import { SettingsWindow } from './settings-window.jsx'
@@ -1290,7 +1291,7 @@ function App({ dataDomainRef }) {
   const handlingRef = useRef(false)
   const guardRef = useRef({ dirty: false, busy: false })
   const [settingsRuntime] = useState(() =>
-    createSettingsRuntime({ models: Settings, pdf: PdfSettings })
+    createSettingsRuntime({ models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
   )
   const settingsPages = useSyncExternalStore(settingsRuntime.subscribe, settingsRuntime.getSnapshot)
   const hasAppSettings = settingsNavigationGroups(settingsPages).length > 0
