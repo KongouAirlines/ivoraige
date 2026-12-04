@@ -209,6 +209,7 @@ test('first empty workspace offers optional PDF setup once and can dismiss it', 
     const prompt = await until(() => [...window.document.querySelectorAll('.quiet-panel')]
       .find(element => element.textContent.includes('PDF 组件按需安装')), 'PDF onboarding not shown')
     assert.equal(prompt.querySelector('a[href="#/plugins/pdf"]')?.textContent, '安装 PDF')
+    assert.equal(prompt.querySelector('a[href="#/settings/models"]'), null)
     click(window, [...prompt.querySelectorAll('button')].find(element => element.textContent === '稍后设置'))
     await until(() => !window.document.body.textContent.includes('PDF 组件按需安装'), 'PDF onboarding was not dismissed')
     assert.equal(window.localStorage.getItem('ivoraige.0.1.0.pdf-onboarding-dismissed'), '1')
