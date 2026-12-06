@@ -35,6 +35,13 @@ function mount(t, hash, state, saved = {}) {
       state.imports.push(JSON.parse(options.body))
       await state.importGate?.promise
       value = { taskId: state.task.id }
+    } else if (path === '/api/projects/' + project.id + '/documents' && options.method === 'POST') {
+      state.joins.push(JSON.parse(options.body))
+      code = 500
+      value = { error: { code: 'INTERNAL', message: 'Join failed' } }
+    } else if (path === '/api/documents' && state.candidates) {
+      state.candidateReads++
+      value.items = state.candidates
     } else if (path === '/api/projects/' + project.id + '/tasks/' + state.task.id) {
       value = state.foreign ? { error: { message: 'Task not found' } } : { task: state.task }
       if (state.foreign) code = 404
@@ -102,6 +109,31 @@ test('offline project UI reports a foreign task and shows no document or import 
   assert.equal(failed.doc.querySelector('a[href^="#/workbench/"]'), null)
   assert.equal([...failed.doc.querySelectorAll('.task-detail button')].some(button => button.textContent === '恢复'), false)
   assert.equal(state.imports.length, 0)
+})
+
+test('retry after joining fails refreshes candidates without posting the newly selected document', async t => {
+  const state = { ...initial(), joins: [], candidateReads: 0,
+    candidates: [{ id: 'doc.first', title: 'First' }, { id: 'doc.second', title: 'Second' }] }
+  const { window, doc } = mount(t, '#/projects/project.a', state)
+  const form = await until(() => doc.querySelector('.project-document-join'))
+  const select = form.querySelector('select')
+  const submit = form.querySelector('button[type=submit]')
+  await until(() => select.options.length === 3 && !select.disabled)
+  const choose = id => {
+    select.value = id
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  choose('doc.first')
+  await until(() => !submit.disabled)
+  submit.click()
+  const retry = await until(() => form.querySelector('[role=alert] button'))
+  await until(() => state.candidateReads >= 2 && !select.disabled)
+  choose('doc.second')
+  await until(() => !submit.disabled)
+  const reads = state.candidateReads
+  retry.click()
+  await until(() => state.candidateReads > reads && !select.disabled)
+  assert.deepEqual(state.joins, [{ docId: 'doc.first' }])
 })
 
 function holdResponse() {

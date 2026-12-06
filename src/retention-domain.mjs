@@ -65,7 +65,7 @@ function verifyLayout(db) {
         JSON.stringify(columns(db, tables[i])) !== JSON.stringify(expected[i]))) throw layoutError()
   }
   const row = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)
-  if (!row && (present[2] || present[3]) || row && (!present[2] || !present[3])) throw layoutError()
+  if (!row && present.slice(2).some(Boolean) || row && (!present[2] || !present[3])) throw layoutError()
   if (row?.version === 4 && !present[4]) throw layoutError()
   return row ? row.version : 'new-unit'
 }

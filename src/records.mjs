@@ -205,14 +205,18 @@ export class Records {
     this.getProject(projectId)
     return this.listDocuments().filter(document => document.projectId === projectId)
   }
+  #taskBelongsToProject(task, projectId) {
+    const owner = task.projectId ?? (task.docId ? this.table.get(task.docId)?.document.projectId : undefined)
+    return owner === projectId
+  }
   listProjectTasks(projectId) {
     this.getProject(projectId)
-    return this.listTasks().filter(task => task.projectId === projectId ||
-      task.docId && this.table.get(task.docId)?.document.projectId === projectId)
+    return this.listTasks().filter(task => this.#taskBelongsToProject(task, projectId))
   }
   getProjectTask(projectId, taskId) {
+    this.getProject(projectId)
     const task = this.getTask(taskId)
-    if (!this.listProjectTasks(projectId).some(item => item.id === task.id)) missing('taskId', taskId)
+    if (!this.#taskBelongsToProject(task, projectId)) missing('taskId', taskId)
     return task
   }
   async addDocumentToProject(projectId, docId) {

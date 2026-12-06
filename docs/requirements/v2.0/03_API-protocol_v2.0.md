@@ -181,7 +181,7 @@ interface RagChunk {
 | GET | `/api/projects/{projectId}` | `{ project: Project }` |
 | GET | `/api/projects/{projectId}/documents` | `?cursor=&limit=` → 仅所属项目的分页 Document[] |
 | GET | `/api/projects/{projectId}/tasks` | `?cursor=&limit=` → 仅所属项目的分页 Task[] |
-| GET | `/api/projects/{projectId}/tasks/{taskId}` | `?waitSeconds=` → `{ task: Task }`；任务不属于该项目时 `NOT_FOUND`，不返回任务内容 |
+| GET | `/api/projects/{projectId}/tasks/{taskId}` | `?waitSeconds=` → `{ task: Task }`；与 `getTask` 一样需要 Records 和 Tasks，只有 Records 时仍可列出项目任务历史；任务不属于该项目时 `NOT_FOUND`，不返回任务内容 |
 | POST | `/api/projects/{projectId}/documents` | `{ docId }` → `{ document: Document }`；显式加入尚无归属的文档，同项目重复加入幂等，其他归属 `CONFLICT` |
 
 既有 `/api/documents/import` 增加可选 `projectId`。指定时须先验证项目存在，始终使用现有异步队列并返回 `{ taskId }`，即使 `background` 为 false；任务成功后查询其真实 `result.document` / `docId`。未指定时保留原受理方式、无归属语义和全局查询。所有新增路由沿用现有 owner cookie / CSRF 和 generic operation 的授权，不增加匿名旁路或其他用户的访问权。

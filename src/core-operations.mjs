@@ -136,8 +136,8 @@ const documentOps = new Set(['listDocuments', 'getDocument', 'listUnits', 'getUn
   'writeRevision', 'acceptRevision', 'unaccept', 'listArtifacts', 'listArtifactCleanup',
   'deleteArtifact', 'listSnapshots', 'getSnapshot',
   'deleteSnapshot', 'listTasks', 'createProject', 'listProjects', 'getProject', 'listProjectDocuments',
-  'listProjectTasks', 'getProjectTask', 'addProjectDocument'])
-const taskOps = new Set(['importDocument', 'translate', 'exportDocument', 'getTask', 'pauseTask',
+  'listProjectTasks', 'addProjectDocument'])
+const taskOps = new Set(['importDocument', 'translate', 'exportDocument', 'getTask', 'getProjectTask', 'pauseTask',
   'resumeTask', 'cancelTask', 'abandonTask'])
 const taskAdmissions = new Set(['importDocument', 'translate', 'exportDocument', 'resumeTask',
   'componentInstall', 'componentLocal'])

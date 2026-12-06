@@ -35,10 +35,10 @@ async function open(store, { tasks = false } = {}) {
     await ctx.plugin(Importer)
     await ctx.plugin(Tasks)
     await ctx.get('ivoraige.tasks').ready
-    await ctx.plugin(OperationCatalog)
-    await ctx.plugin(Operations)
-    await ctx.plugin(CoreOperations)
   }
+  await ctx.plugin(OperationCatalog)
+  await ctx.plugin(Operations)
+  await ctx.plugin(CoreOperations)
   return { ctx, records, tasks: ctx.get('ivoraige.tasks'), operations: ctx.get('ivoraige.operations') }
 }
 
@@ -56,6 +56,24 @@ test('project storage gate activates lazily and survives reopening the same DSH 
   ;({ ctx, records } = await open(store))
   assert.equal(records.getProject(project.id).title, 'Scientific notes')
   await ctx.fiber.dispose()
+})
+
+test('Records-only composition exposes task history but not detail with waiting', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ivoraige-project-records-only-'))
+  const { ctx, records, operations } = await open(join(root, 'records.sqlite'))
+  t.after(async () => { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) })
+  const project = await records.createProject('Records without Tasks')
+  const task = await records.createImportTask('Queued record', null, project.id)
+  const catalog = ctx.get('ivoraige.operationCatalog')
+  assert.equal(catalog.available(catalog.get('listProjectTasks')), true)
+  const detail = catalog.get('getProjectTask')
+  assert.equal(catalog.available(detail), false)
+  assert.deepEqual(detail.requires, ['ivoraige.records', 'ivoraige.tasks'])
+  assert.equal((await operations.invoke('listProjectTasks', { projectId: project.id })).items[0].id, task.id)
+  for (const waitSeconds of [0, 1]) {
+    await assert.rejects(operations.invoke('getProjectTask', { projectId: project.id, taskId: task.id, waitSeconds }),
+      { code: 'COMPONENT_MISSING' })
+  }
 })
 
 test('direct Tasks pipeline keeps failed and successful project imports distinct', async t => {
@@ -105,11 +123,14 @@ test('shared project operations validate IDs and return the admitted task across
   const admission = await invoke('importDocument', { ...input, projectId: project.id, background: false })
   assert.ok(admission.taskId)
   assert.equal(admission.document, undefined)
+  const { operations: capabilities } = await invoke('capabilities')
+  assert.equal(capabilities.find(item => item.id === 'getProjectTask').available, true)
   assert.equal((await invoke('getProjectTask', { projectId: project.id, taskId: admission.taskId })).task.projectId, project.id)
   assert.deepEqual((await invoke('listProjectDocuments', { projectId: project.id })).items, [])
   tasks.scheduling = false
+  const waiting = invoke('getProjectTask', { projectId: project.id, taskId: admission.taskId, waitSeconds: 5 })
   tasks.schedule()
-  const task = await tasks.wait(admission.taskId)
+  const { task } = await waiting
   assert.equal(task.state, 'succeeded')
   assert.equal((await invoke('listProjectDocuments', { projectId: project.id })).items[0].id, task.result.document.id)
 })
@@ -165,6 +186,10 @@ test('document identity is only adopted explicitly; project imports cannot cross
   assert.equal(records.getDocument(first.document.id).projectId, alpha.id)
   assert.equal(records.getTask(oldTask.id).projectId, undefined)
   assert.ok(records.listProjectTasks(alpha.id).some(task => task.id === oldTask.id))
+  t.mock.method(records, 'listTasks', () => { assert.fail('A single task lookup must not scan task history') })
+  assert.equal(records.getProjectTask(alpha.id, oldTask.id).docId, adopted.id)
+  assert.equal(records.getProjectTask(beta.id, task.id).projectId, beta.id)
+  assert.throws(() => records.getProjectTask(beta.id, oldTask.id), { code: 'NOT_FOUND' })
   await ctx.fiber.dispose()
 })
 

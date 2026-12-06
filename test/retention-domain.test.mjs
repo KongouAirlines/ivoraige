@@ -242,6 +242,29 @@ test('existing SQLite with incompatible pinned layout fails closed without mater
   finally { check.close() }
 })
 
+test('a project table without its Records unit is rejected without writes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ivoraige-orphan-project-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = join(root, 'orphan.sqlite')
+  const db = new DatabaseSync(store)
+  try {
+    db.exec(`PRAGMA user_version = 1;
+      CREATE TABLE units (name TEXT NOT NULL PRIMARY KEY, version INTEGER NOT NULL) STRICT;
+      CREATE TABLE unit_globals (unit TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) STRICT;
+      CREATE TABLE u_ivoraige_records_projects (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) STRICT;`)
+    db.prepare('INSERT INTO u_ivoraige_records_projects (key, value) VALUES (?, ?)').run(
+      'project.orphan', JSON.stringify({ id: 'project.orphan', title: 'Undeclared record' }))
+  } finally { db.close() }
+  const before = await readFile(store)
+  const expected = { code: 'PRECONDITION_FAILED', message: 'Pinned DSH SQLite layout is incompatible or damaged' }
+  await assert.rejects(async () => {
+    const app = await createApp({ store })
+    await app.dispose()
+  }, expected)
+  assert.deepEqual(await readFile(store), before)
+  assert.throws(() => inspectRetentionDomain(store), expected)
+})
+
 test('version 4 without its project table is rejected before DSH can materialize an empty replacement', async t => {
   const f = await fixture(t)
   await f.app.records.createProject('A real stored project')
