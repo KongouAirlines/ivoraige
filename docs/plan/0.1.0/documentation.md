@@ -14,7 +14,7 @@ AGENTS 精简过时阶段信息，新增插件能力归属、契约依赖、缺�
 
 - 本次文档的本地链接扫描 130 条，无缺失；双语 README 结构和能力声明人工对照，独立代理只读复核。
 - 两版 README 使用本地 CommonMark/表格渲染预览目检；工作台截图来自 main/0a185d4、隔离数据库和原创样本，人工录入译文，零模型调用；截图来源见 docs/assets/0.1.0/README.md。
-- npm 隔离安装 smoke 通过。当前 PR 的 [Node 24 三平台 CI](https://github.com/KongouAirlines/ivaraige/actions/runs/38418369286) 均输出 **59 文件**。2026-10-15 本地 Windows Node 26.7.0/npm 12.0.2 在 `00ce405` 基线上修正文档、重新构建并复测为 **54 文件**。2026-10-16 用同一当前工作树分别运行 npm 10.9.4 和 12.0.2 的 `pack --dry-run --json`，得到 58 与 53 文件；两份清单的唯一差异是 npm 10 额外收录 `docs/README.md`、`docs/plan/README.md`、`docs/plan/0.1.0/README.md`、`docs/assets/0.1.0/README.md`、`examples/README.md`。本轮从包清单移除 `pdf.md` 阶段记录，故各比旧结果少一项。文件总数随打包工具变化；验收以必需文件、包内相对链接和排除内容为准。清单位于忽略目录 `evaluation/runs/documentation-review-0.1.0/`。
+- npm 隔离安装 smoke 通过。当前 PR 的 [Node 24 三平台 CI](https://github.com/KongouAirlines/ivoraige/actions/runs/38418369286) 均输出 **59 文件**。2026-10-15 本地 Windows Node 26.7.0/npm 12.0.2 在 `00ce405` 基线上修正文档、重新构建并复测为 **54 文件**。2026-10-16 用同一当前工作树分别运行 npm 10.9.4 和 12.0.2 的 `pack --dry-run --json`，得到 58 与 53 文件；两份清单的唯一差异是 npm 10 额外收录 `docs/README.md`、`docs/plan/README.md`、`docs/plan/0.1.0/README.md`、`docs/assets/0.1.0/README.md`、`examples/README.md`。本轮从包清单移除 `pdf.md` 阶段记录，故各比旧结果少一项。文件总数随打包工具变化；验收以必需文件、包内相对链接和排除内容为准。清单位于忽略目录 `evaluation/runs/documentation-review-0.1.0/`。
 - Windows 分发构建通过，8 个文档／图像文件与工作区字节一致，本地文档链接可解析；沿用现有运行时／启动／SQLite 构建探针，不冒充新的 Sandbox 验收。
 - 本轮没有业务功能变更，没有 Index-Translate 接入或 DSH 宿主实现，没有真实模型请求，没有更改 Release 附件、tag 或仓库可见性。
 
@@ -45,4 +45,4 @@ macOS arm64、Node 24.20.0/npm 12.0.2：合流代码完整 `npm test` **239 通�
 
 MCP 指南中的阶段记录、协议和开发脚本指向源码地址，源码准备指向开发指南。当前源码已具备 MCP；现有 Windows `v0.1.0-dev.0` Release 附件尚未更新，两版首页与能力表明确区分。发行版本绑定仍由 `release-documentation-binding` 跟踪，保持已安排。
 
-本次重跑的 [PR CI](https://github.com/KongouAirlines/ivaraige/actions/runs/38884962189) 仍因账户付款／支出额度限制在测试开始前失败；该结果不等于三平台回归已通过。本轮未调用真实模型，未改动现有 Release 附件。
+本次重跑的 [PR CI](https://github.com/KongouAirlines/ivoraige/actions/runs/38884962189) 仍因账户付款／支出额度限制在测试开始前失败；该结果不等于三平台回归已通过。本轮未调用真实模型，未改动现有 Release 附件。

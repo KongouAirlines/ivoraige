@@ -15,7 +15,7 @@ const HASH = /^[0-9a-f]{64}$/i
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const validVersion = value => typeof value === 'string' &&
   /^[0-9][A-Za-z0-9.+-]*$/.test(value) && valid(value) !== null
-const DEFAULT_REPOSITORY = 'KongouAirlines/ivaraige'
+const DEFAULT_REPOSITORY = 'KongouAirlines/ivoraige'
 
 const invalid = message => new KernelError('INVALID_ARGUMENT', message)
 const upstream = message => new KernelError('UPSTREAM_FAILURE', message)

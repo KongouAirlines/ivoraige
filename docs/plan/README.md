@@ -21,4 +21,4 @@
 
 ## 0.0.0 历史 MVP 归档
 
-- [MVP 总导航与各里程碑](mvp/README.md)、[MVP 总计划](mvp/plan.md)：旧 MVP 已归档为软件版本 `0.0.0`（位于独立分支 `codex/archive-mvp-0.0.0` 与标签 `v0.0.0`），旧任务表不再驱动当前开发，仅保留历史经验与原需求 ID。
+- [MVP 总导航与各里程碑](mvp/README.md)、[MVP 总计划](mvp/plan.md)：旧 MVP 已归档为软件版本 `0.0.0`（位于独立分支 `codex/archive-mvp-0.0.0`，归档提交 `27eec14`），旧任务表不再驱动当前开发，仅保留历史经验与原需求 ID。

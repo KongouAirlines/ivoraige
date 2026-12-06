@@ -4,7 +4,7 @@
 - 状态: 暂缓
 - 实施分支／PR: 未安排
 - 类型: 后续功能
-- 发现依据: 2026-10-06，`codex/0.1.0-markdown-compat` 的 [ef9634c](https://github.com/KongouAirlines/ivaraige/commit/ef9634cd49a2e89715751404a5d423395b5a24d8) 中旧条目 D-001；该记录注明用户要求作为后续功能考虑。
+- 发现依据: 2026-10-06，`codex/0.1.0-markdown-compat` 的 [ef9634c](https://github.com/KongouAirlines/ivoraige/commit/ef9634cd49a2e89715751404a5d423395b5a24d8) 中旧条目 D-001；该记录注明用户要求作为后续功能考虑。
 - 目标分支: main
 - 旧引用: D-001（仅指上述来源分支中的完整 Quarto／QMD 支持条目）
 

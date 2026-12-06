@@ -4,7 +4,7 @@
 
 2026-10-17，Asia/Shanghai。对应[公开准备计划 F-B／P2](public-readiness.md#pdf-发行物的后续验收)。本轮完成了四个当时可下载的附件的实际读取与许可证据核验，**结果为未通过发行许可闭环；F-B 仍未关闭**。资源包的文件、来源与通知已逐项对上；基础 ZIP 的通知缺口、PDF 运行时额外依赖和对应源码材料仍须处理。不能把本报告或清单脚本退出码 0 当作发行授权。
 
-原审计来自 [PR #24](https://github.com/KongouAirlines/ivaraige/pull/24)／提交 [`3d3f9fc`](https://github.com/KongouAirlines/ivaraige/commit/3d3f9fc227aad87d7661f2a9934df38ac056d6c5)，工作分支 `codex/0.1.0-pdf-license-audit`，从公开准备文档分支 `fca3c61` 开始，业务基线为 `c8a146d`。原审计时项目自身授权仍待确认；后续许可与贡献规则见 [PR #32](https://github.com/KongouAirlines/ivaraige/pull/32)。
+原审计来自 [PR #24](https://github.com/KongouAirlines/ivoraige/pull/24)／提交 [`3d3f9fc`](https://github.com/KongouAirlines/ivoraige/commit/3d3f9fc227aad87d7661f2a9934df38ac056d6c5)，工作分支 `codex/0.1.0-pdf-license-audit`，从公开准备文档分支 `fca3c61` 开始，业务基线为 `c8a146d`。原审计时项目自身授权仍待确认；后续许可与贡献规则见 [PR #32](https://github.com/KongouAirlines/ivoraige/pull/32)。
 
 §1～§7 中的“本轮”及实包数字指 2026-10-17 原审计；2026-10-18 收编没有重新执行实包审计。PR #25 对新 Node bundle 的修复已在 §3／§6 标明，来源和本次验证另见[收编记录](#integration-2026-10-18)。三份 JSON 是旧附件的历史证据索引，不是当前构建的实时依赖清单。
 
@@ -62,7 +62,7 @@
 
 该 ZIP 对应的历史 `scripts/build.mjs` 会为没有找到许可文件的包仍生成空段，这是上面三个空标题的直接原因。源码工作区中补文档不会修复已发布 ZIP。重新发行必须补充准确的上游全文／版权／必要 NOTICE，并从最终 ZIP 重新检查。
 
-**2026-10-18 收编更新：** main 已通过 [PR #25](https://github.com/KongouAirlines/ivaraige/pull/25)／`4d36624` 为 pi-ai、standardwebhooks 增加固定版本许可全文回退，从 data-uri-to-buffer 的 README 提取 MIT，并在无通知时拒绝构建。[发行记录](public-installation.md#正式发布结果2026-10-17)记载最终 `0.1.0` npm 包的 50 项通知均非空；[回归测试](../../../test/license-notices.test.mjs)覆盖这三个包。该修复关闭新 Node bundle 的空通知段问题，不代表所有 Node 分发材料均已核验，也没有更新本节所审计的旧 Windows ZIP。
+**2026-10-18 收编更新：** main 已通过 [PR #25](https://github.com/KongouAirlines/ivoraige/pull/25)／`4d36624` 为 pi-ai、standardwebhooks 增加固定版本许可全文回退，从 data-uri-to-buffer 的 README 提取 MIT，并在无通知时拒绝构建。[发行记录](public-installation.md#正式发布结果2026-10-17)记载最终 `0.1.0` npm 包的 50 项通知均非空；[回归测试](../../../test/license-notices.test.mjs)覆盖这三个包。该修复关闭新 Node bundle 的空通知段问题，不代表所有 Node 分发材料均已核验，也没有更新本节所审计的旧 Windows ZIP。
 
 已定位可用于补齐的固定来源：pi-ai 与 pi-telemetry 使用 [该版本根 MIT](https://github.com/earendil-works/pi/blob/f07218c4d4bbc12bef056a7058c3dd49dfe41abe/LICENSE)（Mario Zechner）；standardwebhooks 使用 [该版本 `libraries/LICENSE`](https://github.com/standard-webhooks/standard-webhooks/blob/b4d2c14fc5b4ccff3ff271e3b087dff812254c59/libraries/LICENSE)（Svix），其仓库根 Apache 文本不适用于替代该 JS 库的 MIT。`proxy-agent-negotiate@1.1.0` 的[固定源码](https://github.com/TooTallNate/proxy-agents/tree/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate)只有 MIT／作者元数据，未找到根或该子包的许可全文；不擅自复制兄弟包的版权声明。这些是补齐来源，尚未进入旧 ZIP。
 
@@ -88,7 +88,7 @@
 
 ## 5. 对应源码与构建材料
 
-原 Release 正文指定项目源码 [`bdd18546647732718ed4b63a5847f601eb651ea9`](https://github.com/KongouAirlines/ivaraige/tree/bdd18546647732718ed4b63a5847f601eb651ea9)，当时 tag 为 `a6dcc2b`。本轮确认 PDF server、lock、构建／准备脚本与声明提交无差异；不能因 tag 较早就说没有源码定位，也不能据此宣称每个第三方二进制均已对应源码。
+原 Release 正文指定项目源码 [`bdd18546647732718ed4b63a5847f601eb651ea9`](https://github.com/KongouAirlines/ivoraige/tree/bdd18546647732718ed4b63a5847f601eb651ea9)，当时 tag 为 `a6dcc2b`。本轮确认 PDF server、lock、构建／准备脚本与声明提交无差异；不能因 tag 较早就说没有源码定位，也不能据此宣称每个第三方二进制均已对应源码。
 
 | 组件 | 本轮核对的固定源码入口 | 状态 |
 | --- | --- | --- |
@@ -156,6 +156,6 @@ python -m unittest discover -s test -p audit_release_archives_test.py
 
 ## 9. 文本副本路径冲突修正（2026-10-19）
 
-针对 [PR #31 的评论](https://github.com/KongouAirlines/ivaraige/pull/31#issuecomment-6267057241)，将文本副本写入改为独占创建，由实际文件系统识别路径冲突；原成员路径和清单格式保持不变。区分大小写的文件系统仍可保留不同大小写的两份文件。
+针对 [PR #31 的评论](https://github.com/KongouAirlines/ivoraige/pull/31#issuecomment-6267057241)，将文本副本写入改为独占创建，由实际文件系统识别路径冲突；原成员路径和清单格式保持不变。区分大小写的文件系统仍可保留不同大小写的两份文件。
 
 本地 Windows／Python 3.13.12 验证：新增 ZIP／tar.gz 夹具，分别覆盖文件名大小写冲突与目录、文件名同时变换大小写的冲突。修复前四个子例均因旧脚本错误地返回成功而失败；修复后完整夹具套件 4/4 通过，冲突报错且最终目录、临时输出均不残留。首次沙箱运行在创建临时目录时遇到 `WinError 5`，以上结果来自正常权限重跑。大小写敏感文件系统的保留副本及摘要一致性断言已加入夹具，本次未在该类文件系统运行。没有重新核验历史附件或改变三份映射，也未新增或更改 follow-up 状态。

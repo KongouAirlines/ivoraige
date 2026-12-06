@@ -16,7 +16,7 @@
 
 ## 只读设置与检查名
 
-本次只读查询目标为 `KongouAirlines/ivaraige`。`GET /repos/{owner}/{repo}` 显示 `private=true`、默认分支 `main`、当前调用身份为 maintain 而非 admin；`GET /branches/main` 显示 `protected=false`、HEAD `c8a146dd9b434773c9c149e4fe67ed0a6da3bb1f`。`GET /rulesets` 返回 403，提示需要升级套餐或将仓库设为公开；`GET /branches/main/protection` 返回 404。Actions 权限、默认 token 权限、外部分支运行审批接口本次均返回 404；这些结果不能确认设置值，应由管理员在应用前复核。`GET /dependabot/alerts` 返回 403 且提示告警未启用。`GET /security-advisories` 返回 404，不能据此判定私密漏洞报告已启用或没有历史报告。仓库当前仍是私有，私密漏洞报告的公开仓库入口尚不能由此验证。
+本次只读查询目标为 `KongouAirlines/ivoraige`。`GET /repos/{owner}/{repo}` 显示 `private=true`、默认分支 `main`、当前调用身份为 maintain 而非 admin；`GET /branches/main` 显示 `protected=false`、HEAD `c8a146dd9b434773c9c149e4fe67ed0a6da3bb1f`。`GET /rulesets` 返回 403，提示需要升级套餐或将仓库设为公开；`GET /branches/main/protection` 返回 404。Actions 权限、默认 token 权限、外部分支运行审批接口本次均返回 404；这些结果不能确认设置值，应由管理员在应用前复核。`GET /dependabot/alerts` 返回 403 且提示告警未启用。`GET /security-advisories` 返回 404，不能据此判定私密漏洞报告已启用或没有历史报告。仓库当前仍是私有，私密漏洞报告的公开仓库入口尚不能由此验证。
 
 现有唯一工作流是 [Kernel distribution smoke](../../../.github/workflows/kernel-smoke.yml)，触发于 push 和 pull_request，显式 `contents: read`，使用 GitHub 托管的 Ubuntu／Windows／macOS runner；没有 `pull_request_target`。从 main HEAD 的实际 check runs 读取到以下**精确检查名**，提供者均为 `github-actions`：
 
@@ -26,7 +26,7 @@
 | `windows-latest / Node 24` | failure |
 | `macos-latest / Node 24` | failure |
 
-本次进一步读取 [`main` 的运行 38744374368](https://github.com/KongouAirlines/ivaraige/actions/runs/38744374368)：三个 job 的步骤数均为 0；各自 check-run 注释都指出因近期账户付款失败或消费限额需增加，作业未启动。可确定是启动前的账户计费门槛，不能当作测试断言失败，也不能从注释进一步判定欠款或具体额度。[公开准备计划的 GitHub 与 CI 原快照](public-readiness.md#github-与-ci-原快照) 保留其他证据。应用“必需检查”之前，要让目标提交上的三个检查真正执行并成功，并确认 GitHub 设置页提供这些检查名；GitHub 要求必需检查曾在仓库内最近七天成功运行。工作流如改名、增减矩阵或过滤触发路径，必须同步更新规则，否则 PR 可能无法合并。
+本次进一步读取 [`main` 的运行 38744374368](https://github.com/KongouAirlines/ivoraige/actions/runs/38744374368)：三个 job 的步骤数均为 0；各自 check-run 注释都指出因近期账户付款失败或消费限额需增加，作业未启动。可确定是启动前的账户计费门槛，不能当作测试断言失败，也不能从注释进一步判定欠款或具体额度。[公开准备计划的 GitHub 与 CI 原快照](public-readiness.md#github-与-ci-原快照) 保留其他证据。应用“必需检查”之前，要让目标提交上的三个检查真正执行并成功，并确认 GitHub 设置页提供这些检查名；GitHub 要求必需检查曾在仓库内最近七天成功运行。工作流如改名、增减矩阵或过滤触发路径，必须同步更新规则，否则 PR 可能无法合并。
 
 ## 拟应用的 main 规则
 
@@ -35,7 +35,7 @@
 | 项目 | 建议值及原因 |
 | --- | --- |
 | PR 流程 | 合并前需要 PR、1 位有权限者批准；避免直接推送未经审阅的外部变更。暂不要求 CODEOWNERS、多级审批或 merge queue。 |
-| 检查 | 必需 `ubuntu-latest / Node 24`、`windows-latest / Node 24`、`macos-latest / Node 24`；绑定实际 GitHub Actions App ID `15368`（应用前复核）。`strict=false`（不强制每次随 main 更新重跑），减少三系统重复运行，合并者仍应检查基线冲突。 |
+| 检查 | 必需 `ubuntu-latest / Node 26.13.0`、`windows-latest / Node 26.13.0`、`macos-latest / Node 26.13.0`（已同步当前 [kernel-smoke.yml](../../../.github/workflows/kernel-smoke.yml) 矩阵名；原 2026-10-17 快照为 `Node 24`）；绑定实际 GitHub Actions App ID `15368`（应用前复核）。`strict=false`（不强制每次随 main 更新重跑），减少三系统重复运行，合并者仍应检查基线冲突。 |
 | 审阅状态 | 要求解决对话；启用“新提交使旧批准失效”，确保批准后的实质改动重新经过审阅。 |
 | 历史保护 | 禁止强推和删除 main。 |
 | 管理员 | **建议包含管理员**执行检查和 PR 规则；若所有者需要紧急绕过，应先确定谁可执行、记录方式及事后复核，再决定是否保留默认管理员例外。不得把默认例外误写成已启用保护。 |
@@ -44,16 +44,16 @@ GitHub Free 的私有仓库不提供这类分支保护；官方文档说明 GitH
 
 当前只读调用身份只有 maintain 权限，不能执行该管理设置；即使所有者批准方案，也必须由具有仓库 admin 权限或相应规则管理权限的执行者操作，并在执行时重新确认套餐与分支状态。
 
-下列是对应 `PUT /repos/KongouAirlines/ivaraige/branches/main/protection` 的**拟议请求体**，仅用于审阅；管理员例外若被所有者另行选定，应在执行前修改 `enforce_admins` 并记录理由。执行前还须核对当前 API 字段、检查来源及成功记录。
+下列是对应 `PUT /repos/KongouAirlines/ivoraige/branches/main/protection` 的**拟议请求体**，仅用于审阅；管理员例外若被所有者另行选定，应在执行前修改 `enforce_admins` 并记录理由。执行前还须核对当前 API 字段、检查来源及成功记录。
 
 ```json
 {
   "required_status_checks": {
     "strict": false,
     "checks": [
-      { "context": "ubuntu-latest / Node 24", "app_id": 15368 },
-      { "context": "windows-latest / Node 24", "app_id": 15368 },
-      { "context": "macos-latest / Node 24", "app_id": 15368 }
+      { "context": "ubuntu-latest / Node 26.13.0", "app_id": 15368 },
+      { "context": "windows-latest / Node 26.13.0", "app_id": 15368 },
+      { "context": "macos-latest / Node 26.13.0", "app_id": 15368 }
     ]
   },
   "enforce_admins": true,

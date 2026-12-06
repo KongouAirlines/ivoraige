@@ -4,7 +4,7 @@
 - 状态: 处理中
 - 实施分支／PR: codex/0.1.0-settings 的 S2（[PR #9](https://github.com/KongouAirlines/ivoraige/pull/9)）；codex/0.1.x-foundation-qfix 的 Q03（[PR #46](https://github.com/KongouAirlines/ivoraige/pull/46)）
 - 类型: 改进
-- 发现依据: 2026-10-07，[PR #6 审阅意见](https://github.com/KongouAirlines/ivaraige/pull/6#discussion_r4198373353)，代码基线 `e9c785f`；登记时为既有已记录行为；实施探针与结果见处理记录。
+- 发现依据: 2026-10-07，[PR #6 审阅意见](https://github.com/KongouAirlines/ivoraige/pull/6#discussion_r4198373353)，代码基线 `e9c785f`；登记时为既有已记录行为；实施探针与结果见处理记录。
 - 目标分支: main
 
 ## 问题与影响

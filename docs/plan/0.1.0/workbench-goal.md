@@ -22,8 +22,8 @@
 - 2026-10-05：浏览器导入原创 `sample.md`，DeepSeek 精翻 4 个可译片段，输入 368／输出 13 token；代码段不调用模型。任务 `aa0082790f93495ec39a849cc47556c4.285983e71db84ffca154fd5ee7ed6041` 成功。原始运行数据位于忽略目录 `evaluation/runs/workbench-goal/`。
 - 浏览器人工编辑并接受两段，回退历史版本后恢复人工版本；全文复用 4 段、选定范围复用 2 段、服务重启后单段复用 1 段，三次任务均新增 0 调用。MD／JSON 导出共享快照 `aa0082790f93495ec39a849cc47556c4.773b6fd41c7049dd881098ae811c3ca8`，新增 0 调用。重启后模型选择、译文和产物保留，页面显示断线后自动重连。
 - 本机 `npm test` 61／61 通过；安装包隔离安装、CLI 服务、静态页面、模型配置及凭据持久化、Markdown 导入／导出／下载／重启通过。真实运行统计保存为 `evaluation/runs/workbench-goal/report.json`。
-- 首轮 CI 发现 macOS 临时目录符号链接使 CLI 直接执行判断失效；修复 `c28c583` 增加回归及取消退出码检查。最终 Windows／Linux／macOS Node 24 均 **63／63** 测试及 29 文件安装包冒烟通过：[CI 记录](https://github.com/KongouAirlines/ivaraige/actions/runs/37314672867)。该链接验证生产代码提交 `c28c583`；后续验收记录提交仅改文档。
-- [PR #4](https://github.com/KongouAirlines/ivaraige/pull/4) 提供合并审查。体验方法见 [操作指南](workbench-guide.md)，本机预览包为忽略目录中的 `evaluation/runs/workbench-goal/ivoraige-0.1.0-dev.0.tgz`，浏览器截图为同目录 `workbench.jpg`。下载产物也已在浏览器实际取得。
+- 首轮 CI 发现 macOS 临时目录符号链接使 CLI 直接执行判断失效；修复 `c28c583` 增加回归及取消退出码检查。最终 Windows／Linux／macOS Node 24 均 **63／63** 测试及 29 文件安装包冒烟通过：[CI 记录](https://github.com/KongouAirlines/ivoraige/actions/runs/37314672867)。该链接验证生产代码提交 `c28c583`；后续验收记录提交仅改文档。
+- [PR #4](https://github.com/KongouAirlines/ivoraige/pull/4) 提供合并审查。体验方法见 [操作指南](workbench-guide.md)，本机预览包为忽略目录中的 `evaluation/runs/workbench-goal/ivoraige-0.1.0-dev.0.tgz`，浏览器截图为同目录 `workbench.jpg`。下载产物也已在浏览器实际取得。
 
 ## 完成审计
 

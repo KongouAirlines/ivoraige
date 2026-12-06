@@ -10,9 +10,9 @@
 
 ## 正在衔接的工作
 
-- [MCP PR #18](https://github.com/KongouAirlines/ivaraige/pull/18)：源码已提供共享内核入口，配置见 [MCP 指南](mcp-guide.md)；现有 Release 附件尚未更新。
-- [Issue #14](https://github.com/KongouAirlines/ivaraige/issues/14)：插件接口解耦与 MinerU 调研，保留解析、翻译和重建的独立边界。
-- [Issue #16](https://github.com/KongouAirlines/ivaraige/issues/16)：项目与资源管理、可选翻译的文档处理和界面体验；完整安装程序随该范围进一步设计。
+- [MCP PR #18](https://github.com/KongouAirlines/ivoraige/pull/18)：源码已提供共享内核入口，配置见 [MCP 指南](mcp-guide.md)；现有 Release 附件尚未更新。
+- [Issue #14](https://github.com/KongouAirlines/ivoraige/issues/14)：插件接口解耦与 MinerU 调研，保留解析、翻译和重建的独立边界。
+- [Issue #16](https://github.com/KongouAirlines/ivoraige/issues/16)：项目与资源管理、可选翻译的文档处理和界面体验；完整安装程序随该范围进一步设计。
 
 这些事项各自确定实现范围，本页不把讨论方案当成已经完成的功能。
 
