@@ -6,11 +6,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { Service } from '../dist/dsh.mjs'
 import { createApp } from '../src/app.mjs'
 import { DEFAULT_TRANSLATION_TIMEOUT_MS, MAX_TRANSLATION_TIMEOUT_MS } from '../src/request-timeout.mjs'
 import { serve } from './fixtures/owner-http.mjs'
 
-async function fixture(t) {
+async function fixture(t, { modelService = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-runtime-settings-'))
   let app
   let web
@@ -24,7 +25,8 @@ async function fixture(t) {
     web = null
     await app?.dispose()
     app = null
-    app = await createApp({ store: join(directory, 'records.sqlite'), settingsDir: join(directory, 'profile') })
+    app = await createApp({ store: join(directory, 'records.sqlite'),
+      ...(modelService ? { settingsDir: join(directory, 'profile') } : {}) })
     web = await serve(app, { port: 0 })
     return app
   }
@@ -220,6 +222,7 @@ test('new task admitted without a model cannot pick up a later default on resume
   const old = await f.submit(document.id)
   const firstResult = await f.app.tasks.wait(old)
   assert.equal(firstResult.state, 'failed')
+  assert.equal(firstResult.stats.llmCalls, 0)
   assert.equal(f.app.records.getTask(old).modelAdmission, null)
   await f.open()
   assert.equal(f.app.records.getTask(old).modelAdmission, null)
@@ -227,11 +230,53 @@ test('new task admitted without a model cannot pick up a later default on resume
   await f.app.settings.setCredential({ ref: 'IVORAIGE_RUNTIME_FIXTURE', value: 'fixture-local-only' })
   await f.app.operations.invoke('resumeTask', { taskId: old })
   const resumed = await f.app.tasks.wait(old)
+  assert.equal(resumed.id, old)
   assert.equal(resumed.state, 'failed')
+  assert.equal(resumed.error.stage, 'translate')
   assert.match(resumed.error.message, /start a new translation/)
   assert.equal(resumed.stats.llmCalls, 0)
   assert.equal(calls, 0)
   const fresh = await f.submit(document.id)
   assert.equal((await f.app.tasks.wait(fresh)).state, 'succeeded')
+  assert.equal(calls, 1)
+})
+
+test('new task admitted without a mounted model service cannot pick up a later model on resume', async t => {
+  const f = await fixture(t, { modelService: false })
+  assert.equal(f.app.ctx.get('ivoraige.translationModel'), undefined)
+  const { document } = await f.app.records.importDocument({ format: 'txt', content: 'Requires translation.' },
+    { language: 'en', sourceId: 'runtime:no-service-at-admission' })
+  const admitted = await f.submit(document.id)
+  const first = await f.app.tasks.wait(admitted)
+  assert.equal(first.state, 'failed')
+  assert.equal(first.stats.llmCalls, 0)
+
+  await f.open()
+  assert.equal(f.app.ctx.get('ivoraige.translationModel'), undefined)
+  let calls = 0
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    async translate() {
+      calls++
+      return { text: 'Fixture translation.', modelId: 'fixture', promptVersion: 'test',
+        tokens: { input: null, output: null } }
+    }
+  }
+  await f.app.ctx.plugin(Model)
+  await f.app.operations.invoke('resumeTask', { taskId: admitted })
+  const resumed = await f.app.tasks.wait(admitted)
+  assert.equal(resumed.id, admitted)
+  assert.equal(resumed.state, 'failed')
+  assert.equal(resumed.error.stage, 'translate')
+  assert.match(resumed.error.message, /start a new translation/)
+  assert.equal(resumed.stats.llmCalls, 0)
+  assert.equal(calls, 0)
+  assert.equal(first.modelAdmission, null)
+  assert.equal(f.app.records.getTask(admitted).modelAdmission, null)
+
+  // A mounted translate-only provider remains compatible despite not offering freezeAdmission.
+  const fresh = await f.submit(document.id)
+  assert.equal((await f.app.tasks.wait(fresh)).state, 'succeeded')
+  assert.equal(f.app.records.getTask(fresh).modelAdmission, undefined)
   assert.equal(calls, 1)
 })

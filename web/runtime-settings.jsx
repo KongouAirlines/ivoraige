@@ -44,7 +44,8 @@ export function RuntimeSettings({ api, ErrorBox, onGuardChange, available = true
     setNotice(''); setError('')
     setDraft(previous => {
       const baseline = previous?.baseline ?? savedDraft(settings)
-      return value === baseline ? null : { value, baseline, revision: previous?.revision ?? settings.revision }
+      const revision = previous?.revision ?? settings.revision
+      return value === baseline && revision === settings.revision ? null : { value, baseline, revision }
     })
   }
   const timeoutMs = value.trim() === '' ? null : Number(value)

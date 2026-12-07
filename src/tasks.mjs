@@ -92,7 +92,8 @@ export class Tasks extends Service {
       'Translation profiles are not implemented')
     const admission = (async () => {
       const model = this.ctx.get('ivoraige.translationModel')
-      const modelAdmission = model?.freezeAdmission?.()
+      // Record a known absence; a mounted provider without freezing keeps its existing contract.
+      const modelAdmission = model ? model.freezeAdmission?.() : null
       const task = await this.records.createTranslationTask(docId, { ...options, modelAdmission })
       if (this.closing) {
         await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
