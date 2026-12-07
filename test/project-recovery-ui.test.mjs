@@ -52,6 +52,7 @@ async function fixture(t) {
     window.AbortSignal = globalThis.AbortSignal
     window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
     const ownedStreams = new Set()
+    const reads = []
     // JSDOM has no EventSource. Exercise the real HTTP stream with a bounded SSE reader.
     window.EventSource = class {
       constructor(path) {
@@ -88,6 +89,7 @@ async function fixture(t) {
     if (savedTask) window.localStorage.setItem(key, savedTask)
     if (savedLocation) window.localStorage.setItem(key + '.location', savedLocation)
     window.fetch = async (path, options = {}) => {
+      if (!options.method || options.method === 'GET') reads.push(String(path))
       const headers = new Headers(options.headers)
       if (cookie) headers.set('Cookie', cookie)
       if (options.method && options.method !== 'GET') headers.set('Origin', server.url)
@@ -101,7 +103,7 @@ async function fixture(t) {
       return response
     }
     window.eval(bundle)
-    return { window, doc: window.document, close() {
+    return { window, doc: window.document, reads, close() {
       for (const stream of ownedStreams) stream.close()
       windows.delete(window); window.close()
     } }
@@ -335,4 +337,37 @@ test('stale join selection reports a cross-project conflict and refreshes member
   assert.equal(f.joins.length, 0)
   assert.equal(f.writes.filter(path => path === `/api/projects/${a.id}/documents`).length, 1)
   assert.equal(f.imports.length, 0)
+})
+
+test('owner progress leaves both join pickers alone while cross-client candidate changes refresh them', async t => {
+  const f = await fixture(t)
+  const invoke = (name, input) => f.app.operations.invoke(name, input)
+  const { project } = await invoke('createProject', { title: 'Candidate target' })
+  const { document, taskId } = await invoke('importDocument', textInput('Candidate source.', { title: 'Candidate document' }))
+  await pair(f)
+  const projectView = f.mount('#/projects/' + project.id, { liveEvents: true })
+  const workbench = f.mount('#/workbench/' + document.id, { liveEvents: true })
+  const option = id => '.project-document-join option[value="' + id + '"]'
+  await until(() => projectView.doc.querySelector(option(document.id)) && workbench.doc.querySelector(option(project.id)) &&
+    projectView.doc.querySelector('.connection.online') && workbench.doc.querySelector('.connection.online'))
+  const count = (view, endpoint) => view.reads.filter(path => path.split('?')[0] === '/api/' + endpoint).length
+  const candidateReads = () => [count(projectView, 'documents'), count(workbench, 'projects')]
+  const nonCandidateReads = () => [count(projectView, 'projects/' + project.id), count(workbench, 'documents/' + document.id)]
+  const before = candidateReads()
+  const [projectReads, documentReads] = nonCandidateReads()
+  f.app.tasks.emit('task.progress', { taskId, docId: document.id, stage: 'translate', done: 0, total: 1 })
+  // Both consumers have applied another owner snapshot and refreshed their page data.
+  await until(() => {
+    const [a, b] = nonCandidateReads()
+    return a > projectReads && b > documentReads
+  })
+  assert.deepEqual(candidateReads(), before)
+
+  const { project: newProject } = await invoke('createProject', { title: 'Created elsewhere' })
+  await until(() => workbench.doc.querySelector(option(newProject.id)))
+  assert.equal(count(projectView, 'documents'), before[0])
+  await invoke('addProjectDocument', { projectId: newProject.id, docId: document.id })
+  await until(() => !projectView.doc.querySelector(option(document.id)) &&
+    workbench.doc.querySelector('.document-project a[href="#/projects/' + newProject.id + '"]'))
+  assert.ok(count(projectView, 'documents') > before[0])
 })

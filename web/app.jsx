@@ -332,7 +332,7 @@ function Tasks({ data, refresh }) {
   )
 }
 
-function Workbench({ docId, epoch, interactive = true, projectsEnabled = false }) {
+function Workbench({ docId, epoch, candidateVersion, interactive = true, projectsEnabled = false }) {
   const [documentTick, setDocumentTick] = useState(0)
   const document = useRemote(
     () => api(`/documents/${docId}`).then(r => r.document),
@@ -794,7 +794,7 @@ function Workbench({ docId, epoch, interactive = true, projectsEnabled = false }
       </div>
 
       {projectsEnabled && document.value?.id === docId && <ProjectDocumentJoin key={docId}
-        sourceDocument={document.value} epoch={epoch} disabled={!interactive || Boolean(busy)}
+        sourceDocument={document.value} candidateVersion={candidateVersion} disabled={!interactive || Boolean(busy)}
         onJoined={joined => document.setValue(current => current?.id === joined.id ? joined : current)}
         onRefresh={() => setDocumentTick(value => value + 1)}
         onOpenProject={event => {
@@ -1241,6 +1241,16 @@ function Workbench({ docId, epoch, interactive = true, projectsEnabled = false }
   )
 }
 
+// Use only the fields shown by the picker. Task progress and project recency
+// change the owner snapshot, but do not change either set of choices.
+function joinCandidateVersion(snapshot, collection) {
+  if (!snapshot || !collection) return null
+  const rows = snapshot.state?.[collection] ?? []
+  const items = rows.filter(item => collection !== 'documents' || !item.projectId)
+    .map(({ id, title }) => [id, title]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  return JSON.stringify([snapshot.generation, snapshot.subscriptionId, items])
+}
+
 function App({ dataDomainRef }) {
   const [locationState, setLocationState] = useState(() => {
     const path = route()
@@ -1275,6 +1285,8 @@ function App({ dataDomainRef }) {
 
   const path = locationState.background
   const projectLocation = projectLocationFromPath(path)
+  const candidateCollection = projectLocation ? 'documents' : path.startsWith('/workbench/') ? 'projects' : null
+  const candidateVersion = useMemo(() => joinCandidateVersion(snapshot, candidateCollection), [snapshot, candidateCollection])
   const taskId = taskIdFromPath(path)
   const detailVersion = projectedTasks && taskId
     ? JSON.stringify([snapshot.generation, projectedTasks.find(item => item.id === taskId)])
@@ -1627,7 +1639,8 @@ function App({ dataDomainRef }) {
             {capabilities.error && <ErrorBox message={capabilities.error} />}
             {projectLocation && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
-                captureRouteVisit={captureRouteVisit} epoch={epoch} inputFormats={capabilities.value?.inputFormats}
+                captureRouteVisit={captureRouteVisit} epoch={epoch} candidateVersion={candidateVersion}
+                inputFormats={capabilities.value?.inputFormats}
                 pdfStatus={capabilities.value?.components?.babeldoc} mineruStatus={capabilities.value?.components?.mineru}
                 TaskCard={TaskCard} DocumentCard={DocumentCard} />
             ) : path === '/projects' && features.includes('projects') ? (
@@ -1636,6 +1649,7 @@ function App({ dataDomainRef }) {
               <Workbench
                 docId={path.split('/')[2]?.split('?')[0]}
                 epoch={epoch}
+                candidateVersion={candidateVersion}
                 interactive={!settingsOpen}
                 projectsEnabled={features.includes('projects')}
               />

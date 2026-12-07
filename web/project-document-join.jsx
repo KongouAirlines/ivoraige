@@ -4,7 +4,7 @@ import { projectPath } from './navigation.mjs'
 import { Button, ErrorBox, Select, useRemote } from './ui.jsx'
 
 // Both entry points use the same explicit membership operation. No import or translation.
-export function ProjectDocumentJoin({ projectId, sourceDocument, epoch, disabled, onJoined, onRefresh, onOpenProject }) {
+export function ProjectDocumentJoin({ projectId, sourceDocument, candidateVersion, disabled, onJoined, onRefresh, onOpenProject }) {
   const inputId = useId()
   const submitting = useRef(false)
   const [selected, setSelected] = useState('')
@@ -14,7 +14,7 @@ export function ProjectDocumentJoin({ projectId, sourceDocument, epoch, disabled
   const [tick, setTick] = useState(0)
   const candidates = useRemote(() => sourceDocument?.projectId ? Promise.resolve([]) :
     allPages(projectId ? '/documents' : '/projects'),
-  [projectId, sourceDocument?.id, sourceDocument?.projectId, epoch, tick])
+  [projectId, sourceDocument?.id, sourceDocument?.projectId, candidateVersion, tick])
   const options = (candidates.value ?? []).filter(item => !projectId || (!item.projectId && item.id !== joinedId))
   const available = options.some(item => item.id === selected)
 

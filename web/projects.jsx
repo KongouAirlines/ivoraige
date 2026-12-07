@@ -52,7 +52,7 @@ function ProjectTask({ projectId, taskId, epoch, TaskCard, refresh }) {
   </section>
 }
 
-export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mineruStatus, TaskCard, DocumentCard, captureRouteVisit }) {
+export function ProjectDetail({ id, taskId, epoch, candidateVersion, inputFormats, pdfStatus, mineruStatus, TaskCard, DocumentCard, captureRouteVisit }) {
   const [tick, setTick] = useState(0)
   const base = `/projects/${encodeURIComponent(id)}`
   const data = useRemote(async () => {
@@ -77,7 +77,7 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
       <Upload compact projectId={id} inputFormats={inputFormats} pdfStatus={pdfStatus} mineruStatus={mineruStatus}
         captureRouteVisit={captureRouteVisit} onDone={imported} />
       <section aria-label="加入已有文档"><h2>加入已有文档</h2>
-        <ProjectDocumentJoin key={id} projectId={id} epoch={epoch} onJoined={refresh} onRefresh={refresh} />
+        <ProjectDocumentJoin key={id} projectId={id} candidateVersion={candidateVersion} onJoined={refresh} onRefresh={refresh} />
       </section>
       {taskId && <ProjectTask key={taskId} projectId={id} taskId={taskId} epoch={`${epoch}:${tick}`}
         TaskCard={TaskCard} refresh={refresh} />}
