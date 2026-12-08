@@ -31,7 +31,7 @@ test('Chinese PDF selection uploads its declared language and can be selected ag
   mockOwnerSession(window)
   window.eval(bundle)
   await until(() => window.document.querySelector('input[type=file]')?.accept.includes('.pdf'))
-  const input = window.document.querySelector('input[type=file]'), language = window.document.querySelector('.upload-language select')
+  const input = window.document.querySelector('input[type=file]')
   const file = new window.File(['%PDF-synthetic'], 'synthetic.pdf', { type: 'application/pdf' })
   // Model the native picker: choosing the same non-cleared value produces no change event.
   let selected = ''
@@ -42,25 +42,37 @@ test('Chinese PDF selection uploads its declared language and can be selected ag
     Object.defineProperty(input, 'files', { configurable: true, value: [candidate] })
     input.dispatchEvent(new window.Event('change', { bubbles: true }))
   }
-  language.value = 'zh'; language.dispatchEvent(new window.Event('change', { bubbles: true }))
-  await new Promise(resolve => setTimeout(resolve, 0))
+  async function confirmUpload(lang) {
+    await until(() => window.document.querySelector('.upload-language select'))
+    if (lang) {
+      const language = window.document.querySelector('.upload-language select')
+      language.value = lang
+      language.dispatchEvent(new window.Event('change', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    window.document.querySelector('.upload-confirm button').click()
+  }
   choose()
+  await until(() => window.document.querySelector('.upload-language select'))
+  assert.deepEqual(imports, [], 'choosing a file must not start import')
+  await confirmUpload('zh')
   await until(() => imports.length === 1)
   assert.equal(imports[0].language, 'zh')
   await until(() => window.document.body.textContent.includes('Synthetic server stop'))
   assert.equal(input.value, '', 'failed selection must release native picker value')
-  language.value = 'en'; language.dispatchEvent(new window.Event('change', { bubbles: true }))
-  await new Promise(resolve => setTimeout(resolve, 0))
   choose()
+  await confirmUpload('en')
   await until(() => imports.length === 2)
   assert.equal(imports[1].language, 'en')
   assert.equal(imports[1].title, file.name)
   await until(() => window.document.body.textContent.includes('Synthetic server stop'))
   assert.equal(input.value, '')
   choose()
+  await confirmUpload()
   await until(() => imports.length === 3)
   await until(() => input.value === '')
   choose(new window.File([new Uint8Array(8 * 1024 * 1024)], 'oversized.pdf', { type: 'application/pdf' }))
+  await confirmUpload()
   await until(() => window.document.body.textContent.includes('超过当前接口的 7 MB'))
   assert.equal(imports.length, 3)
   assert.equal(input.value, '', 'early validation must release native picker value')
