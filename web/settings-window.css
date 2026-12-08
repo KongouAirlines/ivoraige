@@ -108,9 +108,55 @@
   padding: 32px var(--workspace-gutter);
 }
 
-.translation-service-preference { margin-bottom: 28px; }
-.translation-service-preference > label {
-  display: block;
-  margin-bottom: 12px;
+/* One setting per row: label and optional short context, then its control. */
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(48%, 22rem));
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
 }
-.translation-service-preference > label select { display: block; max-width: 100%; }
+.setting-row-copy label { display: block; font-weight: 550; }
+.setting-row-copy small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.setting-row-control { display: flex; justify-content: flex-end; min-width: 0; }
+.setting-row-control :is(.select-wrap, select, input) { min-width: 0; max-width: 100%; }
+.setting-row-control select { text-overflow: ellipsis; }
+.setting-row-control input[type="number"] { width: 10rem; }
+.setting-row-control input[readonly] { width: 100%; }
+
+.setting-switch {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--strong-line);
+  border-radius: 99px;
+  background: var(--soft);
+  color: var(--muted);
+  cursor: pointer;
+}
+.setting-switch > span {
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  aspect-ratio: 1;
+  border-radius: 100%;
+  background: currentColor;
+}
+.setting-switch[aria-checked="true"] {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--bg);
+}
+.setting-switch[aria-checked="true"] > span { inset-inline: auto 4px; }
+.setting-switch:disabled { opacity: .5; cursor: default; }
+.setting-switch:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+@media (forced-colors: active) {
+  .setting-switch { color: ButtonText; border-color: ButtonText; }
+  .setting-switch[aria-checked="true"] { color: Highlight; border-color: Highlight; }
+}
+@media (max-width: 460px) {
+  .setting-row { grid-template-columns: minmax(0, 1fr) minmax(0, 53%); gap: 8px; }
+}

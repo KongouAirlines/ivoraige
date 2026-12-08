@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Icon, Select } from './ui.jsx'
+import { SettingRow, SettingSwitch } from './settings-row.jsx'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import { isModelManagerPath, isServicePath, isPdfDetailPath, isLegacyPdfSettingsPath, canonicalPdfDetail, pdfPluginPath, settingsNavigationItems, settingsPageId } from './settings-navigation.mjs'
 import './settings-window.css'
@@ -105,11 +106,10 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
       {retained && <div role="alert" className="notice error">此设置插件已卸载，已禁止提交。可核对下方未保存内容后返回其他页面。</div>}
       {shownTranslation ? <div className="settings-preference-page">
         {translation.service && <TranslationServicePreference {...translation.service} />}
-        {translation.preview && <section>
-          <h2>即时预览</h2>
-          {translation.mount ? <div ref={translation.mount} /> :
-            <p className="hint">使用文本翻译页选中的服务。要开始或关闭，请从该页打开「预览设置」。</p>}
-        </section>}
+        {translation.preview && (translation.mount ? <div ref={translation.mount} /> :
+          <SettingRow label="即时预览" note="从文本翻译页打开预览设置。">
+            <SettingSwitch checked={false} disabled />
+          </SettingRow>)}
       </div> : shownEntries ? <div className="settings-preference-page">{entries}</div>
         : shownAppearance ? <div className="settings-preference-page">{appearance}</div>
         : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
@@ -134,32 +134,27 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
 function TranslationServicePreference({ preference, settings, updatePreference, saving, loading, preferenceError }) {
   const options = translationServiceChoices(settings.value)
   const fixed = serviceKey(preference.fixed)
+  const value = preference.mode === 'remember' ? 'remember' : fixed
   const missing = Boolean(fixed && !options.some(item => item.key === fixed))
-  return <section className="translation-service-preference" aria-label="进入文本翻译时的服务">
-    <h2>翻译服务</h2>
-    {preferenceError && <p role="status">无法保存或读取翻译服务偏好：{preferenceError}</p>}
-    <label>进入文本翻译时
-      <Select value={preference.mode} disabled={loading || saving} onChange={event => updatePreference({ mode: event.target.value })}>
-        <option value="remember">记住上次使用的服务</option>
-        <option value="fixed">始终选定同一服务</option>
-      </Select>
-    </label>
-    {preference.mode === 'fixed' && <>
-      <label>固定翻译服务
-        <Select value={fixed} disabled={loading || saving || settings.loading || Boolean(settings.error) || !options.length}
-          onChange={event => {
-            const item = options.find(option => option.key === event.target.value)
-            if (item) updatePreference({ fixed: modelReference(item) })
-          }}>
-          <option value="" disabled>{settings.loading ? '正在读取服务…' : '请选择固定翻译服务'}</option>
-          {missing && <option value={fixed} disabled>{preference.fixed.model}（不可用）</option>}
+  return <section className="translation-service-preference" aria-label="翻译服务">
+    <SettingRow label="进入文本翻译时">
+      <Select value={value} disabled={loading || saving} onChange={event => {
+        if (event.target.value === 'remember') {
+          updatePreference({ mode: 'remember' })
+        } else {
+          const item = options.find(option => option.key === event.target.value)
+          if (item) updatePreference({ mode: 'fixed', fixed: modelReference(item) })
+        }
+      }}>
+        <option value="remember">记住上次的服务</option>
+        <option value="" hidden disabled>{settings.loading ? '读取服务…' : '请选择固定服务'}</option>
+        {missing && <option value={fixed} disabled>{preference.fixed.model}（不可用）</option>}
+        {!!options.length && <optgroup label="固定服务">
           {options.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings.value, item)}</option>)}
-        </Select>
-      </label>
-      {!settings.loading && !settings.error && !options.length &&
-        <p className="hint">请先在「服务」中添加翻译服务。</p>}
-      {!settings.loading && settings.error && <p role="status">无法读取翻译服务。</p>}
-    </>}
-    <p className="hint">更改在下次进入文本翻译时生效；不会改变当前页面的选择。</p>
+        </optgroup>}
+      </Select>
+    </SettingRow>
+    {preferenceError && <p role="status">无法读取或保存翻译服务偏好：{preferenceError}</p>}
+    {!settings.loading && settings.error && <p role="status">无法读取翻译服务。</p>}
   </section>
 }

@@ -294,18 +294,21 @@ test('selected rewrite sends exact range, ignores stale answers and only changes
 
 test('preview consent lives in Settings, sends only on return to the editor, and preserves IME and stale-response protection', async t => {
   const f = await interaction(t, { overrides: true })
-  const settingsButton = name => [...f.window.document.querySelectorAll('dialog button')].find(x => x.textContent.trim() === name)
+  const selector = '[aria-label="当前文本即时预览"] [role="switch"]'
+  const previewSwitch = () => f.window.document.querySelector('dialog ' + selector)
   f.input('#ordinary-source', 'Original text')
   const settingsLink = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
   await delay(720)
   assert.equal(f.effects.length, 0)
-  assert.equal(f.button('开始即时预览'), undefined)
+  assert.equal(f.window.document.querySelector(selector), null)
   settingsLink.click()
-  const start = await until(() => settingsButton('开始即时预览') && !settingsButton('开始即时预览').disabled && settingsButton('开始即时预览'))
+  const start = await until(() => previewSwitch() && !previewSwitch().disabled && previewSwitch())
+  assert.equal(start.getAttribute('aria-checked'), 'false')
   assert.match(f.window.document.querySelector('dialog [aria-label="当前文本即时预览"]').textContent, /https:\/\/fixture\.invalid\/default-connection/)
   assert.equal(f.window.document.querySelector('dialog [aria-label="当前文本即时预览"] select'), null)
   start.click()
-  await until(() => settingsButton('关闭即时预览'))
+  await until(() => previewSwitch()?.getAttribute('aria-checked') === 'true')
+  assert.equal(previewSwitch(), start, 'Starting preview must not replace the switch control')
   await delay(720)
   assert.equal(f.effects.length, 0)
   const source = f.ui.querySelector('#ordinary-source')
@@ -402,11 +405,12 @@ test('changing service revokes preview and a new Start uses the exact new model'
   const f = await interaction(t, { overrides: true })
   const doc = f.window.document
   const picker = await until(() => f.ui.querySelector('.ordinary-service select'))
-  const button = name => [...doc.querySelectorAll('dialog button')].find(x => x.textContent.trim() === name)
+  const previewSwitch = () => doc.querySelector('dialog [aria-label="当前文本即时预览"] [role="switch"]')
   const open = async () => {
     const link = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
     link.click()
-    return until(() => button('开始即时预览') && !button('开始即时预览').disabled && button('开始即时预览'))
+    return until(() => previewSwitch()?.getAttribute('aria-checked') === 'false' &&
+      !previewSwitch().disabled && previewSwitch())
   }
   function close() { doc.querySelector('button[aria-label="关闭设置"]').click() }
   f.input('#ordinary-source', 'Text to preview.')
@@ -427,6 +431,17 @@ test('changing service revokes preview and a new Start uses the exact new model'
   const next = await until(() => f.effects[1])
   assert.deepEqual(next.input.modelRef, alternate)
   assert.deepEqual(f.previewReads.at(-1), alternate)
+  const link = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
+  link.click()
+  const stop = await until(() => previewSwitch()?.getAttribute('aria-checked') === 'true' && previewSwitch())
+  stop.click()
+  await until(() => previewSwitch()?.getAttribute('aria-checked') === 'false')
+  assert.equal(previewSwitch(), stop)
+  close()
+  await until(() => !doc.querySelector('dialog[open]'))
+  f.input('#ordinary-source', 'Preview is off.')
+  await delay(720)
+  assert.equal(f.effects.length, 2)
 })
 
 test('remembered or fixed model is restored on entry without mutating the policy', async t => {

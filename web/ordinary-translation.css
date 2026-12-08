@@ -104,7 +104,6 @@
   border-radius: .5rem;
 }
 .ordinary-preview { display: grid; gap: .4rem; justify-items: start; }
-.ordinary-preview-controls { display: grid; gap: .5rem; justify-items: start; }
 .ordinary-preview-route { overflow-wrap: anywhere; }
 .ordinary-candidate, .ordinary-history {
   min-width: 0;

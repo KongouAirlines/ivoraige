@@ -661,18 +661,16 @@ test('fixed entry service saves exact connection, preserves current editor then 
     await until(() => doc.querySelector('dialog[open] [aria-label="当前文本即时预览"]')?.textContent.includes('same/model'),
       'preview did not read the active translation model')
     const prefs = doc.querySelector('dialog[open] .translation-service-preference')
-    const mode = prefs.querySelector('select')
-    choose(mode, 'fixed')
-    const fixed = await until(() => {
-      const select = prefs.querySelectorAll('select')[1]
-      return select && !select.disabled && select
-    }, 'fixed service selector did not load')
-    choose(fixed, key(alternateService))
-    await until(() => writes(calls).length === 2, 'fixed service was not saved')
+    const preference = await until(() => {
+      const select = prefs.querySelector('select')
+      return !select.disabled && select.querySelector('optgroup') && select
+    }, 'service preference selector did not load')
+    assert.equal(prefs.querySelectorAll('select').length, 1)
+    choose(preference, key(alternateService))
+    await until(() => writes(calls).length === 1, 'fixed service was not saved')
     assert.equal(service.value, key(selectedService))
     assert.deepEqual(writes(calls).map(call => [call.method, call.path, JSON.parse(call.body)]), [
-      ['PATCH', '/settings/translation-entry', { mode: 'fixed' }],
-      ['PATCH', '/settings/translation-entry', { fixed: alternateService }],
+      ['PATCH', '/settings/translation-entry', { mode: 'fixed', fixed: alternateService }],
     ])
     click(window, doc.querySelector('button[aria-label="关闭设置"]'))
     await until(() => window.location.hash === '#/translate' && !doc.querySelector('dialog[open]'), 'did not return to ordinary page')
@@ -695,14 +693,16 @@ test('independent desktop Settings can change entry service but cannot authorize
   const { window, calls } = app
   try {
     const panel = await until(() => window.document.querySelector('.standalone-settings .translation-service-preference'), 'standalone translation preferences did not load')
-    const mode = panel.querySelector('select')
     const fixed = await until(() => {
-      const select = panel.querySelectorAll('select')[1]
-      return mode.value === 'fixed' && select && !select.disabled && select
+      const select = panel.querySelector('select')
+      return !select.disabled && select.querySelector('optgroup') && select
     }, 'fixed preference was not loaded')
     assert.equal(fixed.value, JSON.stringify([alternateService.connectionId, alternateService.model]))
+    assert.equal(panel.querySelectorAll('select').length, 1)
     assert.equal(window.document.querySelector('.ordinary-translation'), null)
-    assert.equal([...window.document.querySelectorAll('button')].some(button => button.textContent === '开始即时预览'), false)
+    const preview = window.document.querySelector('.standalone-settings [role="switch"]')
+    assert.ok(preview.disabled)
+    assert.equal(preview.getAttribute('aria-checked'), 'false')
     assert.deepEqual(writes(calls), [])
   } finally { app.close() }
 })
@@ -825,11 +825,13 @@ test('interface settings reports the actual loopback MCP status and only changes
   const { window, calls } = app
   try {
     const page = await until(() => window.document.querySelector('section[aria-label="本机接口"]'), 'interface settings did not mount')
-    const button = await until(() => page.querySelector('button'), 'MCP control not available')
-    assert.equal(button.textContent.trim(), '开启 HTTP 接口')
+    const button = await until(() => page.querySelector('[role="switch"]'), 'MCP control not available')
+    assert.equal(button.labels[0].textContent, 'MCP HTTP 接口')
+    assert.equal(button.getAttribute('aria-checked'), 'false')
     assert.deepEqual(writes(calls), [])
     click(window, button)
     await until(() => page.querySelector('input[readonly]')?.value === 'http://localhost/mcp', 'enabled address did not render')
+    assert.equal(button.getAttribute('aria-checked'), 'true')
     assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]), [['/entries/mcp', { enabled: true }]])
   } finally { app.close() }
 })

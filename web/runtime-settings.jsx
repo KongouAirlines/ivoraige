@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isTranslationTimeout } from '../src/request-timeout.mjs'
+import { SettingRow } from './settings-row.jsx'
 
 const PATH = '/settings/runtime'
 const savedDraft = settings => settings.translationTimeout.overrideMs === null ? '' : String(settings.translationTimeout.overrideMs)
@@ -74,21 +75,16 @@ export function RuntimeSettings({ api, ErrorBox, onGuardChange, available = true
   const reload = () => {
     setDraft(null); setError(''); setNotice(''); setReadTick(tick => tick + 1)
   }
-  return <section className="page">
-    <h2>全局运行</h2>
-    <p className="muted">只影响之后受理且继承全局默认的正式翻译。已提交的任务、模型的显式超时和即时预览配置不随此处改变。</p>
+  return <section className="settings-preference-page" aria-label="运行设置">
     {error && <ErrorBox message={error}/>}
     {notice && <p role="status">{notice}</p>}
     {!settings ? <button type="button" data-ui="secondary" onClick={reload} disabled={!available}>重新读取</button>
       : <form className="form" onSubmit={save}>
-        <p>当前默认：{settings.translationTimeout.effectiveMs} ms
-          （{settings.translationTimeout.source === 'global' ? '全局设置' : '内置默认'}）</p>
-        <div className="form-grid"><label>正式翻译请求超时 (ms)
+        <SettingRow label="默认翻译超时（ms）" note={`当前 ${settings.translationTimeout.effectiveMs} ms；留空恢复内置默认。`}>
           <input data-ui="input" type="number" min="1" step="1" max={settings.translationTimeout.maximumMs}
             placeholder={String(settings.translationTimeout.builtInMs)} value={value}
-            onChange={event => edit(event.target.value)} disabled={!available || busy}/>
-        </label></div>
-        <p className="muted">留空恢复内置默认。该值按一次模型请求计，不是整个文档的处理时限。</p>
+            onChange={event => edit(event.target.value)} disabled={!available || busy} />
+        </SettingRow>
         {stale && <p role="status">全局设置在别处已修改，需重新读取后再保存。</p>}
         <div className="row">
           <button data-ui="primary" type="submit" disabled={!available || busy || !dirty || !valid || stale}>

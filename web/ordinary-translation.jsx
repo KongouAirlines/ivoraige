@@ -6,6 +6,7 @@ import { documentPath, taskPath } from './navigation.mjs'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { resourcePolicy } from '../src/resource-policy.mjs'
 import { Button, ErrorBox, Select, status, useRemote } from './ui.jsx'
+import { SettingRow, SettingSwitch } from './settings-row.jsx'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import './ordinary-translation.css'
 
@@ -638,15 +639,19 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     </div>
     {previewSettingsTarget?.isConnected && createPortal(
       <section className="ordinary-preview-controls" aria-label="当前文本即时预览">
-        <p className="hint ordinary-preview-route">{previewConfig.loading && previewModel ? '正在读取翻译服务…' :
-          preview ? <>{preview.model} · {preview.destination || '目的地未确认'}</> : '请先在文本翻译页选择服务。'}</p>
-        {preview?.unavailableReason && <p role="status">{preview.unavailableReason}</p>}
+        <SettingRow label="即时预览" note={previewConfig.loading && previewModel ? '读取服务…' :
+          preview?.unavailableReason || (preview?.destination
+            ? <>输入停顿时向 {preview.model}（{preview.destination}）发送原文和语言方向，可能计费。</>
+            : '请先在文本翻译页选择可用的服务。')}>
+          <SettingSwitch checked={previewEnabled}
+            disabled={!previewEnabled && (!previewAvailable || inProgress || sourceLang === targetLang)}
+            onChange={enabled => {
+              if (enabled) {
+                setPreviewConsent(previewPolicy); setPreviewError(''); setPreviewPhase('idle')
+              } else suspendPreview()
+            }} />
+        </SettingRow>
         {previewConfig.error && <ErrorBox message={previewConfig.error} />}
-        {previewAvailable && !previewEnabled && <p className="hint">返回当前编辑页后，停顿时会向上述地址发送原文及语言方向，可能产生费用。</p>}
-        {previewEnabled
-          ? <Button variant="secondary" onClick={suspendPreview}>关闭即时预览</Button>
-          : <Button variant="secondary" disabled={!previewAvailable || inProgress || sourceLang === targetLang}
-            onClick={() => { setPreviewConsent(previewPolicy); setPreviewError(''); setPreviewPhase('idle') }}>开始即时预览</Button>}
       </section>, previewSettingsTarget)}
     {interactive && (previewEnabled || previewError) && <section className="ordinary-preview" aria-label="即时预览结果">
       {previewError && <ErrorBox message={previewError} />}
