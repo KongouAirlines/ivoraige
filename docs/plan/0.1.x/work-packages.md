@@ -26,6 +26,7 @@
 | P08 | PDF 依赖闭包与独立分发 | 清单核对可并行；成包依赖 P05 | BabelDOC 0.7.1 派生来源桥、Pillow 13.0.0 和原生 fit-box-v1 已完成本地集成候选验证，待集成；跨平台成包及真实 PDF 验收未完成；[来源桥证据](evidence/babeldoc-0.7.1.md)、[Pillow 证据](evidence/pillow-13.0.0.md)、[原生集成证据](evidence/babeldoc-native-fit-0.1.x.md)、[PR #95 整合回归](evidence/pdf-pr95-integration-0.1.x.md) | [PDF 与独立分发](packages/pdf.md#p08) |
 | P09 | MinerU 自身重建及同译文 PDF 对照 | P06；受影响包依赖 P08 | 实验性同引擎冻结回放在 Linux 合成样本实测；BabelDOC 同译文对照和质量/成本验收未完成 | [PDF 与独立分发](packages/pdf.md#p09)；[局部证据](evidence/mineru-renderer-p09.md) |
 | P10 | 跨引擎来源映射与 PDF 重建 | P07、P09；单独批准实验范围 | 草案 | [PDF 与独立分发](packages/pdf.md#p10) |
+| P11 | 基础 PDF 工具：书签重建、OCR 可搜索副本 | 文档阶段接现有文档入口与任务/产物能力；可复用 U03 预检，不要求整个 U03、P09/P10 或特定 OCR 后端先完成 | 已纳入第 3 阶段，未实现；[#111](https://github.com/KongouAirlines/ivoraige/issues/111) | [交付边界](packages/pdf.md#p11) · [专项验收](validation/pdf.md#p11) |
 | D01 | 桌面 HostSession/任务/worker/退出契约探针 | P01；集成依赖 P04 | [契约](../../requirements/0.1.x/host-control-contract.md)与 A1/A2/A3 实现分支待集成；[生命周期](evidence/host-control-lifecycle.md)、[Windows pipe 边界](evidence/host-windows-pipe.md)、[入口验证及未完成门禁](evidence/host-owner-entries.md)：`4882a83c` 历史三平台全套/安装包 smoke 通过；上游安全/生命周期修正接续中，[域恢复](evidence/host-domain-review.md)与[传输/会话](evidence/host-transport-review.md)见各层证据，新组合原生 CI 尚待核验，跨账户验收仍未完成；[分块发送期限回归](evidence/host-owner-entries.md#bounded-chunk-delivery-lifetime-2026-11-16)已在分支验证；[后续接线边界](evidence/host-owner-entries.md#integration-handoff)，D01 不标完成 | [桌面生命周期](packages/desktop.md#d01) |
 | D02 | WebUI 草稿日志及恢复 | 可先用 D01 草案做夹具；接线依赖 D01/P04 | 草案 | [桌面生命周期](packages/desktop.md#d02) |
 | D03 | 首页先行、UI session 客户端、既有编辑迁移与事件定向失效 | P04/现有 Records；既有编辑不等待 W01/W02；测量与设计可并行 | [#107](https://github.com/KongouAirlines/ivoraige/pull/107) 修订与批量接受已合入，作为迁移基线；共享欢迎页、按 ID 恢复和浏览器验收已有[分支实测](evidence/desktop-welcome-0.1.x.md)。首页、文档、任务、审校与设置已在分支共用 [v1.4 淡彩控件](evidence/desktop-welcome-0.1.x.md#v14-淡彩控件)，其余页面待迁移 | [桌面生命周期](packages/desktop.md#d03) |
@@ -64,6 +65,7 @@ W01 的前置是 P02/P03/P04，P05 只承接独立插件证据；W02 紧接可�
 | 原事项 / 证据 | 本轮承接 | 不重复新建的范围 |
 | --- | --- | --- |
 | [design-v3](../follow-ups/design-v3.md)、[#29](https://github.com/KongouAirlines/ivoraige/issues/29)；PR1-01、PR4-02/03/04、M18-1/6、F9-2 | P01–P04 | 契约、导入编排、入口归属/产物读取、跨域事件；旧编号不改 |
+| [#111](https://github.com/KongouAirlines/ivoraige/issues/111)；v1 F‑08/F‑09 | P11、文档阶段 | 只排书签与可搜索副本；扫描净化关联 #22，列远期 |
 | [#14](https://github.com/KongouAirlines/ivoraige/issues/14)；P7-2/3、P12-2 | P03、P06/P07、P09/P10 | 适配器通用化与真实 PDF 质量分开，不将其视为一个大 PR |
 | [#16](https://github.com/KongouAirlines/ivoraige/issues/16)与 2026-10-20 可保存/按需组合方向 | P02、P05–P07、W01–W04、U01–U03、D01–D05 | 纯解析与真实组合均需证明；完整共享权限/多库管理后续分期，不再将所有项目流程含糊归远期 |
 | v1 F-07、v2 EPUB/Office 目标 | F01–F04 | DOCX/EPUB 按原分期保留；PPTX/XLSX 独立切片，不改旧主优先级、不冒充已实现 |
