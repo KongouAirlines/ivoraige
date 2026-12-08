@@ -66,7 +66,7 @@ function previewDestination(baseURL) {
 // DSH provider cannot enforce a request-local no-redirect rule. Model/route/
 // credentials still come from DSH; do not add an independent configuration.
 function routeFor(settings) {
-  const { providers, routeForm, modelForm } = settings.referenceForms()
+  const { providers, modelForm } = settings.referenceForms()
   const stored = modelForm.value?.previewDefault
   if (!stored?.connectionId || !stored.model) return null
   const { connectionId, model } = stored
@@ -80,11 +80,12 @@ function routeFor(settings) {
   if (Object.keys(route.headers ?? {}).length) return reject('带自定义请求头的连接暂不可自动预览。')
   const destination = previewDestination(route.baseURL)
   if (!destination) return reject('即时预览需要 HTTPS 或本机 HTTP 回环，且连接地址不能含凭据、查询参数或片段。')
-  const revision = createHash('sha256').update(JSON.stringify([
-    PREVIEW_VERSION, routeForm.revision, modelForm.revision, connectionId, model, destination,
-  ])).digest('hex')
   const maxTokens = Math.min(2048, route.models?.find(row => row.id === model)?.maxTokens ??
     route.modelOverrides?.[model]?.maxTokens ?? route.defaultMaxTokens ?? 2048)
+  // Unrelated settings may change without changing what the user approved.
+  const revision = createHash('sha256').update(JSON.stringify([
+    PREVIEW_VERSION, connectionId, model, destination, route.apiKeyEnv ?? null, maxTokens,
+  ])).digest('hex')
   return { preview: { connectionId, model, destination, revision, maxTokens }, credentialRef: route.apiKeyEnv }
 }
 
@@ -132,9 +133,7 @@ export async function runOrdinaryPreview(settings, credentials, input, signal, f
   const route = exact()
   const key = route.credentialRef ? (await credentials?.resolve(route.credentialRef))?.value : undefined
   if (route.credentialRef && !key) throw unavailable('找不到此预览连接所配置的凭据。')
-  if (!route.credentialRef && !(new URL(route.preview.destination).hostname.match(/^(localhost|127\.0\.0\.1|\[::1\])$/)))
-    throw unavailable('远程预览连接需要明确配置凭据引用。')
-  exact() // Credential resolution can yield to a concurrent settings edit.
+  if (route.credentialRef) exact() // Credential resolution can yield to a concurrent settings edit.
   if (signal?.aborted) throw modelFailure('即时预览已取消。', true)
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000)
   const dispatcher = new Agent() // Explicit direct transport; no ambient proxy or dispatch override.

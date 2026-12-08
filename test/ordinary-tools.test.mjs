@@ -33,12 +33,12 @@ function previewFixture({ baseURL = 'https://model.invalid/v1', api = 'openai-co
   const modelForm = { revision: 2, value: { previewDefault: { connectionId: 'preview-id', model: 'm' } } }
   const providers = { 'preview-id': { baseURL, api, apiKeyEnv: 'PREVIEW_KEY', models: [{ id: 'm' }] } }
   return { referenceForms: () => ({ routeForm, modelForm, providers }), savedModels: () => [],
-    previewOptions: () => [{ connectionId: 'preview-id', model: 'm' }], routeForm }
+    previewOptions: () => [{ connectionId: 'preview-id', model: 'm' }], routeForm, route: providers['preview-id'] }
 }
 const credentials = { async resolve(ref) { assert.equal(ref, 'PREVIEW_KEY'); return { value: 'synthetic' } } }
 function previewRequest(settings) {
   return { revision: describeOrdinaryPreview(settings).preview.revision, confirmed: true,
-    sourceText: 'Preview only', sourceLang: 'en', targetLang: 'zh' }
+    sourceText: 'The library opens at nine.', sourceLang: 'en', targetLang: 'zh' }
 }
 const previewResponse = () => new Response(JSON.stringify({ choices: [{ message: { content: '译文' }, finish_reason: 'stop' }] }))
 
@@ -54,7 +54,7 @@ test('preview sends only the disclosed text to the exact, explicitly confirmed r
     const payload = JSON.parse(init.body)
     assert.equal(payload.model, 'm')
     assert.deepEqual(JSON.parse(payload.messages[1].content),
-      { sourceText: 'Preview only', sourceLang: 'en', targetLang: 'zh' })
+      { sourceText: 'The library opens at nine.', sourceLang: 'en', targetLang: 'zh' })
     return previewResponse()
   }
   await assert.rejects(runOrdinaryPreview(settings, credentials, { ...body, confirmed: false }, undefined, fetcher),
@@ -62,6 +62,8 @@ test('preview sends only the disclosed text to the exact, explicitly confirmed r
   assert.equal(sends, 0)
   assert.deepEqual(await runOrdinaryPreview(settings, credentials, body, undefined, fetcher), { text: '译文' })
   settings.routeForm.revision++
+  assert.equal(previewRequest(settings).revision, body.revision, 'unrelated config does not revoke consent')
+  settings.route.baseURL = 'https://new-model.invalid/v1'
   await assert.rejects(runOrdinaryPreview(settings, credentials, body, undefined, fetcher), { code: 'CONFLICT' })
   assert.equal(sends, 1)
   await assert.rejects(runOrdinaryPreview(settings, credentials, previewRequest(settings), undefined, async () =>
@@ -76,7 +78,7 @@ test('preview fails closed on ambiguous route, stale credential wait, cancellati
   const settings = previewFixture()
   let sends = 0
   await assert.rejects(runOrdinaryPreview(settings, { async resolve() {
-    settings.routeForm.revision++
+    settings.route.baseURL = 'https://new-model.invalid/v1'
     return { value: 'synthetic' }
   } }, previewRequest(settings), undefined, async () => { sends++; return previewResponse() }), { code: 'CONFLICT' })
   const controller = new AbortController()
@@ -85,7 +87,7 @@ test('preview fails closed on ambiguous route, stale credential wait, cancellati
     async () => { sends++; return previewResponse() }), { code: 'UPSTREAM_FAILURE' })
   assert.equal(sends, 0)
   await assert.rejects(runOrdinaryPreview(settings, credentials, previewRequest(settings), undefined, async () => {
-    settings.routeForm.revision++
+    settings.route.baseURL = 'https://other-model.invalid/v1'
     return previewResponse()
   }), { code: 'CONFLICT' })
 })
@@ -136,12 +138,12 @@ test('real DSH-selected preview sends via loopback only, and a redirect cannot r
   assert.equal(preview.maxTokens, 512)
   assert.doesNotMatch(JSON.stringify(preview), /fixture-secret/)
   assert.deepEqual(received, [])
-  const request = { revision: preview.revision, confirmed: true, sourceText: 'Fixture source', sourceLang: 'en', targetLang: 'zh' }
+  const request = { revision: preview.revision, confirmed: true, sourceText: 'Please close the door when you leave.', sourceLang: 'en', targetLang: 'zh' }
   assert.equal((await app.operations.invoke('ordinaryPreview', request)).text, '已预览')
   assert.equal(received[0].auth, 'Bearer fixture-secret')
   assert.equal(received[0].payload.max_tokens, preview.maxTokens)
   assert.deepEqual(JSON.parse(received[0].payload.messages[1].content),
-    { sourceText: 'Fixture source', sourceLang: 'en', targetLang: 'zh' })
+    { sourceText: 'Please close the door when you leave.', sourceLang: 'en', targetLang: 'zh' })
   redirect = true
   await assert.rejects(app.operations.invoke('ordinaryPreview', request), { code: 'UPSTREAM_FAILURE' })
   assert.equal(received.length, 2)

@@ -108,9 +108,10 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const admitted = useRef(false)
   const alive = useRef(false)
   const original = useRef(null)
-  const settings = useRemote(() => capabilities?.operations?.some(op => op.id === 'getSettings' && op.available) ?
-    api('/settings/modelconfig').then(value => value.settings) : Promise.resolve(null), [capabilities, settingsVersion])
   const has = id => capabilities?.operations?.some(op => op.id === id && op.available)
+  const canGetSettings = has('getSettings')
+  const settings = useRemote(() => canGetSettings ?
+    api('/settings/modelconfig').then(value => value.settings) : Promise.resolve(null), [canGetSettings, settingsVersion])
   const canPreview = has('getOrdinaryPreview') && has('ordinaryPreview')
   const previewConfig = useRemote(() => canPreview ? api('/ordinary/preview').then(value => value.preview) :
     Promise.resolve(null), [canPreview, settingsVersion, previewReload])
@@ -136,7 +137,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const preview = previewConfig.value
   const previewPolicy = preview && !previewConfig.error && !preview.unavailableReason && preview.destination
     ? JSON.stringify([preview.revision, preview.connectionId, preview.model, preview.destination,
-      settingsVersion, session?.docId ?? '', sourceLang, targetLang]) : null
+      session?.docId ?? '', sourceLang, targetLang]) : null
   const previewStamp = JSON.stringify([previewPolicy, source])
   previewRef.current = previewStamp
   const previewEnabled = Boolean(previewPolicy && previewConsent === previewPolicy)

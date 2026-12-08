@@ -1270,6 +1270,7 @@ function App({ dataDomainRef }) {
   const [snapshot, setSnapshot] = useState(null)
   const [taskTick, setTaskTick] = useState(0)
   const [capabilityTick, setCapabilityTick] = useState(0)
+  const [settingsTick, setSettingsTick] = useState(0)
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)')
@@ -1280,6 +1281,9 @@ function App({ dataDomainRef }) {
   const capabilities = useRemote(() => api('/capabilities'), [capabilityTick])
   const features = capabilities.value?.features || []
   const hasTasks = features.includes('tasks')
+  const ordinarySettingsVersion = JSON.stringify([settingsTick, snapshot?.generation,
+    snapshot?.state?.settings?.filter(({ namespace }) => ['llm-pi-ai', 'ivoraige-model'].includes(namespace))
+      .map(({ namespace, revision }) => [namespace, revision]).sort() ?? []])
   const projectedTasks = snapshot?.state?.tasks
   const taskVersion = useMemo(() => projectedTasks
     ? JSON.stringify([snapshot.generation, projectedTasks]) : epoch, [snapshot, epoch])
@@ -1440,7 +1444,10 @@ function App({ dataDomainRef }) {
     }
   }, [allowSettingsExit, moveSettings])
 
-  const refreshCapabilities = useCallback(() => setCapabilityTick(x => x + 1), [])
+  const refreshCapabilities = useCallback(() => {
+    setCapabilityTick(x => x + 1)
+    setSettingsTick(x => x + 1)
+  }, [])
 
   useEffect(() => {
     if (!readSettingsHistory(history.state)) {
@@ -1651,7 +1658,7 @@ function App({ dataDomainRef }) {
             {capabilities.error && <ErrorBox message={capabilities.error} />}
             {path === '/translate' ? (
               <OrdinaryTranslation capabilities={capabilities.value} dataDomainRef={dataDomainRef}
-                settingsVersion={capabilityTick} projectCandidateVersion={candidateVersion} />
+                settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion} />
             ) : projectLocation && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
                 captureRouteVisit={captureRouteVisit} epoch={epoch} candidateVersion={candidateVersion}
