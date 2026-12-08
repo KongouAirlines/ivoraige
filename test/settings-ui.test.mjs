@@ -181,7 +181,7 @@ test('nested settings Back cancellation preserves history and Forward returns to
   const { window } = app
   try {
     await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench did not load')
-    click(window, window.document.querySelector('a[href="#/models"]'))
+    window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: '/models' }))
     await until(() => window.location.hash === '#/models', 'models route did not open')
     const add = await until(() => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === '添加模型'), 'model list did not load')
     click(window, add)
@@ -389,7 +389,8 @@ test('a pending model save blocks Back without a discard prompt', async () => {
   const app = fixture({ deferModelSave: true })
   const { window, calls } = app
   try {
-    click(window, await until(() => window.document.querySelector('a[href="#/models"]'), 'model launcher missing'))
+    await until(() => window.document.querySelector('.workspace-nav a[href="#/services"]'), 'service launcher missing')
+    window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: '/models' }))
     const add = await until(() => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === '添加模型'), 'model list missing')
     click(window, add)
     const provider = await until(() => window.document.querySelector('dialog input[placeholder="例如 deepseek"]'), 'model form missing')
@@ -550,7 +551,8 @@ test('model sidebar and settings alias share one draft and preserve the unsaved 
     const editor = await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench did not load')
     const document = window.document
     setInput(window, editor, 'Unsaved translation from this unit')
-    click(window, await until(() => document.querySelector('.workspace-nav a[href="#/models"]'), 'model sidebar did not register'))
+    await until(() => document.querySelector('.workspace-nav a[href="#/services"]'), 'service sidebar did not register')
+    window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: '/models' }))
     await until(() => document.querySelector('dialog[open] .model-settings h2')?.textContent === '已保存的模型', 'manager list did not load')
     assert.equal(window.location.hash, '#/models')
     const model = [...document.querySelectorAll('.model-settings .saved-model')].find(node => node.querySelector('strong')?.textContent === 'same/model')
@@ -602,7 +604,7 @@ test('model manager does not advertise an entry when only PDF settings are mount
   try {
     const { window, calls } = app
     await until(() => window.document.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF detail entry did not mount')
-    assert.equal(window.document.querySelector('.workspace-nav a[href="#/models"]'), null)
+    assert.equal(window.document.querySelector('.workspace-nav a[href="#/services"]'), null)
     assert.match(window.document.querySelector('dialog[open]').textContent, /设置页面不可用/)
     assert.ok(!calls.some(call => call.path === '/settings/modelconfig'))
   } finally { app.close() }
@@ -771,5 +773,25 @@ test('model creation recognizes first catalog route override and shows credentia
     const saved = await until(() => writes(calls).find(call => call.method === 'PATCH'), 'confirmed save did not run')
     assert.equal(JSON.parse(saved.body).allowCredentialDestinationChange, true)
     await until(() => window.location.hash.includes('provider=deepseek&model=catalog-test'), 'confirmed save did not settle')
+  } finally { app.close() }
+})
+
+
+test('service sidebar opens a full workspace page, not the settings dialog', async () => {
+  const app = fixture({ initialSettings: twoConnections })
+  const { window, calls } = app
+  try {
+    const entry = await until(() => window.document.querySelector('.sidebar a[href="#/services"]'), 'service entry missing')
+    assert.equal(entry.getAttribute('aria-label'), '服务')
+    click(window, entry)
+    const surface = await until(() => window.document.querySelector('.content-scroll main.service-page'), 'service surface missing')
+    assert.equal(window.location.hash, '#/services')
+    assert.equal(window.document.querySelector('dialog[open]'), null)
+    assert.equal(entry.getAttribute('aria-current'), 'page')
+    const connections = await until(() => [...surface.querySelectorAll('nav button')]
+      .find(button => button.textContent === '提供商连接'), 'connection tab missing')
+    click(window, connections)
+    await until(() => window.location.hash === '#/services?tab=connections', 'connection tab did not stay in services')
+    assert.deepEqual(writes(calls), [])
   } finally { app.close() }
 })

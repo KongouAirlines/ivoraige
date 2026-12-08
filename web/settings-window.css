@@ -81,3 +81,29 @@
     padding: 18px;
   }
 }
+
+
+.service-page {
+  position: relative;
+  width: 100%;
+  max-width: none;
+  min-height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.service-page > .settings-main > .settings-window-header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.service-page .settings-window-body { display: block; }
+.service-page .settings-content {
+  width: 100%;
+  max-width: none;
+  padding: 32px var(--workspace-gutter);
+}

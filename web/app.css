@@ -267,6 +267,8 @@ p {
   flex: 1;
 }
 
+.workspace-view:not([hidden]) { display: contents; }
+
 .page {
   max-width: 1240px;
   margin: auto;

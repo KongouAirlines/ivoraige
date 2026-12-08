@@ -558,7 +558,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     </div>
     {settings.value && !destination && <p role="status" className="hint ordinary-model-warning">
       未选定正式模型，可继续编辑和保存文本。
-      {has('getSettings') && <> <a data-ui="text-link" href="#/models">选择模型</a></>}
+      {has('getSettings') && <> <a data-ui="text-link" href="#/services">选择模型</a></>}
     </p>}
     {sourceLang === targetLang && <p role="status">请选择不同的原文语言和目标语言。</p>}
     {task && <div className="ordinary-task" role="status">{status(task.state)} <a data-ui="text-link" href={'#' + taskPath(task.id)}>查看原任务</a>
@@ -623,7 +623,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         <summary>翻译服务{modelName ? ' · ' + modelName : ''}</summary>
         <p className="hint">{hasDestination ? <>正式翻译使用 {modelName}。点击「翻译」会将原文发送到已配置的模型服务；费用视服务而定。</> :
       settings.value ? '还没有选定正式模型，仍可编辑和保存。' : '正式翻译使用宿主提供的模型；没有可用模型时，任务会明确报错。'}
-      {has('getSettings') && <> <a data-ui="text-link" href="#/models">打开模型连接</a></>}</p>
+      {has('getSettings') && <> <a data-ui="text-link" href="#/services">打开服务</a></>}</p>
         {permitsOverrides && settings.value && <div className="ordinary-controls" aria-label="本次正式翻译设置">
           <label>本次正式翻译模型 <Select value={modelChoice} disabled={inProgress || settings.loading}
             onChange={event => setModelChoice(event.target.value)}>

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Icon } from './ui.jsx'
-import { isModelManagerPath, isPdfDetailPath, isLegacyPdfSettingsPath, canonicalPdfDetail, pdfPluginPath, settingsNavigationItems, settingsPageId } from './settings-navigation.mjs'
+import { isModelManagerPath, isServicePath, isPdfDetailPath, isLegacyPdfSettingsPath, canonicalPdfDetail, pdfPluginPath, settingsNavigationItems, settingsPageId } from './settings-navigation.mjs'
 import './settings-window.css'
 
 export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, refreshKey,
@@ -11,6 +11,7 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   const dialog = useRef(null)
   const cancelButton = useRef(null)
   const lastPage = useRef(null)
+  const servicePage = isServicePath(path)
   const managerEntry = isModelManagerPath(path)
   const pdfEntry = isPdfDetailPath(path)
   const legacyPdfEntry = isLegacyPdfSettingsPath(path)
@@ -20,7 +21,7 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   const items = settingsNavigationItems(pages, { appearance: Boolean(appearance) })
   const firstSetting = items[0]?.id
   const active = pages.find(page => page.id === id)
-  const title = pdfEntry ? 'PDF 组件' : managerEntry ? '模型与连接' : '设置'
+  const title = pdfEntry ? 'PDF 组件' : servicePage ? '服务' : managerEntry ? '模型与连接' : '设置'
   useEffect(() => { if (active) lastPage.current = active }, [active])
   const retained = !active && lastPage.current?.id === id ? lastPage.current : null
   const page = active || retained
@@ -48,7 +49,7 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
     return () => { if (previousFocus?.isConnected) previousFocus.focus() }
   }, [confirmation])
   const Surface = standalone ? 'main' : 'dialog'
-  const surfaceType = standalone ? ' standalone-settings' : managerEntry || pdfEntry ? '' : ' full-page-settings'
+  const surfaceType = servicePage ? ' service-page' : standalone ? ' standalone-settings' : managerEntry || pdfEntry ? '' : ' full-page-settings'
   const showNavigation = !pdfEntry && (!managerEntry || !active)
   const links = !standalone && hasPdf && !resourceLinks.some(link => link.href === pdfPluginPath || link.href === '/plugins')
     ? [...resourceLinks, { href: pdfPluginPath, label: '打开 PDF 组件' }] : resourceLinks
@@ -102,9 +103,9 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
         : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
         available={!!active} onGuardChange={onGuardChange} refreshKey={refreshKey} confirmDiscard={confirmDiscard}
         pagePath={path} onPagePathChange={next => navigate(
-          managerEntry ? next.replace(/^\/settings\/models(?=\?|$)/, '/models') : next,
+          managerEntry ? next.replace(/^\/settings\/models(?=\?|$)/, servicePage ? '/services' : '/models') : next,
           { confirmed: true })}
-        capabilities={capabilities.value} refreshCapabilities={refreshCapabilities}/>
+        capabilities={capabilities.value} refreshCapabilities={refreshCapabilities} fullWorkspace={servicePage}/>
         : <div className="settings-empty"><h2>{pdfEntry ? 'PDF 组件不可用' : id ? '设置页面不可用' : '暂无设置页面'}</h2>
           <p>{pdfEntry ? '此服务未装配 PDF 组件或资源准备能力。关闭窗口仍可继续使用已支持的格式。'
             : '请从侧边栏选择已装配的设置页面，或关闭窗口返回工作台。'}</p>

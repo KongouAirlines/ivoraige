@@ -10,7 +10,7 @@ import { createSettingsRuntime } from './settings-runtime.mjs'
 import {
   isSettingsPath,
   isSettingsOverlayPath,
-  isModelManagerPath,
+  isModelManagerPath, isServicePath,
   isPdfDetailPath, pdfPluginPath, samePdfDetail,
   initialSettingsLocation,
   settingsLocation,
@@ -1314,7 +1314,8 @@ function App({ dataDomainRef }) {
     lastTask.current = taskId
   }, [dataDomainRef, taskId, projectLocation?.projectId])
   const settingsOpen = isSettingsOverlayPath(locationState.path)
-  const resourceEntry = isModelManagerPath(locationState.path) ? '/models'
+  const servicePage = isServicePath(locationState.path)
+  const resourceEntry = isModelManagerPath(locationState.path) ? '/services'
     : isPdfDetailPath(locationState.path) ? pdfPluginPath : path
   const locationRef = useRef(locationState)
   const captureRouteVisit = useCallback(() => {
@@ -1588,7 +1589,7 @@ function App({ dataDomainRef }) {
     ...(capabilities.value?.features?.includes('workbench')
       ? [['/workbench', '工作台', '◫']]
       : []),
-    ...(settingsPages.some(page => page.id === 'models') ? [['/models', '模型', 'model']] : []),
+    ...(settingsPages.some(page => page.id === 'models') ? [['/services', '服务', 'model']] : []),
   ]
 
   useEffect(() => {
@@ -1608,6 +1609,33 @@ function App({ dataDomainRef }) {
   const connection = <span className={`connection ${connected ? 'online' : 'offline'}`} role="status">
     {connected ? '已连接' : '正在连接'}
   </span>
+
+  const settingsSurface = settingsOpen ? (
+        <SettingsWindow
+          runtime={settingsRuntime}
+          path={locationState.path}
+          appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
+          navigate={moveSettings}
+          standalone={settingsOnly || servicePage}
+          resourceLinks={!settingsOnly && !servicePage && settingsPages.some(page => page.id === 'models')
+            ? [{ href: '/services', label: '服务' }] : []}
+          close={settingsOnly || servicePage ? undefined : closeSettings}
+          confirmDiscard={confirmDiscard}
+          confirmation={confirmation}
+          answerConfirmation={answerConfirmation}
+          onGuardChange={onGuardChange}
+          refreshKey={capabilityTick}
+          capabilities={{
+            ...capabilities,
+            error: capabilities.error || settingsError,
+          }}
+          refreshCapabilities={refreshCapabilities}
+          api={api}
+          useRemote={useRemote}
+          Button={Button}
+          ErrorBox={ErrorBox}
+        />
+  ) : null
 
   return (
     <>
@@ -1646,6 +1674,8 @@ function App({ dataDomainRef }) {
         <div className="content">
           <div className="content-scroll">
             {capabilities.error && <ErrorBox message={capabilities.error} />}
+            {servicePage && settingsSurface}
+            <div className="workspace-view" hidden={servicePage}>
             {path === '/translate' ? (
               <OrdinaryTranslation capabilities={capabilities.value} dataDomainRef={dataDomainRef}
                 settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion} />
@@ -1683,34 +1713,12 @@ function App({ dataDomainRef }) {
               <Welcome epoch={epoch} capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents}
                 water={water} projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />
             )}
+            </div>
           </div>
         </div>
       </div>}
 
-      {settingsOpen && (
-        <SettingsWindow
-          runtime={settingsRuntime}
-          path={locationState.path}
-          appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
-          navigate={moveSettings}
-          standalone={settingsOnly}
-          close={settingsOnly ? undefined : closeSettings}
-          confirmDiscard={confirmDiscard}
-          confirmation={confirmation}
-          answerConfirmation={answerConfirmation}
-          onGuardChange={onGuardChange}
-          refreshKey={capabilityTick}
-          capabilities={{
-            ...capabilities,
-            error: capabilities.error || settingsError,
-          }}
-          refreshCapabilities={refreshCapabilities}
-          api={api}
-          useRemote={useRemote}
-          Button={Button}
-          ErrorBox={ErrorBox}
-        />
-      )}
+      {!servicePage && settingsSurface}
     </>
   )
 }

@@ -15,7 +15,7 @@ const withDestinationConfirmation = (body, impact) =>
   impact.destination?.requiresConfirmation ? { ...body, allowCredentialDestinationChange: true } : body
 
 export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
-  available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard, refreshCapabilities }) {
+  available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard, refreshCapabilities, fullWorkspace = false }) {
   const [settings, setSettings] = useState(null)
   const [previewDraft, setPreviewDraft] = useState(null)
   const [loadError, setLoadError] = useState('')
@@ -478,7 +478,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
             onClick={() => savePreview(null)}>清除预览默认</Button>}
         </div>
       </> : view.kind === 'connections' ? <>
-        <div className="settings-heading"><h2>提供商连接</h2><p>这里显示已配置的连接、凭据状态和引用它的模型。浏览不会测试连接。</p></div>
+        <div className="settings-heading"><h2>提供商连接</h2>{!fullWorkspace && <p>这里显示已配置的连接、凭据状态和引用它的模型。浏览不会测试连接。</p>}</div>
         <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming}
           onClick={() => go(connectionSettingsPath())}>添加连接</Button></div>
         {connections.length === 0 && <p className="muted">尚无已配置连接。</p>}
@@ -520,7 +520,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       <div className="settings-heading"><button data-ui="text-link" disabled={!!busy || confirming}
         onClick={() => go(connectionEdit || view.connection ? CONNECTIONS_PATH : LIST_PATH)}>← 返回{connectionEdit || view.connection ? '连接' : '模型'}列表</button>
         <h2>{connectionEdit ? '编辑连接' : view.connection ? '添加连接' : view.kind === 'new' ? '添加模型' : '编辑 ' + view.model}</h2>
-        <p>同一个连接下的模型共享端点和凭据引用；同一个提供商可以配置多个独立连接。</p></div>
+        {!fullWorkspace && <p>同一个连接下的模型共享端点和凭据引用；同一个提供商可以配置多个独立连接。</p>}</div>
       {connectionEdit && !currentConnection && <p role="status" className="notice">原连接不存在，请从连接列表重新选择。</p>}
       {identityChanged && <p className="hint">更改提供商标识或模型 ID 会保存为另一个模型；原模型仍保留在列表中。</p>}
       <nav className="tabs" aria-label="模型设置分类">

@@ -1,5 +1,6 @@
 export const isSettingsPath = path => /^\/settings(?:\/|\?|$)/.test(path)
-export const isModelManagerPath = path => path.split('?')[0] === '/models'
+export const isServicePath = path => path.split('?')[0] === '/services'
+export const isModelManagerPath = path => isServicePath(path) || path.split('?')[0] === '/models'
 export const pdfPluginPath = '/plugins/pdf'
 const isPdfPluginPath = path => path.split('?')[0] === pdfPluginPath
 const legacyPdfSettingsPath = '/settings/pdf'
