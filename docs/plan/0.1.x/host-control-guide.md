@@ -26,7 +26,7 @@ The theme button cycles through light, dark and system preferences. Keyboard foc
 
 The Windows preview also opens model settings, accepts manual revisions in the shared workbench, and downloads frozen Markdown output. It keeps the main view on the paired origin. Use the browser entry for links that open a second window.
 
-Choose **后台导入** on the welcome or documents page to queue a file. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The tray, installers and native testing on additional platforms are later desktop milestones.
+Choose **后台导入** for an independent file, or use a project import to queue a file. On Home, first confirm the destination and upload. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The Windows tray preview is a separate executable; installers, menu interaction checks and native testing on additional platforms are later acceptance steps.
 
 ## Inspect and stop
 

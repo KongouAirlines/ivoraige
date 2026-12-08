@@ -28,8 +28,10 @@ async function invoke(args) {
 function startProcess(file, args) {
   return new Promise((resolveResult, reject) => {
     const child = spawn(file, args, { cwd: root, detached: true, windowsHide: true, stdio: 'ignore' })
+    let failed = false
     child.once('error', reject)
-    child.once('spawn', () => { child.unref(); resolveResult() })
+    child.once('exit', (code, signal) => { failed = code !== 0 || signal !== null })
+    child.once('spawn', () => { child.unref(); resolveResult(() => failed) })
   })
 }
 
@@ -68,14 +70,14 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   if (action === 'start') {
     const initial = await isMissing(dataDir) ? { result: 'absent' } : await readState()
     if (initial.result !== 'absent') return initial.generation ? `${initial.result} ${initial.generation}` : 'unknown'
-    await start(process.execPath, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
+    const launchFailed = await start(process.execPath, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
     const until = now() + 12_000
     do {
       await pause(400)
-      if (await isMissing(dataDir)) continue
-      const state = await readState()
+      const state = await isMissing(dataDir) ? { result: 'absent' } : await readState()
       if (state.result === 'ready') return `ready ${state.generation}`
-      if (state.result === 'failed' || state.result === 'unknown') return 'unknown'
+      if (launchFailed?.() || state.result === 'failed') return 'start-failed'
+      if (state.result === 'unknown') return 'unknown'
     } while (now() < until)
     return 'pending-start'
   }

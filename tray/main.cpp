@@ -193,6 +193,7 @@ void complete(HWND window, Tray& tray, const Completion& result) {
   if (state == "ready") tray.status = L"宿主可用";
   else if (state == "absent") tray.status = L"没有已登记的宿主";
   else if (state == "starting" || state == "pending-start") tray.status = L"启动中或尚未确认";
+  else if (state == "start-failed") tray.status = L"宿主启动失败；可从终端查看错误";
   else if (state == "draining" || state == "stopping" || state == "pending-stop") tray.status = L"停止中或尚未确认";
   else if (state == "blocked") tray.status = L"停止受阻；请检查本机宿主";
   else if (state == "failed") tray.status = L"宿主报告故障";

@@ -78,6 +78,13 @@ test('first-run tray can observe and start without a precreated data directory',
   assert.deepEqual(first.calls, [statusArgs])
 })
 
+test('a failed launch is not reported as an indefinitely pending startup', async () => {
+  const failure = fixture(() => absent)
+  failure.adapters.start = async () => () => true
+  assert.equal(await trayAction(input('start'), failure.adapters), 'start-failed')
+  assert.equal(failure.elapsed(), 400)
+})
+
 test('desktop actions do not open a browser or claim that a window is visible', async () => {
   for (const action of ['workbench', 'settings']) {
     const configured = fixture(() => assert.fail('Desktop should use the existing launcher'))
