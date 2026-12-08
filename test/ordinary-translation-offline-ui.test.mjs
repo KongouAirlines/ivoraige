@@ -25,8 +25,8 @@ test('ordinary translation is reachable, does not auto-send and saves manual tex
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   window.EventSource = class { addEventListener() {} close() {} }
   const writes = [], document = { id: 'doc.1', title: 'Manual source', format: 'txt' },
-    unit = { id: 'unit.1', sourceText: 'Manual source', translatable: true }, revision = { id: 'rev.1', text: '手写译文。' }
-  let accepted = null
+    unit = { id: 'unit.1', sourceText: 'Manual source', translatable: true }, revision = { id: 'rev.1', text: '手写译文。', origin: 'human' }
+  let draft = null, accepted = null
   window.fetch = async (value, options = {}) => {
     const path = value.split('?')[0], method = options.method ?? 'GET'
     const data = options.body ? JSON.parse(options.body) : undefined
@@ -38,10 +38,13 @@ test('ordinary translation is reachable, does not auto-send and saves manual tex
     else if (path === '/api/documents/import') payload = { document }
     else if (path === '/api/documents/doc.1') payload = { document }
     else if (path === '/api/documents/doc.1/units') payload.items = [unit]
-    else if (path === '/api/units/unit.1') payload = method === 'PATCH' ? { revision } : { unit, accepted }
+    else if (path === '/api/units/unit.1') {
+      if (method === 'PATCH') { draft = revision; payload = { revision } }
+      else payload = { unit, draft, accepted }
+    }
     else if (path === '/api/revisions/rev.1/accept') {
-      accepted = revision
-      payload = { revision }
+      accepted = revision; draft = null
+      payload = { accepted }
     }
     return { ok: true, status: 200, json: async () => payload }
   }
@@ -59,9 +62,14 @@ test('ordinary translation is reachable, does not auto-send and saves manual tex
   assert.deepEqual(writes, [])
   const save = await until(() => [...page.querySelectorAll('button')].find(el => el.textContent === '保存文本' && !el.disabled))
   save.click()
-  await until(() => accepted)
+  await until(() => draft)
+  assert.equal(accepted, null)
   assert.deepEqual(writes.map(([method, path]) => [method, path]), [
-    ['POST', '/api/documents/import'], ['PATCH', '/api/units/unit.1'], ['POST', '/api/revisions/rev.1/accept'],
+    ['POST', '/api/documents/import'], ['PATCH', '/api/units/unit.1'],
   ])
   assert.equal(writes[1][2].text, '手写译文。')
+  const accept = await until(() => [...page.querySelectorAll('button')].find(el => el.textContent === '接受此草稿' && !el.disabled))
+  accept.click()
+  await until(() => accepted)
+  assert.deepEqual(writes[2].slice(0, 2), ['POST', '/api/revisions/rev.1/accept'])
 })

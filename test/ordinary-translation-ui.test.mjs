@@ -116,7 +116,7 @@ test('manual original and translation can be saved with no model; editing is not
   const f = await setup(t, { model: false })
   f.input('#ordinary-source', 'Manual source\n\nSecond paragraph')
   f.input('#ordinary-result', '手写译文。\n\n第二段。')
-  assert.equal(f.writes.length, 0)
+  assert.deepEqual(f.writes.filter(path => !['/api/host/session', '/api/host/session/refresh'].includes(path)), [])
   await until(() => !f.button('保存文本').disabled)
   f.button('保存文本').click()
   const doc = await until(() => f.app.records.listDocuments()[0])
