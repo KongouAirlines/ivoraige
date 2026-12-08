@@ -1279,6 +1279,7 @@ function App({ dataDomainRef }) {
   const [taskTick, setTaskTick] = useState(0)
   const [capabilityTick, setCapabilityTick] = useState(0)
   const [settingsTick, setSettingsTick] = useState(0)
+  const [previewSettingsTarget, setPreviewSettingsTarget] = useState(null)
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
   const [water, setWater] = useState(() => readPreference('ivoraige.bridge-water') || 'little')
@@ -1632,6 +1633,8 @@ function App({ dataDomainRef }) {
           path={locationState.path}
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
           entries={<EntrySettings />}
+          translation={capabilities.value?.operations?.some(op => op.id === 'getOrdinaryPreview' && op.available)
+            ? { mount: !settingsOnly && path === '/translate' ? setPreviewSettingsTarget : undefined } : undefined}
           navigate={moveSettings}
           standalone={settingsOnly || servicePage}
           resourceLinks={!settingsOnly && !servicePage ? [
@@ -1702,7 +1705,8 @@ function App({ dataDomainRef }) {
             <div className="workspace-view" hidden={hideWorkspace}>
             {path === '/translate' ? (
               <OrdinaryTranslation capabilities={capabilities.value} dataDomainRef={dataDomainRef}
-                settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion} />
+                settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion}
+                previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen} />
             ) : projectLocation && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
                 captureRouteVisit={captureRouteVisit} epoch={epoch} candidateVersion={candidateVersion}

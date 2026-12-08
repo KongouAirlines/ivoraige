@@ -135,7 +135,7 @@ test('manual original and translation can be saved with no model; editing is not
 
 // Intentionally mock the HTTP boundary in interaction tests, so request shape,
 // cancellation/late delivery, and DOM behavior do not depend on network binds.
-async function interaction(t, { overrides = false, multi = false } = {}) {
+async function interaction(t, { overrides = false, multi = false, noService = false } = {}) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/#/translate', runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -157,12 +157,14 @@ async function interaction(t, { overrides = false, multi = false } = {}) {
   window.AbortSignal = AbortSignal
   window.structuredClone = structuredClone
   window.confirm = () => true
+  window.HTMLDialogElement.prototype.showModal = function() { this.open = true }
+  window.HTMLDialogElement.prototype.close = function() { this.open = false }
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   window.EventSource = class { addEventListener() {} close() {} }
   window.fetch = async (path, options = {}) => {
     if (path === '/api/capabilities') return Response.json({
       features: ['documents', 'tasks', ...(overrides ? ['translation-run-overrides'] : [])],
-      settingsPages: [], inputFormats: ['txt'], components: {},
+      settingsPages: overrides ? [{ id: 'models', label: '服务' }] : [], inputFormats: ['txt'], components: {},
       operations: ['importDocument', 'translate', 'ordinaryCandidate', 'getOrdinaryPreview', 'ordinaryPreview', ...(overrides ? ['getSettings'] : [])]
         .map(id => ({ id, available: true })),
     })
@@ -175,9 +177,9 @@ async function interaction(t, { overrides = false, multi = false } = {}) {
     if (path === '/api/documents/import') return Response.json({ document: doc })
     if (path === '/api/documents/' + doc.id) return Response.json({ document: doc })
     if (path === '/api/settings/modelconfig') return Response.json({ settings: {
-      selected: { provider: 'default-connection', model: 'default-model' },
-      savedModels: [{ provider: 'alternate', model: 'alternate-model', timeoutMs: 5000, inheritTimeout: true }],
-      runtimeTimeout: { timeoutMs: 12000 }, routes: { alternate: { baseURL: 'https://fixture.invalid/v1' } },
+      selected: noService ? null : { provider: 'default-connection', model: 'default-model' },
+      savedModels: noService ? [] : [{ provider: 'alternate', model: 'alternate-model', timeoutMs: 5000, inheritTimeout: true }],
+      runtimeTimeout: { timeoutMs: 12000 }, routes: noService ? {} : { alternate: { baseURL: 'https://fixture.invalid/v1' } },
     } })
     if (path === '/api/documents/' + doc.id + '/translate') {
       messages.push(JSON.parse(options.body))
@@ -269,18 +271,26 @@ test('selected rewrite sends exact range, ignores stale answers and only changes
   await until(() => edit.value === '更改译文。其余不变。')
 })
 
-test('preview needs per-page consent, suppresses IME and discards superseded responses', async t => {
+test('preview consent lives in Settings, sends only on return to the editor, and preserves IME and stale-response protection', async t => {
   const f = await interaction(t)
+  const settingsButton = name => [...f.window.document.querySelectorAll('dialog button')].find(x => x.textContent.trim() === name)
   f.input('#ordinary-source', 'Original text')
-  await until(() => f.button('启用即时预览'))
+  const settingsLink = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
   await delay(720)
   assert.equal(f.effects.length, 0)
-  f.button('启用即时预览').click()
-  await until(() => f.button('确认开启并自动发送'))
-  assert.match(f.ui.querySelector('[aria-label="确认即时预览"]').textContent, /https:\/\/fixture\.invalid/)
+  assert.equal(f.button('启用即时预览'), undefined)
+  settingsLink.click()
+  ;(await until(() => settingsButton('启用即时预览'))).click()
+  await until(() => settingsButton('确认开启并自动发送'))
+  assert.match(f.window.document.querySelector('dialog [aria-label="确认即时预览"]').textContent, /https:\/\/fixture\.invalid/)
+  settingsButton('确认开启并自动发送').click()
+  await until(() => settingsButton('关闭即时预览'))
+  await delay(720)
+  assert.equal(f.effects.length, 0)
   const source = f.ui.querySelector('#ordinary-source')
   source.dispatchEvent(new f.window.CompositionEvent('compositionstart', { bubbles: true }))
-  f.button('确认开启并自动发送').click()
+  f.window.document.querySelector('button[aria-label="关闭设置"]').click()
+  await until(() => !f.window.document.querySelector('dialog[open]'))
   f.input('#ordinary-source', 'Composing text')
   await delay(720)
   assert.equal(f.effects.length, 0)
@@ -338,19 +348,31 @@ test('multiple pasted translations can save and copy drafts without accepting th
 test('formal run override is capability-gated and explicit in the translate request', async t => {
   const f = await interaction(t, { overrides: true })
   f.input('#ordinary-source', 'Input for translation')
-  const settings = await until(() => f.ui.querySelector('[aria-label="本次正式翻译设置"]'))
+  const settings = await until(() => f.ui.querySelector('[aria-label="翻译服务选项"]'))
   const select = settings.querySelector('select')
+  await until(() => [...select.options].some(option => option.textContent.includes('alternate-model')))
   select.value = [...select.options].find(option => option.textContent.includes('alternate-model')).value
   select.dispatchEvent(new f.window.Event('change', { bubbles: true }))
-  const input = settings.querySelector('input')
-  await until(() => input.placeholder === '12000')
-  Object.getOwnPropertyDescriptor(f.window.HTMLInputElement.prototype, 'value').set.call(input, '2600')
-  input.dispatchEvent(new f.window.Event('input', { bubbles: true }))
-  await until(() => !f.button('翻译').disabled && f.ui.textContent.includes('2600 ms（本次覆盖）'))
+  assert.equal(f.ui.querySelector('input[type="number"]'), null)
+  await until(() => !f.button('翻译').disabled && select.title.includes('fixture.invalid'))
   assert.deepEqual(f.messages, [])
   f.button('翻译').click()
   await until(() => f.messages.length)
   assert.deepEqual(f.messages, [{
-    targetLang: 'zh-CN', mode: 'careful', modelRef: { connectionId: 'alternate', model: 'alternate-model' }, timeoutMs: 2600,
+    targetLang: 'zh-CN', mode: 'careful', modelRef: { connectionId: 'alternate', model: 'alternate-model' },
   }])
+})
+
+test('an empty translation service picker links to the service catalog without blocking a manual save', async t => {
+  const f = await interaction(t, { overrides: true, noService: true })
+  f.input('#ordinary-source', 'Unconfigured service')
+  const status = await until(() => f.ui.querySelector('.ordinary-service [role="status"]'))
+  assert.equal(status.textContent, '请在服务列表加入服务。')
+  assert.equal(status.querySelector('a').getAttribute('href'), '#/services')
+  assert.equal(f.ui.querySelector('.ordinary-service select').disabled, true)
+  assert.equal(f.button('翻译').disabled, true)
+  assert.equal(f.button('保存文本').disabled, false)
+  status.querySelector('a').click()
+  await until(() => f.window.location.hash === '#/services' && f.window.document.querySelector('.service-page'))
+  assert.deepEqual(f.messages, [])
 })

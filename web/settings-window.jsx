@@ -6,7 +6,7 @@ import './settings-window.css'
 export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, refreshKey,
   confirmDiscard, confirmation, answerConfirmation,
   capabilities, refreshCapabilities, api, useRemote, Button, ErrorBox, appearance,
-  standalone = false, resourceLinks = [], entries }) {
+  standalone = false, resourceLinks = [], entries, translation }) {
   const pages = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
   const dialog = useRef(null)
   const cancelButton = useRef(null)
@@ -18,8 +18,10 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   const hasPdf = pages.some(page => page.id === 'pdf')
   const id = settingsPageId(path)
   const shownAppearance = id === 'appearance' && Boolean(appearance)
-  const items = settingsNavigationItems(pages, { appearance: Boolean(appearance), entries: Boolean(entries) })
+  const items = settingsNavigationItems(pages, { appearance: Boolean(appearance), entries: Boolean(entries),
+    translation: Boolean(translation) })
   const shownEntries = id === 'interfaces' && Boolean(entries)
+  const shownTranslation = id === 'translation' && Boolean(translation)
   const firstSetting = items[0]?.id
   const active = pages.find(page => page.id === id)
   const title = pdfEntry ? 'PDF 组件' : servicePage ? '服务' : managerEntry ? '模型与连接' : '设置'
@@ -100,7 +102,17 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
         <button data-ui="text-link" onClick={() => navigate(canonicalPdfDetail(path))}>使用新入口</button>
       </p>}
       {retained && <div role="alert" className="notice error">此设置插件已卸载，已禁止提交。可核对下方未保存内容后返回其他页面。</div>}
-      {shownEntries ? <div className="settings-preference-page">{entries}</div>
+      {shownTranslation ? <div className="settings-preference-page">
+        <h2>即时预览</h2>
+        {translation.mount ? <div ref={translation.mount} /> :
+          <p className="hint">即时预览默认关闭。要开启或关闭当前文本的自动预览，请从文本翻译页打开「预览设置」。</p>}
+        <div className="row">
+          {pages.some(page => page.id === 'models') && <Button variant="secondary"
+            onClick={() => navigate('/settings/models?tab=preview')}>配置预览模型</Button>}
+          {pages.some(page => page.id === 'runtime') && <Button variant="secondary"
+            onClick={() => navigate('/settings/runtime')}>设置正式翻译超时</Button>}
+        </div>
+      </div> : shownEntries ? <div className="settings-preference-page">{entries}</div>
         : shownAppearance ? <div className="settings-preference-page">{appearance}</div>
         : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
         available={!!active} onGuardChange={onGuardChange} refreshKey={refreshKey} confirmDiscard={confirmDiscard}

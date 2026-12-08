@@ -87,20 +87,24 @@
   tab-size: 4;
 }
 .ordinary-pane-actions { min-block-size: 2.75rem; margin-top: .35rem; }
-.ordinary-tools {
-  display: grid;
-  align-items: start;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .65rem .85rem;
+.ordinary-service, .ordinary-service > label {
+  display: flex;
+  align-items: center;
+  gap: .4rem .65rem;
+  min-width: 0;
 }
-.ordinary-model, .ordinary-preview {
+.ordinary-service { flex-wrap: wrap; }
+.ordinary-service .select-wrap { min-width: 0; }
+.ordinary-service select { inline-size: clamp(10rem, 34vw, 32rem); max-inline-size: 100%; text-overflow: ellipsis; }
+.ordinary-service label > span:first-child { flex: none; font-size: .82rem; color: var(--muted); }
+.ordinary-preview {
   min-width: 0;
   padding: .55rem .7rem;
   border: 1px solid var(--line);
   border-radius: .5rem;
 }
-.ordinary-model > p { margin-top: .5rem; }
 .ordinary-preview { display: grid; gap: .4rem; justify-items: start; }
+.ordinary-preview-controls { display: grid; gap: .5rem; justify-items: start; }
 .ordinary-preview-route { overflow-wrap: anywhere; }
 .ordinary-candidate, .ordinary-history {
   min-width: 0;
@@ -115,19 +119,21 @@
 .ordinary-diff del, .ordinary-diff ins { padding: .04em .15em; border-radius: .14em; }
 .ordinary-diff del { background: color-mix(in srgb, #dc504b 22%, transparent); }
 .ordinary-diff ins { background: color-mix(in srgb, #5a9a67 22%, transparent); }
-.ordinary-model dl, .ordinary-history dl {
+.ordinary-history dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: .3rem .7rem;
 }
-.ordinary-model dd, .ordinary-history dd { margin: 0; overflow-wrap: anywhere; }
+.ordinary-history dd { margin: 0; overflow-wrap: anywhere; }
 @container (max-width: 42rem) {
-  .ordinary-panels, .ordinary-tools { grid-template-columns: minmax(0, 1fr); }
+  .ordinary-panels { grid-template-columns: minmax(0, 1fr); }
   .ordinary-pane textarea { block-size: clamp(10rem, 27vh, 19rem); }
 }
 @container (max-width: 24rem) {
   .ordinary-translation-bar { align-items: start; }
   .ordinary-language-pair { width: 100%; }
   .ordinary-language-pair label { flex: 1 1 9rem; justify-content: space-between; }
+  .ordinary-service > label { flex-basis: 100%; }
+  .ordinary-service .select-wrap, .ordinary-service select { flex: 1; inline-size: 100%; }
   .ordinary-submit { margin-inline-start: 0; }
 }
