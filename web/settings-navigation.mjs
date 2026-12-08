@@ -40,6 +40,11 @@ export function hashRoute(hash) {
   if (!path.startsWith('/')) return '/'
   try { decodeURI(path) } catch { return '/' }
   // URLSearchParams owns query decoding. Decoding here too corrupts literal %.
+  const [base, query] = path.split('?')
+  const params = new URLSearchParams(query)
+  if (['/settings/models', '/models', '/services'].includes(base) && params.get('tab') === 'preview' &&
+      !params.has('new') && !params.has('connection') && !params.has('provider') && !params.has('model'))
+    return '/settings/translation'
   return path
 }
 

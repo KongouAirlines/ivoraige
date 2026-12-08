@@ -737,7 +737,7 @@ test('connection impact and removal retain recorded references and shared creden
   assert.deepEqual(impact.models.toSorted(), ['another', 'common'])
   assert.deepEqual(impact.tasks, [{ id: history.id, model: 'common', state: 'paused' }])
   assert.equal(impact.taskReferencesAvailable, true)
-  assert.deepEqual(impact.blockers, ['formal-default', 'preview-default'])
+  assert.deepEqual(impact.blockers, ['formal-default'])
   assert.doesNotMatch(JSON.stringify(impact), /local-test-key|Evidence/)
   const remove = (target, view = impact) => ({ ...target, routesRevision: view.revisions.routes,
     selectedRevision: view.revisions.selected })
@@ -761,13 +761,13 @@ test('connection impact and removal retain recorded references and shared creden
   assert.equal(clear.settings.selected, null)
   assert.equal(clear.settings.previewDefault.connectionId, 'local')
   await failure(connection, 'settings_model_remove', remove(reference), 'CONFLICT')
-  settings = await f.app.settings.updatePreview({ reference: null,
-    selectedRevision: clear.settings.revisions.selected })
-
+  // The retained legacy metadata doesn't have to be cleared to remove the
+  // model. It is no longer a source of live preview routing or a deletion pin.
   const { impact: afterClear } = await call(connection, 'settings_model_impact', reference)
   assert.deepEqual(afterClear.blockers, [])
   const { settings: oneRemoved } = await call(connection, 'settings_model_remove', remove(reference, afterClear))
   assert.deepEqual(oneRemoved.routes.local.models.map(item => item.id), ['another'])
+  assert.deepEqual(oneRemoved.previewDefault, { ...reference, unavailableReason: 'model-missing' })
   assert.ok(oneRemoved.savedModels.some(row => row.provider === 'other' && row.model === 'common'))
   assert.equal(oneRemoved.credentials.local.configured, true)
   assert.deepEqual(f.app.records.getTask(history.id), history)

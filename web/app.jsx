@@ -32,6 +32,7 @@ import { Projects, ProjectDetail } from './projects.jsx'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Brand, WorkspaceNav } from './workspace-nav.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
+import { defaultTranslationEntry } from './translation-service-preferences.mjs'
 import { refreshDisposition, savedEditIsCurrent } from './editor-state.mjs'
 import {
   computeWordDiff,
@@ -1280,6 +1281,9 @@ function App({ dataDomainRef }) {
   const [capabilityTick, setCapabilityTick] = useState(0)
   const [settingsTick, setSettingsTick] = useState(0)
   const [previewSettingsTarget, setPreviewSettingsTarget] = useState(null)
+  const [entryWrites, setEntryWrites] = useState(0)
+  const [entryWriteError, setEntryWriteError] = useState('')
+  const entryWriteQueue = useRef(Promise.resolve())
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
   const [water, setWater] = useState(() => readPreference('ivoraige.bridge-water') || 'little')
@@ -1304,6 +1308,48 @@ function App({ dataDomainRef }) {
   ).length
 
   const path = locationState.background
+  const ordinaryEditor = !settingsOnly && path === '/translate'
+  const hasOrdinarySettings = capabilities.value?.operations?.some(op => op.id === 'getSettings' && op.available)
+  const hasPreviewSettings = capabilities.value?.operations?.some(op => op.id === 'getOrdinaryPreview' && op.available)
+  const canChooseService = hasOrdinarySettings && features.includes('translation-run-overrides')
+  const supportsEntryPreference = canChooseService && ['getTranslationEntry', 'updateTranslationEntry']
+    .every(id => capabilities.value?.operations?.some(op => op.id === id && op.available))
+  const translationSettingsPage = locationState.path.split('?')[0] === '/settings/translation'
+  const readOrdinarySettings = hasOrdinarySettings && (ordinaryEditor || translationSettingsPage)
+  const translationModels = useRemote(() => readOrdinarySettings ?
+    api('/settings/modelconfig').then(value => ({ settings: value.settings, version: ordinarySettingsVersion })) :
+    Promise.resolve(null), [readOrdinarySettings, ordinarySettingsVersion])
+  const modelReadCurrent = translationModels.value?.version === ordinarySettingsVersion
+  const translationSettings = { value: modelReadCurrent ? translationModels.value.settings : null,
+    error: translationModels.error, loading: !!readOrdinarySettings &&
+      (translationModels.loading || !modelReadCurrent && !translationModels.error) }
+  const readEntryPreference = supportsEntryPreference && readOrdinarySettings
+  const entrySettingsVersion = JSON.stringify([snapshot?.generation,
+    snapshot?.state?.settings?.find(({ namespace }) => namespace === 'ivoraige-translation-entry')?.revision])
+  const entryRequest = useMemo(() => readEntryPreference ? {} : null,
+    [readEntryPreference, ordinaryEditor, entrySettingsVersion])
+  const latestEntryRequest = useRef(entryRequest)
+  latestEntryRequest.current = entryRequest
+  const entryPreference = useRemote(() => entryRequest ?
+    entryWriteQueue.current.then(() => api('/settings/translation-entry'))
+      .then(value => ({ request: entryRequest, preference: value.preference }),
+        error => ({ request: entryRequest, error: error.message })) : Promise.resolve(null), [entryRequest])
+  const entryCurrent = entryPreference.value?.request === entryRequest ? entryPreference.value : null
+  const translationPreference = entryCurrent?.preference ?? defaultTranslationEntry
+  const entryLoading = Boolean(entryRequest && !entryCurrent)
+  const entryReadError = entryCurrent?.error
+  function updateTranslationPreference(patch) {
+    if (!supportsEntryPreference) return
+    setEntryWrites(count => count + 1)
+    setEntryWriteError('')
+    // Keep rapid editor selections ordered, including a read on re-entry.
+    const write = entryWriteQueue.current.then(() => api('/settings/translation-entry', { method: 'PATCH', body: patch }))
+    entryWriteQueue.current = write.catch(() => {})
+    void write.then(result => {
+      if (latestEntryRequest.current === entryRequest)
+        entryPreference.setValue({ request: entryRequest, preference: result.preference })
+    }, error => setEntryWriteError(error.message)).finally(() => setEntryWrites(count => count - 1))
+  }
   const projectLocation = projectLocationFromPath(path)
   const candidateCollection = projectLocation ? 'documents' : (path === '/translate' || path.startsWith('/workbench/')) ? 'projects' : null
   const candidateVersion = useMemo(() => joinCandidateVersion(snapshot, candidateCollection), [snapshot, candidateCollection])
@@ -1633,8 +1679,13 @@ function App({ dataDomainRef }) {
           path={locationState.path}
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
           entries={<EntrySettings />}
-          translation={capabilities.value?.operations?.some(op => op.id === 'getOrdinaryPreview' && op.available)
-            ? { mount: !settingsOnly && path === '/translate' ? setPreviewSettingsTarget : undefined } : undefined}
+          translation={supportsEntryPreference || hasPreviewSettings ? {
+            preview: hasPreviewSettings,
+            mount: ordinaryEditor ? setPreviewSettingsTarget : undefined,
+            service: supportsEntryPreference ? { preference: translationPreference, settings: translationSettings,
+              updatePreference: updateTranslationPreference, saving: entryWrites > 0, loading: entryLoading,
+              preferenceError: entryWriteError || entryReadError } : undefined,
+          } : undefined}
           navigate={moveSettings}
           standalone={settingsOnly || servicePage}
           resourceLinks={!settingsOnly && !servicePage ? [
@@ -1706,6 +1757,9 @@ function App({ dataDomainRef }) {
             {path === '/translate' ? (
               <OrdinaryTranslation capabilities={capabilities.value} dataDomainRef={dataDomainRef}
                 settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion}
+                settings={translationSettings} servicePreference={translationPreference}
+                servicePreferenceLoading={entryLoading} servicePreferenceError={entryWriteError || entryReadError}
+                updateServicePreference={updateTranslationPreference}
                 previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen} />
             ) : projectLocation && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}

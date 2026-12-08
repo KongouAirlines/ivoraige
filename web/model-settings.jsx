@@ -8,8 +8,6 @@ import { emptyModelForm, modelDraftDirty, modelForm, modelSettingsPath, modelSet
 
 const LIST_PATH = '/settings/models'
 const CONNECTIONS_PATH = LIST_PATH + '?tab=connections'
-const PREVIEW_PATH = LIST_PATH + '?tab=preview'
-const previewKey = ref => ref ? JSON.stringify([ref.connectionId, ref.model]) : ''
 const subsetLabel = impact => impact.tasks.length < impact.taskCount ? '（最多显示 25 条）' : ''
 const withDestinationConfirmation = (body, impact) =>
   impact.destination?.requiresConfirmation ? { ...body, allowCredentialDestinationChange: true } : body
@@ -17,7 +15,6 @@ const withDestinationConfirmation = (body, impact) =>
 export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard, refreshCapabilities, fullWorkspace = false }) {
   const [settings, setSettings] = useState(null)
-  const [previewDraft, setPreviewDraft] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [readTick, setReadTick] = useState(0)
   const data = { value: settings, error: loadError, setValue: setSettings }
@@ -80,7 +77,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     const keepSuccess = successNavigation.current === viewKey
     successNavigation.current = ''
     // Saving changes the detail URL, but does not submit the credential draft.
-    if (!keepSuccess) { setSecret(''); setMessage(''); setTab(connectionEdit ? 'provider' : 'model'); setPreviewDraft(null) }
+    if (!keepSuccess) { setSecret(''); setMessage(''); setTab(connectionEdit ? 'provider' : 'model') }
     setBusy(''); setError(''); setReloadNeeded(false); setReview(null)
   }, [viewKey])
   useLayoutEffect(() => {
@@ -93,10 +90,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   }, [settings, viewKey, available])
 
   useEffect(() => { if (review) impactPanel.current?.focus() }, [review])
-  const preview = data.value?.previewDefault
-  const draftKey = previewDraft?.key ?? previewKey(preview)
-  const changedPreview = view.kind === 'preview' && !!previewDraft && draftKey !== previewKey(preview)
-  const dirty = editing && modelDraftDirty(form, baseline, secret) || changedPreview
+  const dirty = editing && modelDraftDirty(form, baseline, secret)
   useLayoutEffect(() => { onGuardChange?.({ dirty, busy: !!busy || confirming }) }, [dirty, busy, confirming, onGuardChange])
   useLayoutEffect(() => () => onGuardChange?.({ dirty: false, busy: false }), [onGuardChange])
   useEffect(() => {
@@ -112,9 +106,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     confirmRef.current = true
     setConfirming(true)
     try {
-      const approved = await confirmDiscard?.(changedPreview
-        ? '有未保存的预览模型设置。离开将丢弃这些内容，确定继续吗？'
-        : secret ? '有未保存的模型设置和凭据输入。离开将丢弃这些内容，确定继续吗？'
+      const approved = await confirmDiscard?.(secret ? '有未保存的模型设置和凭据输入。离开将丢弃这些内容，确定继续吗？'
         : '有未保存的模型设置。离开将丢弃这些内容，确定继续吗？')
       return alive.current && availableRef.current && !!approved
     } finally {
@@ -164,7 +156,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       setLoadError('')
       const next = viewForm(settings)
       setForm(next); setBaseline(next); setDraftRevisions(settings.revisions); setSecret(''); setPresetId('')
-      setReloadNeeded(false); setPreviewDraft(null)
+      setReloadNeeded(false)
       setMessage('已重新读取设置；请核对后再保存。')
     } catch (failure) {
       if (alive.current && version === requestVersion.current) setError(failure.message)
@@ -296,7 +288,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       } })
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       data.setValue(result.settings); setLoadError('')
-      setMessage('已清除当前翻译模型，即时预览设置不变。')
+      setMessage('已清除当前翻译模型。')
     } catch (failure) {
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       setError(failure.message); setReloadNeeded(failure.code === 'CONFLICT')
@@ -319,27 +311,6 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       setError(failure.message)
       setReloadNeeded(failure.code === 'CONFLICT')
-    } finally { if (alive.current && version === requestVersion.current) setBusy('') }
-  }
-  const savePreview = async reference => {
-    if (!available || busy || confirmRef.current || !data.value || reloadNeeded) return
-    const revisions = previewDraft?.revisions ?? data.value.revisions
-    const version = ++requestVersion.current
-    setBusy('preview'); setError(''); setMessage('')
-    try {
-      const result = await api('/settings/modelconfig/preview', { method: 'PATCH', body: {
-        reference, selectedRevision: revisions.selected,
-        ...(reference ? { routesRevision: revisions.routes } : {}),
-      } })
-      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
-      data.setValue(result.settings)
-      setPreviewDraft(null); setLoadError('')
-      setMessage(reference ? '已保存即时预览默认模型；未开启预览。' : '已清除即时预览默认模型。')
-      refreshCapabilities?.()
-    } catch (failure) {
-      if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
-      setError(failure.message)
-      setReloadNeeded(failure.code === 'CONFLICT' || failure.code === 'PRECONDITION_FAILED')
     } finally { if (alive.current && version === requestVersion.current) setBusy('') }
   }
   const saveSecret = async () => {
@@ -369,8 +340,6 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   }
 
   const selected = data.value?.selected
-  const previewOptions = data.value?.previewOptions ?? []
-  const previewCandidate = previewOptions.find(item => previewKey(item) === draftKey)
   const connections = data.value?.connections ?? []
   const currentConnection = connections.find(connection => connection.id === form.provider)
   const connectionName = id => {
@@ -411,7 +380,6 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       <p>{connectionName(review.target.connectionId)}{review.target.model ? ' / ' + review.target.model : ''}</p>
       <p>引用此处的模型：{review.impact.models.join('、') || '无'}。</p>
       {review.impact.formalModel && <p>当前翻译模型：{review.impact.formalModel}。</p>}
-      {review.impact.previewModel && <p>即时预览默认：{review.impact.previewModel}。配置变更不启用预览。</p>}
       <p>{review.impact.taskReferencesAvailable
         ? '已记录 ' + review.impact.taskCount + ' 条相关翻译任务（' + review.impact.resumableCount + ' 条未完成或可恢复）。'
         : '当前内核未挂载任务记录，无法统计历史引用。'}</p>
@@ -429,7 +397,6 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
         {review.impact.blockers.map(reason => <li key={reason}>{({
           'not-configured': '对象已不存在，请重新读取设置。',
           'formal-default': '先在「模型」页切换或清除当前翻译模型。',
-          'preview-default': '先在「即时预览」页切换或清除预览默认。',
           inherited: '此配置由宿主配置继承，请在其来源处修改。',
           'last-declared-model': '当前连接无法保留空的模型列表。请先添加其他模型，或明确移除整个连接。',
         })[reason]}</li>)}
@@ -450,34 +417,12 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     {!data.value ? <div className="skeleton">{!available ? '模型设置组件已卸载，无法读取设置。'
       : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : !editing ? <>
       <nav className="tabs" aria-label="模型与连接">
-        {[['list', '模型', LIST_PATH], ['connections', '提供商连接', CONNECTIONS_PATH], ['preview', '即时预览', PREVIEW_PATH]].map(([kind, label, target]) =>
+        {[['list', '模型', LIST_PATH], ['connections', '提供商连接', CONNECTIONS_PATH]].map(([kind, label, target]) =>
           <button key={kind} type="button" data-ui="navigation" aria-pressed={view.kind === kind}
             className={view.kind === kind ? 'selected' : undefined} disabled={!!busy || confirming}
             onClick={() => { if (view.kind !== kind) void go(target) }}>{label}</button>)}
       </nav>
-      {view.kind === 'preview' ? <>
-        <div className="settings-heading"><h2>即时预览默认模型</h2>
-          <p>只引用已配置的连接和模型。不继承正式翻译模型；保存不会开启预览或发送内容。</p></div>
-        {preview?.unavailableReason && <p role="status" className="notice">
-          已保存的预览模型 {preview.model} 不可用：{preview.unavailableReason === 'connection-missing' ? '原连接不存在' : '原连接下找不到该模型'}。可清除或重新选择。</p>}
-        <label>即时预览默认模型
-          <Select disabled={!available || !!busy || confirming || reloadNeeded}
-            value={previewCandidate ? draftKey : ''} onChange={event => {
-              const key = event.target.value
-              setPreviewDraft(key === previewKey(preview) ? null : { key, revisions: previewDraft?.revisions ?? data.value.revisions })
-              setError(''); setMessage('')
-            }}>
-            <option value="" disabled>{previewOptions.length ? '选择已配置的模型' : '没有可用的已配置模型'}</option>
-            {previewOptions.map(item => <option key={previewKey(item)} value={previewKey(item)}>
-              {item.model} / {connectionName(item.connectionId)}</option>)}
-          </Select></label>
-        <div className="row model-settings-actions">
-          <Button disabled={!available || !!busy || confirming || reloadNeeded || !changedPreview || !previewCandidate}
-            onClick={() => savePreview(previewCandidate)}>保存预览默认</Button>
-          {preview && <Button variant="secondary" disabled={!available || !!busy || confirming || reloadNeeded}
-            onClick={() => savePreview(null)}>清除预览默认</Button>}
-        </div>
-      </> : view.kind === 'connections' ? <>
+      {view.kind === 'connections' ? <>
         <div className="settings-heading"><h2>提供商连接</h2>{!fullWorkspace && <p>这里显示已配置的连接、凭据状态和引用它的模型。浏览不会测试连接。</p>}</div>
         <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming}
           onClick={() => go(connectionSettingsPath())}>添加连接</Button></div>

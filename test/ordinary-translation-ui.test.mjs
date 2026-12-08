@@ -135,7 +135,7 @@ test('manual original and translation can be saved with no model; editing is not
 
 // Intentionally mock the HTTP boundary in interaction tests, so request shape,
 // cancellation/late delivery, and DOM behavior do not depend on network binds.
-async function interaction(t, { overrides = false, multi = false, noService = false } = {}) {
+async function interaction(t, { overrides = false, multi = false, noService = false, preference } = {}) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/#/translate', runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -145,6 +145,9 @@ async function interaction(t, { overrides = false, multi = false, noService = fa
   const unit = { id: 'unit.fixture', sourceText: 'A controlled paragraph.', translatable: true }
   const accepted = { id: 'revision.fixture', text: '最早译文。其余不变。' }
   const effects = []
+  const entryWrites = []
+  const previewReads = []
+  let entryPreference = { mode: 'remember', fixed: null, last: null, ...preference }
   const messages = []
   const drafts = new Map()
   const acceptedByUnit = new Map(multi ? [] : [[unit.id, accepted]])
@@ -165,12 +168,25 @@ async function interaction(t, { overrides = false, multi = false, noService = fa
     if (path === '/api/capabilities') return Response.json({
       features: ['documents', 'tasks', ...(overrides ? ['translation-run-overrides'] : [])],
       settingsPages: overrides ? [{ id: 'models', label: '服务' }] : [], inputFormats: ['txt'], components: {},
-      operations: ['importDocument', 'translate', 'ordinaryCandidate', 'getOrdinaryPreview', 'ordinaryPreview', ...(overrides ? ['getSettings'] : [])]
+      operations: ['importDocument', 'translate', 'ordinaryCandidate', 'getOrdinaryPreview', 'ordinaryPreview',
+        ...(overrides ? ['getSettings', 'getTranslationEntry', 'updateTranslationEntry'] : [])]
         .map(id => ({ id, available: true })),
     })
-    if (path === '/api/ordinary/preview' && options.method === 'GET')
-      return Response.json({ preview: { revision: 'checkpoint-1', model: 'fixture-preview',
-        connectionId: 'preview-only', destination: 'https://fixture.invalid/v1/chat/completions' } })
+    if (path === '/api/settings/translation-entry') {
+      if (options.method === 'PATCH') {
+        const next = JSON.parse(options.body)
+        entryWrites.push(next)
+        entryPreference = { ...entryPreference, ...next }
+      }
+      return Response.json({ preference: entryPreference })
+    }
+    if (path.startsWith('/api/ordinary/preview?') && options.method === 'GET') {
+      const query = new URL(path, 'http://localhost').searchParams
+      const modelRef = { connectionId: query.get('connectionId'), model: query.get('model') }
+      previewReads.push(modelRef)
+      return Response.json({ preview: { ...modelRef, revision: 'checkpoint-' + modelRef.connectionId,
+        destination: 'https://fixture.invalid/' + modelRef.connectionId + '/v1/chat/completions' } })
+    }
     if (['/api/ordinary/preview', '/api/ordinary/candidate'].includes(path))
       return new Promise(resolve => effects.push({ name: path.split('/').at(-1), input: JSON.parse(options.body),
         signal: options.signal, resolve }))
@@ -178,8 +194,12 @@ async function interaction(t, { overrides = false, multi = false, noService = fa
     if (path === '/api/documents/' + doc.id) return Response.json({ document: doc })
     if (path === '/api/settings/modelconfig') return Response.json({ settings: {
       selected: noService ? null : { provider: 'default-connection', model: 'default-model' },
-      savedModels: noService ? [] : [{ provider: 'alternate', model: 'alternate-model', timeoutMs: 5000, inheritTimeout: true }],
-      runtimeTimeout: { timeoutMs: 12000 }, routes: noService ? {} : { alternate: { baseURL: 'https://fixture.invalid/v1' } },
+      savedModels: noService ? [] : [{ provider: 'default-connection', model: 'default-model', inheritTimeout: true },
+        { provider: 'alternate', model: 'alternate-model', timeoutMs: 5000, inheritTimeout: true }],
+      runtimeTimeout: { timeoutMs: 12000 }, routes: noService ? {} : {
+        'default-connection': { baseURL: 'https://fixture.invalid/default/v1' },
+        alternate: { baseURL: 'https://fixture.invalid/v1' },
+      },
     } })
     if (path === '/api/documents/' + doc.id + '/translate') {
       messages.push(JSON.parse(options.body))
@@ -228,7 +248,8 @@ async function interaction(t, { overrides = false, multi = false, noService = fa
     item.completed = true
     item.resolve(Response.json({ text }))
   }
-  return { window, ui, button, input, effects, reply, doc, unit, accepted, messages, drafts, acceptedByUnit, copied }
+  return { window, ui, button, input, effects, reply, doc, unit, accepted, messages, drafts, acceptedByUnit, copied,
+    entryWrites, previewReads }
 }
 
 test('selected rewrite sends exact range, ignores stale answers and only changes the editor on adoption', async t => {
@@ -272,18 +293,18 @@ test('selected rewrite sends exact range, ignores stale answers and only changes
 })
 
 test('preview consent lives in Settings, sends only on return to the editor, and preserves IME and stale-response protection', async t => {
-  const f = await interaction(t)
+  const f = await interaction(t, { overrides: true })
   const settingsButton = name => [...f.window.document.querySelectorAll('dialog button')].find(x => x.textContent.trim() === name)
   f.input('#ordinary-source', 'Original text')
   const settingsLink = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
   await delay(720)
   assert.equal(f.effects.length, 0)
-  assert.equal(f.button('启用即时预览'), undefined)
+  assert.equal(f.button('开始即时预览'), undefined)
   settingsLink.click()
-  ;(await until(() => settingsButton('启用即时预览'))).click()
-  await until(() => settingsButton('确认开启并自动发送'))
-  assert.match(f.window.document.querySelector('dialog [aria-label="确认即时预览"]').textContent, /https:\/\/fixture\.invalid/)
-  settingsButton('确认开启并自动发送').click()
+  const start = await until(() => settingsButton('开始即时预览') && !settingsButton('开始即时预览').disabled && settingsButton('开始即时预览'))
+  assert.match(f.window.document.querySelector('dialog [aria-label="当前文本即时预览"]').textContent, /https:\/\/fixture\.invalid\/default-connection/)
+  assert.equal(f.window.document.querySelector('dialog [aria-label="当前文本即时预览"] select'), null)
+  start.click()
   await until(() => settingsButton('关闭即时预览'))
   await delay(720)
   assert.equal(f.effects.length, 0)
@@ -296,8 +317,8 @@ test('preview consent lives in Settings, sends only on return to the editor, and
   assert.equal(f.effects.length, 0)
   source.dispatchEvent(new f.window.CompositionEvent('compositionend', { bubbles: true }))
   const first = await until(() => f.effects[0])
-  assert.deepEqual(first.input, { revision: 'checkpoint-1', confirmed: true, sourceText: 'Composing text',
-    sourceLang: 'en', targetLang: 'zh-CN' })
+  assert.deepEqual(first.input, { revision: 'checkpoint-default-connection', confirmed: true, sourceText: 'Composing text',
+    modelRef: { connectionId: 'default-connection', model: 'default-model' }, sourceLang: 'en', targetLang: 'zh-CN' })
   f.input('#ordinary-source', 'Updated raw text')
   await until(() => first.signal.aborted)
   f.reply('preview', '过期预览')
@@ -375,4 +396,68 @@ test('an empty translation service picker links to the service catalog without b
   status.querySelector('a').click()
   await until(() => f.window.location.hash === '#/services' && f.window.document.querySelector('.service-page'))
   assert.deepEqual(f.messages, [])
+})
+
+test('changing service revokes preview and a new Start uses the exact new model', async t => {
+  const f = await interaction(t, { overrides: true })
+  const doc = f.window.document
+  const picker = await until(() => f.ui.querySelector('.ordinary-service select'))
+  const button = name => [...doc.querySelectorAll('dialog button')].find(x => x.textContent.trim() === name)
+  const open = async () => {
+    const link = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
+    link.click()
+    return until(() => button('开始即时预览') && !button('开始即时预览').disabled && button('开始即时预览'))
+  }
+  function close() { doc.querySelector('button[aria-label="关闭设置"]').click() }
+  f.input('#ordinary-source', 'Text to preview.')
+  ;(await open()).click()
+  close()
+  const original = await until(() => f.effects[0])
+  const alternate = { connectionId: 'alternate', model: 'alternate-model' }
+  picker.value = JSON.stringify(['alternate', 'alternate-model'])
+  picker.dispatchEvent(new f.window.Event('change', { bubbles: true }))
+  await until(() => original.signal.aborted)
+  await delay(700)
+  assert.equal(f.effects.length, 1)
+  assert.deepEqual(f.entryWrites, [{ last: alternate }])
+  ;(await open()).click()
+  await delay(700)
+  assert.equal(f.effects.length, 1)
+  close()
+  const next = await until(() => f.effects[1])
+  assert.deepEqual(next.input.modelRef, alternate)
+  assert.deepEqual(f.previewReads.at(-1), alternate)
+})
+
+test('remembered or fixed model is restored on entry without mutating the policy', async t => {
+  const alternate = { connectionId: 'alternate', model: 'alternate-model' }
+  const fallback = { connectionId: 'default-connection', model: 'default-model' }
+  for (const mode of ['remember', 'fixed']) {
+    const f = await interaction(t, { overrides: true, preference: { mode, fixed: alternate, last: alternate } })
+    const doc = f.window.document
+    const key = value => JSON.stringify([value.connectionId, value.model])
+    const picker = await until(() => doc.querySelector('.ordinary-service select')?.value === key(alternate) &&
+      doc.querySelector('.ordinary-service select'))
+    assert.deepEqual(f.entryWrites, [])
+    picker.value = key(fallback)
+    picker.dispatchEvent(new f.window.Event('change', { bubbles: true }))
+    await until(() => f.entryWrites.length)
+    assert.deepEqual(f.entryWrites, [{ last: fallback }])
+    f.window.location.hash = '#/'
+    await until(() => !doc.querySelector('.ordinary-translation'))
+    f.window.location.hash = '#/translate'
+    await until(() => doc.querySelector('.ordinary-service select')?.value === key(mode === 'remember' ? fallback : alternate))
+  }
+})
+
+test('a missing fixed service does not silently fall back to the configured default', async t => {
+  const f = await interaction(t, { overrides: true, preference: { mode: 'fixed', fixed: {
+    connectionId: 'removed', model: 'retired-model',
+  } } })
+  f.input('#ordinary-source', 'Do not send to another service.')
+  await until(() => f.ui.textContent.includes('所选服务已不可用，请重新选择。'))
+  assert.equal(f.button('翻译').disabled, true)
+  assert.equal(f.button('保存文本').disabled, false)
+  assert.deepEqual(f.previewReads, [])
+  assert.deepEqual(f.entryWrites, [])
 })

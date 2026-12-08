@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
-import { Icon } from './ui.jsx'
+import { Icon, Select } from './ui.jsx'
+import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import { isModelManagerPath, isServicePath, isPdfDetailPath, isLegacyPdfSettingsPath, canonicalPdfDetail, pdfPluginPath, settingsNavigationItems, settingsPageId } from './settings-navigation.mjs'
 import './settings-window.css'
 
@@ -103,15 +104,12 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
       </p>}
       {retained && <div role="alert" className="notice error">此设置插件已卸载，已禁止提交。可核对下方未保存内容后返回其他页面。</div>}
       {shownTranslation ? <div className="settings-preference-page">
-        <h2>即时预览</h2>
-        {translation.mount ? <div ref={translation.mount} /> :
-          <p className="hint">即时预览默认关闭。要开启或关闭当前文本的自动预览，请从文本翻译页打开「预览设置」。</p>}
-        <div className="row">
-          {pages.some(page => page.id === 'models') && <Button variant="secondary"
-            onClick={() => navigate('/settings/models?tab=preview')}>配置预览模型</Button>}
-          {pages.some(page => page.id === 'runtime') && <Button variant="secondary"
-            onClick={() => navigate('/settings/runtime')}>设置正式翻译超时</Button>}
-        </div>
+        {translation.service && <TranslationServicePreference {...translation.service} />}
+        {translation.preview && <section>
+          <h2>即时预览</h2>
+          {translation.mount ? <div ref={translation.mount} /> :
+            <p className="hint">使用文本翻译页选中的服务。要开始或关闭，请从该页打开「预览设置」。</p>}
+        </section>}
       </div> : shownEntries ? <div className="settings-preference-page">{entries}</div>
         : shownAppearance ? <div className="settings-preference-page">{appearance}</div>
         : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
@@ -131,4 +129,37 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
         <button data-ui="quiet" onClick={() => answerConfirmation(true)}>放弃修改</button></div>
     </section></div>}
   </Surface>
+}
+
+function TranslationServicePreference({ preference, settings, updatePreference, saving, loading, preferenceError }) {
+  const options = translationServiceChoices(settings.value)
+  const fixed = serviceKey(preference.fixed)
+  const missing = Boolean(fixed && !options.some(item => item.key === fixed))
+  return <section className="translation-service-preference" aria-label="进入文本翻译时的服务">
+    <h2>翻译服务</h2>
+    {preferenceError && <p role="status">无法保存或读取翻译服务偏好：{preferenceError}</p>}
+    <label>进入文本翻译时
+      <Select value={preference.mode} disabled={loading || saving} onChange={event => updatePreference({ mode: event.target.value })}>
+        <option value="remember">记住上次使用的服务</option>
+        <option value="fixed">始终选定同一服务</option>
+      </Select>
+    </label>
+    {preference.mode === 'fixed' && <>
+      <label>固定翻译服务
+        <Select value={fixed} disabled={loading || saving || settings.loading || Boolean(settings.error) || !options.length}
+          onChange={event => {
+            const item = options.find(option => option.key === event.target.value)
+            if (item) updatePreference({ fixed: modelReference(item) })
+          }}>
+          <option value="" disabled>{settings.loading ? '正在读取服务…' : '请选择固定翻译服务'}</option>
+          {missing && <option value={fixed} disabled>{preference.fixed.model}（不可用）</option>}
+          {options.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings.value, item)}</option>)}
+        </Select>
+      </label>
+      {!settings.loading && !settings.error && !options.length &&
+        <p className="hint">请先在「服务」中添加翻译服务。</p>}
+      {!settings.loading && settings.error && <p role="status">无法读取翻译服务。</p>}
+    </>}
+    <p className="hint">更改在下次进入文本翻译时生效；不会改变当前页面的选择。</p>
+  </section>
 }

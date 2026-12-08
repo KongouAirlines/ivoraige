@@ -30,9 +30,10 @@ test('word replacement freezes the UTF-16 selection, leaves context and revision
 
 function previewFixture({ baseURL = 'https://model.invalid/v1', api = 'openai-completions' } = {}) {
   const routeForm = { revision: 1 }
-  const modelForm = { revision: 2, value: { previewDefault: { connectionId: 'preview-id', model: 'm' } } }
+  const modelForm = { revision: 2, value: { previewDefault: { connectionId: 'retired-id', model: 'legacy' } } }
   const providers = { 'preview-id': { baseURL, api, apiKeyEnv: 'PREVIEW_KEY', models: [{ id: 'm' }] } }
-  return { referenceForms: () => ({ routeForm, modelForm, providers }), savedModels: () => [],
+  return { resolve: () => ({ provider: 'preview-id', model: 'm' }),
+    referenceForms: () => ({ routeForm, modelForm, providers }), savedModels: () => [],
     previewOptions: () => [{ connectionId: 'preview-id', model: 'm' }], routeForm, route: providers['preview-id'] }
 }
 const credentials = { async resolve(ref) { assert.equal(ref, 'PREVIEW_KEY'); return { value: 'synthetic' } } }
@@ -92,8 +93,9 @@ test('preview fails closed on ambiguous route, stale credential wait, cancellati
   }), { code: 'CONFLICT' })
 })
 
-test('real DSH-selected preview sends via loopback only, and a redirect cannot replay text or bearer token', async t => {
+test('the explicit formal service drives real HTTP preview and redirects cannot replay text or credentials', async t => {
   const { createApp } = await import('../src/app.mjs')
+  const { serve } = await import('./fixtures/owner-http.mjs')
   const { mkdtemp, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
@@ -127,20 +129,44 @@ test('real DSH-selected preview sends via loopback only, and a redirect cannot r
   const app = await createApp({ store: join(dir, 'records.sqlite'), settingsDir: join(dir, 'settings') })
   closed.push(() => app.dispose())
   assert.equal((await app.operations.invoke('getOrdinaryPreview')).preview, null)
-  const { settings } = await app.operations.invoke('updateSettings', { provider: 'local', model: 'preview-fixture',
-    api: 'openai-completions', baseURL: intended + '/v1', credentialRef: 'LOCAL_ORDINARY_PREVIEW_KEY',
-    contextWindow: 8192, maxTokens: 512, select: false })
+  const modelRef = { connectionId: 'local', model: 'fixture+/同名' }
+  const configured = { model: modelRef.model, api: 'openai-completions', contextWindow: 8192, maxTokens: 512 }
+  await app.operations.invoke('updateSettings', { ...configured, provider: 'default-local', baseURL: unintended + '/v1' })
+  const { settings } = await app.operations.invoke('updateSettings', { ...configured, provider: modelRef.connectionId,
+    baseURL: intended + '/v1', credentialRef: 'LOCAL_ORDINARY_PREVIEW_KEY', select: false })
   await app.operations.invoke('setCredential', { ref: 'LOCAL_ORDINARY_PREVIEW_KEY', value: 'fixture-secret' })
-  await app.operations.invoke('updatePreviewSettings', { reference: { connectionId: 'local', model: 'preview-fixture' },
+  await app.operations.invoke('updatePreviewSettings', { reference: modelRef,
     selectedRevision: settings.revisions.selected, routesRevision: settings.revisions.routes })
-  const { preview } = await app.operations.invoke('getOrdinaryPreview')
+  const server = await serve(app, { port: 0, mcp: false })
+  closed.push(() => server.close())
+  const url = server.url + '/api/ordinary/preview'
+  const previous = await (await fetch(url)).json()
+  assert.equal(previous.preview.connectionId, 'default-local')
+  assert.equal(previous.preview.destination, unintended + '/v1/chat/completions')
+  assert.equal((await fetch(url + '?connectionId=local')).status, 400)
+  const unavailable = await (await fetch(url + '?' + new URLSearchParams({ ...modelRef, connectionId: 'missing' }))).json()
+  assert.ok(unavailable.preview.unavailableReason)
+  assert.equal(unavailable.preview.destination, undefined)
+  const { preview } = await (await fetch(url + '?' + new URLSearchParams(modelRef))).json()
+  assert.equal(preview.model, modelRef.model)
+  assert.equal(preview.connectionId, modelRef.connectionId)
+  assert.notEqual(preview.revision, previous.preview.revision)
   assert.equal(preview.destination, intended + '/v1/chat/completions')
   assert.equal(preview.maxTokens, 512)
   assert.doesNotMatch(JSON.stringify(preview), /fixture-secret/)
   assert.deepEqual(received, [])
-  const request = { revision: preview.revision, confirmed: true, sourceText: 'Please close the door when you leave.', sourceLang: 'en', targetLang: 'zh' }
-  assert.equal((await app.operations.invoke('ordinaryPreview', request)).text, '已预览')
+  const base = { revision: preview.revision, confirmed: true, sourceText: 'Please close the door when you leave.', sourceLang: 'en', targetLang: 'zh' }
+  const request = { ...base, modelRef }
+  const post = body => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  assert.equal((await post(base)).status, 409, 'explicit preview cannot be sent with an omitted ref')
+  assert.equal((await post({ ...request, modelRef: { ...modelRef, connectionId: 'default-local' } })).status, 409)
+  assert.equal((await post({ ...request, revision: previous.preview.revision })).status, 409)
+  assert.equal((await post({ ...request, confirmed: false })).status, 400)
+  assert.deepEqual(received, [])
+  assert.deepEqual(urls, [])
+  assert.equal((await (await post(request)).json()).text, '已预览')
   assert.equal(received[0].auth, 'Bearer fixture-secret')
+  assert.equal(received[0].payload.model, modelRef.model)
   assert.equal(received[0].payload.max_tokens, preview.maxTokens)
   assert.deepEqual(JSON.parse(received[0].payload.messages[1].content),
     { sourceText: 'Please close the door when you leave.', sourceLang: 'en', targetLang: 'zh' })

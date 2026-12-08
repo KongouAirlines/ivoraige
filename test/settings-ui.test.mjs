@@ -19,7 +19,8 @@ const modelSettings = { selected: null, savedModels: [], routes: {}, credentials
   revisions: { routes: 1, selected: 1 } }
 
 function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false,
-  settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations } = {}) {
+  settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
+  translationPreference } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: `http://localhost/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -29,6 +30,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
   let failures = modelReadFails
   let mcpEnabled = false
   let settings = structuredClone(initialSettings)
+  let entry = { mode: 'remember', fixed: null, last: null, ...translationPreference }
   let releaseSave
   window.structuredClone = structuredClone
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -53,7 +55,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       await new Promise(resolve => { releaseSave = resolve })
     }
     let data
-    if (path === '/capabilities') data = { ...capabilities, settingsPages, operations }
+    if (path === '/capabilities') data = { ...capabilities, features, settingsPages, operations }
     else if (path === '/entries' || path === '/entries/mcp') {
       if (options.method === 'POST') mcpEnabled = JSON.parse(options.body).enabled
       data = { mcp: { available: true, enabled: mcpEnabled, busy: false,
@@ -93,16 +95,14 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       settings.routes[connectionId].baseURL = baseURL
       data = { settings }
     }
-    else if (path === '/ordinary/preview' && options.method !== 'POST') {
-      data = { preview: settings.previewDefault && {
-        ...settings.previewDefault, destination: 'http://127.0.0.1:8042/v1', revision: String(settings.revisions.selected),
-      } }
+    else if (path.startsWith('/ordinary/preview?') && options.method !== 'POST') {
+      const q = new URL(path, 'http://localhost').searchParams
+      data = { preview: { connectionId: q.get('connectionId'), model: q.get('model'),
+        destination: 'http://127.0.0.1:8042/v1', revision: String(settings.revisions.selected) } }
     }
-    else if (path === '/settings/modelconfig/preview' && options.method === 'PATCH') {
-      const { reference } = JSON.parse(options.body)
-      settings = { ...settings, previewDefault: reference && { ...reference, unavailableReason: null },
-        revisions: { ...settings.revisions, selected: settings.revisions.selected + 1 } }
-      data = { settings }
+    else if (path === '/settings/translation-entry') {
+      if (options.method === 'PATCH') entry = { ...entry, ...JSON.parse(options.body) }
+      data = { preference: entry }
     }
     else if (path === '/documents/doc') data = { document: {
       id: 'doc', title: 'Test document', language: 'en', format: 'txt', unitCount: 1,
@@ -617,80 +617,93 @@ test('model manager does not advertise an entry when only PDF settings are mount
 })
 
 
-test('preview settings show a missing connection, then save the exact chosen connection and clear it', async () => {
-  const stored = { connectionId: 'missing-route', model: 'same/model', unavailableReason: 'connection-missing' }
-  const first = { connectionId: 'custom', model: 'same/model' }
-  const second = { connectionId: independentConnection, model: 'same/model' }
-  const app = fixture({ hash: '#/settings/models?tab=preview', initialSettings: {
-    ...twoConnections, previewDefault: stored, previewOptions: [first, second],
-  } })
+const translationOps = ['importDocument', 'getSettings', 'getTranslationEntry', 'updateTranslationEntry',
+  'getOrdinaryPreview', 'ordinaryPreview'].map(id => ({ id, available: true }))
+const translationFeatures = [...capabilities.features, 'translation-run-overrides']
+const selectedService = { provider: 'custom', model: 'same/model' }
+const alternateService = { connectionId: independentConnection, model: 'same/model' }
+const translationServiceFixtures = { ...twoConnections, selected: selectedService,
+  savedModels: [...twoConnections.savedModels, selectedService] }
+
+test('legacy preview settings link opens translation preferences without a separate model chooser', async () => {
+  const app = fixture({ hash: '#/settings/models?tab=preview', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures })
   const { window, calls } = app
   const doc = window.document
-  const button = label => [...doc.querySelectorAll('dialog button')].find(node => node.textContent === label)
-  const patch = () => calls.filter(x => x.method === 'PATCH').map(x => [x.path, JSON.parse(x.body)])
   try {
-    const select = await until(() => doc.querySelector('dialog .model-settings select'), 'preview model selector did not load')
-    assert.match(doc.querySelector('dialog .model-settings').textContent, /原连接不存在/)
-    assert.equal(select.value, '')
-    assert.equal(button('保存预览默认').disabled, true)
-    select.value = JSON.stringify([second.connectionId, second.model])
-    select.dispatchEvent(new window.Event('change', { bubbles: true }))
-    await until(() => !button('保存预览默认')?.disabled, 'saving a changed reference remained disabled')
-    assert.deepEqual(patch(), [])
-    click(window, button('保存预览默认'))
-    await until(() => doc.querySelector('dialog .model-settings')?.textContent.includes('未开启预览'), 'preview save did not settle')
-    assert.deepEqual(patch(), [['/settings/modelconfig/preview', {
-      reference: second, selectedRevision: 1, routesRevision: 1,
-    }]])
-    click(window, button('清除预览默认'))
-    await until(() => !button('清除预览默认'), 'preview clear did not settle')
-    assert.deepEqual(patch()[1], ['/settings/modelconfig/preview', { reference: null, selectedRevision: 2 }])
-    assert.equal(select.value, '')
-    assert.ok(calls.every(x => x.method === 'GET' || x.path === '/settings/modelconfig/preview'))
+    const dialog = await until(() => doc.querySelector('dialog[open] .translation-service-preference'), 'new translation settings did not open')
+    assert.match(dialog.textContent, /进入文本翻译时/)
+    assert.equal(dialog.querySelectorAll('select').length, 1)
+    assert.equal(doc.querySelector('dialog[open] .model-settings'), null)
+    assert.equal([...doc.querySelectorAll('dialog button')].some(button => button.textContent === '配置预览模型'), false)
+    assert.deepEqual(writes(calls), [])
   } finally { app.close() }
 })
 
-test('ordinary translation opens the same preview settings, retains both unsaved texts and reads a new default', async () => {
-  const reference = { connectionId: independentConnection, model: 'same/model' }
-  const stored = { connectionId: 'custom', model: 'previous-model', unavailableReason: null }
-  const app = fixture({ hash: '#/translate',
-    operations: ['importDocument', 'getSettings', 'updatePreviewSettings', 'getOrdinaryPreview', 'ordinaryPreview']
-      .map(id => ({ id, available: true })),
-    initialSettings: { ...twoConnections, previewDefault: stored, previewOptions: [reference] },
-  })
+test('fixed entry service saves exact connection, preserves current editor then uses the fixed service on re-entry', async () => {
+  const app = fixture({ hash: '#/translate', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures })
   const { window, calls } = app
   const doc = window.document
+  const choose = (select, value) => {
+    select.value = value
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  const key = ref => JSON.stringify([ref.connectionId ?? ref.provider, ref.model])
   try {
     const source = await until(() => doc.querySelector('#ordinary-source'), 'ordinary source was not mounted')
     const result = doc.querySelector('#ordinary-result')
     setInput(window, source, 'Unsaved source')
     setInput(window, result, '未保存的译文')
-    const entry = await until(() => doc.querySelector('.ordinary-translation a[href="#/settings/translation"]'), 'no preview settings link')
-    click(window, entry)
-    await until(() => doc.querySelector('dialog[open] [aria-label="当前文本即时预览"]')?.textContent.includes('previous-model'), 'old default was not read')
-    const configure = [...doc.querySelectorAll('dialog button')].find(button => button.textContent === '配置预览模型')
-    click(window, configure)
-    const dialog = await until(() => doc.querySelector('dialog[open] .model-settings'), 'shared settings did not open')
-    assert.match(dialog.textContent, /即时预览/)
-    const select = await until(() => dialog.querySelector('select'), 'preview selector did not load')
-    select.value = JSON.stringify([reference.connectionId, reference.model])
-    select.dispatchEvent(new window.Event('change', { bubbles: true }))
-    const save = await until(() => [...dialog.querySelectorAll('button')].find(node => node.textContent === '保存预览默认' && !node.disabled),
-      'preview selection was not editable')
-    click(window, save)
-    await until(() => dialog.textContent.includes('已保存即时预览默认模型'), 'preview default was not saved')
-    const translationSettings = [...doc.querySelectorAll('dialog .settings-category-navigation button')].find(button => button.textContent === '翻译')
-    click(window, translationSettings)
-    await until(() => doc.querySelector('dialog[open] [aria-label="当前文本即时预览"]')?.textContent.includes('same/model'), 'translation Settings did not read the new default')
+    const service = await until(() => doc.querySelector('.ordinary-service select')?.value === key(selectedService) &&
+      doc.querySelector('.ordinary-service select'), 'default service was not selected')
+    click(window, doc.querySelector('.ordinary-translation a[href="#/settings/translation"]'))
+    await until(() => doc.querySelector('dialog[open] [aria-label="当前文本即时预览"]')?.textContent.includes('same/model'),
+      'preview did not read the active translation model')
+    const prefs = doc.querySelector('dialog[open] .translation-service-preference')
+    const mode = prefs.querySelector('select')
+    choose(mode, 'fixed')
+    const fixed = await until(() => {
+      const select = prefs.querySelectorAll('select')[1]
+      return select && !select.disabled && select
+    }, 'fixed service selector did not load')
+    choose(fixed, key(alternateService))
+    await until(() => writes(calls).length === 2, 'fixed service was not saved')
+    assert.equal(service.value, key(selectedService))
+    assert.deepEqual(writes(calls).map(call => [call.method, call.path, JSON.parse(call.body)]), [
+      ['PATCH', '/settings/translation-entry', { mode: 'fixed' }],
+      ['PATCH', '/settings/translation-entry', { fixed: alternateService }],
+    ])
     click(window, doc.querySelector('button[aria-label="关闭设置"]'))
     await until(() => window.location.hash === '#/translate' && !doc.querySelector('dialog[open]'), 'did not return to ordinary page')
     assert.equal(doc.querySelector('#ordinary-source'), source)
     assert.equal(doc.querySelector('#ordinary-result'), result)
     assert.equal(source.value, 'Unsaved source')
     assert.equal(result.value, '未保存的译文')
-    assert.deepEqual(writes(calls).map(call => [call.method, call.path, JSON.parse(call.body)]), [
-      ['PATCH', '/settings/modelconfig/preview', { reference, selectedRevision: 1, routesRevision: 1 }],
-    ])
+    window.location.hash = '#/'
+    await until(() => !doc.querySelector('.ordinary-translation'), 'ordinary page did not unmount')
+    window.location.hash = '#/translate'
+    await until(() => doc.querySelector('.ordinary-service select')?.value === key(alternateService),
+      'fixed selection did not take effect on re-entry')
+  } finally { app.close() }
+})
+
+test('independent desktop Settings can change entry service but cannot authorize an invisible editor', async () => {
+  const app = fixture({ hash: '?view=desktop-settings#/settings/translation',
+    operations: translationOps, features: translationFeatures, initialSettings: translationServiceFixtures,
+    translationPreference: { mode: 'fixed', fixed: alternateService } })
+  const { window, calls } = app
+  try {
+    const panel = await until(() => window.document.querySelector('.standalone-settings .translation-service-preference'), 'standalone translation preferences did not load')
+    const mode = panel.querySelector('select')
+    const fixed = await until(() => {
+      const select = panel.querySelectorAll('select')[1]
+      return mode.value === 'fixed' && select && !select.disabled && select
+    }, 'fixed preference was not loaded')
+    assert.equal(fixed.value, JSON.stringify([alternateService.connectionId, alternateService.model]))
+    assert.equal(window.document.querySelector('.ordinary-translation'), null)
+    assert.equal([...window.document.querySelectorAll('button')].some(button => button.textContent === '开始即时预览'), false)
+    assert.deepEqual(writes(calls), [])
   } finally { app.close() }
 })
 

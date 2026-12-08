@@ -6,6 +6,7 @@ import { documentPath, taskPath } from './navigation.mjs'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { resourcePolicy } from '../src/resource-policy.mjs'
 import { Button, ErrorBox, Select, status, useRemote } from './ui.jsx'
+import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import './ordinary-translation.css'
 
 const active = new Set(['queued', 'running', 'paused'])
@@ -64,10 +65,6 @@ function Change({ before, after }) {
   </div>
 }
 
-function visibleEndpoint(target) {
-  try { const url = new URL(target); return url.origin + url.pathname } catch { return '' }
-}
-
 async function generate(path, body, signal) {
   const response = await ownerFetch('/api/ordinary/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -84,7 +81,8 @@ function errorText(error) {
 }
 
 export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersion, projectCandidateVersion,
-  previewSettingsTarget, interactive = true }) {
+  settings, servicePreference, servicePreferenceLoading, servicePreferenceError,
+  updateServicePreference, previewSettingsTarget, interactive = true }) {
   const [saved] = useState(() => readSession(dataDomainRef))
   const [session, setSession] = useState(saved)
   const [source, setSource] = useState('')
@@ -100,7 +98,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const [manual, setManual] = useState('')
   const [undo, setUndo] = useState(null)
   const [copied, setCopied] = useState('')
-  const [modelChoice, setModelChoice] = useState('')
+  const [modelChoice, setModelChoice] = useState(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [pollError, setPollError] = useState('')
@@ -117,7 +115,6 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const [wholeTick, setWholeTick] = useState(0)
   const formalRef = useRef(null)
   const [previewConsent, setPreviewConsent] = useState(null)
-  const [previewAsk, setPreviewAsk] = useState(null)
   const [previewPhase, setPreviewPhase] = useState('idle')
   const [previewError, setPreviewError] = useState('')
   const [previewResult, setPreviewResult] = useState(null)
@@ -129,11 +126,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const original = useRef(null)
   const has = id => capabilities?.operations?.some(op => op.id === id && op.available)
   const canGetSettings = has('getSettings')
-  const settings = useRemote(() => canGetSettings ?
-    api('/settings/modelconfig').then(value => value.settings) : Promise.resolve(null), [canGetSettings, settingsVersion])
   const canPreview = has('getOrdinaryPreview') && has('ordinaryPreview')
-  const previewConfig = useRemote(() => canPreview ? api('/ordinary/preview').then(value => value.preview) :
-    Promise.resolve(null), [canPreview, settingsVersion, previewReload])
   const taskId = session?.taskId
   const pending = !!taskId && (!task || active.has(task.state) || (task.state === 'succeeded' && !pollError))
   const running = pending && task?.state !== 'paused'
@@ -146,15 +139,25 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const dirty = Boolean(detail && edit !== initial)
   const output = session?.docId && !differs ? edit : manual
   const permitsOverrides = canGetSettings && capabilities?.features?.includes('translation-run-overrides')
-  const runChoices = permitsOverrides ? (settings.value?.savedModels ?? []).flatMap(item => {
-    const connectionId = item.connectionId ?? item.provider
-    if (!settings.value.routes?.[connectionId]) return []
-    return [{ ...item, connectionId, key: JSON.stringify([connectionId, item.model]) }]
-  }) : []
-  const runModel = runChoices.find(item => item.key === modelChoice)
+  const runChoices = permitsOverrides ? translationServiceChoices(settings.value) : []
   const defaultModel = settings.value?.selected
-  const destination = permitsOverrides && modelChoice ? runModel : defaultModel
-  const invalidRun = permitsOverrides && (settings.loading || settings.error || (modelChoice && !runModel))
+  const runModel = runChoices.find(item => item.key === modelChoice)
+  const destination = permitsOverrides ? runModel : defaultModel
+  const invalidRun = permitsOverrides && (settings.loading || settings.error || !runModel)
+  const previewModel = canPreview && !settings.loading && !settings.error ? modelReference(destination) : null
+  const previewRequest = previewModel ? JSON.stringify([previewModel.connectionId, previewModel.model, settingsVersion]) : null
+  const previewConfig = useRemote(() => previewModel ?
+    api('/ordinary/preview' + query(previewModel)).then(value => ({ request: previewRequest, preview: value.preview })) :
+    Promise.resolve(null), [previewRequest, previewReload])
+
+  // Latch the preference once per editor visit. Changes from Settings or from
+  // other windows apply next time, never to this editor's pending request.
+  useEffect(() => {
+    if (!permitsOverrides || modelChoice !== null || settings.loading || !settings.value || servicePreferenceLoading) return
+    if (servicePreferenceError) { setModelChoice(''); return }
+    const preferred = servicePreference.mode === 'fixed' ? servicePreference.fixed : servicePreference.last ?? defaultModel
+    setModelChoice(serviceKey(preferred))
+  }, [permitsOverrides, modelChoice, settings.loading, settings.value, servicePreferenceLoading, servicePreferenceError, servicePreference, defaultModel])
   const editIdentity = JSON.stringify([session?.docId, unitId, source, sourceLang, targetLang, edit,
     detail?.draft?.id ?? detail?.accepted?.id ?? null, settingsVersion,
     settings.value?.revisions?.routes, settings.value?.revisions?.selected])
@@ -168,8 +171,9 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     }))
     : Promise.resolve(null), [whole, session?.docId, session?.targetLang, units, differs, wholeTick])
 
-  const preview = previewConfig.value
-  const previewPolicy = preview && !previewConfig.error && !preview.unavailableReason && preview.destination
+  const preview = previewConfig.value?.request === previewRequest ? previewConfig.value?.preview : null
+  const previewPolicy = preview && !previewConfig.error && !preview.unavailableReason && preview.destination &&
+    previewModel && serviceKey(preview) === serviceKey(previewModel)
     ? JSON.stringify([preview.revision, preview.connectionId, preview.model, preview.destination,
       session?.docId ?? '', sourceLang, targetLang]) : null
   const previewStamp = JSON.stringify([previewPolicy, source])
@@ -179,10 +183,9 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const previewSourceOK = sourceLang !== targetLang && source.trim() && source.length <= 16000
 
   useEffect(() => {
-    if (previewAsk && (!previewSettingsTarget || previewAsk !== previewPolicy)) setPreviewAsk(null)
     if (!previewConsent || previewEnabled) return
-    setPreviewConsent(null); setPreviewAsk(null); setPreviewResult(null); setPreviewPhase('paused')
-  }, [previewConsent, previewEnabled, previewAsk, previewPolicy, previewSettingsTarget])
+    setPreviewConsent(null); setPreviewResult(null); setPreviewPhase('paused')
+  }, [previewConsent, previewEnabled])
 
   useEffect(() => {
     setPreviewResult(null)
@@ -196,7 +199,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       try {
         const timeout = AbortSignal.timeout(60000)
         const text = await generate('preview', {
-          revision: preview.revision, confirmed: true, sourceText: source, sourceLang, targetLang,
+          revision: preview.revision, confirmed: true, modelRef: previewModel, sourceText: source, sourceLang, targetLang,
         }, AbortSignal.any([controller.signal, timeout]))
         if (controller.signal.aborted || previewRef.current !== stamp) return
         setPreviewResult({ stamp, text }); setPreviewPhase('ready')
@@ -210,7 +213,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
 
   function suspendPreview() {
     previewRef.current = null
-    setPreviewConsent(null); setPreviewAsk(null); setPreviewResult(null); setPreviewPhase('paused')
+    setPreviewConsent(null); setPreviewResult(null); setPreviewPhase('paused')
   }
 
   useEffect(() => {
@@ -524,11 +527,13 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const canImport = Boolean(has('importDocument') && capabilities?.inputFormats?.includes('txt') &&
     source.trim() && sourceLang !== targetLang && loaded && !inProgress)
   const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun && !dirty
-  function serviceLabel(item) {
-    const id = item.connectionId ?? item.provider
-    const connection = settings.value?.connections?.find(row => row.id === id)
-    const endpoint = visibleEndpoint(item.baseURL ?? settings.value?.routes?.[id]?.baseURL)
-    return [item.model, connection?.provider ?? id, endpoint, connection?.explicit && id.slice('ivoraige-connection-'.length, 28)].filter(Boolean).join(' · ')
+  function chooseService(key) {
+    const next = runChoices.find(item => item.key === key)
+    if (!next || key === modelChoice) return
+    suspendPreview()
+    setPreviewError('')
+    setModelChoice(key)
+    updateServicePreference?.({ last: modelReference(next) })
   }
   const canRewrite = has('ordinaryCandidate') && detail && range && !differs && !inProgress &&
     !(settings.value && !defaultModel)
@@ -555,21 +560,23 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       </div>
     </div>
     <div className="ordinary-service" aria-label="翻译服务选项">
-      <label><span>翻译服务</span><Select value={modelChoice}
-        disabled={!permitsOverrides || inProgress || settings.loading || Boolean(settings.error) || (!defaultModel && !runChoices.length)}
-        title={destination ? serviceLabel(destination) : undefined}
-        onChange={event => setModelChoice(event.target.value)}>
-        <option value="">{canGetSettings ? settings.loading ? '正在读取服务…' : defaultModel
-          ? '默认 · ' + serviceLabel(defaultModel) : '请选择翻译服务' : '由宿主管理'}</option>
-        {modelChoice && !runModel && <option value={modelChoice}>所选服务已不可用</option>}
-        {runChoices.map(item => <option key={item.key} value={item.key}>{serviceLabel(item)}</option>)}
+      <label><span>翻译服务</span><Select value={modelChoice ?? ''}
+        disabled={!permitsOverrides || inProgress || settings.loading || Boolean(settings.error) || !runChoices.length}
+        title={destination ? translationServiceLabel(settings.value, destination) : undefined}
+        onChange={event => chooseService(event.target.value)}>
+        <option value="" disabled>{canGetSettings ? settings.loading || servicePreferenceLoading ? '正在读取服务…' :
+          permitsOverrides ? '请选择翻译服务' : translationServiceLabel(settings.value, defaultModel) || '由宿主管理'
+          : '由宿主管理'}</option>
+        {modelChoice && !runModel && <option value={modelChoice} disabled>所选服务已不可用</option>}
+        {runChoices.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings.value, item)}</option>)}
       </Select></label>
-      {canGetSettings && !settings.loading && !settings.error && settings.value && !defaultModel && !runChoices.length
+      {canGetSettings && !settings.loading && !settings.error && settings.value && !destination && !runChoices.length
         ? <p role="status" className="hint">请在<a data-ui="text-link" href="#/services">服务列表</a>加入服务。</p>
         : canGetSettings && <a data-ui="text-link" href="#/services">管理服务</a>}
       {canPreview && <a data-ui="text-link" href="#/settings/translation">预览设置</a>}
     </div>
     {canGetSettings && settings.error && <p role="status">无法读取翻译服务，请重新打开文本翻译后重试。</p>}
+    {permitsOverrides && servicePreferenceError && <p role="status">无法读取或记住翻译服务偏好：{servicePreferenceError}</p>}
     {modelChoice && !runModel && !settings.loading && <p role="status">所选服务已不可用，请重新选择。</p>}
     {sourceLang === targetLang && <p role="status">请选择不同的原文语言和目标语言。</p>}
     {task && <div className="ordinary-task" role="status">{status(task.state)} <a data-ui="text-link" href={'#' + taskPath(task.id)}>查看原任务</a>
@@ -631,27 +638,15 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     </div>
     {previewSettingsTarget?.isConnected && createPortal(
       <section className="ordinary-preview-controls" aria-label="当前文本即时预览">
-        <p className="hint ordinary-preview-route">{previewConfig.loading ? '正在读取预览服务…' :
-          preview ? <>{preview.model} · {preview.destination || '目的地未确认'}</> : '没有可用的预览默认模型。'}</p>
+        <p className="hint ordinary-preview-route">{previewConfig.loading && previewModel ? '正在读取翻译服务…' :
+          preview ? <>{preview.model} · {preview.destination || '目的地未确认'}</> : '请先在文本翻译页选择服务。'}</p>
         {preview?.unavailableReason && <p role="status">{preview.unavailableReason}</p>}
-        {previewConfig.error && <ErrorBox message={previewConfig.error} onRetry={() => setPreviewReload(v => v + 1)} />}
-        {previewAvailable && !previewEnabled && !previewAsk &&
-          <Button variant="secondary" disabled={inProgress || sourceLang === targetLang}
-            onClick={() => { setPreviewError(''); setPreviewAsk(previewPolicy) }}>
-            {previewPhase === 'paused' ? '重新启用预览' : '启用即时预览'}
-          </Button>}
-        {previewAsk === previewPolicy && previewAvailable && !previewEnabled && <div className="ordinary-candidate" role="group" aria-label="确认即时预览">
-          <p>返回当前文本翻译页后，输入停顿会自动发送原文框内的全部文本及当前语言方向，不发送项目、译文、术语或历史。
-            目的地：{preview.destination}。宿主直连、不会跟随重定向或使用环境代理；服务内部仍可能转发。最多请求 2,048 个输出 token，可能计费，具体费用未知。</p>
-          <Button disabled={inProgress || !previewAvailable} onClick={() => {
-            setPreviewConsent(previewPolicy); setPreviewAsk(null); setPreviewError(''); setPreviewPhase('idle')
-          }}>确认开启并自动发送</Button>{' '}
-          <Button variant="secondary" onClick={() => setPreviewAsk(null)}>不开启</Button>
-        </div>}
-        {previewEnabled && <>
-          <p className="hint" role="status">已为当前文本开启。更换语言或预览服务后需要重新确认。已发请求不保证停止或免计费。</p>
-          <Button variant="secondary" onClick={suspendPreview}>关闭即时预览</Button>
-        </>}
+        {previewConfig.error && <ErrorBox message={previewConfig.error} />}
+        {previewAvailable && !previewEnabled && <p className="hint">返回当前编辑页后，停顿时会向上述地址发送原文及语言方向，可能产生费用。</p>}
+        {previewEnabled
+          ? <Button variant="secondary" onClick={suspendPreview}>关闭即时预览</Button>
+          : <Button variant="secondary" disabled={!previewAvailable || inProgress || sourceLang === targetLang}
+            onClick={() => { setPreviewConsent(previewPolicy); setPreviewError(''); setPreviewPhase('idle') }}>开始即时预览</Button>}
       </section>, previewSettingsTarget)}
     {interactive && (previewEnabled || previewError) && <section className="ordinary-preview" aria-label="即时预览结果">
       {previewError && <ErrorBox message={previewError} />}

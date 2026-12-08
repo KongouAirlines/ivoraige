@@ -107,3 +107,10 @@
   max-width: none;
   padding: 32px var(--workspace-gutter);
 }
+
+.translation-service-preference { margin-bottom: 28px; }
+.translation-service-preference > label {
+  display: block;
+  margin-bottom: 12px;
+}
+.translation-service-preference > label select { display: block; max-width: 100%; }
