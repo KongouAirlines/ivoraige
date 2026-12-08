@@ -27,6 +27,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
   const calls = []
   const streams = [], snapshots = []
   let failures = modelReadFails
+  let mcpEnabled = false
   let settings = structuredClone(initialSettings)
   let releaseSave
   window.structuredClone = structuredClone
@@ -53,6 +54,11 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
     }
     let data
     if (path === '/capabilities') data = { ...capabilities, settingsPages, operations }
+    else if (path === '/entries' || path === '/entries/mcp') {
+      if (options.method === 'POST') mcpEnabled = JSON.parse(options.body).enabled
+      data = { mcp: { available: true, enabled: mcpEnabled, busy: false,
+        address: mcpEnabled ? 'http://localhost/mcp' : null } }
+    }
     else if (path === '/tasks' || path.startsWith('/tasks?')) data = { items: [], nextCursor: null }
     else if (path === '/settings/modelconfig') {
       if (options.method === 'PATCH') {
@@ -221,7 +227,7 @@ test('PDF component detail uses the same overlay history and returns to document
     assert.ok(dialog)
     assert.equal(dialog.querySelector('.eyebrow'), null)
     const items = [...dialog.querySelectorAll('.settings-category-navigation button')]
-    assert.deepEqual(items.map(item => item.textContent), ['外观与界面'])
+    assert.deepEqual(items.map(item => item.textContent), ['外观与界面', '接口'])
     assert.equal(items[0].getAttribute('aria-current'), 'page')
     assert.equal(window.document.querySelector('.workspace-nav a[href="#/plugins/pdf"]'), null)
     const pdf = await until(() => dialog.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF detail link did not register')
@@ -793,5 +799,20 @@ test('service sidebar opens a full workspace page, not the settings dialog', asy
     click(window, connections)
     await until(() => window.location.hash === '#/services?tab=connections', 'connection tab did not stay in services')
     assert.deepEqual(writes(calls), [])
+  } finally { app.close() }
+})
+
+
+test('interface settings reports the actual loopback MCP status and only changes it on an explicit action', async () => {
+  const app = fixture({ hash: '#/settings/interfaces' })
+  const { window, calls } = app
+  try {
+    const page = await until(() => window.document.querySelector('section[aria-label="本机接口"]'), 'interface settings did not mount')
+    const button = await until(() => page.querySelector('button'), 'MCP control not available')
+    assert.equal(button.textContent.trim(), '开启 HTTP 接口')
+    assert.deepEqual(writes(calls), [])
+    click(window, button)
+    await until(() => page.querySelector('input[readonly]')?.value === 'http://localhost/mcp', 'enabled address did not render')
+    assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]), [['/entries/mcp', { enabled: true }]])
   } finally { app.close() }
 })

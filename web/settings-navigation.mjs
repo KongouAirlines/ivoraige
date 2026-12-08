@@ -18,8 +18,8 @@ export const samePdfDetail = (current, next) =>
 
 // Model/connection and PDF have their own workspace entries and remain deep
 // linkable, but they are not application preference categories.
-export function settingsNavigationItems(pages, { appearance = false } = {}) {
-  const supported = new Map(pages.filter(page => !['models', 'pdf', 'appearance'].includes(page.id))
+export function settingsNavigationItems(pages, { appearance = false, entries = false } = {}) {
+  const supported = new Map(pages.filter(page => !['models', 'pdf', 'appearance', 'interfaces'].includes(page.id))
     .map(page => [page.id, page]))
   const items = []
   const take = (id, label) => {
@@ -27,6 +27,7 @@ export function settingsNavigationItems(pages, { appearance = false } = {}) {
   }
   take('general', '通用')
   if (appearance) items.push({ id: 'appearance', label: '外观与界面' })
+  if (entries) items.push({ id: 'interfaces', label: '接口' })
   take('runtime', '连接与运行')
   take('data', '数据与存储')
   take('about', '关于与诊断')

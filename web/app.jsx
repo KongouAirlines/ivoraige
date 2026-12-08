@@ -7,6 +7,7 @@ import { PdfSettings } from './pdf-settings.jsx'
 import { PluginCatalog } from './plugin-catalog.jsx'
 import { SettingsWindow } from './settings-window.jsx'
 import { AppearanceSettings } from './appearance-settings.jsx'
+import { EntrySettings } from './entry-settings.jsx'
 import { createSettingsRuntime } from './settings-runtime.mjs'
 import {
   isSettingsPath,
@@ -1630,6 +1631,7 @@ function App({ dataDomainRef }) {
           runtime={settingsRuntime}
           path={locationState.path}
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
+          entries={<EntrySettings />}
           navigate={moveSettings}
           standalone={settingsOnly || servicePage}
           resourceLinks={!settingsOnly && !servicePage ? [

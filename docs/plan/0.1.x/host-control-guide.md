@@ -42,6 +42,10 @@ On Windows, owner IPC requires built-in Windows PowerShell 5.1 and .NET Framewor
 
 An updated Windows client refuses an older owner whose pipe does not meet these native security checks. Stop that owner through its existing entry before starting the updated build; do not remove its lock or discovery files to force a second owner.
 
+### HTTP 接口设置
+
+在浏览器或桌面设置的「接口」里，可以查看并独立启停当前 owner 的本机 HTTP MCP。地址只在接口启用后显示；开关需要同一 owner 的授权会话和写入保护。停止这一路接口不停止 WebUI、stdio、宿主或其他已受理任务。这里的运行状态不承诺跨重启保存，也不把本地授权接口广播给其他网络客户端。
+
 ### Browser opener limits
 
 If the browser opener fails, the launcher reports a warning and removes the pairing page while keeping the owner running for CLI/MCP clients. Run the launcher again in a desktop session with a browser to pair. An attached launcher does not wait 30 seconds just to clean up its page; expired files in the private directory are removed on a subsequent launch.

@@ -6,7 +6,7 @@ import './settings-window.css'
 export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, refreshKey,
   confirmDiscard, confirmation, answerConfirmation,
   capabilities, refreshCapabilities, api, useRemote, Button, ErrorBox, appearance,
-  standalone = false, resourceLinks = [] }) {
+  standalone = false, resourceLinks = [], entries }) {
   const pages = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
   const dialog = useRef(null)
   const cancelButton = useRef(null)
@@ -18,7 +18,8 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   const hasPdf = pages.some(page => page.id === 'pdf')
   const id = settingsPageId(path)
   const shownAppearance = id === 'appearance' && Boolean(appearance)
-  const items = settingsNavigationItems(pages, { appearance: Boolean(appearance) })
+  const items = settingsNavigationItems(pages, { appearance: Boolean(appearance), entries: Boolean(entries) })
+  const shownEntries = id === 'interfaces' && Boolean(entries)
   const firstSetting = items[0]?.id
   const active = pages.find(page => page.id === id)
   const title = pdfEntry ? 'PDF 组件' : servicePage ? '服务' : managerEntry ? '模型与连接' : '设置'
@@ -99,7 +100,8 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
         <button data-ui="text-link" onClick={() => navigate(canonicalPdfDetail(path))}>使用新入口</button>
       </p>}
       {retained && <div role="alert" className="notice error">此设置插件已卸载，已禁止提交。可核对下方未保存内容后返回其他页面。</div>}
-      {shownAppearance ? <div className="settings-preference-page">{appearance}</div>
+      {shownEntries ? <div className="settings-preference-page">{entries}</div>
+        : shownAppearance ? <div className="settings-preference-page">{appearance}</div>
         : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
         available={!!active} onGuardChange={onGuardChange} refreshKey={refreshKey} confirmDiscard={confirmDiscard}
         pagePath={path} onPagePathChange={next => navigate(

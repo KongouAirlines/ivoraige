@@ -577,6 +577,33 @@ test('HTTP MCP obeys Host and Origin gates and can be disabled', async t => {
   } finally { await app.dispose(); await rm(directory, { recursive: true, force: true }) }
 })
 
+test('owner toggles HTTP MCP independently of the WebUI and continues with a fresh MCP transport', async t => {
+  const f = await fixture(t)
+  const listener = await serve(f.app, { port: 0, mcp: false })
+  t.after(() => listener.close())
+  const read = async () => (await (await fetch(listener.url + '/api/entries')).json()).mcp
+  const change = async enabled => {
+    const response = await fetch(listener.url + '/api/entries/mcp', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }) })
+    assert.equal(response.status, 200)
+    return (await response.json()).mcp
+  }
+  assert.deepEqual(await read(), { available: true, enabled: false, busy: false, address: null })
+  for (const value of [true, false, true]) {
+    const current = await change(value)
+    assert.equal(current.enabled, value)
+    assert.equal(current.address, value ? listener.url + '/mcp' : null)
+    assert.equal((await fetch(listener.url + '/api/capabilities')).status, 200)
+    if (value) {
+      const client = new Client({ name: 'entry-toggle', version: '1.0' })
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(current.address)))
+        assert.ok((await client.listTools()).tools.length)
+      } finally { await client.close() }
+    } else assert.equal((await fetch(listener.url + '/mcp', { method: 'POST' })).status, 404)
+  }
+})
+
 test('CLI stdio requires a resident owner and leaves an absent store untouched', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-mcp-stdio-'))
   const store = join(directory, 'store.sqlite')
