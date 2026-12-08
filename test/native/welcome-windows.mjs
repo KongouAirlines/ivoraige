@@ -86,6 +86,7 @@ try {
   assert.equal(await evaluate(`Boolean(
     document.querySelector('.welcome-landscape[aria-hidden="true"]') &&
     getComputedStyle(document.querySelector('.bridge-art')).backgroundImage.includes('bridge-day.webp') &&
+    getComputedStyle(document.querySelector('.welcome-work')).backgroundColor === 'rgba(0, 0, 0, 0)' &&
     !document.querySelector('.welcome-masthead, .welcome-intro')
   )`), true, 'The desktop must render the shared background and left rail')
   const screenshot = await request('Page.captureScreenshot', { format: 'png' })

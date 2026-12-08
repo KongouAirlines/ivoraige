@@ -10,12 +10,14 @@
 
 /* The illustration belongs to the whole home canvas, not a panel. */
 .welcome-page {
+  --welcome-work-width: 470px;
+  --welcome-work-start: calc(100% - var(--welcome-work-width) - var(--workspace-gutter));
   position: relative;
   isolation: isolate;
   min-block-size: 100%;
   padding: var(--workspace-gutter);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 470px);
+  grid-template-columns: minmax(0, 1fr) var(--welcome-work-width);
   align-content: start;
   gap: var(--workspace-gutter);
   background: var(--bg);
@@ -27,11 +29,20 @@
   pointer-events: none;
   overflow: hidden;
 }
+.welcome-landscape::after {
+  /* Feather the tail of the illustration before the text, on the canvas itself. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg,
+    transparent calc(var(--welcome-work-start) - clamp(28px, 4vw, 60px)),
+    var(--bg) calc(var(--welcome-work-start) + clamp(16px, 3vw, 45px)));
+}
 .bridge-art {
   position: absolute;
-  width: min(110%, max(720px, 105vh));
+  width: min(1100px, calc(var(--welcome-work-start) * 1.14));
   aspect-ratio: 3 / 1;
-  inset: clamp(120px, 36vh, 440px) auto auto clamp(-100px, calc(8vw - 115px), 48px);
+  inset: clamp(80px, 31vh, 330px) auto auto 0;
   background: var(--bridge) center / 100% auto no-repeat;
   mask-image: linear-gradient(180deg, transparent 0%, black 12%, black 78%, transparent 100%);
 }
@@ -45,7 +56,6 @@
   grid-column: 2;
   min-width: 0;
   padding: clamp(12px, 3vw, 38px) 0;
-  background: var(--bg);
 }
 .welcome-shortcuts {
   display: flex;
@@ -86,14 +96,15 @@
 .welcome-row > .icon { color: var(--muted); }
 .list-empty { margin: 0; padding: 18px 0; font-size: 14px; }
 @media (max-width: 960px) {
-  .welcome-page { grid-template-columns: minmax(0, 1fr) minmax(290px, 45%); }
+  .welcome-page { --welcome-work-width: max(290px, 45%); }
   .welcome-row time { display: none; }
 }
-@media (max-width: 700px) {
-  .welcome-page { grid-template-columns: minmax(0, 1fr); padding-top: clamp(106px, 28vw, 178px); }
-  .welcome-work { grid-column: 1; padding-top: 4px; background: none; }
+@media (max-width: 880px) {
+  .welcome-page { grid-template-columns: minmax(0, 1fr); padding-top: clamp(82px, 28vw, 178px); }
+  .welcome-work { grid-column: 1; padding-top: 4px; }
+  .welcome-landscape::after { content: none; }
   .bridge-art {
-    width: max(420px, 100%);
+    width: min(100%, 540px);
     inset: 0 auto auto 50%;
     transform: translateX(-50%);
   }
