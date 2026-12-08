@@ -1,8 +1,7 @@
 // An opt-in smoke in a disposable Windows runner, not a production debug flag.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -10,14 +9,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 assert.equal(process.platform, 'win32', 'Requires a real Windows WebView2')
 const data = await mkdtemp(join(tmpdir(), 'ivoraige-desktop-smoke-'))
 const env = { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: join(data, 'registry') }
-const listener = createServer()
-await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve))
-const port = listener.address().port
-await new Promise(resolve => listener.close(resolve))
+const profile = join(data, 'webview')
 const child = spawn(process.execPath, ['scripts/desktop.mjs', '--binary', 'desktop/target/debug/ivoraige-desktop.exe', '--data-dir', data], {
-  env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1` },
+  env: { ...env, WEBVIEW2_USER_DATA_FOLDER: profile,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0' },
   stdio: 'inherit', windowsHide: true,
 })
+let port
 let ws
 let pending
 let sequence = 0
@@ -51,13 +49,22 @@ async function evaluate(expression) {
   return reply.result.value
 }
 try {
+  port = await eventually(async () => {
+    for (const file of [join(profile, 'EBWebView', 'DevToolsActivePort'), join(profile, 'DevToolsActivePort')]) {
+      try {
+        const line = (await readFile(file, 'utf8')).split(/\r?\n/)[0]
+        if (/^[1-9]\d{0,4}$/.test(line) && Number(line) < 65536) return Number(line)
+      } catch { /* The isolated WebView2 profile is not ready. */ }
+    }
+    return null
+  }, 'WebView2 did not publish its debug port in the isolated test profile')
   const target = await eventually(async () => {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(500) })
       return (await response.json()).find(target => target.type === 'page' &&
         new URL(target.url).searchParams.get('view') === 'desktop')
     } catch { return null }
-  }, 'No ivoraige desktop page from the WebView2 runner')
+  }, 'WebView2 debug port is ready but no ivoraige desktop page appeared')
   const targetSocket = new URL(target.webSocketDebuggerUrl)
   assert.equal(targetSocket.origin, `ws://127.0.0.1:${port}`)
   ws = new WebSocket(targetSocket)

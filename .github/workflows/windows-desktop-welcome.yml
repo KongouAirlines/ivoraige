@@ -31,11 +31,14 @@ jobs:
       - run: npm run setup:dsh
       - run: npm run build
       - run: cargo build --locked --manifest-path desktop/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ivoraige-desktop-preview
+          path: desktop/target/debug/ivoraige-desktop.exe
+          retention-days: 7
       - run: node test/native/welcome-windows.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-welcome
-          path: |
-            desktop-welcome.png
-            desktop/target/debug/ivoraige-desktop.exe
+          path: desktop-welcome.png
           retention-days: 7
