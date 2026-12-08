@@ -3,7 +3,7 @@ use std::{
     env,
     error::Error,
     io::{BufRead, BufReader},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use tauri::{Url, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
@@ -17,7 +17,9 @@ struct Pairing {
 fn window_url() -> Result<Url, Box<dyn Error>> {
     // This source-checkout launcher uses the same Node executable as npm.
     // Only the private stdout pipe carries the one-use pairing credential.
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/desktop-owner.mjs");
+    let root = env::var_os("IVORAIGE_DESKTOP_APP_ROOT").map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    let script = root.join("scripts").join("desktop-owner.mjs");
     let mut command = Command::new(env::var_os("IVORAIGE_DESKTOP_NODE").unwrap_or("node".into()));
     command
         .arg(script)

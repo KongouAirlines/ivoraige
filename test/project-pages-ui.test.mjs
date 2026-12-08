@@ -22,6 +22,9 @@ function mount(t, hash, state, saved = {}) {
   for (const [key, value] of Object.entries(saved)) window.localStorage.setItem(key, value)
   window.fetch = async (url, options = {}) => {
     const path = String(url).split('?')[0]
+    if (state.projectReads && (options.method ?? 'GET') === 'GET' &&
+        [`/api/projects/${project.id}`, `/api/projects/${project.id}/tasks`, `/api/projects/${project.id}/documents`].includes(path))
+      state.projectReads.push(path)
     let value = { items: [], nextCursor: null }
     let code = 200
     if (path === '/api/capabilities') value = {
@@ -123,6 +126,37 @@ test('a project list read failure stops the loading message and offers read-only
   alert.querySelector('button').click()
   await until(() => doc.querySelector('.project-list a[href="#/projects/project.a"]'))
   assert.deepEqual(state.creates, [])
+})
+
+test('project pages keep the shared rail and opening a task does not reread project collections', async t => {
+  const state = { ...initial(), projectReads: [], detailReads: 0 }
+  const { window, doc } = mount(t, '#/projects', state)
+  const list = await until(() => doc.querySelector('.project-list a[href="#/projects/project.a"]'))
+  const rail = doc.querySelector('.sidebar nav[aria-label="主导航"]')
+  assert.ok(rail)
+  assert.equal(doc.querySelector('.projects-page .page-head'), null)
+  assert.equal(rail.querySelector('a[href="#/projects"]').getAttribute('aria-current'), 'page')
+  list.click()
+  const task = await until(() => doc.querySelector('[aria-label="项目任务"] a[href="#/projects/project.a/tasks/import.one"]'))
+  assert.equal(doc.querySelector('.sidebar nav[aria-label="主导航"]'), rail)
+  const files = doc.querySelector('[aria-label="项目文档"]')
+  assert.ok(files.querySelector('input[type=file]'))
+  assert.ok(files.querySelector('.project-document-join'))
+  assert.equal(state.projectReads.length, 3)
+
+  task.click()
+  await until(() => doc.querySelector('.task-detail .task-card'))
+  assert.equal(window.location.hash, '#/projects/project.a/tasks/import.one')
+  assert.equal(doc.activeElement, doc.querySelector('.task-detail h3'))
+  assert.equal(state.detailReads, 1)
+  assert.equal(state.projectReads.length, 3, 'selecting a task only reads that task')
+  assert.equal(doc.querySelectorAll('.project-detail .task-card').length, 1)
+  const back = doc.querySelector('.task-detail a[href="#/projects/project.a"]')
+  assert.ok(back)
+  back.click()
+  await until(() => !doc.querySelector('.task-detail') && doc.querySelector('[aria-label="项目任务"] .task-card'))
+  assert.equal(doc.activeElement, doc.querySelector('[aria-label="项目任务"] h2'))
+  assert.equal(state.projectReads.length, 3)
 })
 
 test('projects without Tasks keep scoped task bookmarks readable without unavailable controls', async t => {

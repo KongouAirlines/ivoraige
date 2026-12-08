@@ -254,54 +254,6 @@ p {
   flex-direction: column;
 }
 
-.topbar {
-  height: 64px;
-  flex: none;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid var(--border);
-  padding: 0 30px;
-  background: var(--bg-base);
-}
-
-.breadcrumbs {
-  color: var(--fg-secondary);
-  font-size: 12px;
-}
-
-.breadcrumbs span {
-  margin: 0 8px;
-  color: var(--border);
-}
-
-.breadcrumbs strong {
-  color: var(--fg-primary);
-}
-
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  font-size: 12px;
-  color: var(--fg-secondary);
-}
-
-.task-indicator {
-  color: var(--fg-secondary);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.pulse {
-  height: 7px;
-  width: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
-}
-
 .connection.online {
   color: var(--ok);
 }
@@ -1120,7 +1072,7 @@ p {
   .context-panel {
     display: block;
     position: fixed;
-    top: 64px;
+    top: 0;
     bottom: 0;
     right: 0;
     width: min(340px, calc(100vw - 60px));
@@ -1142,18 +1094,6 @@ p {
   .sidebar .nav-text, .sidebar .sidebar-footer, .sidebar .collapse-button, .sidebar .badge,
   .sidebar .sidebar-bottom::before { display: none; }
   .sidebar [data-ui="navigation"] { justify-content: center; padding: 0; }
-
-  .topbar {
-    padding: 0 15px;
-  }
-
-  .top-actions {
-    gap: 9px;
-  }
-
-  .task-indicator {
-    display: none;
-  }
 
   .page {
     padding: 24px var(--workspace-gutter);

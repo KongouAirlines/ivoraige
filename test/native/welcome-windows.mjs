@@ -14,7 +14,7 @@ const listener = createServer()
 await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve))
 const port = listener.address().port
 await new Promise(resolve => listener.close(resolve))
-const child = spawn(process.execPath, ['scripts/desktop.mjs', '--data-dir', data], {
+const child = spawn(process.execPath, ['scripts/desktop.mjs', '--binary', 'desktop/target/debug/ivoraige-desktop.exe', '--data-dir', data], {
   env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1` },
   stdio: 'inherit', windowsHide: true,
 })
@@ -91,7 +91,23 @@ try {
   })()`)
   await eventually(() => evaluate(`document.documentElement.dataset.theme === 'night' && !document.querySelector('.ripple')`),
     'Changing appearance did not update the shared page')
-  console.log('Windows WebView2: owner pairing, shared homepage and appearance passed')
+  await evaluate(`document.querySelector('button[aria-label="关闭设置"]').click(); true`)
+  await eventually(() => evaluate('!document.querySelector(".settings-window")'), 'Settings did not close')
+  await evaluate(`document.querySelector('.welcome-page a[href="#/projects?new=1"]').click(); true`)
+  await eventually(() => evaluate(`document.activeElement?.id === 'project-title'`), 'New project did not focus its name field')
+  await evaluate(`(() => {
+    const input = document.getElementById('project-title');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, 'Windows sample project');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    return true;
+  })()`)
+  await eventually(() => evaluate('!document.querySelector(".project-create button").disabled'),
+    'Project create action did not enable')
+  await evaluate(`document.querySelector('.project-create button').click(); true`)
+  await eventually(() => evaluate(`document.querySelector('.project-detail h1')?.textContent === 'Windows sample project'`),
+    'The native window did not create and open its project')
+  console.log('Windows WebView2: owner pairing, shared homepage, appearance and project creation passed')
 } finally {
   ws?.close()
   spawnSync(process.execPath, ['src/launch.mjs', 'host', 'exit', '--store', join(data, 'store.sqlite'), '--budget-ms', '15000'],

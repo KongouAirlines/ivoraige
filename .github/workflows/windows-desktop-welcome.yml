@@ -35,5 +35,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-welcome
-          path: desktop-welcome.png
+          path: |
+            desktop-welcome.png
+            desktop/target/debug/ivoraige-desktop.exe
           retention-days: 7
