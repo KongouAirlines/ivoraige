@@ -1,43 +1,83 @@
-.settings-window .settings-navigation-group + .settings-navigation-group {
-  margin-top: 24px;
+/* Browser preferences fill the page, but keep the existing modal/history
+   adapter so the underlying workspace and its draft remain mounted. */
+.settings-window.full-page-settings,
+.settings-window.standalone-settings {
+  width: 100%;
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
-.settings-window .settings-navigation-group h2 {
-  margin: 0 10px 8px;
-  color: var(--fg-primary);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.5;
+.settings-window.full-page-settings {
+  position: fixed;
+  inset: 0;
 }
 
-.settings-window .settings-navigation-description {
-  margin: 0 10px 8px;
-  color: var(--fg-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+.settings-window.standalone-settings {
+  position: relative;
+  display: flex;
+  flex-direction: column;
 }
 
-.settings-window .settings-navigation-group [data-ui="navigation"] {
+.settings-window.full-page-settings::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.settings-window .settings-window-header h1 {
+  margin: 0;
+}
+
+.settings-category-navigation,
+.settings-resource-links {
+  display: grid;
+  gap: 4px;
+}
+
+.settings-category-navigation [data-ui="navigation"] {
   width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
+.settings-resource-links {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  justify-items: start;
+}
+
+.settings-preference-page {
+  width: min(100%, 46rem);
+  padding: 26px;
+}
+
 @media (max-width: 760px) {
   .settings-window .settings-navigation {
-    flex-wrap: wrap;
-    gap: 16px;
+    display: block;
     max-height: 35dvh;
     overflow-y: auto;
   }
 
-  .settings-window .settings-navigation-group {
-    flex: 1 1 160px;
-    min-width: 0;
+  .settings-category-navigation,
+  .settings-resource-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
   }
 
-  .settings-window .settings-navigation-group + .settings-navigation-group {
-    margin-top: 0;
+  .settings-category-navigation [data-ui="navigation"] {
+    width: auto;
+  }
+
+  .settings-resource-links {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  .settings-preference-page {
+    padding: 18px;
   }
 }

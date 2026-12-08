@@ -48,7 +48,12 @@ const revisionStatus = s => (
 
 const usage = n => (n == null ? '未知' : n.toLocaleString())
 
-const route = () => hashRoute(location.hash)
+const desktopView = new URLSearchParams(location.search).get('view')
+const settingsOnly = desktopView === 'desktop-settings'
+const route = () => {
+  const path = hashRoute(location.hash)
+  return settingsOnly && !isSettingsPath(path) ? '/settings' : path
+}
 
 const targetFor = language => (language?.toLowerCase().startsWith('zh') ? 'en' : 'zh')
 
@@ -1282,7 +1287,7 @@ function App({ dataDomainRef }) {
 
   const capabilities = useRemote(() => api('/capabilities'), [capabilityTick])
   const features = capabilities.value?.features || []
-  const hasTasks = features.includes('tasks')
+  const hasTasks = !settingsOnly && features.includes('tasks')
   const ordinarySettingsVersion = JSON.stringify([settingsTick, snapshot?.generation,
     snapshot?.state?.settings?.filter(({ namespace }) => ['llm-pi-ai', 'ivoraige-model'].includes(namespace))
       .map(({ namespace, revision }) => [namespace, revision]).sort() ?? []])
@@ -1369,6 +1374,7 @@ function App({ dataDomainRef }) {
   const moveSettings = useCallback(
     async (next, { replace = false, confirmed = false } = {}) => {
       next = hashRoute(next)
+      if (settingsOnly && !isSettingsPath(next)) return
       const current = locationRef.current
       if (next === current.path) return
       if (isSettingsOverlayPath(current.path) && !confirmed &&
@@ -1539,6 +1545,26 @@ function App({ dataDomainRef }) {
   }, [water])
 
   useEffect(() => {
+    const readChange = event => {
+      if (event.key === 'ivoraige.theme' && ['system', 'dark', 'light'].includes(event.newValue)) setTheme(event.newValue)
+      if (event.key === 'ivoraige.bridge-water' && ['off', 'little', 'many'].includes(event.newValue)) setWater(event.newValue)
+    }
+    window.addEventListener('storage', readChange)
+    return () => window.removeEventListener('storage', readChange)
+  }, [])
+
+  useEffect(() => {
+    if (!settingsOnly) return
+    const guardClose = event => {
+      if (!guardRef.current.dirty && !guardRef.current.busy) return
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', guardClose)
+    return () => window.removeEventListener('beforeunload', guardClose)
+  }, [])
+
+  useEffect(() => {
     writePreference('ivoraige.sidebar', collapsed ? 'collapsed' : 'expanded')
   }, [collapsed])
 
@@ -1585,7 +1611,7 @@ function App({ dataDomainRef }) {
 
   return (
     <>
-      <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
+      {!settingsOnly && <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
         <aside className="sidebar">
           <Brand />
           <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
@@ -1600,8 +1626,10 @@ function App({ dataDomainRef }) {
             {capabilities.value && (
               <a
                 data-ui="navigation" aria-current={isSettingsPath(locationState.path) ? 'page' : undefined} className={isSettingsPath(locationState.path) ? 'selected' : undefined}
-                href="#/settings"
+                href={desktopView === 'desktop' ? '/?view=desktop-settings' : '#/settings'}
+                target={desktopView === 'desktop' ? '_blank' : undefined}
                 onClick={event => {
+                  if (desktopView === 'desktop') return
                   event.preventDefault()
                   void moveSettings('/settings')
                 }}
@@ -1657,7 +1685,7 @@ function App({ dataDomainRef }) {
             )}
           </div>
         </div>
-      </div>
+      </div>}
 
       {settingsOpen && (
         <SettingsWindow
@@ -1665,7 +1693,8 @@ function App({ dataDomainRef }) {
           path={locationState.path}
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
           navigate={moveSettings}
-          close={closeSettings}
+          standalone={settingsOnly}
+          close={settingsOnly ? undefined : closeSettings}
           confirmDiscard={confirmDiscard}
           confirmation={confirmation}
           answerConfirmation={answerConfirmation}
@@ -1693,6 +1722,6 @@ const pairing = <main style={{ maxWidth: 560, margin: '12vh auto', padding: 24 }
 </main>
 window.addEventListener('ivoraige:owner-lost', () => { clearOwnerSession(); root.render(pairing) })
 bootstrapOwnerSession().then(result => {
-  if (result.authorized) restoreTaskLocation(result.dataDomainRef)
+  if (result.authorized && !settingsOnly) restoreTaskLocation(result.dataDomainRef)
   root.render(result.authorized ? <App dataDomainRef={result.dataDomainRef} /> : pairing)
 })

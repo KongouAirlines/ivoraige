@@ -165,3 +165,18 @@ test('homepage waits for the explicit project destination before sending an impo
   assert.equal(imports[0].projectId, 'p-one')
   assert.equal(imports[0].background, true)
 })
+
+
+test('the desktop settings presentation uses the paired owner without mounting a workbench', async t => {
+  const main = mount(t, '#/', task, { view: '?view=desktop' })
+  const trigger = await until(() => main.doc.querySelector('.sidebar a[title="设置"]'))
+  assert.equal(trigger.getAttribute('href'), '/?view=desktop-settings')
+  assert.equal(trigger.target, '_blank')
+  const settings = mount(t, '#owner=' + 'z'.repeat(43), task, {
+    saved: task.id, view: '?view=desktop-settings',
+  })
+  await until(() => settings.doc.querySelector('main.standalone-settings .appearance-settings'))
+  assert.equal(settings.doc.querySelector('.app-shell, .task-detail, .welcome-page, dialog[open]'), null)
+  assert.equal(settings.window.location.hash, '#/settings/appearance')
+  assert.equal(settings.imports.length, 0)
+})

@@ -58,22 +58,27 @@ try {
     }
     return null
   }, 'WebView2 did not publish its debug port in the isolated test profile')
-  const target = await eventually(async () => {
+  const findView = mode => eventually(async () => {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(500) })
       return (await response.json()).find(target => target.type === 'page' &&
-        new URL(target.url).searchParams.get('view') === 'desktop')
+        new URL(target.url).searchParams.get('view') === mode)
     } catch { return null }
-  }, 'WebView2 debug port is ready but no ivoraige desktop page appeared')
-  const targetSocket = new URL(target.webSocketDebuggerUrl)
-  assert.equal(targetSocket.origin, `ws://127.0.0.1:${port}`)
-  ws = new WebSocket(targetSocket)
-  await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Could not connect to the owned WebView2 test window')), 4000)
-    ws.addEventListener('open', () => { clearTimeout(timeout); resolve() }, { once: true })
-    ws.addEventListener('error', () => { clearTimeout(timeout); reject(new Error('WebView2 debugging connection failed')) }, { once: true })
-  })
-  ws.addEventListener('message', event => pending?.(JSON.parse(event.data)))
+  }, `WebView2 debug port is ready but no ${mode} page appeared`)
+  async function attach(target) {
+    ws?.close()
+    const targetSocket = new URL(target.webSocketDebuggerUrl)
+    assert.equal(targetSocket.origin, `ws://127.0.0.1:${port}`)
+    ws = new WebSocket(targetSocket)
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Could not connect to the owned WebView2 test window')), 4000)
+      ws.addEventListener('open', () => { clearTimeout(timeout); resolve() }, { once: true })
+      ws.addEventListener('error', () => { clearTimeout(timeout); reject(new Error('WebView2 debugging connection failed')) }, { once: true })
+    })
+    ws.addEventListener('message', event => pending?.(JSON.parse(event.data)))
+  }
+  const mainWindow = await findView('desktop')
+  await attach(mainWindow)
   await eventually(() => evaluate('Boolean(document.querySelector(".sidebar .workspace-nav") && document.querySelector(".welcome-upload"))'),
     'Owner pairing did not render the shared home')
   await request('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
@@ -86,20 +91,19 @@ try {
   const screenshot = await request('Page.captureScreenshot', { format: 'png' })
   await writeFile('desktop-welcome.png', Buffer.from(screenshot.data, 'base64'))
 
-  await evaluate(`document.querySelector('.sidebar a[href="#/settings"]').click(); true`)
-  await eventually(() => evaluate('Boolean(document.querySelector(".settings-navigation"))'), 'Settings did not open')
-  await evaluate(`Array.from(document.querySelectorAll('.settings-navigation button')).find(button => button.textContent === '外观')?.click(); true`)
-  await eventually(() => evaluate('Boolean(document.querySelector(".appearance-settings"))'), 'Appearance controls did not open')
+  await evaluate(`document.querySelector('.sidebar a[href="/?view=desktop-settings"]').click(); true`)
+  await attach(await findView('desktop-settings'))
+  await eventually(() => evaluate('Boolean(document.querySelector(".appearance-settings"))'), 'Standalone settings did not open')
+  assert.equal(await evaluate('Boolean(document.querySelector("main.standalone-settings") && !document.querySelector(".sidebar"))'), true)
   await evaluate(`(() => {
     const [theme, water] = document.querySelectorAll('.appearance-settings select');
     theme.value = 'dark'; theme.dispatchEvent(new Event('change', { bubbles: true }));
     water.value = 'off'; water.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   })()`)
+  await attach(mainWindow)
   await eventually(() => evaluate(`document.documentElement.dataset.theme === 'night' && !document.querySelector('.ripple')`),
-    'Changing appearance did not update the shared page')
-  await evaluate(`document.querySelector('button[aria-label="关闭设置"]').click(); true`)
-  await eventually(() => evaluate('!document.querySelector(".settings-window")'), 'Settings did not close')
+    'Standalone settings did not update the workbench appearance')
   await evaluate(`document.querySelector('.welcome-page a[href="#/projects?new=1"]').click(); true`)
   await eventually(() => evaluate(`document.activeElement?.id === 'project-title'`), 'New project did not focus its name field')
   await evaluate(`(() => {

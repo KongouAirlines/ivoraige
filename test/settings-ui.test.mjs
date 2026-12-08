@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { mockOwnerSession } from './fixtures/browser-owner.mjs'
 import { createSettingsRuntime } from '../dist/settings-runtime-test.mjs'
-import { settingsNavigationGroups } from '../web/settings-navigation.mjs'
+import { settingsNavigationItems } from '../web/settings-navigation.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
@@ -181,8 +181,8 @@ test('nested settings Back cancellation preserves history and Forward returns to
   const { window } = app
   try {
     await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench did not load')
-    click(window, window.document.querySelector('a[title="设置"]'))
-    await until(() => window.location.hash === '#/settings/models', 'models route did not open')
+    click(window, window.document.querySelector('a[href="#/models"]'))
+    await until(() => window.location.hash === '#/models', 'models route did not open')
     const add = await until(() => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === '添加模型'), 'model list did not load')
     click(window, add)
     await until(() => window.location.hash.includes('new=1'), 'model detail route did not open')
@@ -201,7 +201,7 @@ test('nested settings Back cancellation preserves history and Forward returns to
     window.history.back()
     const discard = await until(() => [...window.document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '放弃修改'), 'second Back did not prompt')
     click(window, discard)
-    await until(() => window.location.hash === '#/settings/models' && !window.document.querySelector('.settings-confirm'), 'approved Back did not reach model list')
+    await until(() => window.location.hash === '#/models' && !window.document.querySelector('.settings-confirm'), 'approved Back did not reach model list')
     window.history.forward()
     await until(() => window.location.hash === detailHash, 'Forward did not return to detail')
     assert.equal(window.history.length, historyLength)
@@ -216,13 +216,15 @@ test('PDF component detail uses the same overlay history and returns to document
     click(window, window.document.querySelector('a[href="#/documents"]'))
     await until(() => window.location.hash === '#/documents', 'ordinary document link did not navigate')
     click(window, window.document.querySelector('a[title="设置"]'))
-    await until(() => window.location.hash === '#/settings/models', 'settings did not open from documents')
-    const groups = [...window.document.querySelectorAll('.settings-navigation-group')]
-    assert.deepEqual(groups.map(group => group.querySelector('h2').textContent), ['连接与运行'])
-    assert.equal(groups[0].querySelector('button').textContent, '模型')
-    assert.equal(groups[0].querySelector('button').getAttribute('aria-current'), 'page')
+    await until(() => window.location.hash === '#/settings/appearance', 'settings did not open from documents')
+    const dialog = window.document.querySelector('dialog[open].full-page-settings')
+    assert.ok(dialog)
+    assert.equal(dialog.querySelector('.eyebrow'), null)
+    const items = [...dialog.querySelectorAll('.settings-category-navigation button')]
+    assert.deepEqual(items.map(item => item.textContent), ['外观与界面'])
+    assert.equal(items[0].getAttribute('aria-current'), 'page')
     assert.equal(window.document.querySelector('.workspace-nav a[href="#/plugins/pdf"]'), null)
-    const pdf = await until(() => [...window.document.querySelectorAll('.settings-navigation button')].find(button => button.textContent === '打开 PDF 组件'), 'PDF detail link did not register')
+    const pdf = await until(() => dialog.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF detail link did not register')
     click(window, pdf)
     await until(() => window.location.hash === '#/plugins/pdf', 'PDF detail did not open')
     assert.equal(window.document.querySelector('#settings-title').textContent, 'PDF 组件')
@@ -233,15 +235,15 @@ test('PDF component detail uses the same overlay history and returns to document
   } finally { app.close() }
 })
 
-test('settings grouping keeps identities and contribution order without empty or per-plugin groups', () => {
+test('settings categories show only available preferences and keep unknown contribution order', () => {
   const future = Array.from({ length: 12 }, (_, order) => ({ id: `future-${order}`, label: `Future ${order}`, order }))
-  const pages = Object.freeze([capabilities.settingsPages[1], ...future, capabilities.settingsPages[0]])
-  const groups = settingsNavigationGroups(pages)
-  assert.deepEqual(groups.map(group => group.label), ['连接与运行', '其他设置'])
-  assert.equal(groups[0].pages[0], pages.at(-1))
-  assert.deepEqual(groups[1].pages, future)
-  assert.deepEqual(settingsNavigationGroups([]), [])
-  assert.deepEqual(settingsNavigationGroups(future).map(group => group.label), ['其他设置'])
+  const pages = Object.freeze([capabilities.settingsPages[1], ...future, capabilities.settingsPages[0],
+    { id: 'data', label: 'Data' }, { id: 'runtime', label: '全局运行' }])
+  const items = settingsNavigationItems(pages, { appearance: true })
+  assert.deepEqual(items.slice(0, 3).map(item => [item.id, item.label]),
+    [['appearance', '外观与界面'], ['runtime', '连接与运行'], ['data', '数据与存储']])
+  assert.deepEqual(items.slice(3), future)
+  assert.deepEqual(settingsNavigationItems([]), [])
 })
 
 // Exercise future contributions through the real window and DSH runtime without
@@ -255,6 +257,60 @@ const windowBuild = await build({
   format: 'iife', globalName: 'SettingsWindowTest', platform: 'browser', target: 'es2022',
 })
 const windowBundle = windowBuild.outputFiles.find(file => file.path.endsWith('.js')).text
+
+test('standalone settings mount without a workspace or HTML modal and use guarded links', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true,
+  })
+  const { window } = dom
+  let modalCalls = 0
+  window.HTMLDialogElement.prototype.showModal = () => { modalCalls += 1 }
+  window.eval(windowBundle)
+  const { React, createRoot, SettingsWindow } = window.SettingsWindowTest
+  const Runtime = () => React.createElement('p', null, '运行参数')
+  const runtime = createSettingsRuntime({ runtime: Runtime })
+  await runtime.sync([{ id: 'runtime', label: '全局运行', order: 10 }])
+  const navigations = []
+  const answers = []
+  let update
+  function Harness() {
+    const [path, setPath] = React.useState('/settings')
+    const [confirmation, setConfirmation] = React.useState(null)
+    update = setConfirmation
+    return React.createElement(SettingsWindow, {
+      runtime, path, standalone: true, appearance: React.createElement('p', null, '外观偏好'),
+      navigate: route => { navigations.push(route); setPath(route) },
+      capabilities: {}, resourceLinks: [{ href: '/services', label: '本机服务' }],
+      confirmation, answerConfirmation: choice => { answers.push(choice); setConfirmation(null) },
+    })
+  }
+  const root = createRoot(window.document.getElementById('root'))
+  try {
+    root.render(React.createElement(Harness))
+    const element = await until(() => window.document.querySelector('main.standalone-settings'), 'standalone shell did not mount')
+    await until(() => element.textContent.includes('外观偏好'), 'default appearance did not mount')
+    assert.deepEqual(navigations, ['/settings/appearance'])
+    assert.equal(modalCalls, 0)
+    assert.equal(window.document.querySelector('dialog'), null)
+    assert.equal(element.querySelector('[aria-label="关闭设置"]'), null)
+    assert.equal(window.document.documentElement.style.overflow, '')
+    click(window, [...element.querySelectorAll('.settings-category-navigation button')]
+      .find(button => button.textContent === '连接与运行'))
+    await until(() => element.textContent.includes('运行参数'), 'real runtime contribution did not mount')
+    update('放弃设置修改？')
+    const prompt = await until(() => element.querySelector('[role="alertdialog"]'), 'confirmation did not mount')
+    assert.ok(element.querySelector('.settings-main').hasAttribute('inert'))
+    prompt.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await until(() => !element.querySelector('[role="alertdialog"]'), 'Esc did not cancel closing')
+    assert.deepEqual(answers, [false])
+    click(window, element.querySelector('.settings-resource-links a[href="#/services"]'))
+    await until(() => navigations.at(-1) === '/services', 'resource link did not use the navigation adapter')
+  } finally {
+    root.unmount()
+    await runtime.dispose()
+    window.close()
+  }
+})
 
 test('future pages stay clickable and dynamic removal retains the active draft without empty groups', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -280,30 +336,31 @@ test('future pages stay clickable and dynamic removal retains the active draft w
       capabilities: {}, close() {}, refreshCapabilities() {} })
   }
   const root = createRoot(window.document.getElementById('root'))
-  const headings = () => [...window.document.querySelectorAll('.settings-navigation-group h2')].map(node => node.textContent)
+  const categories = () => [...window.document.querySelectorAll('.settings-category-navigation button')].map(node => node.textContent)
   const navButton = label => [...window.document.querySelectorAll('.settings-navigation button')].find(node => node.textContent === label)
+  const pdfLink = () => window.document.querySelector('.settings-resource-links a[href="#/plugins/pdf"]')
   try {
     await runtime.sync([pdf])
     root.render(React.createElement(Harness))
-    await until(() => navButton('打开 PDF 组件'), 'PDF-only fallback link missing')
+    await until(pdfLink, 'PDF-only fallback link missing')
     assert.equal(path, '/settings')
-    assert.deepEqual(headings(), [])
+    assert.deepEqual(categories(), [])
     await runtime.sync([pdf, future, another])
     await until(() => navButton('Future contribution')?.getAttribute('aria-current') === 'page', 'first available setting was not selected')
     assert.ok(navButton('Another contribution'))
     assert.equal(path, '/settings/future')
-    assert.deepEqual(headings(), ['其他设置'])
+    assert.deepEqual(categories(), ['Future contribution', 'Another contribution'])
     const draft = window.document.querySelector('input[aria-label="contribution draft"]')
     draft.value = 'keep this draft'
     await runtime.sync([pdf])
     await until(() => draft.disabled, 'removed page must disable its retained form')
     assert.match(window.document.querySelector('[role="alert"]').textContent, /已卸载/)
     assert.equal(draft.value, 'keep this draft')
-    assert.deepEqual(headings(), [])
+    assert.deepEqual(categories(), [])
     assert.equal(path, '/settings/future')
     assert.deepEqual(navigations, ['/settings/future'])
     assert.match(window.document.querySelector('nav').textContent, /没有可用的设置页面/)
-    click(window, navButton('打开 PDF 组件'))
+    click(window, pdfLink())
     await until(() => path === '/plugins/pdf' && !window.document.querySelector('[role="alert"]'), 'remaining detail inaccessible')
     await runtime.sync([])
     await until(() => window.document.querySelector('input[aria-label="contribution draft"]')?.disabled, 'removed PDF detail can still submit')
@@ -318,11 +375,10 @@ test('a missing models deep link keeps its query and offers the installed PDF de
   const app = fixture({ hash: '#/settings/models?provider=missing&model=literal%252Fvalue',
     settingsPages: [capabilities.settingsPages[1]] })
   try {
-    const pdfLink = await until(() => [...app.window.document.querySelectorAll('.settings-navigation button')]
-      .find(button => button.textContent === '打开 PDF 组件'), 'PDF navigation missing')
+    const pdfLink = await until(() => app.window.document.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF navigation missing')
     assert.equal(app.window.location.hash, '#/settings/models?provider=missing&model=literal%252Fvalue')
     assert.match(app.window.document.querySelector('.settings-content').textContent, /设置页面不可用/)
-    assert.deepEqual([...app.window.document.querySelectorAll('.settings-navigation-group h2')].map(node => node.textContent), [])
+    assert.ok(!app.window.document.querySelector('.settings-category-navigation button[aria-current="page"]'))
     click(app.window, pdfLink)
     await until(() => app.window.location.hash === '#/plugins/pdf', 'PDF fallback not clickable')
     assert.deepEqual(writes(app.calls), [])
@@ -333,7 +389,7 @@ test('a pending model save blocks Back without a discard prompt', async () => {
   const app = fixture({ deferModelSave: true })
   const { window, calls } = app
   try {
-    click(window, await until(() => window.document.querySelector('a[title="设置"]'), 'settings launcher missing'))
+    click(window, await until(() => window.document.querySelector('a[href="#/models"]'), 'model launcher missing'))
     const add = await until(() => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === '添加模型'), 'model list missing')
     click(window, add)
     const provider = await until(() => window.document.querySelector('dialog input[placeholder="例如 deepseek"]'), 'model form missing')
@@ -545,7 +601,7 @@ test('model manager does not advertise an entry when only PDF settings are mount
   const app = fixture({ hash: '#/models', settingsPages: capabilities.settingsPages.filter(page => page.id === 'pdf') })
   try {
     const { window, calls } = app
-    await until(() => window.document.querySelector('.settings-navigation button')?.textContent === '打开 PDF 组件', 'PDF detail entry did not mount')
+    await until(() => window.document.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF detail entry did not mount')
     assert.equal(window.document.querySelector('.workspace-nav a[href="#/models"]'), null)
     assert.match(window.document.querySelector('dialog[open]').textContent, /设置页面不可用/)
     assert.ok(!calls.some(call => call.path === '/settings/modelconfig'))

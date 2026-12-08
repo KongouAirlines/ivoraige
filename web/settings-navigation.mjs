@@ -11,14 +11,21 @@ export const settingsPageId = path => isModelManagerPath(path) ? 'models'
   : isPdfDetailPath(path) ? 'pdf' : path.split('?')[0].split('/')[2] || ''
 export const samePdfDetail = (current, next) => isPdfDetailPath(current) && isPdfDetailPath(next)
 
-// Application settings keep the same registration order and omit resource-only pages.
-// Unclassified contributions share one fallback instead of creating plugin tabs.
-export function settingsNavigationGroups(pages) {
-  return [
-    { id: 'connections', label: '连接与运行',
-      pages: pages.filter(page => page.id === 'models' || page.id === 'runtime') },
-    { id: 'other', label: '其他设置', pages: pages.filter(page => !['models', 'runtime', 'pdf'].includes(page.id)) },
-  ].filter(group => group.pages.length)
+// Model/connection and PDF have their own workspace entries and remain deep
+// linkable, but they are not application preference categories.
+export function settingsNavigationItems(pages, { appearance = false } = {}) {
+  const supported = new Map(pages.filter(page => !['models', 'pdf', 'appearance'].includes(page.id))
+    .map(page => [page.id, page]))
+  const items = []
+  const take = (id, label) => {
+    if (supported.delete(id)) items.push({ id, label })
+  }
+  take('general', '通用')
+  if (appearance) items.push({ id: 'appearance', label: '外观与界面' })
+  take('runtime', '连接与运行')
+  take('data', '数据与存储')
+  take('about', '关于与诊断')
+  return [...items, ...supported.values()]
 }
 
 export function hashRoute(hash) {

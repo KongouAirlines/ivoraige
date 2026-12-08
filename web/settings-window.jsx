@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Icon } from './ui.jsx'
-import { isModelManagerPath, isPdfDetailPath, isLegacyPdfSettingsPath, canonicalPdfDetail, pdfPluginPath, settingsNavigationGroups, settingsPageId } from './settings-navigation.mjs'
+import { isModelManagerPath, isPdfDetailPath, isLegacyPdfSettingsPath, canonicalPdfDetail, pdfPluginPath, settingsNavigationItems, settingsPageId } from './settings-navigation.mjs'
 import './settings-window.css'
 
 export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, refreshKey,
   confirmDiscard, confirmation, answerConfirmation,
-  capabilities, refreshCapabilities, api, useRemote, Button, ErrorBox, appearance }) {
+  capabilities, refreshCapabilities, api, useRemote, Button, ErrorBox, appearance,
+  standalone = false, resourceLinks = [] }) {
   const pages = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
   const dialog = useRef(null)
   const cancelButton = useRef(null)
@@ -13,18 +14,19 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   const managerEntry = isModelManagerPath(path)
   const pdfEntry = isPdfDetailPath(path)
   const legacyPdfEntry = isLegacyPdfSettingsPath(path)
-  const groups = settingsNavigationGroups(pages)
-  const firstSetting = groups[0]?.pages[0]?.id
   const hasPdf = pages.some(page => page.id === 'pdf')
   const id = settingsPageId(path)
-  const hasAppearance = Boolean(appearance)
-  const shownAppearance = id === 'appearance' && hasAppearance
+  const shownAppearance = id === 'appearance' && Boolean(appearance)
+  const items = settingsNavigationItems(pages, { appearance: Boolean(appearance) })
+  const firstSetting = items[0]?.id
   const active = pages.find(page => page.id === id)
+  const title = pdfEntry ? 'PDF 组件' : managerEntry ? '模型与连接' : '设置'
   useEffect(() => { if (active) lastPage.current = active }, [active])
   const retained = !active && lastPage.current?.id === id ? lastPage.current : null
   const page = active || retained
   const Page = page?.component
   useEffect(() => {
+    if (standalone) return
     const element = dialog.current
     const previousFocus = document.activeElement
     const previousOverflow = document.documentElement.style.overflow
@@ -35,19 +37,30 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
       document.documentElement.style.overflow = previousOverflow
       if (previousFocus?.isConnected) previousFocus.focus()
     }
-  }, [])
+  }, [standalone])
   useEffect(() => {
-    if (!id && (firstSetting || hasAppearance)) navigate(`/settings/${firstSetting || 'appearance'}`, { replace: true, confirmed: true })
-  }, [id, firstSetting, navigate, hasAppearance])
+    if (!id && firstSetting) navigate(`/settings/${firstSetting}`, { replace: true, confirmed: true })
+  }, [id, firstSetting, navigate])
   useEffect(() => {
     if (!confirmation) return
     const previousFocus = document.activeElement
     cancelButton.current?.focus()
     return () => { if (previousFocus?.isConnected) previousFocus.focus() }
   }, [confirmation])
-  return <dialog data-ui="dialog" ref={dialog} className="settings-window" aria-labelledby="settings-title"
+  const Surface = standalone ? 'main' : 'dialog'
+  const surfaceType = standalone ? ' standalone-settings' : managerEntry || pdfEntry ? '' : ' full-page-settings'
+  const showNavigation = !pdfEntry && (!managerEntry || !active)
+  const links = !standalone && hasPdf && !resourceLinks.some(link => link.href === pdfPluginPath || link.href === '/plugins')
+    ? [...resourceLinks, { href: pdfPluginPath, label: '打开 PDF 组件' }] : resourceLinks
+  return <Surface data-ui={standalone ? undefined : 'dialog'} ref={dialog}
+    className={`settings-window${surfaceType}`} aria-labelledby="settings-title"
     onKeyDown={event => {
-      if (event.key !== 'Tab') return
+      if (standalone && confirmation && event.key === 'Escape') {
+        event.preventDefault()
+        answerConfirmation(false)
+        return
+      }
+      if (event.key !== 'Tab' || (standalone && !confirmation)) return
       const area = confirmation ? dialog.current.querySelector('.settings-confirm') : dialog.current
       const targets = [...area.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')]
         .filter(element => element.getClientRects().length && !element.closest('[inert]'))
@@ -59,29 +72,34 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
         event.preventDefault(); first.focus()
       }
     }}
-    onCancel={event => { event.preventDefault(); confirmation ? answerConfirmation(false) : close() }}>
+    onCancel={standalone ? undefined : event => { event.preventDefault(); confirmation ? answerConfirmation(false) : close?.() }}>
     <div className="settings-main" inert={confirmation ? '' : undefined}>
-    <header className="settings-window-header"><div><span className="eyebrow">{managerEntry || pdfEntry ? 'RESOURCES' : 'PREFERENCES'}</span><h1 id="settings-title">{pdfEntry ? 'PDF 组件' : managerEntry ? '模型与连接' : '设置'}</h1></div>
-      <button data-ui="icon" aria-label={pdfEntry ? '关闭 PDF 组件' : managerEntry ? '关闭模型管理' : '关闭设置'} onClick={close}><Icon name="close" /></button></header>
-    <div className="settings-window-body">{!pdfEntry && <nav className="settings-navigation" aria-label="设置导航">
-      {groups.map(group => <section key={group.id} className="settings-navigation-group"
-        aria-labelledby={`settings-group-${group.id}`}>
-        <h2 id={`settings-group-${group.id}`}>{group.label}</h2>
-        {group.description && <p className="settings-navigation-description">{group.description}</p>}
-        {group.pages.map(item => <button key={item.id} data-ui="navigation" className={item.id === id ? 'selected' : undefined} aria-current={item.id === id ? 'page' : undefined}
-          onClick={() => navigate(item.id === 'models' && id === 'models' ? path : `/settings/${item.id}`)}>{item.label}</button>)}
-      </section>)}
-      {!managerEntry && appearance && <button data-ui="navigation" className={shownAppearance ? 'selected' : undefined}
-        aria-current={shownAppearance ? 'page' : undefined} onClick={() => navigate('/settings/appearance')}>外观</button>}
-      {!groups.length && !appearance && <p className="muted">没有可用的设置页面</p>}
-      {hasPdf && <button data-ui="text-link" onClick={() => navigate(pdfPluginPath)}>打开 PDF 组件</button>}
-    </nav>}<section className="settings-content" aria-label={shownAppearance ? '外观' : page?.label || '设置内容'}>
+    <header className="settings-window-header"><h1 id="settings-title">{title}</h1>
+      {close && <button type="button" data-ui="icon" aria-label={pdfEntry ? '关闭 PDF 组件' : managerEntry ? '关闭模型管理' : '关闭设置'} onClick={close}><Icon name="close" /></button>}
+    </header>
+    <div className="settings-window-body">{showNavigation && <div className="settings-navigation">
+      {!managerEntry && <nav className="settings-category-navigation" aria-label="设置导航">
+        {items.map(item => <button key={item.id} type="button" data-ui="navigation"
+          className={item.id === id ? 'selected' : undefined} aria-current={item.id === id ? 'page' : undefined}
+          onClick={() => navigate(`/settings/${item.id}`)}>{item.label}</button>)}
+        {!items.length && <p className="muted">没有可用的设置页面</p>}
+      </nav>}
+      {links.length > 0 && <nav className="settings-resource-links" aria-label="相关管理入口">
+        {links.map(({ href, label }) => <a key={href} data-ui="text-link" href={`#${href}`}
+          onClick={event => {
+            if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            navigate(href)
+          }}>{label}</a>)}
+      </nav>}
+    </div>}<section className="settings-content" aria-label={items.find(item => item.id === id)?.label || page?.label || '设置内容'}>
       {capabilities.error && <ErrorBox message={capabilities.error}/>}
       {legacyPdfEntry && <p className="notice">PDF 资源准备已移至组件详情。{' '}
         <button data-ui="text-link" onClick={() => navigate(canonicalPdfDetail(path))}>使用新入口</button>
       </p>}
       {retained && <div role="alert" className="notice error">此设置插件已卸载，已禁止提交。可核对下方未保存内容后返回其他页面。</div>}
-      {shownAppearance ? appearance : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
+      {shownAppearance ? <div className="settings-preference-page">{appearance}</div>
+        : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
         available={!!active} onGuardChange={onGuardChange} refreshKey={refreshKey} confirmDiscard={confirmDiscard}
         pagePath={path} onPagePathChange={next => navigate(
           managerEntry ? next.replace(/^\/settings\/models(?=\?|$)/, '/models') : next,
@@ -97,5 +115,5 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
       <div className="row"><button ref={cancelButton} data-ui="secondary" onClick={() => answerConfirmation(false)}>继续编辑</button>
         <button data-ui="quiet" onClick={() => answerConfirmation(true)}>放弃修改</button></div>
     </section></div>}
-  </dialog>
+  </Surface>
 }
