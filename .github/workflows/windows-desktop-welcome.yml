@@ -9,6 +9,11 @@ on:
       - 'test/native/**'
       - '.github/workflows/windows-desktop-welcome.yml'
   workflow_dispatch:
+    inputs:
+      interact:
+        description: Exercise the desktop via the WebView2 debugger on a compatible runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,8 +41,13 @@ jobs:
           name: ivoraige-desktop-preview
           path: desktop/target/debug/ivoraige-desktop.exe
           retention-days: 7
-      - run: node test/native/welcome-windows.mjs
+      - name: Launch native workbench and settings-only with one owner
+        run: node test/native/owner-window-windows.mjs
+      - name: Verify browser interaction in the native windows
+        if: github.event_name == 'workflow_dispatch' && inputs.interact
+        run: node test/native/welcome-windows.mjs
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.interact
         with:
           name: desktop-welcome
           path: desktop-welcome.png

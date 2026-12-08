@@ -124,7 +124,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .on_page_load(move |_, payload| {
                     if diagnostics && matches!(payload.event(), PageLoadEvent::Finished)
                         && payload.url().origin() == load_origin {
-                        eprintln!("ivoraige desktop: owner page finished loading");
+                        eprintln!("ivoraige desktop: {} page finished loading", if settings_only { "settings" } else { "workbench" });
                     }
                 })
                 .build()?;
