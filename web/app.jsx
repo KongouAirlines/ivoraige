@@ -4,13 +4,14 @@ import { Settings } from './model-settings.jsx'
 import { RuntimeSettings } from './runtime-settings.jsx'
 import { sameModelManagerView } from './model-settings-state.mjs'
 import { PdfSettings } from './pdf-settings.jsx'
+import { PluginCatalog } from './plugin-catalog.jsx'
 import { SettingsWindow } from './settings-window.jsx'
 import { AppearanceSettings } from './appearance-settings.jsx'
 import { createSettingsRuntime } from './settings-runtime.mjs'
 import {
   isSettingsPath,
   isSettingsOverlayPath,
-  isModelManagerPath, isServicePath,
+  isModelManagerPath, isServicePath, isPluginListPath, canonicalPluginPath,
   isPdfDetailPath, pdfPluginPath, samePdfDetail,
   initialSettingsLocation,
   settingsLocation,
@@ -1315,8 +1316,13 @@ function App({ dataDomainRef }) {
   }, [dataDomainRef, taskId, projectLocation?.projectId])
   const settingsOpen = isSettingsOverlayPath(locationState.path)
   const servicePage = isServicePath(locationState.path)
+  const pluginPage = isPluginListPath(locationState.path) &&
+    (!isPdfDetailPath(locationState.path) || Array.isArray(capabilities.value?.plugins))
+  const catalogExists = useRef(false)
+  catalogExists.current = Array.isArray(capabilities.value?.plugins)
+  const hideWorkspace = servicePage || pluginPage
   const resourceEntry = isModelManagerPath(locationState.path) ? '/services'
-    : isPdfDetailPath(locationState.path) ? pdfPluginPath : path
+    : pluginPage ? '/plugins' : isPdfDetailPath(locationState.path) ? pdfPluginPath : path
   const locationRef = useRef(locationState)
   const captureRouteVisit = useCallback(() => {
     const visit = locationRef.current
@@ -1375,6 +1381,7 @@ function App({ dataDomainRef }) {
   const moveSettings = useCallback(
     async (next, { replace = false, confirmed = false } = {}) => {
       next = hashRoute(next)
+      if (catalogExists.current) next = canonicalPluginPath(next)
       if (settingsOnly && !isSettingsPath(next)) return
       const current = locationRef.current
       if (next === current.path) return
@@ -1393,6 +1400,12 @@ function App({ dataDomainRef }) {
     },
     [allowSettingsExit]
   )
+
+  useEffect(() => {
+    const next = canonicalPluginPath(locationState.path)
+    if (catalogExists.current && next !== locationState.path)
+      void moveSettings(next, { replace: true, confirmed: true })
+  }, [locationState.path, capabilities.value, moveSettings])
 
   // Every in-app link and programmatic navigation uses the same history writer.
   useEffect(() => {
@@ -1590,6 +1603,7 @@ function App({ dataDomainRef }) {
       ? [['/workbench', '工作台', '◫']]
       : []),
     ...(settingsPages.some(page => page.id === 'models') ? [['/services', '服务', 'model']] : []),
+    ...(capabilities.value?.plugins?.length ? [['/plugins', '插件', 'book']] : []),
   ]
 
   useEffect(() => {
@@ -1610,15 +1624,18 @@ function App({ dataDomainRef }) {
     {connected ? '已连接' : '正在连接'}
   </span>
 
-  const settingsSurface = settingsOpen ? (
+  const redirectingLegacyPlugin = catalogExists.current && canonicalPluginPath(locationState.path) !== locationState.path
+  const settingsSurface = settingsOpen && !pluginPage && !redirectingLegacyPlugin ? (
         <SettingsWindow
           runtime={settingsRuntime}
           path={locationState.path}
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
           navigate={moveSettings}
           standalone={settingsOnly || servicePage}
-          resourceLinks={!settingsOnly && !servicePage && settingsPages.some(page => page.id === 'models')
-            ? [{ href: '/services', label: '服务' }] : []}
+          resourceLinks={!settingsOnly && !servicePage ? [
+            ...(settingsPages.some(page => page.id === 'models') ? [{ href: '/services', label: '服务' }] : []),
+            ...(capabilities.value?.plugins?.length ? [{ href: '/plugins', label: '插件' }] : []),
+          ] : []}
           close={settingsOnly || servicePage ? undefined : closeSettings}
           confirmDiscard={confirmDiscard}
           confirmation={confirmation}
@@ -1675,7 +1692,12 @@ function App({ dataDomainRef }) {
           <div className="content-scroll">
             {capabilities.error && <ErrorBox message={capabilities.error} />}
             {servicePage && settingsSurface}
-            <div className="workspace-view" hidden={servicePage}>
+            {pluginPage && <PluginCatalog key={canonicalPluginPath(locationState.path).split('?')[0]}
+              path={canonicalPluginPath(locationState.path)} capabilities={capabilities.value}
+              api={api} Button={Button} ErrorBox={ErrorBox} refreshCapabilities={refreshCapabilities}
+              refreshKey={capabilityTick} onGuardChange={onGuardChange}
+              confirmation={confirmation} answerConfirmation={answerConfirmation} />}
+            <div className="workspace-view" hidden={hideWorkspace}>
             {path === '/translate' ? (
               <OrdinaryTranslation capabilities={capabilities.value} dataDomainRef={dataDomainRef}
                 settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion} />

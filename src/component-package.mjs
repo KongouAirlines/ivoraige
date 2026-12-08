@@ -69,7 +69,7 @@ async function githubFailure(response, subject, token) {
   const { status, headers } = response
   if (status === 401) return upstream(`${subject} failed (HTTP 401): ${token ?
     'saved GitHub token is invalid or expired; replace it or explicitly clear it to retry a public release anonymously' :
-    'GitHub requires authorization for this release; configure an optional token if you have access'}`)
+    'GitHub requires authorization for this release; use an official public release or a local package'}`)
   if (status === 404) return upstream(`${subject} failed (HTTP 404): check the repository and release version; this release may also be inaccessible${token ? ' with the saved token' : ' without a token'}`)
   if (status === 403 || status === 429) {
     let limited = status === 429 || headers.get('x-ratelimit-remaining') === '0' ||
@@ -80,9 +80,9 @@ async function githubFailure(response, subject, token) {
         limited = /rate limit|abuse detection|too many requests/i.test(body?.message ?? '')
       } catch { /* A body is not required for status handling. */ }
     }
-    if (limited) return upstream(`${subject} failed (HTTP ${status}): GitHub rate limit reached; retry later${token ? '' : ' or configure an optional GitHub token'}`)
+    if (limited) return upstream(`${subject} failed (HTTP ${status}): GitHub rate limit reached; retry later`)
     return upstream(`${subject} failed (HTTP 403): GitHub denied access; check ${token ?
-      'the saved token permissions' : 'whether this release requires a token'} and the release visibility`)
+      'the saved token permissions' : 'whether the release is public'} and the release visibility`)
   }
   return upstream(`${subject} failed (HTTP ${status})`)
 }

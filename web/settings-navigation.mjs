@@ -2,15 +2,19 @@ export const isSettingsPath = path => /^\/settings(?:\/|\?|$)/.test(path)
 export const isServicePath = path => path.split('?')[0] === '/services'
 export const isModelManagerPath = path => isServicePath(path) || path.split('?')[0] === '/models'
 export const pdfPluginPath = '/plugins/pdf'
+export const isPluginListPath = path => /^\/plugins(?:\/[^/?]+)?(?:\?|$)/.test(path)
+export const canonicalPluginPath = path => path.replace(/^\/(?:settings|plugins)\/pdf(?=\?|$)/, '/plugins/babeldoc')
 const isPdfPluginPath = path => path.split('?')[0] === pdfPluginPath
 const legacyPdfSettingsPath = '/settings/pdf'
 export const isLegacyPdfSettingsPath = path => path.split('?')[0] === legacyPdfSettingsPath
 export const canonicalPdfDetail = path => pdfPluginPath + path.slice(legacyPdfSettingsPath.length)
 export const isPdfDetailPath = path => isPdfPluginPath(path) || isLegacyPdfSettingsPath(path)
-export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path) || isPdfPluginPath(path)
+export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path) || isPluginListPath(path)
 export const settingsPageId = path => isModelManagerPath(path) ? 'models'
   : isPdfDetailPath(path) ? 'pdf' : path.split('?')[0].split('/')[2] || ''
-export const samePdfDetail = (current, next) => isPdfDetailPath(current) && isPdfDetailPath(next)
+export const samePdfDetail = (current, next) =>
+  /^\/plugins\/babeldoc(?:\?|$)/.test(canonicalPluginPath(current)) &&
+  /^\/plugins\/babeldoc(?:\?|$)/.test(canonicalPluginPath(next))
 
 // Model/connection and PDF have their own workspace entries and remain deep
 // linkable, but they are not application preference categories.

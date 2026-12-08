@@ -15,7 +15,6 @@ const shape = fields => z.object(fields).strict()
 export const parameters = {
   capabilities: shape({}),
   componentStatus: shape({}), componentCatalog: shape({}),
-  componentCredential: shape({ token: id }), componentCredentialClear: shape({}),
   componentInstall: shape({ id: z.literal('babeldoc') }),
   componentLocal: shape({ path: id }),
   componentTask: shape({ taskId: id }), componentCancel: shape({ taskId: id }),
@@ -116,7 +115,6 @@ export const results = {
     inputFormats: z.array(z.string()), outputFormats: z.array(z.string()) }),
   componentStatus: result({ installed: anyObject.nullable(), credentialConfigured: z.boolean() }),
   componentCatalog: result({ catalog: result({ components: z.array(z.unknown()) }) }),
-  componentCredential: result({ configured: z.boolean() }), componentCredentialClear: result({ configured: z.boolean() }),
   componentInstall: result({ taskId: id }), componentLocal: result({ taskId: id }),
   componentTask: componentTaskResult, componentCancel: componentTaskResult,
   importDocument: result({ taskId: id }),

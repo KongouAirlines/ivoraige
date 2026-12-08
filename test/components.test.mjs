@@ -168,7 +168,6 @@ test('local and release installs reject semver downgrades and retain the active 
     }
     let app = await boot(directory, fetcher)
     t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
-    await app.components.setToken('test-install-token')
     async function install() {
       const { taskId } = source === 'local' ? app.components.installLocal({ manifestPath: candidate.manifestPath }) : app.components.install()
       await app.components.jobs.wait(taskId, 30_000)
@@ -225,7 +224,6 @@ test('catalog and both installation sources reject a multi-version manifest befo
   }
   const app = await boot(directory, fetcher)
   t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
-  await app.components.setToken('test-catalog-token')
   await assert.rejects(app.components.catalog(), /Only one component version/)
   for (const source of ['local', 'release']) {
     const { taskId } = source === 'local' ? app.components.installLocal({ manifestPath }) : app.components.install()
@@ -308,7 +306,7 @@ test('cancellation is rejected once activation starts and shutdown waits for com
   assert.equal((await app.components.status()).installed.version, '0.6.4')
 })
 
-test('private release download uses token only on GitHub API request', async t => {
+test('retired component credentials never accompany public requests', async t => {
   const directory = await testDirectory('release')
   const { bytes, manifest } = await fixture(directory)
   const manifestBytes = Buffer.from(JSON.stringify(manifest))
@@ -328,14 +326,13 @@ test('private release download uses token only on GitHub API request', async t =
   }
   const app = await boot(directory, fetcher)
   t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
-  await app.components.setToken('private-example-token')
-  assert.equal((await app.components.status()).credentialConfigured, true)
+  await app.ctx.credentials.set('IVORAIGE_COMPONENTS_GITHUB_TOKEN', 'private-example-token')
+  assert.equal((await app.components.status()).credentialConfigured, false)
   assert.equal((await app.components.catalog()).components[0].id, 'babeldoc')
   const { taskId } = app.components.install()
   await app.components.jobs.wait(taskId, 30_000)
   assert.equal(app.components.getTask(taskId).state, 'completed', app.components.getTask(taskId).error)
-  assert.equal(requests.every(row => row.url.startsWith('https://api.github.com/') ?
-    row.authorization === 'Bearer private-example-token' : row.authorization === undefined), true)
+  assert.ok(requests.every(row => row.authorization === undefined))
   assert.doesNotMatch(JSON.stringify(await app.components.status()), /private-example-token/)
 })
 
@@ -364,38 +361,6 @@ test('anonymous catalog and installation omit Authorization on every request', a
   assert.ok(requests.some(row => row.url.startsWith('https://objects.githubusercontent.com/')))
   assert.ok(requests.every(row => !Object.hasOwn(row.headers, 'Authorization') && row.redirect === 'manual'))
   assert.equal((await app.components.status()).credentialConfigured, false)
-})
-
-test('explicitly clearing an invalid saved token restores anonymous installation after restart', async t => {
-  const directory = await testDirectory('clear-credential')
-  const { bytes, manifest } = await fixture(directory)
-  const manifestBytes = Buffer.from(JSON.stringify(manifest))
-  const authorizations = []
-  const fetcher = async (url, options) => {
-    authorizations.push(options.headers?.Authorization)
-    if (options.headers?.Authorization) return new Response(null, { status: 401 })
-    if (url.includes('/releases/tags/')) return new Response(JSON.stringify({ assets: [
-      { id: 1, name: 'components-manifest.json', size: manifestBytes.length },
-      { id: 2, name: 'babeldoc.tar.gz', size: bytes.length },
-    ] }))
-    return new Response(url.endsWith('/1') ? manifestBytes : bytes)
-  }
-  let app = await boot(directory, fetcher)
-  t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
-  await app.components.setToken('expired-test-token')
-  await assert.rejects(app.components.catalog(), /HTTP 401.*invalid or expired/)
-  assert.deepEqual(authorizations, ['Bearer expired-test-token'])
-  const cleared = await app.components.clearToken()
-  assert.equal(cleared.configured, false)
-  assert.equal((await app.components.status()).credentialConfigured, false)
-  await app.dispose()
-  app = await boot(directory, fetcher)
-  assert.equal((await app.components.status()).credentialConfigured, false)
-  assert.equal((await app.components.catalog()).components[0].id, 'babeldoc')
-  const { taskId } = app.components.install()
-  await app.components.jobs.wait(taskId, 30_000)
-  assert.equal(app.components.getTask(taskId).state, 'completed', app.components.getTask(taskId).error)
-  assert.ok(authorizations.slice(1).every(value => value === undefined))
 })
 
 test('release and asset HTTP failures give safe, actionable status guidance', async () => {
@@ -492,7 +457,6 @@ test('canceling a remote install stops the DSH job without changing selection', 
   })
   const app = await boot(directory, fetcher)
   t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
-  await app.components.setToken('private-example-token')
   const { taskId } = app.components.install()
   app.components.cancel(taskId)
   await app.components.jobs.wait(taskId, 30_000)

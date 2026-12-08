@@ -22,7 +22,7 @@ The goal is a shared foundation for people and AI: choose the capabilities you n
 
 *The 0.1.0 source workbench with the v1.4 watercolor UI. The sample shows the second paragraph of a field note and its manually entered English draft. The interface is primarily in Chinese.*
 
-Use **PDF components** in the WebUI to see PDF resource status or open the available installer. The old PDF settings bookmark still opens the same detail.
+Use **Plugins** for optional components and their actual installation methods. BabelDOC and MinerU are ordinary catalog entries; old PDF bookmarks still reach BabelDOC.
 
 The welcome page, documents, tasks, review and settings share light and dark themes in the browser and the Windows desktop preview. In review, the left column uses serif text for paragraph excerpts and monospaced numbers. A short brush mark identifies the current paragraph. The rounded search field accepts source text or a paragraph number such as `#3`. [Visual specification (中文)](docs/requirements/0.1.x/ui-style.md) · [Illustrated guide (PDF, 中文)](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 

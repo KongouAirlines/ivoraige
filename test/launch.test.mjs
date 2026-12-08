@@ -54,7 +54,7 @@ test('a native view pairs with the selected owner using its existing composition
   await assert.rejects(invalid, error => error.details?.reason === 'owner-config-mismatch')
 })
 
-test('stopped owner accepts a repository override without rebinding its data domain', async t => {
+test('a retired environment release source is ignored; explicit fixture composition remains independent', async t => {
   const defer = createCleanup(t)
   const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-repository-'))
   defer(() => rm(dataDir, { recursive: true, force: true }))
@@ -67,7 +67,7 @@ test('stopped owner accepts a repository override without rebinding its data dom
   const first = await launchInTest(t, { dataDir, open: false })
   if (!first) return
   defer(() => first.close())
-  assert.equal((await first.app.operations.invoke('componentStatus')).repository, 'example/components')
+  assert.equal((await first.app.operations.invoke('componentStatus')).repository, 'KongouAirlines/ivoraige')
   const domain = first.dataDomainRef
   await first.close()
   // Capture every successful launch before any assertions: an obsolete
@@ -90,7 +90,9 @@ test('first launch keeps text usable without PDF and reuses the same running wor
   assert.ok(capabilities.features.includes('component-installation'))
   assert.ok(capabilities.inputFormats.includes('txt'))
   assert.ok(!capabilities.inputFormats.includes('pdf'))
-  assert.ok(capabilities.settingsPages.some(page => page.id === 'pdf'))
+  const optional = capabilities.plugins.filter(row => row.category === 'PDF')
+  assert.deepEqual(optional.map(row => row.id), ['babeldoc', 'mineru'])
+  assert.ok(optional.every(row => !row.enabled && row.readiness === 'unavailable'))
   const second = await launch({ dataDir, opener: url => opened.push(url) })
   assert.equal(second.reused, true)
   assert.equal(second.url, first.url)

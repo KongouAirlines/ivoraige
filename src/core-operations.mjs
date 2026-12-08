@@ -1,5 +1,6 @@
 import { KernelError } from './errors.mjs'
 import { parameters, results, paginate, taskView, canonicalInputFormats } from './protocol.mjs'
+import { pluginCatalog } from './plugin-catalog.mjs'
 import { resourcePolicy } from './resource-policy.mjs'
 import { ordinaryCandidate, describeOrdinaryPreview, runOrdinaryPreview } from './ordinary-tools.mjs'
 
@@ -19,7 +20,7 @@ function capabilityHandlers(ctx, ops) {
           ? ['translation-run-overrides'] : []),
         ...(ctx.get('ivoraige.components') ? ['component-installation'] : []),
         ...(settingsPages.length ? ['settings'] : []),
-      ], settingsPages,
+      ], settingsPages, plugins: await pluginCatalog(components, ctx.get('ivoraige.components')),
       inputFormats: canonicalInputFormats(parser?.listFormats() ?? []),
       outputFormats: ctx.get('ivoraige.outputs').listFormats(), components,
       capabilities: ctx.get('ivoraige.capabilities')?.list() ?? [],
@@ -139,8 +140,6 @@ function componentHandlers(ops) {
   return {
     componentStatus: async () => ops.components().status(),
     componentCatalog: async () => ({ catalog: await ops.components().catalog() }),
-    componentCredential: async p => ops.components().setToken(p.token),
-    componentCredentialClear: async () => ops.components().clearToken(),
     componentInstall: async p => ops.components().install(p),
     componentLocal: async p => ops.components().installLocal({ manifestPath: p.path }),
     componentTask: async p => ({ task: await ops.components().getTask(p.taskId) }),

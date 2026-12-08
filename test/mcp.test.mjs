@@ -372,7 +372,7 @@ test('SDK HTTP clients share documents, frozen outputs, and durable tasks', asyn
   await failure(reopened, 'snapshot_delete', { docId, snapshotId: exported.snapshotId }, 'CONFLICT')
 })
 
-test('MCP component credential clear uses the shared operation', async t => {
+test('MCP advertises component status but no retired credential tools', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-mcp-components-'))
   let f
   try {
@@ -387,10 +387,8 @@ test('MCP component credential clear uses the shared operation', async t => {
   t.after(() => rm(directory, { recursive: true, force: true }))
   const connection = await f.connect()
   const names = (await connection.listTools()).tools.map(tool => tool.name)
-  assert.ok(names.includes('ivoraige_component_credential_clear'))
-  await call(connection, 'component_credential', { token: 'test-component-token' })
-  assert.equal((await call(connection, 'component_status')).credentialConfigured, true)
-  assert.equal((await call(connection, 'component_credential_clear')).configured, false)
+  assert.ok(names.includes('ivoraige_component_status'))
+  assert.ok(!names.some(name => name.includes('component_credential')))
   assert.equal((await call(connection, 'component_status')).credentialConfigured, false)
 })
 

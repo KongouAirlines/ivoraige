@@ -39,8 +39,6 @@ const aliases = {
   setCredential: ['credential_set', 'Store a user-authorized model credential through DSH.'],
   componentStatus: ['component_status', 'Read optional component status.'],
   componentCatalog: ['component_catalog', 'Query the configured release catalog.'],
-  componentCredential: ['component_credential', 'Save a user-provided component token.'],
-  componentCredentialClear: ['component_credential_clear', 'Remove the component token.'],
   componentInstall: ['component_install', 'Install the official PDF component; requires explicit user intent.'],
   componentLocal: ['component_local', 'Install the official PDF component from a local manifest.'],
   componentTask: ['component_task', 'Read a component installation task.'],

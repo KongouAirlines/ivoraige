@@ -55,10 +55,10 @@ test('HTTP component routes expose local install and task state without a token'
   assert.equal(before.credentialConfigured, false)
   const catalog = await fetch(`${server.url}/api/components/catalog`, { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: '{}' })
-  assert.equal(catalog.status, 502)
+  assert.equal(catalog.status, 503)
   const catalogError = (await catalog.json()).error
-  assert.equal(catalogError.code, 'UPSTREAM_FAILURE')
-  assert.match(catalogError.message, /HTTP 404.*repository and release version/)
+  assert.equal(catalogError.code, 'COMPONENT_MISSING')
+  assert.match(catalogError.message, /official public component catalog/)
 
   const started = await (await fetch(`${server.url}/api/components/local`, { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: manifestPath }) })).json()
@@ -74,15 +74,9 @@ test('HTTP component routes expose local install and task state without a token'
   const canceled = await (await fetch(`${server.url}/api/components/tasks/${started.taskId}/cancel`,
     { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()
   assert.equal(canceled.task.state, 'completed')
-  const credential = await fetch(`${server.url}/api/components/credential`, { method: 'POST',
-    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'private-test-token' }) })
-  assert.equal(credential.status, 200)
-  const configured = await (await fetch(`${server.url}/api/components`)).json()
-  assert.equal(configured.credentialConfigured, true)
-  assert.doesNotMatch(JSON.stringify(configured), /private-test-token/)
-  const cleared = await fetch(`${server.url}/api/components/credential`, { method: 'DELETE' })
-  assert.equal(cleared.status, 200)
-  assert.equal((await cleared.json()).configured, false)
+  const retired = await fetch(`${server.url}/api/components/credential`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'legacy-client-token' }) })
+  assert.equal(retired.status, 404)
   assert.equal((await app.components.status()).credentialConfigured, false)
 })
 
@@ -114,8 +108,8 @@ test('local CLI waits for installer success and exits 4 on verified package fail
   assert.equal(goodOutput.lines()[1].task.restartRequired, true)
   const clearOutput = sink()
   assert.equal(await runCli(['--store', join(good, 'records.sqlite'), 'components', 'credential-clear'],
-    clearOutput), 0, clearOutput.errors())
-  assert.equal(clearOutput.lines()[0].configured, false)
+    clearOutput), 2)
+  assert.match(clearOutput.errors(), /Unknown components command/)
 
   const badPath = await packageFixture(bad, { wrongDigest: true })
   const badOutput = sink()
@@ -141,10 +135,9 @@ test('app shutdown cancels an in-flight component download before disposing DSH'
     }, { once: true })
   })
   const config = { store: join(root, 'records.sqlite'), settingsDir: join(root, 'settings'),
-    components: { directory: join(root, 'components'), fetcher } }
+    components: { directory: join(root, 'components'), releaseTag: 'v1.0.0', fetcher } }
   let app = await createApp(config)
   t.after(async () => { if (app) await app.dispose(); await rm(root, { recursive: true, force: true }) })
-  await app.components.setToken('private-test-token')
   app.components.install()
   await requested
   await app.dispose()

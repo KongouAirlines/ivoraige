@@ -11,7 +11,7 @@ import { waitForDeadline } from './host-deadline.mjs'
 import { waitForJob } from './job-wait.mjs'
 import { COMPONENT_SETTINGS_NS } from './component-settings.mjs'
 import { downloadAsset, extractVerifiedArchive, fetchRelease, findAsset, findComponent,
-  inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath, TOKEN_REF } from './component-package.mjs'
+  inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath } from './component-package.mjs'
 
 const terminal = new Set(['completed', 'failed', 'killed'])
 
@@ -25,7 +25,7 @@ async function publishDirectory(source, destination) {
 }
 
 export class Components extends Service {
-  static inject = ['jobs', 'credentials', 'settings', 'ivoraige.componentsSettings']
+  static inject = ['jobs', 'settings', 'ivoraige.componentsSettings']
 
   constructor(ctx, config = {}) {
     super(ctx, 'ivoraige.components')
@@ -44,35 +44,6 @@ export class Components extends Service {
     }))
     this.detachController = this.jobs.attachController('ivoraige component installs')
     ctx.effect(() => () => this.detachController(), 'component install controller')
-  }
-
-  async token() {
-    return (await this.ctx.credentials.resolve(TOKEN_REF))?.value ?? null
-  }
-
-  async setToken(value) {
-    if (typeof value !== 'string' || !value.trim()) {
-      throw new KernelError('INVALID_ARGUMENT', 'GitHub token must be a nonempty string')
-    }
-    await this.ctx.credentials.set(TOKEN_REF, value.trim())
-    this.changed()
-    return this.ctx.credentials.describe(TOKEN_REF)
-  }
-
-  async clearToken() {
-    const current = await this.ctx.credentials.describe(TOKEN_REF)
-    if (current.configured && current.writable === false) {
-      throw new KernelError('PRECONDITION_FAILED',
-        'A GitHub token is supplied by the launching environment; remove it there before anonymous access')
-    }
-    await this.ctx.credentials.unset(TOKEN_REF)
-    this.changed()
-    const description = await this.ctx.credentials.describe(TOKEN_REF)
-    if (description.configured) {
-      throw new KernelError('PRECONDITION_FAILED',
-        'A GitHub token is still supplied by the environment; remove it there before anonymous access')
-    }
-    return description
   }
 
   async getInstalledPdf() {
@@ -94,15 +65,15 @@ export class Components extends Service {
     const installed = await this.getInstalledPdf()
     const latestTaskId = [...this.tasks.keys()].at(-1)
     return { installed, unavailable: selected && !installed ? 'Selected PDF component is missing or invalid' : null,
-      credentialConfigured: Boolean((await this.ctx.credentials.describe(TOKEN_REF))?.configured),
+      credentialConfigured: false, // Compatibility field; release credentials are no longer read or used.
       repository: this.repository, releaseTag: this.releaseTag ?? null,
       restartRequired: [...this.tasks.values()].some(row => row.restartRequired),
       task: latestTaskId ? this.getTask(latestTaskId) : null }
   }
 
   async release(signal) {
-    const token = await this.token()
-    const release = await fetchRelease(this.fetcher, this.repository, this.releaseTag, token, signal)
+    if (!this.releaseTag) throw new KernelError('COMPONENT_MISSING', 'No official public component catalog is configured')
+    const release = await fetchRelease(this.fetcher, this.repository, this.releaseTag, null, signal)
     const manifestAsset = release.assets.find(asset => asset.name === MANIFEST_NAME)
     if (!manifestAsset || !Number.isSafeInteger(manifestAsset.id) ||
         !Number.isSafeInteger(manifestAsset.size) || manifestAsset.size > 1024 * 1024) {
@@ -111,8 +82,8 @@ export class Components extends Service {
     const temporary = await mkdtemp(join(this.directory, '.catalog-'))
     try {
       const path = join(temporary, MANIFEST_NAME)
-      await downloadAsset(this.fetcher, this.repository, manifestAsset, token, path, signal)
-      return { release, manifest: await loadManifest(path), token }
+      await downloadAsset(this.fetcher, this.repository, manifestAsset, null, path, signal)
+      return { release, manifest: await loadManifest(path) }
     } finally { await rm(temporary, { recursive: true, force: true }) }
   }
 
@@ -208,9 +179,9 @@ export class Components extends Service {
   async performInstall(input, job, signal, state) {
     await mkdir(this.directory, { recursive: true })
     job.updateProgress('正在读取组件清单')
-    let manifest, release, token
+    let manifest, release
     if (input.source === 'local') manifest = await loadManifest(input.manifestPath)
-    else ({ manifest, release, token } = await this.release(signal))
+    else ({ manifest, release } = await this.release(signal))
     const component = findComponent(manifest, input)
     const installed = await this.getInstalledPdf()
     if (installed && lt(component.version, installed.version)) {
@@ -229,7 +200,7 @@ export class Components extends Service {
         const archive = join(stage, descriptor.name)
         if (input.source === 'local') await this.stageLocal(
           join(dirname(input.manifestPath), descriptor.name), archive, descriptor, signal)
-        else await downloadAsset(this.fetcher, this.repository, findAsset(release, descriptor), token,
+        else await downloadAsset(this.fetcher, this.repository, findAsset(release, descriptor), null,
           archive, signal, descriptor, bytes => job.updateProgress(
             `${display}下载与校验：${(bytes / 1024 ** 2).toFixed(1)} / ${(descriptor.size / 1024 ** 2).toFixed(1)} MiB`))
         job.updateProgress(`正在解压${display}包`)

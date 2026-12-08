@@ -108,8 +108,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       await ctx.plugin(JobsLocal, { maxConcurrentJobsPerOwner: 1 })
       if (components !== undefined) {
         const { Components } = await import('./components.mjs')
-        await ctx.plugin(Components, { repository: process.env.IVORAIGE_COMPONENTS_REPOSITORY ?? 'KongouAirlines/ivoraige',
-          releaseTag: process.env.IVORAIGE_RELEASE_TAG ?? 'v0.1.0-dev.0', ...components })
+        await ctx.plugin(Components, components)
         pdf ??= await ctx.get('ivoraige.components').getInstalledPdf() ?? undefined
       }
       if (pdf !== undefined) await ctx.plugin(Pdf, { ...pdf,
