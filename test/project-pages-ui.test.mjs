@@ -86,7 +86,7 @@ test('offline project UI creates through the operation and imports once with exp
   doc.querySelector('.project-create').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
   const input = await until(() => doc.querySelector('.project-detail input[type=file]'))
   assert.equal(doc.querySelector('nav[aria-label="主导航"] a[href="#/tasks"]'), null)
-  assert.ok(doc.querySelector('a.task-indicator[href="#/tasks"]'))
+  assert.equal(doc.querySelector('a.task-indicator[href="#/tasks"]'), null)
   assert.deepEqual(state.creates, [{ title: 'Reading' }])
   assert.equal(doc.querySelector('.project-detail h1').textContent, project.title)
   Object.defineProperty(input, 'files', { value: [new window.File(['Notes.'], 'notes.txt')] })

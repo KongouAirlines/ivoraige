@@ -41,7 +41,10 @@ function mount(t, hash, record, { saved, domain = 'test-domain', view = '', proj
     } else if (path === '/api/capabilities') {
       value = { features: ['documents', 'tasks', 'workbench', ...(projects.length ? ['projects'] : [])],
         operations: [{ id: 'importDocument', available: canImport }], inputFormats: ['txt'], settingsPages: [] }
-    } else if (path === '/api/tasks/' + record.id) value = { task: record }
+    } else if (path === '/api/tasks/' + record.id || path === `/api/projects/${record.projectId}/tasks/${record.id}`) value = { task: record }
+    else if (projects.some(project => path === `/api/projects/${project.id}`))
+      value = { project: projects.find(project => path === `/api/projects/${project.id}`) }
+    else if (record.projectId && path === `/api/projects/${record.projectId}/tasks`) value = { items: [record], nextCursor: null }
     else value = { items: path === '/api/tasks' ? [record] : path === '/api/projects' ? projects : [], nextCursor: null }
     return { ok: true, status: 200, json: async () => value }
   }
@@ -142,4 +145,23 @@ test('the desktop view keeps the same left rail, uses project task paths, and hi
   doc.querySelector('.welcome-page a[href="#/projects?new=1"]').click()
   await until(() => doc.activeElement?.id === 'project-title')
   assert.equal(window.location.hash, '#/projects?new=1')
+})
+
+test('homepage waits for the explicit project destination before sending an import', async t => {
+  const project = { id: 'p-one', title: 'My project', updatedAt: '2026-12-01T09:00:00Z' }
+  const { window, doc, imports } = mount(t, '#/', { ...task, projectId: project.id }, { projects: [project] })
+  await until(() => doc.querySelector('.welcome-page a[href="#/projects/p-one"]'))
+  const input = doc.querySelector('input[type=file]')
+  Object.defineProperty(input, 'files', { value: [new window.File(['Notes.'], 'notes.txt')] })
+  input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  const destination = await until(() => [...doc.querySelectorAll('.upload-options select')]
+    .find(select => select.querySelector('option[value="p-one"]')))
+  destination.value = 'p-one'
+  destination.dispatchEvent(new window.Event('change', { bubbles: true }))
+  assert.deepEqual(imports, [])
+  doc.querySelector('.upload-confirm button').click()
+  await until(() => window.location.hash === '#/projects/p-one/tasks/import.notes' && doc.querySelector('.task-card'))
+  assert.equal(imports.length, 1)
+  assert.equal(imports[0].projectId, 'p-one')
+  assert.equal(imports[0].background, true)
 })
