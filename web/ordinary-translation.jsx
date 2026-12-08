@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, allPages, query } from './client.mjs'
 import { ownerFetch } from './host-session.mjs'
@@ -238,7 +238,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     return () => window.removeEventListener('beforeunload', before)
   }, [dirty, manual, source, session, differs])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     rewriteRequest.current?.abort(); rewriteRequest.current = null
     setRewriteBusy(false); setRewrite(null); setRange(null); selectionIdentity.current = null
   }, [editIdentity])
