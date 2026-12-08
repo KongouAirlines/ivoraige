@@ -42,15 +42,16 @@ test('capabilities settings entry follows model and PDF pages independently', as
   t.after(() => rm(directory, { recursive: true, force: true }))
   const cases = [
     [{}, []],
-    [{ settingsDir: join(directory, 'models') }, ['models', 'runtime']],
+    [{ settingsDir: join(directory, 'models') }, ['general', 'models', 'runtime']],
     [{ pdf: { command: 'missing' } }, ['pdf']],
-    [{ settingsDir: join(directory, 'both'), pdf: { command: 'missing' } }, ['models', 'runtime', 'pdf']],
+    [{ settingsDir: join(directory, 'both'), pdf: { command: 'missing' } }, ['general', 'models', 'runtime', 'pdf']],
   ]
   for (const [options, expected] of cases) {
     const app = await createApp({ store: join(directory, `${expected.join('-') || 'none'}.sqlite`), ...options })
     try {
       const { settingsPages, features } = await app.operations.invoke('capabilities')
       assert.deepEqual(settingsPages.map(page => page.id), expected)
+      if (expected.includes('general')) assert.deepEqual(settingsPages.find(page => page.id === 'general').labels, { en: 'General', zh: '通用' })
       if (expected.includes('models')) assert.equal(settingsPages.find(page => page.id === 'models').label, '模型')
       assert.equal(features.includes('settings'), expected.length > 0)
       if (expected.includes('pdf')) assert.equal((await app.operations.invoke('capabilities')).components.babeldoc.state, 'unchecked')
@@ -73,7 +74,7 @@ test('a profile created before settings pages upgrades without losing its saved 
   const bundle = join(directory, 'node_modules', 'ivoraige-model-settings', 'cordis.patch.yml')
   const patch = JSON.parse(await readFile(bundle, 'utf8'))
   patch[0].insert = patch[0].insert.filter(item => item.id !== 'settings-pages')
-  const savedPatch = patch.filter(step => !step.insert?.some(item => item.id === 'ivoraige-runtime'))
+  const savedPatch = patch.filter(step => !step.insert?.some(item => ['ivoraige-runtime', 'locale'].includes(item.id)))
   await writeFile(bundle, JSON.stringify(savedPatch) + '\n')
 
   boot = await bootModelSettings({ directory })
@@ -85,10 +86,10 @@ test('a profile created before settings pages upgrades without losing its saved 
   assert.deepEqual(after.selected, before.selected)
   assert.deepEqual(after.savedModels, before.savedModels)
   assert.deepEqual(after.routes, before.routes)
-  assert.deepEqual(boot.ctx.get('ivoraige.settingsPages').list().map(page => page.id), ['models', 'runtime'])
+  assert.deepEqual(boot.ctx.get('ivoraige.settingsPages').list().map(page => page.id), ['general', 'models', 'runtime'])
   await boot.dispose()
   boot = await bootModelSettings({ directory })
-  assert.deepEqual(boot.ctx.get('ivoraige.settingsPages').list().map(page => page.id), ['models', 'runtime'])
+  assert.deepEqual(boot.ctx.get('ivoraige.settingsPages').list().map(page => page.id), ['general', 'models', 'runtime'])
 })
 
 test('second DSH mutation failure reports persisted route and preserves the failed selection', async t => {

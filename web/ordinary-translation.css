@@ -41,7 +41,7 @@
 }
 .ordinary-language-pair label > span:first-child,
 .ordinary-segment > span:first-child {
-  font-size: .82rem;
+  font: 400 var(--ui-label)/1.35 var(--ui);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -70,7 +70,7 @@
   block-size: 2.75rem;
   padding-inline: .2rem;
 }
-.ordinary-pane-head > label:first-child { font-weight: 650; white-space: nowrap; }
+.ordinary-pane-head > label:first-child { font: 500 var(--ui-label)/1.35 var(--ui); white-space: nowrap; }
 .ordinary-segment .select-wrap { min-width: 0; }
 .ordinary-segment select { max-width: min(22ch, 100%); }
 .ordinary-pane textarea {
@@ -80,9 +80,7 @@
   block-size: clamp(16rem, 42vh, 30rem);
   min-block-size: 10rem;
   padding: .75rem .8rem;
-  font: inherit;
-  font-size: 1.06rem;
-  line-height: 1.65;
+  font: var(--passage);
   resize: vertical;
   tab-size: 4;
 }
@@ -96,7 +94,7 @@
 .ordinary-service { flex-wrap: wrap; }
 .ordinary-service .select-wrap { min-width: 0; }
 .ordinary-service select { inline-size: clamp(10rem, 34vw, 32rem); max-inline-size: 100%; text-overflow: ellipsis; }
-.ordinary-service label > span:first-child { flex: none; font-size: .82rem; color: var(--muted); }
+.ordinary-service label > span:first-child { flex: none; font: 400 var(--ui-label)/1.35 var(--ui); color: var(--muted); }
 .ordinary-preview {
   min-width: 0;
   padding: .55rem .7rem;
@@ -111,7 +109,7 @@
   border: 1px solid var(--line);
   border-radius: .5rem;
 }
-.ordinary-translation pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }
+.ordinary-translation pre { font: var(--context-passage); white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }
 .ordinary-links { justify-content: space-between; align-items: start; }
 .ordinary-selection { display: grid; gap: .5rem; margin-top: .35rem; }
 .ordinary-selection input { width: 100%; }

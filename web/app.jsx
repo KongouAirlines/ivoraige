@@ -1,3 +1,6 @@
+import { GeneralSettings } from './general-settings.jsx'
+import { LocaleContext, useInterfaceLocale, useLocale } from './interface-locale.jsx'
+import { workbenchLocale } from './locale.mjs'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Settings } from './model-settings.jsx'
@@ -24,7 +27,7 @@ import {
 } from './settings-navigation.mjs'
 import { api, allPages, query, observeOwnerState } from './client.mjs'
 import { navigate, openImported, taskPath, projectPath, projectTaskPath, projectLocationFromPath, taskIdFromPath, rememberTask, restoreTaskLocation } from './navigation.mjs'
-import { Button, Empty, ErrorBox, fmt, Icon, kindNames, SearchInput, Select, status, Toast, useMediaQuery, useRemote } from './ui.jsx'
+import { Button, Empty, ErrorBox, Icon, kindNames, SearchInput, Select, status, Toast, useMediaQuery, useRemote } from './ui.jsx'
 import { Upload } from './document-upload.jsx'
 import { Welcome } from './welcome.jsx'
 import { OrdinaryTranslation } from './ordinary-translation.jsx'
@@ -49,7 +52,6 @@ const revisionStatus = s => (
   </span>
 )
 
-const usage = n => (n == null ? '未知' : n.toLocaleString())
 
 const desktopView = new URLSearchParams(location.search).get('view')
 const settingsOnly = desktopView === 'desktop-settings'
@@ -93,6 +95,8 @@ function PdfCoverage({ coverage, warnings = [] }) {
 }
 
 function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false }) {
+  const { t, date: fmt, number } = useLocale()
+  const usage = n => n == null ? t('Unknown') : number(n)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -119,37 +123,37 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
     <article className="task-card">
       <div className="row spread">
         <div>
-          <span className="eyebrow">{kindNames[task.kind] || task.kind}</span>
-          <h3><a data-ui="document" href={`#${projectId ? projectTaskPath(projectId, task.id) : taskPath(task.id)}`}>{task.label || task.id}</a></h3>
+          <span className="eyebrow">{kindNames[task.kind] ? t(kindNames[task.kind]) : task.kind}</span>
+          <h3><a data-ui="document" href={`#${projectId ? projectTaskPath(projectId, task.id) : taskPath(task.id)}`}>{task.label || <code>{task.id}</code>}</a></h3>
         </div>
         {status(task.state)}
       </div>
       <p className="muted">
         {documentId ? (
-          <a data-ui="text-link" href={`#/workbench/${encodeURIComponent(documentId)}`}>打开文档 →</a>
+          <a data-ui="text-link" href={`#/workbench/${encodeURIComponent(documentId)}`}>{t('Open document →')}</a>
         ) : task.kind === 'import' ? (
-          ['queued', 'running'].includes(task.state) ? '等待导入结果' : '没有结果文档'
+          ['queued', 'running'].includes(task.state) ? t('Waiting for import') : t('No resulting document')
         ) : (
-          '等待文档'
+          t('Waiting for document')
         )}{' '}
         · {fmt(task.createdAt)}
       </p>
-      <div data-ui="progress" className="track" role="progressbar" aria-label="任务进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      <div data-ui="progress" className="track" role="progressbar" aria-label={t('Task progress')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
         <i style={{ width: `${pct}%` }} />
       </div>
       <div className="row spread small">
         <span>
-          {{ complete: '完成', translate: '翻译', export: '导出', import: '导入' }[p.stage] ||
+          {{ complete: t('Complete'), translate: t('Translate'), export: t('Export'), import: t('Import') }[p.stage] ||
             p.stage ||
-            '准备中'}{' '}
-          · {p.done ?? 0}/{p.total ?? 0}
+            t('Preparing')}{' '}
+          · {number(p.done ?? 0)}/{number(p.total ?? 0)}
         </span>
         <span>{pct}%</span>
       </div>
       {task.error && <ErrorBox message={`${task.error.stage}: ${task.error.message}`} />}
       {task.warnings?.length > 0 && (
         <div className="notice" role="status">
-          <strong>导出提示</strong>
+          <strong>{t('Export notes')}</strong>
           {task.warnings.map((warning, i) => (
             <p key={i}>{warning}</p>
           ))}
@@ -157,41 +161,41 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
       )}
       <div className="metrics">
         <span>
-          模型调用 <b>{usage(task.stats?.llmCalls)}</b>
+          {t('Model calls')} <b>{usage(task.stats?.llmCalls)}</b>
         </span>
         <span>
-          复用单位 <b>{usage(task.stats?.reusedUnits)}</b>
+          {t('Reused units')} <b>{usage(task.stats?.reusedUnits)}</b>
         </span>
         <span>
-          输入 token <b>{usage(task.stats?.tokens?.translation?.input)}</b>
+          {t('Input tokens')} <b>{usage(task.stats?.tokens?.translation?.input)}</b>
         </span>
         <span>
-          输出 token <b>{usage(task.stats?.tokens?.translation?.output)}</b>
+          {t('Output tokens')} <b>{usage(task.stats?.tokens?.translation?.output)}</b>
         </span>
       </div>
       <div className="row action-row">
         {!readOnly && task.state === 'running' && task.kind !== 'import' && (
           <Button variant="secondary" busy={busy} onClick={() => action('pause')}>
-            暂停
+            {t('Pause')}
           </Button>
         )}
         {!readOnly && ['paused', 'failed'].includes(task.state) && task.kind !== 'import' && (
           <Button variant="secondary" busy={busy} onClick={() => action('resume')}>
-            恢复
+            {t('Resume')}
           </Button>
         )}
         {!readOnly && task.state === 'failed' && (
           <Button variant="quiet" busy={busy} onClick={() => action('abandon')}>
-            放弃任务
+            {t('Abandon task')}
           </Button>
         )}
         {!readOnly && ['queued', 'running', 'paused'].includes(task.state) && (
           <Button variant="quiet" busy={busy} onClick={() => action('cancel')}>
-            取消
+            {t('Cancel')}
           </Button>
         )}
         {task.error?.unitId && task.docId && (
-          <a data-ui="text-link" href={`#/workbench/${task.docId}?unit=${task.error.unitId}`}>查看出错段落 →</a>
+          <a data-ui="text-link" href={`#/workbench/${task.docId}?unit=${task.error.unitId}`}>{t('View failed segment →')}</a>
         )}
       </div>
       <ErrorBox message={error} />
@@ -200,20 +204,22 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
 }
 
 function TaskDetail({ id, epoch }) {
+  const { t } = useLocale()
   const [refresh, setRefresh] = useState(0)
   const data = useRemote(() => api(`/tasks/${encodeURIComponent(id)}`), [id, epoch, refresh])
   const retry = () => setRefresh(n => n + 1)
   return <main className="page task-detail">
-    <a data-ui="quiet" href="#/tasks" className="back-to-tasks"><Icon name="back" />所有任务</a>
-    <h1>任务详情</h1>
-    <p className="task-reference">任务编号 <code>{id}</code></p>
-    {data.value?.task?.projectId && <a data-ui="text-link" href={`#${projectPath(data.value.task.projectId)}`}>所属项目</a>}
+    <a data-ui="quiet" href="#/tasks" className="back-to-tasks"><Icon name="back" />{t('View all tasks')}</a>
+    <h1>{t('Task details')}</h1>
+    <p className="task-reference">{t('Task ID')} <code>{id}</code></p>
+    {data.value?.task?.projectId && <a data-ui="text-link" href={`#${projectPath(data.value.task.projectId)}`}>{t('Parent project')}</a>}
     {data.error ? <ErrorBox message={data.error} onRetry={retry} /> :
-      data.value?.task ? <TaskCard task={data.value.task} refresh={retry} /> : <p role="status">正在读取任务…</p>}
+      data.value?.task ? <TaskCard task={data.value.task} refresh={retry} /> : <p role="status">{t('Loading tasks…')}</p>}
   </main>
 }
 
 function ArtifactItem({ artifact }) {
+  const { date: fmt } = useLocale()
   return (
     <div>
       <a data-ui="text-link" className="artifact" href={`/api/artifacts/${artifact.id}/download`}>
@@ -231,21 +237,23 @@ function ArtifactItem({ artifact }) {
 }
 
 function DocumentCard({ doc }) {
+  const { t, date: fmt, number } = useLocale()
   return (
     <a data-ui="document" className="doc-card" href={`#/workbench/${doc.id}`}>
       <div className="doc-mark">{doc.format?.toUpperCase()}</div>
       <strong>{doc.title}</strong>
       <span className="muted">
-        {doc.language?.toUpperCase()} · {doc.unitCount} 个单位
+        {doc.language?.toUpperCase()} · {t(doc.unitCount === 1 ? '{count} unit' : '{count} units', { count: number(doc.unitCount) })}
       </span>
       <span className="doc-bottom">
-        {fmt(doc.importedAt)} <b>打开工作台 →</b>
+        {fmt(doc.importedAt)} <b>{t('Open workbench →')}</b>
       </span>
     </a>
   )
 }
 
 function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
+  const { t, number } = useLocale()
   const docs = useRemote(() => allPages('/documents'), [epoch])
   const [search, setSearch] = useState('')
   const visible = (docs.value || []).filter(d =>
@@ -256,11 +264,11 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
     <div className="page">
       <div className="page-head">
         <div>
-          <span className="eyebrow">LIBRARY</span>
-          <h1>文档</h1>
-          <p>所有导入材料及其翻译记录。</p>
+          <span className="eyebrow">{t('Library')}</span>
+          <h1>{t('Documents')}</h1>
+          <p>{t('Imported documents and their translation records.')}</p>
         </div>
-        <span className="count"><span className="numeric">{docs.value?.length ?? '—'}</span> 份文档</span>
+        <span className="count">{t(docs.value?.length === 1 ? '{count} document' : '{count} documents', { count: docs.value ? number(docs.value.length) : '—' })}</span>
       </div>
       <Upload
         compact
@@ -273,13 +281,13 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
         <SearchInput
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="搜索标题或来源…"
-          aria-label="搜索文档"
+          placeholder={t('Search titles or sources…')}
+          aria-label={t('Search documents')}
         />
       </div>
       <ErrorBox message={docs.error} />
       {!docs.value ? (
-        <div className="skeleton">正在读取文档…</div>
+        <div className="skeleton">{t('Loading documents…')}</div>
       ) : visible.length ? (
         <div className="doc-grid">
           {visible.map(d => (
@@ -288,8 +296,8 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
         </div>
       ) : (
         <Empty
-          title={search ? '没有匹配的文档' : '还没有文档'}
-          detail={search ? '试试其他关键词。' : '在上方导入支持的文档。'}
+          title={search ? t('No matching documents') : t('No documents yet')}
+          detail={search ? t('Try a different search.') : t('Import a supported document above.')}
         />
       )}
     </div>
@@ -297,6 +305,7 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
 }
 
 function Tasks({ data, refresh }) {
+  const { t } = useLocale()
   const [filter, setFilter] = useState('all')
   const visible = (data.value || [])
     .filter(t => filter === 'all' || t.state === filter)
@@ -307,18 +316,18 @@ function Tasks({ data, refresh }) {
       <div className="page-head">
         <div>
           <span className="eyebrow">ACTIVITY</span>
-          <h1>任务</h1>
-          <p>翻译进度、导出产物与模型用量。</p>
+          <h1>{t('Tasks')}</h1>
+          <p>{t('Translation progress, exported files and model usage.')}</p>
         </div>
       </div>
       <div className="tabs">
         {[
-          ['all', '全部'],
-          ['abandoned', '已放弃'],
-          ['running', '进行中'],
-          ['paused', '已暂停'],
-          ['failed', '失败'],
-          ['succeeded', '已完成'],
+          ['all', t('All')],
+          ['abandoned', t('Abandoned')],
+          ['running', t('Running')],
+          ['paused', t('Paused')],
+          ['failed', t('Failed')],
+          ['succeeded', t('Completed')],
         ].map(([v, n]) => (
           <button
             key={v}
@@ -339,8 +348,8 @@ function Tasks({ data, refresh }) {
         </div>
       ) : (
         <Empty
-          title="这里暂无任务"
-          detail="导入文档或发起翻译后，任务会出现在这里。"
+          title={t('No tasks here yet')}
+          detail={t('Tasks appear here after you import a document or start a translation.')}
         />
       )}
     </div>
@@ -348,6 +357,7 @@ function Tasks({ data, refresh }) {
 }
 
 function Workbench({ docId, epoch, candidateVersion, interactive = true, projectsEnabled = false }) {
+  const { date: fmt } = useLocale()
   const [documentTick, setDocumentTick] = useState(0)
   const document = useRemote(
     () => api(`/documents/${docId}`).then(r => r.document),
@@ -909,7 +919,7 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
                 <button data-ui="paragraph" className={current === u.id ? 'selected' : undefined}
                   aria-current={current === u.id ? 'location' : undefined} title={u.sourceText} onClick={() => choose(u.id)}>
                   <span className="unit-number">{String(u.order + 1).padStart(2, '0')}</span>
-                  <span className="unit-snippet">{u.sourceText.slice(0, 110)}</span>
+                  <span className="unit-snippet" lang={document.value?.language || ''}>{u.sourceText.slice(0, 110)}</span>
                   <span className="unit-state">
                     <Icon name={u.draftRevisionId ? 'edit' : u.acceptedRevisionId ? 'check' : u.translatable ? 'circle' : 'doc'} />
                     <span className="sr">{u.draftRevisionId ? '草稿待接受' : u.acceptedRevisionId ? '已接受' : u.translatable ? '未译' : '原文保留'}</span>
@@ -940,7 +950,7 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
                   <div className="section-label">
                     原文 <span>SOURCE</span>
                   </div>
-                  <div className="source-text">{currentUnit.sourceText}</div>
+                  <div className="source-text" lang={document.value?.language || ''}>{currentUnit.sourceText}</div>
                 </div>
 
                 <div className="editor-section">
@@ -998,6 +1008,7 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
                       setDirty(true)
                     }}
                     placeholder="译文将在这里显示。您也可以直接输入译文…"
+                    lang={targetLang}
                     aria-label="译文编辑"
                     disabled={!currentUnit.translatable || !!busy}
                   />
@@ -1186,12 +1197,12 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
                 </details>
               )}
             </div>
-            <div className="context-block">
+            <div className="context-block context-neighbors">
               <span className="eyebrow">NEIGHBORS</span>
               <h4>前后文</h4>
-              <p>{visible[index - 1]?.sourceText?.slice(0, 120) || '—'}</p>
+              <p lang={document.value?.language || ''}>{visible[index - 1]?.sourceText?.slice(0, 120) || '—'}</p>
               <div className="hairline" />
-              <p>{visible[index + 1]?.sourceText?.slice(0, 120) || '—'}</p>
+              <p lang={document.value?.language || ''}>{visible[index + 1]?.sourceText?.slice(0, 120) || '—'}</p>
             </div>
             <div className="context-block">
               <span className="eyebrow">EXPORT</span>
@@ -1293,6 +1304,13 @@ function App({ dataDomainRef }) {
   )
 
   const capabilities = useRemote(() => api('/capabilities'), [capabilityTick])
+  const locale = useInterfaceLocale({
+    available: capabilities.value?.operations?.some(op => op.id === 'getInterfaceLocale' && op.available),
+    generation: snapshot?.generation,
+    revision: snapshot?.state?.settings?.find(row => row.namespace === 'locale')?.revision,
+    settingsOnly,
+  })
+  const { t } = locale
   const features = capabilities.value?.features || []
   const hasTasks = !settingsOnly && features.includes('tasks')
   const ordinarySettingsVersion = JSON.stringify([settingsTick, snapshot?.generation,
@@ -1388,7 +1406,7 @@ function App({ dataDomainRef }) {
   const handlingRef = useRef(false)
   const guardRef = useRef({ dirty: false, busy: false })
   const [settingsRuntime] = useState(() =>
-    createSettingsRuntime({ models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
+    createSettingsRuntime({ general: GeneralSettings, models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
   )
   const settingsPages = useSyncExternalStore(settingsRuntime.subscribe, settingsRuntime.getSnapshot)
   const [settingsError, setSettingsError] = useState('')
@@ -1423,7 +1441,7 @@ function App({ dataDomainRef }) {
     if (confirmationRef.current || guardRef.current.busy) return false
     return (
       !guardRef.current.dirty ||
-      (await confirmDiscard('设置修改尚未保存。放弃修改并离开吗？'))
+      (await confirmDiscard(t('Discard unsaved settings and leave?')))
     )
   }, [confirmDiscard])
 
@@ -1644,15 +1662,15 @@ function App({ dataDomainRef }) {
   }, [])
 
   const pages = [
-    ['/', '主页', 'home'],
-    ...(capabilities.value ? [['/translate', '文本翻译', 'doc']] : []),
-    ...(features.includes('projects') ? [['/projects', '项目', 'book']] : []),
-    ...(features.includes('documents') ? [['/documents', '文档', 'book']] : []),
+    ['/', t('Home'), 'home'],
+    ...(capabilities.value ? [['/translate', t('Text translation'), 'doc']] : []),
+    ...(features.includes('projects') ? [['/projects', t('Projects'), 'book']] : []),
+    ...(features.includes('documents') ? [['/documents', t('Documents'), 'book']] : []),
     ...(capabilities.value?.features?.includes('workbench')
-      ? [['/workbench', '工作台', '◫']]
+      ? [['/workbench', t('Workbench'), '◫']]
       : []),
-    ...(settingsPages.some(page => page.id === 'models') ? [['/services', '服务', 'model']] : []),
-    ...(capabilities.value?.plugins?.length ? [['/plugins', '插件', 'book']] : []),
+    ...(settingsPages.some(page => page.id === 'models') ? [['/services', t('Services'), 'model']] : []),
+    ...(capabilities.value?.plugins?.length ? [['/plugins', t('Plugins'), 'book']] : []),
   ]
 
   useEffect(() => {
@@ -1670,7 +1688,7 @@ function App({ dataDomainRef }) {
   }, [pages.map(p => p[0]).join(','), settingsOpen])
 
   const connection = <span className={`connection ${connected ? 'online' : 'offline'}`} role="status">
-    {connected ? '已连接' : '正在连接'}
+    {connected ? t('Connected') : t('Connecting')}
   </span>
 
   const redirectingLegacyPlugin = catalogExists.current && canonicalPluginPath(locationState.path) !== locationState.path
@@ -1691,8 +1709,8 @@ function App({ dataDomainRef }) {
           navigate={moveSettings}
           standalone={settingsOnly || servicePage}
           resourceLinks={!settingsOnly && !servicePage ? [
-            ...(settingsPages.some(page => page.id === 'models') ? [{ href: '/services', label: '服务' }] : []),
-            ...(capabilities.value?.plugins?.length ? [{ href: '/plugins', label: '插件' }] : []),
+            ...(settingsPages.some(page => page.id === 'models') ? [{ href: '/services', label: t('Services') }] : []),
+            ...(capabilities.value?.plugins?.length ? [{ href: '/plugins', label: t('Plugins') }] : []),
           ] : []}
           close={settingsOnly || servicePage ? undefined : closeSettings}
           confirmDiscard={confirmDiscard}
@@ -1713,18 +1731,18 @@ function App({ dataDomainRef }) {
   ) : null
 
   return (
-    <>
+    <LocaleContext.Provider value={locale}>
       {!settingsOnly && <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
         <aside className="sidebar">
           <Brand />
           <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
           <div className="sidebar-bottom">
             <button
-              data-ui="quiet" className="collapse-button" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
+              data-ui="quiet" className="collapse-button" aria-label={collapsed ? t('Expand sidebar') : t('Collapse sidebar')}
               onClick={() => setCollapsed(!collapsed)}
-              title={collapsed ? '展开侧栏' : '折叠侧栏'}
+              title={collapsed ? t('Expand sidebar') : t('Collapse sidebar')}
             >
-              <Icon name={collapsed ? 'next' : 'back'} /><span>折叠侧栏</span>
+              <Icon name={collapsed ? 'next' : 'back'} /><span>{t('Collapse sidebar')}</span>
             </button>
             {capabilities.value && (
               <a
@@ -1736,10 +1754,10 @@ function App({ dataDomainRef }) {
                   event.preventDefault()
                   void moveSettings('/settings')
                 }}
-                title="设置"
+                title={t('Settings')}
               >
                 <Icon name="settings" />
-                <span className="nav-text">设置</span>
+                <span className="nav-text">{t('Settings')}</span>
               </a>
             )}
             <div className="sidebar-footer">{connection}</div>
@@ -1803,15 +1821,23 @@ function App({ dataDomainRef }) {
       </div>}
 
       {!servicePage && settingsSurface}
-    </>
+    </LocaleContext.Provider>
   )
 }
 
 const root = createRoot(document.getElementById('root'))
-const pairing = <main style={{ maxWidth: 560, margin: '12vh auto', padding: 24 }} role="status">
-  <h1>需要本机授权</h1>
-  <p>请从 ivoraige 启动器重新打开管理页面。普通链接不会显示文档、任务或设置。</p>
-</main>
+function Pairing() {
+  const { t, lang } = workbenchLocale(null)
+  useLayoutEffect(() => {
+    document.documentElement.lang = lang
+    document.title = t('ivoraige · Translation workbench')
+  }, [lang])
+  return <main style={{ maxWidth: 560, margin: '12vh auto', padding: 24 }} role="status">
+    <h1>{t('Local authorization required')}</h1>
+    <p>{t('Open the workbench from the ivoraige launcher to access documents, tasks and settings.')}</p>
+  </main>
+}
+const pairing = <Pairing />
 window.addEventListener('ivoraige:owner-lost', () => { clearOwnerSession(); root.render(pairing) })
 bootstrapOwnerSession().then(result => {
   if (result.authorized && !settingsOnly) restoreTaskLocation(result.dataDomainRef)

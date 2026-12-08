@@ -1,4 +1,4 @@
-import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
+import { getBuiltinModels, getSupportedThinkingLevels } from '../dist/dsh.mjs'
 
 // Suggestions only: saving uses DSH settings and credentials; this is not a
 // second model registry. Built-in protocols/capabilities come from pinned pi-ai.
@@ -8,7 +8,9 @@ function catalogPreset(provider, label, credentialRef, preferredModel) {
   if (!model) return null
   return { id: provider, label, defaults: { provider, model: model.id,
     credentialRef, timeoutMs: 120_000 },
-    models: catalog.map(item => ({ id: item.id, name: item.name, api: item.api, baseURL: item.baseUrl })),
+    models: catalog.map(item => ({ id: item.id, name: item.name, api: item.api, baseURL: item.baseUrl,
+      contextWindow: item.contextWindow, maxTokens: item.maxTokens,
+      ...(item.reasoning ? { reasoningLevels: getSupportedThinkingLevels(item) } : {}) })),
     note: '协议和端点留空时继承各模型的目录默认。候选来自软件固定版本；请核对账号可用性。未收录模型请使用不同的自定义提供商标识，并填写端点、协议及容量。' }
 }
 
@@ -25,7 +27,7 @@ export const modelPresets = [
   catalogPreset('openrouter', 'OpenRouter', 'OPENROUTER_API_KEY', 'qwen/qwen3-32b'),
   catalogPreset('moonshotai-cn', 'Kimi / Moonshot（国内）', 'MOONSHOT_API_KEY', 'kimi-k2.6'),
   catalogPreset('moonshotai', 'Kimi / Moonshot（国际）', 'MOONSHOT_API_KEY', 'kimi-k2.6'),
-  catalogPreset('openai', 'OpenAI', 'OPENAI_API_KEY', 'gpt-4.1-mini'),
+  catalogPreset('openai', 'OpenAI', 'OPENAI_API_KEY', 'gpt-6.2-sol'),
   { id: 'siliconflow', label: '硅基流动', defaults: { provider: 'siliconflow', model: '',
     api: 'openai-completions', baseURL: 'https://api.siliconflow.cn/v1',
     credentialRef: 'SILICONFLOW_API_KEY', contextWindow: 8192, maxTokens: 2048, timeoutMs: 120_000 },

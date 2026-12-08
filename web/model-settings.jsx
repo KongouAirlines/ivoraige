@@ -1,3 +1,4 @@
+import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Select, Toast } from './ui.jsx'
 import { isTranslationTimeout, MAX_TRANSLATION_TIMEOUT_MS } from '../src/request-timeout.mjs'
@@ -14,6 +15,7 @@ const withDestinationConfirmation = (body, impact) =>
 
 export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard, refreshCapabilities, fullWorkspace = false }) {
+  const { t } = useLocale()
   const [settings, setSettings] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [readTick, setReadTick] = useState(0)
@@ -495,8 +497,8 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
             {settings?.runtimeTimeout && <small className="muted">{form.timeoutMs === ''
               ? `继承${settings.runtimeTimeout.timeoutSource === 'global' ? '全局' : '内置'}默认：${settings.runtimeTimeout.timeoutMs} ms`
               : '当前模型的显式超时；留空可恢复继承。'}</small>}</label>
-          <label>上下文窗口<input data-ui="input" type="number" min="1" value={form.contextWindow} onChange={event => update('contextWindow', event.target.value)} placeholder={catalogModel ? '可使用目录默认' : '自定义模型填写实际容量'}/></label>
-          <label>最大 token<input data-ui="input" type="number" min="1" value={form.maxTokens} onChange={event => update('maxTokens', event.target.value)} placeholder={catalogModel ? '可使用目录默认' : '自定义模型填写实际容量'}/></label>
+          <label>上下文窗口<input data-ui="input" type="number" min="1" value={form.contextWindow} onChange={event => update('contextWindow', event.target.value)} placeholder={catalogModel?.contextWindow ? t('Catalog default: {value}', { value: catalogModel.contextWindow }) : t('Enter the model capacity')}/></label>
+          <label>最大 token<input data-ui="input" type="number" min="1" value={form.maxTokens} onChange={event => update('maxTokens', event.target.value)} placeholder={catalogModel?.maxTokens ? t('Catalog default: {value}', { value: catalogModel.maxTokens }) : t('Enter the model capacity')}/></label>
         </div></fieldset>
       </div>}
       {tab === 'provider' && <div>
@@ -506,7 +508,11 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
           <label>API 类型<input data-ui="input" value={form.api} onChange={event => update('api', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.api}` : '例如 openai-completions'}/></label>
           <label>端点 URL<input data-ui="input" value={form.baseURL} onChange={event => update('baseURL', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.baseURL}` : '自定义端点 URL'}/></label>
           <label>凭据引用<input data-ui="input" value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)} placeholder="例如 DEEPSEEK_API_KEY"/></label>
-          <label>推理模式<input data-ui="input" value={form.reasoning} onChange={event => update('reasoning', event.target.value)} placeholder="可选，例如 off"/></label>
+          <label>推理模式<input data-ui="input" list={catalogModel?.reasoningLevels?.length ? 'catalog-reasoning-levels' : undefined} value={form.reasoning} onChange={event => update('reasoning', event.target.value)} placeholder={t('Provider default')}/>
+            {catalogModel?.reasoningLevels?.length > 0 && <>
+              <datalist id="catalog-reasoning-levels">{catalogModel.reasoningLevels.map(level => <option key={level} value={level}/>)}</datalist>
+              <small className="muted">{t('Catalog reasoning levels: {levels}', { levels: catalogModel.reasoningLevels.join(', ') })}</small>
+            </>}</label>
           <label>Thinking 格式<input data-ui="input" value={form.thinkingFormat} onChange={event => update('thinkingFormat', event.target.value)} placeholder="内置目录默认"/></label>
         </div></fieldset>
       </div>}

@@ -63,6 +63,19 @@ test('the shared welcome page loads the design kit and binds native controls in 
     const served = await readFile(new URL('../dist/web/assets/' + name, import.meta.url))
     assert.deepEqual(served, Buffer.from(kit['ui/' + name]))
   }
+  const css = await readFile(new URL('../dist/web/app.css', import.meta.url), 'utf8')
+  const notices = await readFile(new URL('../dist/web/THIRD_PARTY_LICENSES.txt', import.meta.url), 'utf8')
+  const faces = [...css.matchAll(/@font-face\s*\{([^}]+)\}/g)].map(match => match[1])
+  for (const [font, file, license] of [
+    ['Inter', 'InterVariable.woff2', 'Inter-LICENSE.txt'],
+    ['IBM Plex Mono', 'IBMPlexMono-Regular.woff2', 'IBMPlexMono-LICENSE.txt'],
+  ]) {
+    const face = faces.find(rule => rule.includes('./assets/fonts/' + file))
+    assert.match(face ?? '', new RegExp(`font-family:\\s*["']?${font}["']?\\s*;`))
+    const asset = new URL('../dist/web/assets/fonts/' + file, import.meta.url)
+    assert.equal((await readFile(asset)).subarray(0, 4).toString(), 'wOF2')
+    assert.ok(notices.includes((await readFile(new URL(license, asset), 'utf8')).trim()))
+  }
   const drop = await until(() => doc.querySelector('[data-ui="drop"]'))
   assert.ok(drop.querySelector('button[data-ui="primary"]'))
   assert.ok(doc.querySelector('.sidebar .workspace-nav'))

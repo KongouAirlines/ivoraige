@@ -1,3 +1,4 @@
+import { useLocale } from './interface-locale.jsx'
 import React, { useId, useRef, useState } from 'react'
 import { api, allPages } from './client.mjs'
 import { projectPath } from './navigation.mjs'
@@ -5,6 +6,7 @@ import { Button, ErrorBox, Select, useRemote } from './ui.jsx'
 
 // Both entry points use the same explicit membership operation. No import or translation.
 export function ProjectDocumentJoin({ projectId, sourceDocument, candidateVersion, disabled, onJoined, onRefresh, onOpenProject }) {
+  const { t } = useLocale()
   const inputId = useId()
   const submitting = useRef(false)
   const [selected, setSelected] = useState('')
@@ -44,26 +46,26 @@ export function ProjectDocumentJoin({ projectId, sourceDocument, candidateVersio
   }
 
   if (sourceDocument?.projectId) return <div className="document-project">
-    <a data-ui="text-link" href={`#${projectPath(sourceDocument.projectId)}`} onClick={onOpenProject}>所属项目 →</a>
+    <a data-ui="text-link" href={`#${projectPath(sourceDocument.projectId)}`} onClick={onOpenProject}>{t('Parent project →')}</a>
   </div>
 
-  return <form className="project-document-join" onSubmit={join} aria-label="加入项目">
-    <label htmlFor={inputId}>{projectId ? '未归属文档' : '加入项目'}</label>
+  return <form className="project-document-join" onSubmit={join} aria-label={t('Add to project')}>
+    <label htmlFor={inputId}>{projectId ? t('Unassigned document') : t('Add to project')}</label>
     <div className="row">
       <Select id={inputId} value={available ? selected : ''} disabled={disabled || busy || candidates.loading}
         onChange={event => setSelected(event.target.value)}>
-        <option value="">{candidates.loading ? '正在读取…' : projectId ? '选择已有文档' : '选择项目'}</option>
+        <option value="">{candidates.loading ? t('Loading…') : projectId ? t('Choose an existing document') : t('Choose project')}</option>
         {options.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </Select>
       <Button type="submit" variant="secondary" busy={busy}
         disabled={disabled || candidates.loading || !available || Boolean(candidates.error)}>
-        {projectId ? '加入文档' : '加入项目'}
+        {projectId ? t('Add document') : t('Add to project')}
       </Button>
     </div>
     {!candidates.loading && !candidates.error && !options.length && <p className="hint">
-      {projectId ? '没有未归属的文档。' : <>还没有项目。<a data-ui="text-link" href="#/projects" onClick={onOpenProject}>创建项目</a></>}
+      {projectId ? t('No unassigned documents.') : <>{t('No projects yet.')} <a data-ui="text-link" href="#/projects" onClick={onOpenProject}>{t('Create project')}</a></>}
     </p>}
-    {joinedId && !error && <p role="status">已加入项目。</p>}
+    {joinedId && !error && <p role="status">{t('Added to project.')}</p>}
     <ErrorBox message={error || candidates.error} onRetry={() => setTick(value => value + 1)} />
   </form>
 }

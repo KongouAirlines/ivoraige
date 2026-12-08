@@ -4,9 +4,11 @@ import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
-import { mockOwnerSession } from './fixtures/browser-owner.mjs'
+import { pinnedClientPlugin } from '../scripts/web-client-build.mjs'
+import { mockOwnerSession, setBrowserLanguages } from './fixtures/browser-owner.mjs'
 import { createSettingsRuntime } from '../dist/settings-runtime-test.mjs'
 import { settingsNavigationItems } from '../web/settings-navigation.mjs'
+import { modelPresets } from '../src/model-presets.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
@@ -258,10 +260,11 @@ test('settings categories show only available preferences and keep unknown contr
 const windowBuild = await build({
   stdin: { contents: `export { default as React } from 'react';
     export { createRoot } from 'react-dom/client';
-    export { SettingsWindow } from './settings-window.jsx'`,
+    export { SettingsWindow } from './settings-window.jsx';
+    export { workbenchLocale } from './locale.mjs'`,
     resolveDir: fileURLToPath(new URL('../web/', import.meta.url)) },
   bundle: true, write: false, outfile: 'settings-window-test.js',
-  format: 'iife', globalName: 'SettingsWindowTest', platform: 'browser', target: 'es2022',
+  format: 'iife', globalName: 'SettingsWindowTest', platform: 'browser', target: 'es2022', plugins: [pinnedClientPlugin],
 })
 const windowBundle = windowBuild.outputFiles.find(file => file.path.endsWith('.js')).text
 
@@ -272,6 +275,7 @@ test('standalone settings mount without a workspace or HTML modal and use guarde
   const { window } = dom
   let modalCalls = 0
   window.HTMLDialogElement.prototype.showModal = () => { modalCalls += 1 }
+  setBrowserLanguages(window, ['zh-CN'])
   window.eval(windowBundle)
   const { React, createRoot, SettingsWindow } = window.SettingsWindowTest
   const Runtime = () => React.createElement('p', null, '运行参数')
@@ -326,6 +330,7 @@ test('future pages stay clickable and dynamic removal retains the active draft w
   const { window } = dom
   window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
   window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+  setBrowserLanguages(window, ['zh-CN'])
   window.eval(windowBundle)
   const { React, createRoot, SettingsWindow } = window.SettingsWindowTest
   const Page = ({ available }) => React.createElement('input', { 'aria-label': 'contribution draft',
@@ -844,6 +849,28 @@ test('discarding a reviewed draft also discards its pending connection confirmat
   } finally { app.close() }
 })
 
+test('OpenAI model creation shows inherited capacities and supported efforts before saving', async () => {
+  const app = fixture({ hash: '#/settings/models?new=1', initialSettings: { ...modelSettings, presets: modelPresets } })
+  const { window, calls } = app
+  const doc = window.document
+  const field = label => [...doc.querySelectorAll('label')].find(item => item.textContent.startsWith(label))?.querySelector('input')
+  try {
+    const picker = await until(() => doc.querySelector('.preset-picker option[value="openai"]')?.parentElement, 'provider presets loaded')
+    picker.value = 'openai'
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => field('模型 ID')?.value === 'gpt-6.2-sol', 'new OpenAI preset selected')
+    assert.ok(doc.querySelector('#model-suggestions option[value="gpt-6.2-astra"]'))
+    setInput(window, field('模型 ID'), 'gpt-6.2-astra')
+    assert.equal(field('上下文窗口').value, '')
+    assert.match(field('上下文窗口').placeholder, /272000/)
+    assert.match(field('最大 token').placeholder, /128000/)
+    click(window, [...doc.querySelectorAll('.model-settings .tabs button')].find(item => item.textContent === '提供商'))
+    const levels = await until(() => doc.querySelector('#catalog-reasoning-levels'), 'reasoning levels for the selected model')
+    assert.deepEqual([...levels.options].map(item => item.value), ['low', 'medium', 'high', 'xhigh', 'max'])
+    assert.equal(writes(calls).length, 0)
+  } finally { app.close() }
+})
+
 test('model creation recognizes first catalog route override and shows credential destination before saving', async () => {
   const app = fixture({ hash: '#/settings/models?new=1',
     initialSettings: { ...modelSettings, presets: [{ id: 'deepseek', label: 'DeepSeek',
@@ -908,4 +935,26 @@ test('interface settings reports the actual loopback MCP status and only changes
     assert.equal(button.getAttribute('aria-checked'), 'true')
     assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]), [['/entries/mcp', { enabled: true }]])
   } finally { app.close() }
+})
+
+test('locale negotiation, missing messages and legacy plugin labels have readable fallbacks', async t => {
+  const { window } = new JSDOM('<html></html>', { runScripts: 'outside-only' })
+  t.after(() => window.close())
+  window.eval(windowBundle)
+  const { workbenchLocale } = window.SettingsWindowTest
+  const chinese = workbenchLocale(null, ['ja-JP', 'zh-Hans-CN'])
+  const english = workbenchLocale('unregistered', ['ja-JP'])
+  assert.equal(chinese.lang, 'zh-CN')
+  assert.equal(english.lang, 'en')
+  assert.equal(chinese.t('Retry'), '重试')
+  assert.equal(chinese.t('Open attachment {n}', { n: 2 }), 'Open attachment 2')
+  assert.equal(chinese.t('toString'), 'toString')
+  assert.equal(chinese.errorMessage({ code: 'CONFLICT', message: 'revision 2' }), '修改冲突 — revision 2')
+  assert.equal(english.errorMessage({ code: 'PLUGIN_ERROR', message: 'Custom diagnostic' }), 'Custom diagnostic')
+  const pages = [{ id: 'notes', label: 'Notes plugin', labels: { en: 'Study notes', zh: '笔记' } },
+    { id: 'legacy', label: 'My plugin' }, { id: 'missing', label: 'Read me', labels: { en: 'Read me', zh: '' } }]
+  const labels = locale => settingsNavigationItems(pages, {}, locale.t, locale.label).map(row => row.label)
+  assert.deepEqual(labels(chinese), ['笔记', 'My plugin', 'Read me'])
+  assert.deepEqual(labels(english), ['Study notes', 'My plugin', 'Read me'])
+  assert.equal(chinese.label({ 'zh-CN': '简中名称', zh: '通用名称' }, 'Notes'), '简中名称')
 })

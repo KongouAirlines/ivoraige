@@ -56,3 +56,14 @@ test('controls stay inside the active settings modal and return to the canvas on
   await Promise.resolve()
   assert.equal(controls.parentElement, document.body)
 })
+
+test('caption control names follow the document language on the same buttons', async t => {
+  const { document } = await page(t)
+  const close = document.querySelector('[data-window-action="close"]')
+  assert.equal(close.getAttribute('aria-label'), 'Close window')
+  document.documentElement.lang = 'zh-CN'
+  await Promise.resolve()
+  assert.equal(close.getAttribute('aria-label'), '关闭窗口')
+  assert.equal(close.title, '关闭窗口')
+  assert.equal(document.querySelector('[data-window-action="close"]'), close)
+})

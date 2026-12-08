@@ -1,6 +1,14 @@
 // Existing UI behavior tests run after a successful owner session exchange.
 // Pairing failure and anonymous rendering have separate security tests.
-export function mockOwnerSession(window) {
+export function setBrowserLanguages(window, languages) {
+  Object.defineProperties(window.navigator, {
+    language: { configurable: true, value: languages[0] },
+    languages: { configurable: true, value: languages },
+  })
+}
+
+export function mockOwnerSession(window, { languages = ['zh-CN'] } = {}) {
+  setBrowserLanguages(window, languages)
   window.Headers = globalThis.Headers
   const fetchBusiness = window.fetch
   window.fetch = (url, options) => ['/api/host/session', '/api/host/session/refresh'].includes(String(url))

@@ -1,9 +1,11 @@
+import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
 import { ErrorBox, useRemote } from './ui.jsx'
 import { SettingRow, SettingSwitch } from './settings-row.jsx'
 
 export function EntrySettings() {
+  const { t } = useLocale()
   const [tick, setTick] = useState(0)
   const status = useRemote(() => api('/entries'), [tick])
   const [pending, setPending] = useState(false)
@@ -26,15 +28,15 @@ export function EntrySettings() {
     } catch (error) { setError(error.message); setTick(value => value + 1) }
     finally { running.current = false; setPending(false) }
   }
-  return <section aria-label="本机接口">
-    {status.loading && !row && <p role="status">读取接口状态…</p>}
+  return <section aria-label={t('Local interfaces')}>
+    {status.loading && !row && <p role="status">{t('Loading interface status…')}</p>}
     <ErrorBox message={error || status.error} onRetry={() => setTick(value => value + 1)} />
     {row && <>
-      <SettingRow label="MCP HTTP 接口" note={!row.available ? '当前宿主未安装 MCP。' : undefined}>
+      <SettingRow label={t('MCP HTTP interface')} note={!row.available ? t('This host has no MCP component.') : undefined}>
         <SettingSwitch checked={Boolean(row.enabled)} disabled={!row.available || pending || row.busy || !!status.error}
           onChange={toggle} />
       </SettingRow>
-      {row.address && <SettingRow label="本机地址">
+      {row.address && <SettingRow label={t('Local address')}>
         <input data-ui="input" readOnly value={row.address} />
       </SettingRow>}
     </>}

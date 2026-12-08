@@ -262,9 +262,11 @@ interface RagChunk {
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
 | GET | `/api/capabilities` | — | `{ features: string[], settingsPages: { id, label, order }[], inputFormats: string[], outputFormats: string[], components?: object }`；`settingsPages` 是已装配插件通过生命周期注册的有序纯数据描述，按 `order`、`id` 排序；非空时 `features` 才含 `settings`，卸载插件后页面消失。PDF 组件状态 `components.babeldoc` 为 `unchecked`／`ready`／`unavailable`，可带 `message`；已装配但不可用仍注册 PDF 设置页。配置只表示可尝试，首次操作前不能声称已就绪 |
-| GET | `/api/settings/modelconfig` | — | `{ settings: { selected: { provider, model, timeoutMs } \| null, savedModels: { provider, model, timeoutMs }[], presets, routes, credentials, revisions: { routes, selected } } }`；凭据只返回状态，不返回值；presets 是提供商模板及固定版本模型候选，不是账号实时可用性声明 |
+| GET | `/api/settings/modelconfig` | — | `{ settings: { selected: { provider, model, timeoutMs } \| null, savedModels: { provider, model, timeoutMs }[], presets, routes, credentials, revisions: { routes, selected } } }`；凭据只返回状态，不返回值；presets 提供固定版本目录候选；各候选可附带目录默认 `contextWindow`、`maxTokens` 与可选 `reasoningLevels`。客户端应容许字段缺省，账号可用性由服务商决定 |
 | PATCH | `/api/settings/modelconfig` | `{ provider, model, api?, baseURL?, credentialRef?, contextWindow?, maxTokens?, reasoning?, compat?, reasoningEfforts?, timeoutMs?, select?, selectOnly?, newConnection?, allowCredentialDestinationChange?, routesRevision?, selectedRevision? }` | `{ settings: ... }`；`select: false` 只保存到模型列表，默认 `select: true` 保持旧版保存并选择行为；`selectOnly: true` 仅切换已保存模型，此时只接受 provider、model、selectOnly 和两个 revision 字段；`newConnection: true` 时须提供非空的 `api`、`baseURL` 及当前 `routesRevision`、`selectedRevision`，成功时 `settings.createdConnectionId` 返回系统分配的新连接 ID；DSH schema 校验，显式 revision 过期返回 409。修改路由及模型选择分两次 DSH 写入；若路由已持久化而第二次失败，错误 `details.partialSave` 为 `{ persisted: "routes", failed: "selected", revisions: { routes: number \| null }, connectionId?: string }`；其中 `selected` 指第二次 DSH 写入（保存模型列表及可选的当前选择）。新增连接发生此类部分保存时，`details.partialSave.connectionId` 是已持久化的新连接 ID，可在重新 GET 后用它定位连接。`savedModels` 读取时也会从已保存路由推导模型，因此失败后仍可能显示新模型，不能把列表显示视为第二次写入成功。已知内核错误码及冲突详情保留，其他第二次写入错误映射为 `UPSTREAM_FAILURE`。客户端须重新 GET 后核对，不能假设事务或自动重试旧 revision |
 | PATCH | `/api/settings/modelconfig/preview` | `{ reference: { connectionId, model } \| null, selectedRevision, routesRevision? }` | `{ settings }`；兼容旧客户端而保留的引用元数据；不选择当前预览模型、不触发预览，也不阻止移除模型或连接 |
+| GET | `/api/settings/locale` | — | `{preference}`，从 DSH 的 `locale.preference` 读取界面语言。原值为语言标签，缺省返回 `null` |
+| PATCH | `/api/settings/locale` | `{"preference":"en"}`，可取 `zh`、`en` 或 `null` | 返回已保存的 `{preference}`。`null` 清除显式选择。所有窗口经既有 `settings.changed` 失效通知重读。成功写入按宿主提交顺序生效 |
 | GET | `/api/settings/translation-entry` | — | `{ preference: { mode, fixed, last } }`；读取文本翻译进页偏好，`mode` 为 `remember` 或 `fixed`，`fixed`、`last` 是 `{ connectionId, model }` 或 `null` |
 | PATCH | `/api/settings/translation-entry` | `{ mode?, fixed?, last? }` | `{ preference }`；仅更新提供的字段。偏好在现有宿主配置中持久化，不改变正式默认、凭据或预览授权；引用失效不会阻止移除服务 |
 | GET | `/api/ordinary/preview` | 查询参数 `connectionId`、`model` 一起提供或都不提供 | `{ preview }`；只读当前精确连接与模型的实际目的地、配置修订和上限等信息，或不可用原因；省略引用时仅解析正式翻译默认，不读旧预览引用 |
@@ -277,6 +279,8 @@ interface RagChunk {
 | POST | `/api/settings/modelconfig/clear-selection` | `{ selectedRevision }` | `{ settings }`；仅清除当前翻译模型，不改预览引用或连接 |
 | PUT | `/api/settings/credentials` | `{ ref, value }` | `{ configured, source?, writable }` 等 DSH 凭据状态字段；秘密仅写入 `dsh-credentials-local`，响应不回显 `value` |
 | GET | `/api/artifacts/{artifactId}/download` | — | 产物文件流；文件下载是 §1.1 JSON 规则的二进制例外 |
+
+界面语言操作名为 `getInterfaceLocale`、`updateInterfaceLocale`。宿主装配设置时提供操作和通用设置页。旧宿主或无设置的内核组合使用浏览器语言显示已覆盖页面。设置页描述可增加可选字段 `labels`（语言键到文案的映射），原来的 `id`、`label`、`order` 保持有效。界面读取未知偏好时按系统语言回退，原值保留至用户主动修改。翻译参数、项目记录、导出快照和 API 版本沿用原协议。
 
 初次启动可无模型配置，`selected` 为 `null`；若发起翻译时仍无选择，`POST /translate` 仍先返回 taskId，执行时模型服务抛出 `COMPONENT_MISSING`，任务随后记为失败。模型配置只存命名凭据引用，例如 `DeepSeek_API_TOKEN`；密钥值走凭据端点。`GET` 的 `credentials` 以提供商路由名为键，值是 DSH 的存在性与可写性描述，不是密钥。
 

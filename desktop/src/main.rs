@@ -9,7 +9,6 @@ use std::{
 };
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder, webview::{NewWindowResponse, PageLoadEvent}};
 
-#[cfg(windows)]
 mod caption;
 
 #[derive(Deserialize)]
@@ -76,7 +75,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if diagnostics { eprintln!("ivoraige desktop: owner handed off pairing"); }
     let origin = url.origin();
     let load_origin = origin.clone();
-    #[cfg(windows)]
     let caption_origin = origin.ascii_serialization();
     tauri::Builder::default()
         .runtime(tauri_runtime_wry::Wry::default())
@@ -88,16 +86,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 settings_url
             };
             let app_handle = app.handle().clone();
-            let title = if settings_only { "ivoraige 设置" } else { "ivoraige" };
             let builder = WebviewWindowBuilder::new(app,
                 if settings_only { "settings" } else { "workbench" }, WebviewUrl::External(url))
-                .title(title)
+                .title("ivoraige")
                 .inner_size(if settings_only { 860.0 } else { 1180.0 }, if settings_only { 700.0 } else { 800.0 })
                 .min_inner_size(360.0, 420.0)
                 .disable_drag_drop_handler()
                 .on_navigation(move |target| target.origin() == origin);
-            #[cfg(windows)]
-            let builder = caption::configure(builder, &caption_origin, title, diagnostics);
+            let builder = caption::configure(builder, &caption_origin, diagnostics);
             let builder = if settings_only {
                 builder.on_new_window(|_, _| NewWindowResponse::Deny)
             } else {
@@ -112,17 +108,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                         return NewWindowResponse::Deny;
                     }
                     let settings_origin = target.origin();
-                    #[cfg(windows)]
                     let settings_caption_origin = settings_origin.ascii_serialization();
                     let settings = WebviewWindowBuilder::new(&app_handle, "settings", WebviewUrl::External(target))
                         .window_features(features)
-                        .title("ivoraige 设置")
+                        .title("ivoraige")
                         .inner_size(860.0, 700.0)
                         .min_inner_size(360.0, 420.0)
                         .on_navigation(move |url| url.origin() == settings_origin)
                         .on_new_window(|_, _| NewWindowResponse::Deny);
-                    #[cfg(windows)]
-                    let settings = caption::configure(settings, &settings_caption_origin, "ivoraige 设置", diagnostics);
+                    let settings = caption::configure(settings, &settings_caption_origin, diagnostics);
                     match settings.build() {
                             Ok(window) => NewWindowResponse::Create { window },
                             Err(error) => {

@@ -20,7 +20,11 @@ The goal is a shared foundation for people and AI: choose the capabilities you n
 
 ![The v1.4 watercolor workbench showing a Chinese field note, its English draft and the current paragraph marked in the directory](docs/assets/0.1.0/workbench.jpg)
 
-*The 0.1.0 source workbench with the v1.4 watercolor UI. The sample shows the second paragraph of a field note and its manually entered English draft. The interface is primarily in Chinese.*
+*The 0.1.0 source workbench with the v1.4 watercolor UI. The sample shows the second paragraph of a field note and its manually entered English draft.*
+
+Choose **Settings → General → Interface language** to follow your system or select English or Simplified Chinese. The home screen, document library, project import and text translation use this preference. The workbench and its separate settings window share it. Document languages are selected in the translation editor. On macOS, English passages use Georgia and Chinese passages use Songti SC. The workbench includes Inter for interface text and IBM Plex Mono for segment numbers.
+
+When adding an OpenAI model under **Services**, the catalog offers GPT-6.2 Sol and Astra and GPT-6.1 Sol and Terra. New OpenAI presets suggest GPT-6.2 Sol. Select a model to see its inherited capacity and available reasoning levels.
 
 Use **Plugins** for optional components and their actual installation methods. BabelDOC and MinerU are ordinary catalog entries; old PDF bookmarks still reach BabelDOC.
 

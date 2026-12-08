@@ -1,14 +1,17 @@
+import { useLocale } from './interface-locale.jsx'
 import React from 'react'
 import { Icon } from './ui.jsx'
 
 export function Brand() {
-  return <a href="#/" className="brand" data-ui="brand" aria-label="ivoraige 主页">
+  const { t } = useLocale()
+  return <a href="#/" className="brand" data-ui="brand" aria-label={t('ivoraige home')}>
     <span className="brand-art" aria-hidden="true" />
   </a>
 }
 
 export function WorkspaceNav({ pages, path, active }) {
-  return <nav className="workspace-nav" aria-label="主导航">
+  const { t } = useLocale()
+  return <nav className="workspace-nav" aria-label={t('Main navigation')}>
     {pages.filter(([href]) => href !== '/workbench').map(([href, label, icon]) => {
       const inDocument = href === '/documents' && path.startsWith('/workbench/')
       const current = (href === '/' ? path === href : path.startsWith(href)) || inDocument

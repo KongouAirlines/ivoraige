@@ -102,6 +102,8 @@ function settingsHandlers(ctx, ops) {
   const runtime = () => ctx.get('ivoraige.runtimeSettings')
   const translationEntry = () => ctx.get('ivoraige.translationEntrySettings')
   return {
+    getInterfaceLocale: async () => ctx.get('ivoraige.interfaceLocale').get(),
+    updateInterfaceLocale: async p => ctx.get('ivoraige.interfaceLocale').update(p),
     getRuntimeSettings: async () => ({ settings: runtime().get() }),
     // Translation admission and default edits share ordering, but editing a
     // default does not mutate the pinned settings of an active task.
@@ -175,6 +177,7 @@ export function apply(ctx) {
         id.startsWith('component') ? ['ivoraige.components'] :
           ['getRuntimeSettings', 'updateRuntimeSettings'].includes(id) ? ['ivoraige.runtimeSettings'] :
           ['getTranslationEntry', 'updateTranslationEntry'].includes(id) ? ['ivoraige.translationEntrySettings'] :
+          ['getInterfaceLocale', 'updateInterfaceLocale'].includes(id) ? ['ivoraige.interfaceLocale'] :
           ['getSettings', 'updateSettings', 'updatePreviewSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
             'clearTranslationModel', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
             id === 'importDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.parse', 'ivoraige.import'] :

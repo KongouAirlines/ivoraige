@@ -1,3 +1,4 @@
+import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, allPages, query } from './client.mjs'
@@ -46,7 +47,7 @@ async function detailFor(docId, unitId, targetLang) {
 
 function encodeText(text) {
   const bytes = new TextEncoder().encode(text)
-  if (bytes.length > resourcePolicy.uploadFileBytes) throw new Error('原文超过当前文本导入大小限制。')
+  if (bytes.length > resourcePolicy.uploadFileBytes) throw new Error('The source exceeds the text import limit.')
   let binary = ''
   for (let i = 0; i < bytes.length; i += 0x4000)
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x4000))
@@ -54,6 +55,7 @@ function encodeText(text) {
 }
 
 function Change({ before, after }) {
+  const { t } = useLocale()
   const a = Array.from(before), b = Array.from(after)
   let start = 0, end = 0
   while (start < a.length && start < b.length && a[start] === b[start]) start++
@@ -61,8 +63,8 @@ function Change({ before, after }) {
     a[a.length - end - 1] === b[b.length - end - 1]) end++
   const middle = chars => chars.slice(start, chars.length - end).join('')
   return <div className="ordinary-panels ordinary-diff">
-    <div><strong>修改前</strong><pre>{a.slice(0, start).join('')}<del>{middle(a)}</del>{a.slice(a.length - end).join('')}</pre></div>
-    <div><strong>修改后</strong><pre>{b.slice(0, start).join('')}<ins>{middle(b)}</ins>{b.slice(b.length - end).join('')}</pre></div>
+    <div><strong>{t('Before')}</strong><pre>{a.slice(0, start).join('')}<del>{middle(a)}</del>{a.slice(a.length - end).join('')}</pre></div>
+    <div><strong>{t('After')}</strong><pre>{b.slice(0, start).join('')}<ins>{middle(b)}</ins>{b.slice(b.length - end).join('')}</pre></div>
   </div>
 }
 
@@ -72,8 +74,8 @@ async function generate(path, body, signal) {
     body: JSON.stringify(body), cache: 'no-store', signal,
   })
   const data = await response.json()
-  if (!response.ok) throw new Error(data.error?.message ?? '无法取得候选译文。')
-  if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('模型未返回可用候选。')
+  if (!response.ok) throw new Error(data.error?.message ?? 'Could not obtain a translation suggestion.')
+  if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('The model returned no usable suggestion.')
   return data.text
 }
 
@@ -84,6 +86,7 @@ function errorText(error) {
 export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersion, projectCandidateVersion,
   settings, servicePreference, servicePreferenceLoading, servicePreferenceError,
   updateServicePreference, previewSettingsTarget, interactive = true }) {
+  const { t, languageName, number } = useLocale()
   const [saved] = useState(() => readSession(dataDomainRef))
   const [session, setSession] = useState(saved)
   const [source, setSource] = useState('')
@@ -260,7 +263,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     if (!range || !detail || !session?.docId || rewriteRequest.current || differs) return
     const { start, end } = range
     if (end - start > (mode === 'word' ? 256 : 2048) || /[\r\n]/.test(edit.slice(start, end))) {
-      setError('请选择单行内的词、短语或句子。'); return
+      setError('Select a word, phrase or sentence on a single line.'); return
     }
     const before = edit, stamp = editIdentity
     const ref = new AbortController()
@@ -350,7 +353,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         if (latest.state === 'paused') return
         if (latest.state === 'succeeded') {
           const docId = session.docId || latest.result?.document?.id
-          if (!docId) throw new Error('任务完成但没有返回可打开的文档。')
+          if (!docId) throw new Error('The task finished without a document to open.')
           const next = { ...session, docId, taskId: '' }
           await hydrate(next, session.unitId, { restore: !original.current, valid: () => !stopped })
           if (stopped) return
@@ -387,14 +390,14 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function guardChange(apply) {
     if (inProgress || !loaded || !languageReady) return
     // Never let an unresolved paragraph edit disappear on selection/input changes.
-    if (dirty && !globalThis.confirm('当前译文尚未保存，放弃本次修改？')) return
+    if (dirty && !globalThis.confirm(t('Discard the unsaved translation edits?'))) return
     if (dirty) { setEdit(initial); setUndo(null) }
     setError('')
     apply()
   }
 
   function changeLanguages(nextSource, nextTarget) {
-    if (manual && !globalThis.confirm('暂存译文尚未保存，变更语言后将放弃暂存译文。继续？')) return
+    if (manual && !globalThis.confirm(t('Changing the languages will discard the unsaved translation. Continue?'))) return
     guardChange(() => {
       suspendPreview()
       setManual('')
@@ -404,7 +407,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   function startFresh() {
-    if (!dirty && (manual || (!session?.docId && source.trim()) || differs) && !globalThis.confirm('当前文本尚未保存，放弃后新建？')) return
+    if (!dirty && (manual || (!session?.docId && source.trim()) || differs) && !globalThis.confirm(t('Discard the unsaved text and start a new one?'))) return
     guardChange(() => {
       suspendPreview()
       original.current = null
@@ -442,7 +445,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       setTask(null)
       return null
     }
-    if (!docId) throw new Error('没有取得文档或任务标识；请先从任务记录确认结果。')
+    if (!docId) throw new Error('No document or task ID was returned. Check the task history.')
     const next = { docId, taskId: '', sourceLang, targetLang }
     baseline(snapshot.source, sourceLang, targetLang)
     if (!alive.current) { remember(next); return null }
@@ -461,7 +464,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         ...(scope === 'unit' && unitId ? { unitIds: [unitId] } : {}),
         ...(permitsOverrides && runModel ? { modelRef: { connectionId: runModel.connectionId, model: runModel.model } } : {}),
       })
-      if (!taskId) throw new Error('没有取得翻译任务标识，请先检查任务记录。')
+      if (!taskId) throw new Error('No translation task ID was returned. Check the task history.')
       setTask(null); setPollError('')
       remember({ ...current, taskId, unitId })
     })
@@ -480,7 +483,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       const parts = await allPages('/documents/' + enc(next.docId) + '/units', { targetLang: next.targetLang })
       const texts = parts.length === 1 ? [manual] : paragraphs(manual)
       if (texts.length !== parts.length) {
-        setError('已保存原文。译文与原文段数不一致，未自动分配译文；可编辑下方暂存译文后重试，或逐段保存。')
+        setError('Source saved. The segment counts differ. Edit the unsaved translation below and try again, or save each segment separately.')
         return
       }
       const rows = await Promise.all(parts.map(part => detailFor(next.docId, part.id, next.targetLang)))
@@ -489,13 +492,13 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         for (const [i, row] of rows.entries()) {
           if (visibleText(row) !== texts[i]) {
             if (row.draft || row.accepted)
-              throw new Error('第 ' + (i + 1) + ' 段已有译文，请在编辑区核对并修改，避免覆盖现有修订。')
+              throw new Error(t('Segment {n} already has a translation. Review it in the editor before making changes.', { n: number(i + 1) }))
             await writeDraft(row, next.targetLang, texts[i])
           }
           written++
         }
       } catch (cause) {
-        throw new Error('已核对或保存 ' + written + ' 段；其余内容仍在暂存区。' + errorText(cause))
+        throw new Error(t('Reviewed or saved {n} segments. The remaining text is still in the editor. {error}', { n: number(written), error: errorText(cause) }))
       } finally {
         setRetry(value => value + 1)
         setWholeTick(value => value + 1)
@@ -530,8 +533,8 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   async function copy(text) {
-    try { await navigator.clipboard.writeText(text); setCopied('已复制。') }
-    catch { setCopied('无法访问剪贴板，请选中文本后复制。') }
+    try { await navigator.clipboard.writeText(text); setCopied(t('Copied.')) }
+    catch { setCopied(t('Clipboard unavailable. Select and copy the text manually.')) }
   }
 
   const canImport = Boolean(has('importDocument') && capabilities?.inputFormats?.includes('txt') &&
@@ -551,107 +554,107 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const wholeRowText = row => row.unit.id === unitId && detail ? edit : row.visibleText
   const wholeText = wholeRows.map(wholeRowText).filter(text => text.trim()).join('\n\n')
   const missingTranslation = wholeRows.some(row => !wholeRowText(row).trim())
-  return <main className="ordinary-translation" aria-label="文本翻译">
-    <div className="ordinary-translation-bar" aria-label="翻译语言与操作">
+  return <main className="ordinary-translation" aria-label={t('Text translation')}>
+    <div className="ordinary-translation-bar" aria-label={t('Translation languages and actions')}>
       <div className="ordinary-language-pair">
-        <label><span>原文语言</span><Select disabled={inProgress || !loaded || !languageReady} value={sourceLang}
+        <label><span>{t('Source language')}</span><Select disabled={inProgress || !loaded || !languageReady} value={sourceLang}
           onChange={event => changeLanguages(event.target.value, targetLang)}>
-          {translationLanguages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          {translationLanguages.map(([code]) => <option key={code} value={code}>{languageName(code)}</option>)}
         </Select></label>
-        <Button variant="secondary" disabled={inProgress || !loaded || !languageReady || sourceLang === targetLang} title="交换原文和目标语言，不交换文本" onClick={() => changeLanguages(targetLang, sourceLang)}>交换语言</Button>
-        <label><span>目标语言</span><Select disabled={inProgress || !loaded || !languageReady} value={targetLang}
+        <Button variant="secondary" disabled={inProgress || !loaded || !languageReady || sourceLang === targetLang} title={t('Swap the source and target languages and keep the text')} onClick={() => changeLanguages(targetLang, sourceLang)}>{t('Swap languages')}</Button>
+        <label><span>{t('Target language')}</span><Select disabled={inProgress || !loaded || !languageReady} value={targetLang}
           onChange={event => changeLanguages(sourceLang, event.target.value)}>
-          {translationLanguages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          {translationLanguages.map(([code]) => <option key={code} value={code}>{languageName(code)}</option>)}
         </Select></label>
       </div>
       <div className="ordinary-controls ordinary-submit">
-        <Button disabled={!canTranslate} onClick={() => translate()}>翻译</Button>
-        {running && task && task.state !== 'succeeded' && <Button variant="secondary" disabled={!!busy} onClick={() => taskAction('cancel')}>取消任务</Button>}
+        <Button disabled={!canTranslate} onClick={() => translate()}>{t('Translate')}</Button>
+        {running && task && task.state !== 'succeeded' && <Button variant="secondary" disabled={!!busy} onClick={() => taskAction('cancel')}>{t('Cancel task')}</Button>}
       </div>
     </div>
-    <div className="ordinary-service" aria-label="翻译服务选项">
-      <label><span>翻译服务</span><Select value={modelChoice ?? ''}
+    <div className="ordinary-service" aria-label={t('Translation service options')}>
+      <label><span>{t('Translation service')}</span><Select value={modelChoice ?? ''}
         disabled={!permitsOverrides || inProgress || settings.loading || Boolean(settings.error) || !runChoices.length}
         title={destination ? translationServiceLabel(settings.value, destination) : undefined}
         onChange={event => chooseService(event.target.value)}>
-        <option value="" disabled>{canGetSettings ? settings.loading || servicePreferenceLoading ? '正在读取服务…' :
-          permitsOverrides ? '请选择翻译服务' : translationServiceLabel(settings.value, defaultModel) || '由宿主管理'
-          : '由宿主管理'}</option>
-        {modelChoice && !runModel && <option value={modelChoice} disabled>所选服务已不可用</option>}
+        <option value="" disabled>{canGetSettings ? settings.loading || servicePreferenceLoading ? t('Loading services…') :
+          permitsOverrides ? t('Select a translation service') : translationServiceLabel(settings.value, defaultModel) || t('Managed by the host')
+          : t('Managed by the host')}</option>
+        {modelChoice && !runModel && <option value={modelChoice} disabled>{t('Selected service unavailable')}</option>}
         {runChoices.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings.value, item)}</option>)}
       </Select></label>
       {canGetSettings && !settings.loading && !settings.error && settings.value && !destination && !runChoices.length
-        ? <p role="status" className="hint">请在<a data-ui="text-link" href="#/services">服务列表</a>加入服务。</p>
-        : canGetSettings && <a data-ui="text-link" href="#/services">管理服务</a>}
-      {canPreview && <a data-ui="text-link" href="#/settings/translation">预览设置</a>}
+        ? <p role="status" className="hint"><a data-ui="text-link" href="#/services">{t('Add a translation service')}</a></p>
+        : canGetSettings && <a data-ui="text-link" href="#/services">{t('Manage services')}</a>}
+      {canPreview && <a data-ui="text-link" href="#/settings/translation">{t('Preview settings')}</a>}
     </div>
-    {canGetSettings && settings.error && <p role="status">无法读取翻译服务，请重新打开文本翻译后重试。</p>}
-    {permitsOverrides && servicePreferenceError && <p role="status">无法读取或记住翻译服务偏好：{servicePreferenceError}</p>}
-    {modelChoice && !runModel && !settings.loading && <p role="status">所选服务已不可用，请重新选择。</p>}
-    {sourceLang === targetLang && <p role="status">请选择不同的原文语言和目标语言。</p>}
-    {task && <div className="ordinary-task" role="status">{status(task.state)} <a data-ui="text-link" href={'#' + taskPath(task.id)}>查看原任务</a>
+    {canGetSettings && settings.error && <p role="status">{t('Could not load translation services. Reopen text translation to try again.')}</p>}
+    {permitsOverrides && servicePreferenceError && <p role="status">{t('Could not load or save the service preference: {error}', { error: servicePreferenceError })}</p>}
+    {modelChoice && !runModel && !settings.loading && <p role="status">{t('The selected service is unavailable. Choose another.')}</p>}
+    {sourceLang === targetLang && <p role="status">{t('Choose different source and target languages.')}</p>}
+    {task && <div className="ordinary-task" role="status">{status(task.state)} <a data-ui="text-link" href={'#' + taskPath(task.id)}>{t('View task')}</a>
       {task.kind === 'translate' && ['failed', 'paused'].includes(task.state) &&
-        <Button variant="secondary" disabled={inProgress} onClick={() => taskAction('resume')}>继续原任务</Button>}
+        <Button variant="secondary" disabled={inProgress} onClick={() => taskAction('resume')}>{t('Resume task')}</Button>}
       {task.error?.message && <span>{task.error.message}</span>}
-      {task.state === 'canceled' && <span>已取消；已发送的请求不保证停止或免计费。</span>}
+      {task.state === 'canceled' && <span>{t('Canceled. Requests already sent may still complete and incur charges.')}</span>}
     </div>}
     {pollError && <ErrorBox message={pollError} onRetry={() => setRetry(value => value + 1)} />}
     {error && <ErrorBox message={error} />}
-    {differs && <p role="status">输入或语言已变化。下次操作使用新的文本，不会覆盖已保存的原文和修订。</p>}
+    {differs && <p role="status">{t('The input or language has changed. Your next action uses the new text and preserves the saved source and revisions.')}</p>}
     <div className="ordinary-panels ordinary-editor">
       <section className="ordinary-pane">
-        <div className="ordinary-pane-head"><label htmlFor="ordinary-source">原文</label></div>
-        <textarea id="ordinary-source" data-ui="editor" disabled={inProgress || !loaded} value={source}
+        <div className="ordinary-pane-head"><label htmlFor="ordinary-source">{t('Source')}</label></div>
+        <textarea id="ordinary-source" lang={sourceLang} data-ui="editor" disabled={inProgress || !loaded} value={source}
           onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onChange={event => {
           const value = event.target.value
           if (dirty) { guardChange(() => setSource(value)); return }
           setSource(value)
-        }} placeholder="输入或粘贴原文" />
+        }} placeholder={t('Enter or paste source text')} />
         <div className="ordinary-controls ordinary-pane-actions">
-          {!session?.docId || differs ? <Button variant="secondary" disabled={!canImport} onClick={saveSource}>保存文本</Button> : null}
-          {session && <Button variant="secondary" disabled={inProgress} onClick={startFresh}>新建文本</Button>}
+          {!session?.docId || differs ? <Button variant="secondary" disabled={!canImport} onClick={saveSource}>{t('Save text')}</Button> : null}
+          {session && <Button variant="secondary" disabled={inProgress} onClick={startFresh}>{t('New text')}</Button>}
         </div>
       </section>
       <section className="ordinary-pane">
         <div className="ordinary-pane-head">
-          <label htmlFor="ordinary-result">译文{units.length > 1 && !differs ? '（当前段）' : ''}</label>
-          {!differs && units.length > 1 && <label className="ordinary-segment"><span>段落</span><Select value={unitId} disabled={inProgress}
+          <label htmlFor="ordinary-result">{t('Translation')}{units.length > 1 && !differs ? t(' (current segment)') : ''}</label>
+          {!differs && units.length > 1 && <label className="ordinary-segment"><span>{t('Segment')}</span><Select value={unitId} disabled={inProgress}
             onChange={event => guardChange(() => setUnitId(event.target.value))}>
-            {units.map((item, i) => <option key={item.id} value={item.id}>{i + 1} · {item.sourceText.slice(0, 44)}</option>)}
+            {units.map((item, i) => <option key={item.id} value={item.id}>{number(i + 1)} · {item.sourceText.slice(0, 44)}</option>)}
           </Select></label>}
         </div>
-        <textarea id="ordinary-result" data-ui="editor" disabled={inProgress || !loaded || Boolean(session?.docId && !differs && !detail)} value={output}
+        <textarea id="ordinary-result" lang={targetLang} data-ui="editor" disabled={inProgress || !loaded || Boolean(session?.docId && !differs && !detail)} value={output}
           onChange={event => session?.docId && !differs ? setEdit(event.target.value) : setManual(event.target.value)}
-          placeholder="译文可直接修改" onSelect={selectRange} onPointerUp={selectRange} onKeyUp={selectRange} />
+          placeholder={t('Edit the translation here')} onSelect={selectRange} onPointerUp={selectRange} onKeyUp={selectRange} />
         <div className="ordinary-controls ordinary-pane-actions">
-          <Button variant="secondary" disabled={!output} onClick={() => copy(output)}>复制译文</Button>
+          <Button variant="secondary" disabled={!output} onClick={() => copy(output)}>{t('Copy translation')}</Button>
           {units.length > 1 && !differs &&
-            <Button variant="secondary" onClick={() => setWhole(value => !value)}>{whole ? '隐藏全文' : '查看全文'}</Button>}
+            <Button variant="secondary" onClick={() => setWhole(value => !value)}>{whole ? t('Hide full text') : t('View full text')}</Button>}
           {detail && !differs && <Button variant="secondary" disabled={!dirty || !edit.trim() || inProgress}
-            onClick={saveResult}>保存译文草稿</Button>}
+            onClick={saveResult}>{t('Save translation draft')}</Button>}
           {draft && !dirty && !differs && <Button variant="secondary" disabled={inProgress}
-            onClick={acceptDraft}>接受此草稿</Button>}
-          {unit && units.length > 1 && !differs && <Button variant="secondary" disabled={!canTranslate} onClick={() => translate('unit')}>翻译本段</Button>}
-          {undo !== null && <Button variant="secondary" disabled={inProgress} onClick={() => { setEdit(undo); setUndo(null); setCandidateId('') }}>撤回采纳</Button>}
+            onClick={acceptDraft}>{t('Accept this draft')}</Button>}
+          {unit && units.length > 1 && !differs && <Button variant="secondary" disabled={!canTranslate} onClick={() => translate('unit')}>{t('Translate this segment')}</Button>}
+          {undo !== null && <Button variant="secondary" disabled={inProgress} onClick={() => { setEdit(undo); setUndo(null); setCandidateId('') }}>{t('Undo acceptance')}</Button>}
         </div>
         {has('ordinaryCandidate') && detail && !differs && <div className="ordinary-selection">
-          <p className="hint">选中译文中的词或句子后请求替换。只替换单行选区，用默认正式翻译模型发送本段原文、选区及其邻近译文和可选要求。</p>
-          {range && <label>修改要求（可选）<input value={instruction} maxLength={500}
+          <p className="hint">{t('Select a word or sentence on one line to request a replacement. The default translation model receives the source segment, the selection, its surrounding translation and any instructions.')}</p>
+          {range && <label>{t('Instructions (optional)')}<input value={instruction} maxLength={500}
             onChange={event => { cancelRewrite(); setRewrite(null); setInstruction(event.target.value) }} /></label>}
           <div className="ordinary-controls">
-            <Button variant="secondary" disabled={!canRewrite || rewriteBusy} onClick={() => propose('word')}>替换选词</Button>
-            <Button variant="secondary" disabled={!canRewrite || rewriteBusy} onClick={() => propose('sentence')}>重写选句</Button>
-            {rewriteBusy && <Button variant="secondary" onClick={cancelRewrite}>取消改写</Button>}
+            <Button variant="secondary" disabled={!canRewrite || rewriteBusy} onClick={() => propose('word')}>{t('Replace selected words')}</Button>
+            <Button variant="secondary" disabled={!canRewrite || rewriteBusy} onClick={() => propose('sentence')}>{t('Rewrite selected sentence')}</Button>
+            {rewriteBusy && <Button variant="secondary" onClick={cancelRewrite}>{t('Cancel rewrite')}</Button>}
           </div>
         </div>}
       </section>
     </div>
     {previewSettingsTarget?.isConnected && createPortal(
-      <section className="ordinary-preview-controls" aria-label="当前文本即时预览">
-        <SettingRow label="即时预览" note={previewConfig.loading && previewModel ? '读取服务…' :
+      <section className="ordinary-preview-controls" aria-label={t('Live preview for this text')}>
+        <SettingRow label={t('Live preview')} note={previewConfig.loading && previewModel ? t('Loading service…') :
           preview?.unavailableReason || (preview?.destination
-            ? <>输入停顿时向 {preview.model}（{preview.destination}）发送原文和语言方向，可能计费。</>
-            : '请先在文本翻译页选择可用的服务。')}>
+            ? t('After you pause typing, send the source and language pair to {model} ({destination}). Charges may apply.', { model: preview.model, destination: preview.destination })
+            : t('Select an available service on the text translation page first.'))}>
           <SettingSwitch checked={previewEnabled}
             disabled={!previewEnabled && (!languageReady || !previewAvailable || inProgress || sourceLang === targetLang)}
             onChange={enabled => {
@@ -662,65 +665,65 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         </SettingRow>
         {previewConfig.error && <ErrorBox message={previewConfig.error} />}
       </section>, previewSettingsTarget)}
-    {interactive && (previewEnabled || previewError) && <section className="ordinary-preview" aria-label="即时预览结果">
+    {interactive && (previewEnabled || previewError) && <section className="ordinary-preview" aria-label={t('Live preview results')}>
       {previewError && <ErrorBox message={previewError} />}
-      {previewEnabled && <p className="hint" role="status">{composing ? '等待输入完成。' : !previewSourceOK
-        ? source.length > 16000 ? '原文超过预览上限（16,000 字符）。' : '输入原文后才发送预览。' :
-        previewPhase === 'loading' ? '正在获取预览…' : previewPhase === 'scheduled' ? '等待输入停顿…' : '即时预览已启用。'}</p>}
+      {previewEnabled && <p className="hint" role="status">{composing ? t('Waiting for input to finish.') : !previewSourceOK
+        ? source.length > 16000 ? t('Source exceeds the preview limit of 16,000 characters.') : t('Enter source text to request a preview.') :
+        previewPhase === 'loading' ? t('Loading preview…') : previewPhase === 'scheduled' ? t('Waiting for a pause in typing…') : t('Live preview is on.')}</p>}
         {previewResult?.stamp === previewStamp && previewEnabled && !composing && <section className="ordinary-candidate">
-          <p>预览候选，不会自动写入译文。</p><pre>{previewResult.text}</pre>
+          <p>{t('Preview suggestion. Accept it to update the translation.')}</p><pre>{previewResult.text}</pre>
           <Button variant="secondary" onClick={() => {
             if (previewRef.current !== previewResult.stamp) return
             if (!session?.docId || differs || units.length !== 1 || !detail) setManual(previewResult.text)
             else { setUndo(edit); setEdit(previewResult.text) }
             suspendPreview()
-          }}>采纳预览</Button>{' '}
-          <Button variant="secondary" onClick={() => copy(previewResult.text)}>复制预览</Button>
+          }}>{t('Accept preview')}</Button>{' '}
+          <Button variant="secondary" onClick={() => copy(previewResult.text)}>{t('Copy preview')}</Button>
         </section>}
       </section>}
     {copied && <p role="status">{copied}</p>}
-    {whole && !differs && <section className="ordinary-history" aria-label="全文译文">
-      <h2>全文译文</h2>
-      {wholeData.loading && <p role="status">正在读取各段译文…</p>}
+    {whole && !differs && <section className="ordinary-history" aria-label={t('Full translation')}>
+      <h2>{t('Full translation')}</h2>
+      {wholeData.loading && <p role="status">{t('Loading translated segments…')}</p>}
       {wholeData.error && <ErrorBox message={wholeData.error} onRetry={() => setWholeTick(value => value + 1)} />}
       {wholeRows.length > 0 && <ol>{wholeRows.map(row => <li key={row.unit.id}>
-        <pre>{wholeRowText(row) || '（尚未保存译文）'}</pre>
-        {row.draft && <p className="hint">{row.hasSavedDraft ? '已保存草稿，尚未接受。' : '有未采纳的候选。'}</p>}
-        <Button variant="secondary" disabled={inProgress} onClick={() => guardChange(() => setUnitId(row.unit.id))}>编辑这一段</Button>
+        <pre>{wholeRowText(row) || t('(no saved translation)')}</pre>
+        {row.draft && <p className="hint">{row.hasSavedDraft ? t('Draft saved and awaiting acceptance.') : t('There is a pending suggestion.')}</p>}
+        <Button variant="secondary" disabled={inProgress} onClick={() => guardChange(() => setUnitId(row.unit.id))}>{t('Edit this segment')}</Button>
       </li>)}</ol>}
       <Button variant="secondary" disabled={!wholeText} onClick={() => copy(wholeText)}>
-        {missingTranslation ? '复制已有各段' : '复制全文'}
+        {missingTranslation ? t('Copy available segments') : t('Copy full text')}
       </Button>
-      {missingTranslation && <p className="hint">未填写的段落不计入复制。</p>}
+      {missingTranslation && <p className="hint">{t('Empty segments are omitted when copying.')}</p>}
     </section>}
-    {rewrite && rewrite.stamp === editIdentity && !differs && <section className="ordinary-candidate" aria-label="选区改写候选">
-      <h2>选区改写候选</h2>
+    {rewrite && rewrite.stamp === editIdentity && !differs && <section className="ordinary-candidate" aria-label={t('Suggested rewrite')}>
+      <h2>{t('Suggested rewrite')}</h2>
       <Change before={rewrite.before.slice(rewrite.start, rewrite.end)} after={rewrite.replacement} />
-      <Button variant="secondary" disabled={inProgress} onClick={() => applyRewrite(rewrite)}>采纳选区候选</Button>
-      {' '}<Button variant="secondary" onClick={() => setRewrite(null)}>拒绝选区候选</Button>
+      <Button variant="secondary" disabled={inProgress} onClick={() => applyRewrite(rewrite)}>{t('Accept suggested rewrite')}</Button>
+      {' '}<Button variant="secondary" onClick={() => setRewrite(null)}>{t('Reject suggested rewrite')}</Button>
     </section>}
     {manual && session?.docId && !differs && <details>
-      <summary>暂存译文（尚未保存）</summary>
-      <label>暂存译文<textarea value={manual} disabled={inProgress} onChange={event => setManual(event.target.value)} /></label>
-      <Button variant="secondary" disabled={inProgress || !manual.trim()} onClick={saveSource}>将暂存译文保存为草稿</Button>
-      <Button variant="secondary" onClick={() => copy(manual)}>复制暂存译文</Button>
+      <summary>{t('Unsaved translation')}</summary>
+      <label>{t('Unsaved text')}<textarea value={manual} disabled={inProgress} onChange={event => setManual(event.target.value)} /></label>
+      <Button variant="secondary" disabled={inProgress || !manual.trim()} onClick={saveSource}>{t('Save as draft')}</Button>
+      <Button variant="secondary" onClick={() => copy(manual)}>{t('Copy unsaved text')}</Button>
     </details>}
-    {candidate && !differs && <section className="ordinary-candidate" aria-label="翻译候选">
-      <h2>翻译候选</h2>
+    {candidate && !differs && <section className="ordinary-candidate" aria-label={t('Translation suggestion')}>
+      <h2>{t('Translation suggestion')}</h2>
       <Change before={edit} after={candidate.text} />
       <Button disabled={inProgress} variant="secondary" onClick={() => {
         setUndo(edit); setEdit(candidate.text); setCandidateId(candidate.id)
-      }}>采纳到编辑框</Button>
-      {' '}<Button disabled={inProgress} variant="secondary" onClick={() => setCandidateId(candidate.id)}>暂不采纳</Button>
+      }}>{t('Use in editor')}</Button>
+      {' '}<Button disabled={inProgress} variant="secondary" onClick={() => setCandidateId(candidate.id)}>{t('Dismiss for now')}</Button>
     </section>}
-    {history.length > 0 && !differs && <details className="ordinary-history"><summary>本段修订记录</summary>
+    {history.length > 0 && !differs && <details className="ordinary-history"><summary>{t('Segment revision history')}</summary>
       <ol>{[...history].reverse().map(row => <li key={row.id}>
         <pre>{row.text}</pre>
-        <Button variant="secondary" disabled={inProgress} onClick={() => { setUndo(edit); setEdit(row.text) }}>载入编辑框</Button>
+        <Button variant="secondary" disabled={inProgress} onClick={() => { setUndo(edit); setEdit(row.text) }}>{t('Load in editor')}</Button>
       </li>)}</ol>
     </details>}
     {document && !differs && <footer className="ordinary-links">
-      <a data-ui="text-link" href={'#' + documentPath(document.id)}>打开原文档和全部段落</a>
+      <a data-ui="text-link" href={'#' + documentPath(document.id)}>{t('Open document and all segments')}</a>
       {has('addProjectDocument') && <ProjectDocumentJoin sourceDocument={document}
         candidateVersion={projectCandidateVersion} disabled={inProgress || dirty} onJoined={setDocument} />}
     </footer>}

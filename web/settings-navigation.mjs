@@ -1,3 +1,5 @@
+import { zh } from './locales/zh.mjs'
+
 export const isSettingsPath = path => /^\/settings(?:\/|\?|$)/.test(path)
 export const isServicePath = path => path.split('?')[0] === '/services'
 export const isModelManagerPath = path => isServicePath(path) || path.split('?')[0] === '/models'
@@ -18,21 +20,22 @@ export const samePdfDetail = (current, next) =>
 
 // Model/connection and PDF have their own workspace entries and remain deep
 // linkable, but they are not application preference categories.
-export function settingsNavigationItems(pages, { appearance = false, entries = false, translation = false } = {}) {
+export function settingsNavigationItems(pages, { appearance = false, entries = false, translation = false } = {},
+  t = message => zh[message] || message, localize = (_labels, fallback) => fallback) {
   const supported = new Map(pages.filter(page => !['models', 'pdf', 'appearance', 'interfaces', 'translation'].includes(page.id))
     .map(page => [page.id, page]))
   const items = []
   const take = (id, label) => {
-    if (supported.delete(id)) items.push({ id, label })
+    if (supported.delete(id)) items.push({ id, label: t(label) })
   }
-  take('general', '通用')
-  if (appearance) items.push({ id: 'appearance', label: '外观与界面' })
-  if (translation) items.push({ id: 'translation', label: '翻译' })
-  if (entries) items.push({ id: 'interfaces', label: '接口' })
-  take('runtime', '连接与运行')
-  take('data', '数据与存储')
-  take('about', '关于与诊断')
-  return [...items, ...supported.values()]
+  take('general', 'General')
+  if (appearance) items.push({ id: 'appearance', label: t('Appearance') })
+  if (translation) items.push({ id: 'translation', label: t('Translation settings') })
+  if (entries) items.push({ id: 'interfaces', label: t('Interfaces') })
+  take('runtime', 'Connection and runtime')
+  take('data', 'Data and storage')
+  take('about', 'About and diagnostics')
+  return [...items, ...[...supported.values()].map(page => ({ ...page, label: localize(page.labels, page.label) }))]
 }
 
 export function hashRoute(hash) {

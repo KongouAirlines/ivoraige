@@ -2,34 +2,25 @@ import { build } from 'esbuild'
 import { unzipSync } from 'fflate'
 import { mkdir, copyFile, cp, readFile, writeFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { pinnedClientPlugin } from './web-client-build.mjs'
 import { buildWebGuides } from './release-docs.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const outdir = resolve(root, 'dist/web')
 await mkdir(outdir, { recursive: true })
 const dsh = resolve(root, 'experiments/vendor/deepseek-harness')
-const pinnedClient = {
-  '@deepseek-ai/dsh-client-ui-slots': resolve(dsh, 'packages/client/ui-slots/src/index.ts'),
-  '@deepseek-ai/cordis': resolve(dsh, 'vendor/cordis/src/index.ts'),
-  '@deepseek-ai/cosmokit': resolve(dsh, 'vendor/cosmokit/src/index.ts'),
-}
-const plugin = { name: 'pinned-dsh-client', setup(builder) {
-  builder.onResolve({ filter: /^@deepseek-ai\// }, args => {
-    const path = pinnedClient[args.path]
-    if (!path) throw new Error(`Unbundled DSH client dependency: ${args.path}`)
-    return { path }
-  })
-} }
 // Node tests need an importable build of the browser source. This file is
 // outside dist/web and outside the package's published "files" allowlist.
 await build({ absWorkingDir: root, entryPoints: ['web/settings-runtime.mjs'], outfile: 'dist/settings-runtime-test.mjs',
-  bundle: true, minify: false, format: 'esm', platform: 'neutral', target: 'es2022', plugins: [plugin] })
+  bundle: true, minify: false, format: 'esm', platform: 'neutral', target: 'es2022', plugins: [pinnedClientPlugin] })
 // Remove the browser duplicate produced by an earlier build layout. The SPA
 // includes the runtime in app.js; no page fetches this standalone file.
 await rm(resolve(outdir, 'settings-runtime.mjs'), { force: true })
 const appBuild = await build({ absWorkingDir: root, entryPoints: ['web/app.jsx'], outfile: 'dist/web/app.js',
-  bundle: true, minify: true, format: 'esm', platform: 'browser', target: 'es2022', write: false,
-  loader: { '.jsx': 'jsx' }, plugins: [plugin] })
+  bundle: true, minify: true, format: 'esm', platform: 'browser', target: 'es2022', write: false, metafile: true,
+  loader: { '.jsx': 'jsx' }, plugins: [pinnedClientPlugin] })
+if (appBuild.metafile.outputs['dist/web/app.js'].imports.some(item => item.external))
+  throw new Error('The browser bundle requires an unbundled runtime import')
 for (const output of appBuild.outputFiles) {
   if (output.path.endsWith('app.js')) await writeFile(output.path, output.contents)
 }
@@ -58,9 +49,12 @@ const notices = await Promise.all(['react', 'react-dom', 'scheduler'].map(async 
   const pkg = JSON.parse(await readFile(resolve(directory, 'package.json'), 'utf8'))
   return `${pkg.name} ${pkg.version}\n${await readFile(resolve(directory, 'LICENSE'), 'utf8')}`
 }))
-for (const directory of [dsh, resolve(dsh, 'vendor/cordis'), resolve(dsh, 'vendor/cosmokit')]) {
+for (const directory of [dsh, resolve(dsh, 'vendor/cordis'), resolve(dsh, 'vendor/cosmokit'), resolve(dsh, 'vendor/schemastery')]) {
   const pkg = JSON.parse(await readFile(resolve(directory, 'package.json'), 'utf8'))
   notices.push(`${pkg.name} ${pkg.version}\n${await readFile(resolve(directory, 'LICENSE'), 'utf8')}`)
+}
+for (const [name, file] of [['Inter 4.1', 'Inter-LICENSE.txt'], ['IBM Plex Mono 2.5.0', 'IBMPlexMono-LICENSE.txt']]) {
+  notices.push(name + '\n' + await readFile(resolve(outdir, 'assets/fonts', file), 'utf8'))
 }
 await writeFile(resolve(outdir, 'THIRD_PARTY_LICENSES.txt'), notices.join('\n\n'))
 console.log('Built dist/web')

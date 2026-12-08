@@ -10,17 +10,16 @@ if (window.top === window && location.origin === ownerOrigin) {
     const controls = document.createElement('div')
     controls.className = 'desktop-window-controls'
     controls.setAttribute('role', 'group')
-    controls.setAttribute('aria-label', '窗口操作')
-    for (const [action, label, glyph] of [
-      ['minimize', '最小化', 'M3 11h10'],
-      ['maximize', '最大化或还原', 'M3 3h10v10H3z'],
-      ['close', '关闭窗口', 'm3 3 10 10M13 3 3 13'],
+    const buttons = []
+    for (const [action, en, zh, glyph] of [
+      ['minimize', 'Minimize', '最小化', 'M3 11h10'],
+      ['maximize', 'Maximize or restore', '最大化或还原', 'M3 3h10v10H3z'],
+      ['close', 'Close window', '关闭窗口', 'm3 3 10 10M13 3 3 13'],
     ]) {
       const button = document.createElement('button')
       button.type = 'button'
       button.dataset.windowAction = action
-      button.title = label
-      button.setAttribute('aria-label', label)
+      buttons.push({ button, en, zh })
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
       svg.setAttribute('viewBox', '0 0 16 16')
       svg.setAttribute('aria-hidden', 'true')
@@ -31,6 +30,16 @@ if (window.top === window && location.origin === ownerOrigin) {
       button.addEventListener('click', event => { if (event.isTrusted) signal(action) })
       controls.append(button)
     }
+    const updateLabels = () => {
+      const chinese = document.documentElement.lang.toLowerCase().startsWith('zh')
+      controls.setAttribute('aria-label', chinese ? '窗口操作' : 'Window controls')
+      for (const { button, en, zh } of buttons) {
+        button.title = chinese ? zh : en
+        button.setAttribute('aria-label', button.title)
+      }
+    }
+    updateLabels()
+    new MutationObserver(updateLabels).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
     const drag = document.createElement('div')
     drag.className = 'desktop-window-drag'
     drag.setAttribute('aria-hidden', 'true')

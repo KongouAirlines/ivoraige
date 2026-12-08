@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
+import { pinnedClientPlugin } from '../scripts/web-client-build.mjs'
+import { setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
 const { outputFiles } = await build({
   stdin: {
@@ -12,7 +14,7 @@ const { outputFiles } = await build({
       createRoot(document.querySelector('#root')).render(React.createElement(PluginCatalog, window.fixture))`,
     loader: 'jsx', resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
-  bundle: true, write: false, loader: { '.css': 'empty' },
+  bundle: true, write: false, plugins: [pinnedClientPlugin], loader: { '.css': 'empty' },
 })
 
 const babeldoc = { id: 'babeldoc', label: 'BabelDOC', category: 'pdf', description: '原生文本 PDF',
@@ -33,6 +35,7 @@ async function setup(t, { path, plugins = [babeldoc, mineru], status = {} } = {}
       return { installed: { version: 'v0.1.0' }, restartRequired: true,
         repository: 'https://example.com/retired-source', credentialConfigured: true, ...status }
     } }
+  setBrowserLanguages(window, ['zh-CN'])
   window.eval(outputFiles[0].text)
   const element = await until(() => window.document.querySelector('.plugin-catalog'))
   return { window, element, calls, guards }

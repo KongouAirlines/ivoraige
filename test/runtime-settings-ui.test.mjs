@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
 import { build } from 'esbuild'
+import { pinnedClientPlugin } from '../scripts/web-client-build.mjs'
+import { setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
 const render = await build({
   stdin: { contents: `
@@ -14,7 +16,7 @@ const render = await build({
     window.renderSettings = (refreshKey = 0) => root.render(<RuntimeSettings {...props} refreshKey={refreshKey}/>)
     window.unmountSettings = () => root.unmount()
   `, resolveDir: import.meta.dirname + '/..', loader: 'jsx' },
-  format: 'iife', bundle: true, write: false,
+  format: 'iife', bundle: true, write: false, plugins: [pinnedClientPlugin],
   define: { 'process.env.NODE_ENV': '"production"' },
 })
 
@@ -51,6 +53,7 @@ test('global runtime UI keeps conflicting draft, explicitly saves it, and restor
     }
     return { settings }
   }
+  setBrowserLanguages(window, ['zh-CN'])
   window.eval(render.outputFiles[0].text)
   window.renderSettings()
   const doc = window.document
@@ -61,7 +64,8 @@ test('global runtime UI keeps conflicting draft, explicitly saves it, and restor
     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(field, value)
     field.dispatchEvent(new window.Event('input', { bubbles: true }))
   }
-  assert.match(doc.body.textContent, /120000 ms/)
+  const timeoutLabel = value => new Intl.NumberFormat('zh-CN').format(value) + ' ms'
+  assert.ok(doc.body.textContent.includes(timeoutLabel(120000)))
   assert.equal(button('保存').disabled, true)
   enter('2147483648')
   await until(() => guard?.dirty)
@@ -86,12 +90,12 @@ test('global runtime UI keeps conflicting draft, explicitly saves it, and restor
   enter('4500')
   await until(() => !button('保存')?.disabled)
   button('保存').click()
-  await until(() => doc.body.textContent.includes('4500 ms') && !guard?.dirty)
+  await until(() => doc.body.textContent.includes(timeoutLabel(4500)) && !guard?.dirty)
   assert.deepEqual(submissions, [{ timeoutMs: 4500, revision: 2 }])
   button('恢复内置默认').click()
   await until(() => field.value === '' && guard?.dirty)
   assert.equal(submissions.length, 1)
   button('保存').click()
-  await until(() => doc.body.textContent.includes('120000 ms') && !guard?.dirty)
+  await until(() => doc.body.textContent.includes(timeoutLabel(120000)) && !guard?.dirty)
   assert.deepEqual(submissions, [{ timeoutMs: 4500, revision: 2 }, { timeoutMs: null, revision: 3 }])
 })

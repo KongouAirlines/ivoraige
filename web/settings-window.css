@@ -118,8 +118,8 @@
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
-.setting-row-copy label { display: block; font-weight: 550; }
-.setting-row-copy small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.setting-row-copy label { display: block; font: 500 var(--ui-label)/1.35 var(--ui); }
+.setting-row-copy small { display: block; font: 400 var(--ui-small-label)/1.45 var(--ui); color: var(--muted); overflow-wrap: anywhere; }
 .setting-row-control { display: flex; justify-content: flex-end; min-width: 0; }
 .setting-row-control :is(.select-wrap, select, input) { min-width: 0; max-width: 100%; }
 .setting-row-control select { text-overflow: ellipsis; }

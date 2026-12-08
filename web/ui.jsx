@@ -1,3 +1,4 @@
+import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useState } from 'react'
 
 export function Icon({ name }) {
@@ -26,32 +27,31 @@ export function useMediaQuery(query) {
   return matches
 }
 
-export const fmt = date =>
-  date
-    ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(
-        new Date(date)
-      )
-    : '—'
-
 const stateNames = {
-  queued: '排队中',
-  running: '进行中',
-  paused: '已暂停',
-  succeeded: '已完成',
-  failed: '失败',
-  canceled: '已取消',
-  abandoned: '已放弃',
+  queued: 'Queued',
+  running: 'Running',
+  paused: 'Paused',
+  succeeded: 'Completed',
+  failed: 'Failed',
+  canceled: 'Canceled',
+  abandoned: 'Abandoned',
 }
 
 export const kindNames = {
-  import: '导入',
-  translate: '翻译',
-  export: '导出',
+  import: 'Import',
+  translate: 'Translate',
+  export: 'Export',
 }
 
-export const status = s => <span className={`status status-${s}`}>{stateNames[s] || s || '—'}</span>
+function TaskStatus({ state }) {
+  const { t } = useLocale()
+  return <span className={`status status-${state}`}>{stateNames[state] ? t(stateNames[state]) : state || '—'}</span>
+}
+
+export const status = state => <TaskStatus state={state} />
 
 export function useRemote(loader, deps) {
+  const { errorMessage } = useLocale()
   const [value, setValue] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -67,7 +67,7 @@ export function useRemote(loader, deps) {
           }
         },
         e => {
-          if (alive) setError(e.message)
+          if (alive) setError(e)
         }
       )
       .finally(() => {
@@ -77,16 +77,17 @@ export function useRemote(loader, deps) {
       alive = false
     }
   }, deps)
-  return { value, error, loading, setValue }
+  return { value, error: errorMessage(error), loading, setValue }
 }
 
 export function ErrorBox({ message, onRetry }) {
+  const { t, errorMessage } = useLocale()
   return message ? (
     <div className="notice error" role="alert">
-      <span>{message}</span>
+      <span>{errorMessage(message)}</span>
       {onRetry && (
         <button type="button" data-ui="text-link" onClick={onRetry}>
-          重试
+          {t('Retry')}
         </button>
       )}
     </div>
@@ -109,9 +110,10 @@ export function Empty({ title, detail, action }) {
 }
 
 export function Button({ children, busy, variant = 'primary', ...props }) {
+  const { t } = useLocale()
   return (
     <button data-ui={variant} {...props} disabled={busy || props.disabled}>
-      {busy ? '处理中…' : children}
+      {busy ? t('Working…') : children}
     </button>
   )
 }
