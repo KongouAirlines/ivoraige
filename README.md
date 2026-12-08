@@ -22,9 +22,13 @@ The goal is a shared foundation for people and AI: choose the capabilities you n
 
 *The 0.1.0 source workbench with the v1.4 watercolor UI. The sample shows the second paragraph of a field note and its manually entered English draft. The interface is primarily in Chinese.*
 
+Use **PDF components** in the WebUI to see PDF resource status or open the available installer. The old PDF settings bookmark still opens the same detail.
+
 The welcome page, documents, tasks, review and settings share light and dark themes in the browser and the Windows desktop preview. In review, the left column uses serif text for paragraph excerpts and monospaced numbers. A short brush mark identifies the current paragraph. The rounded search field accepts source text or a paragraph number such as `#3`. [Visual specification (中文)](docs/requirements/0.1.x/ui-style.md) · [Illustrated guide (PDF, 中文)](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 
 ## Make the workflow your own
+
+The W02 project foundation adds persistent projects and project-scoped background imports in the WebUI. A project can explicitly take an existing unassigned document, including its text translations; the text workbench offers the same action. Joining preserves document identity, source, revisions and tasks without importing or translating again. If you leave the page while creating a project or importing into one, a late response won't take you away from your new page. Reopen the project or its task bookmark to continue; existing unassigned tasks and `#/tasks` remain available. The ordinary translation page now works without a project, with explicit model calls, local draft editing and optional consented preview. See the [Phase 2 acceptance guide](docs/plan/0.1.x/phase2-local-acceptance.md) for supported preview connections. [Project guide (中文)](docs/plan/0.1.x/project-foundation-guide.md) · [Validation record](docs/plan/0.1.x/evidence/project-foundation-0.1.x.md).
 
 - **Add what you need.** Start with text and Markdown. Install optional PDF components when your workflow calls for them.
 - **Select an implementation when needed.** `--format` names the document or output format; `--adapter ID` explicitly selects an installed implementation. Otherwise the highest match across compatible input views wins, and equal matches require an explicit choice. Queued work keeps the selected implementation and version, and asks you to retry if it changes. A text-only adapter does not replace the optional component required for PDF files or binary uploads.
@@ -34,7 +38,7 @@ The welcome page, documents, tasks, review and settings share light and dark the
 - **Reuse accepted translations.** Export supported formats from one frozen snapshot. Exporting does not ask a model to translate again. If another export blocks admission, the attempted export leaves no new snapshot while existing snapshots remain available.
 - **Keep the original structure.** CLI export with `--content-mode source` can produce Markdown or JSON without a target language or accepted translation. For imported PDFs, it can also copy the verified managed original PDF. The default remains accepted-translation export with `--target-lang`.
 - **Release work deliberately.** `abandon TASK_ID` ends a failed task's retry claim without changing its error history. `artifacts DOC_ID delete ARTIFACT_ID` removes its record and keeps file bytes by default; add `--file-action delete-owned` only when you want to remove a kernel-managed export file (external `--out` files are never eligible). Inspect `artifacts DOC_ID cleanup` after a failed file cleanup and retry the same delete request. See the [development guide](docs/plan/0.1.0/development-guide.md) for backup and recovery boundaries.
-- **Back up before record upgrades.** An existing store remains readable without a bulk conversion. Its first ownership, cleanup, or abandon write raises the DSH records unit version to 2; its first prompt selection or trace write raises it to 3. Older binaries then refuse to open the store. Restore the complete SQLite and export-file backup to roll back.
+- **Back up before record upgrades.** An existing store remains readable without a bulk conversion. Its first ownership, cleanup, or abandon write raises the DSH records unit version to 2; its first prompt selection or trace write raises it to 3; creating a project raises it to 4. Older binaries then refuse to open the store. Restore the complete SQLite and export-file backup to roll back.
 - **Choose how to work.** Open the browser workbench or the Windows desktop preview, use the CLI, or connect an AI client to the shared kernel. [MCP guide](docs/plan/0.1.0/mcp-guide.md)
 - **Correct settings errors before saving.** Invalid model compatibility values (including switches unsupported by every model API on a route) and invalid reasoning values are rejected as input errors; CLI `settings --set` rejects malformed JSON and non-object roots (such as `null` or arrays) with `INVALID_ARGUMENT` and exit code 2 in both local and remote modes.
 
@@ -135,7 +139,7 @@ Optional formats and file-processing tools, persistent terminology, richer revie
 
 ## Explore and contribute
 
-[Using the workbench (中文)](docs/plan/0.1.0/workbench-guide.md) · [Model settings (中文)](docs/plan/0.1.0/settings-guide.md) · [Development](docs/plan/0.1.0/development-guide.md) · [Issues](https://github.com/KongouAirlines/ivoraige/issues)
+[Using the workbench (中文)](docs/plan/0.1.0/workbench-guide.md) · [Model, connection and runtime settings (中文)](docs/plan/0.1.0/settings-guide.md) · [Development](docs/plan/0.1.0/development-guide.md) · [Issues](https://github.com/KongouAirlines/ivoraige/issues)
 
 Tell us what you are trying to translate or process, where the workflow gets in your way, and which tools you would like to combine. Reproducible reports and original or shareable samples are especially useful.
 

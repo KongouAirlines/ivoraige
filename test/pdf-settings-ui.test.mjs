@@ -6,7 +6,7 @@ import { mockOwnerSession } from './fixtures/browser-owner.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
-function fixture(hash = '#/settings/pdf', { localFailsOnce = false, catalogFailsSecond = false,
+function fixture(hash = '#/plugins/pdf', { localFailsOnce = false, catalogFailsSecond = false,
   credentialInitiallyConfigured = false, desktop = false,
   repository = 'KongouAirlines/private-components' } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -84,7 +84,7 @@ const button = (window, label) => [...window.document.querySelectorAll('dialog b
 
 test('desktop PDF settings show the guide without a popup and offer a selectable release URL', async t => {
   const repository = 'https://github.com/KongouAirlines/ivoraige/releases'
-  const app = fixture('#/settings/pdf', { desktop: true, repository })
+  const app = fixture('#/plugins/pdf', { desktop: true, repository })
   t.after(app.close)
   const { window } = app
   const dialog = await until(() => window.document.querySelector('dialog[open] input[readonly]'), 'release address not available')
@@ -111,7 +111,7 @@ test('desktop PDF settings show the guide without a popup and offer a selectable
   click(window, copy)
   await until(() => copy.nextElementSibling.textContent.includes('已选中'), 'no manual copy feedback')
   assert.equal(dialog.selectionEnd - dialog.selectionStart, repository.length)
-  assert.equal(window.location.hash, '#/settings/pdf')
+  assert.equal(window.location.hash, '#/plugins/pdf')
 })
 
 test('PDF installer saves private token, installs through task polling, and asks for manual restart', async () => {
@@ -134,7 +134,7 @@ test('PDF installer saves private token, installs through task polling, and asks
     await until(() => window.document.body.textContent.includes('请保存当前工作后手动重启服务'), 'manual restart notice missing')
     assert.equal(calls.find(call => call.path === '/components/install').body.id, 'babeldoc')
     assert.ok(calls.some(call => call.path === '/components/tasks/install.1'))
-    assert.equal(window.location.hash, '#/settings/pdf')
+    assert.equal(window.location.hash, '#/plugins/pdf')
   } finally { app.close() }
 })
 
@@ -159,7 +159,7 @@ test('PDF installer can inspect and install a public release without saving a to
 })
 
 test('explicitly clearing a saved token enables anonymous setup and preserves an unsaved replacement', async () => {
-  const app = fixture('#/settings/pdf', { credentialInitiallyConfigured: true })
+  const app = fixture('#/plugins/pdf', { credentialInitiallyConfigured: true })
   const { window, calls } = app
   try {
     const token = await until(() => window.document.querySelector('dialog input[type="password"]'), 'PDF token field missing')
@@ -172,7 +172,7 @@ test('explicitly clearing a saved token enables anonymous setup and preserves an
       'anonymous state was not shown')
     assert.equal(token.value, 'unsaved-replacement')
     assert.equal(calls.filter(call => call.path === '/components/credential' && call.method === 'POST').length, 0)
-    click(window, window.document.querySelector('button[aria-label="关闭设置"]'))
+    click(window, window.document.querySelector('button[aria-label="关闭 PDF 组件"]'))
     const continueEditing = await until(() => [...window.document.querySelectorAll('.settings-confirm button')]
       .find(element => element.textContent === '继续编辑'), 'unsaved replacement was not guarded')
     click(window, continueEditing)
@@ -187,7 +187,7 @@ test('explicitly clearing a saved token enables anonymous setup and preserves an
 })
 
 test('failed catalog refresh clears the old install choice and shows retry guidance', async () => {
-  const app = fixture('#/settings/pdf', { catalogFailsSecond: true })
+  const app = fixture('#/plugins/pdf', { catalogFailsSecond: true })
   const { window, calls } = app
   try {
     const catalogButton = await until(() => button(window, '检查可用版本'), 'catalog button missing')
@@ -208,7 +208,8 @@ test('first empty workspace offers optional PDF setup once and can dismiss it', 
   try {
     const prompt = await until(() => [...window.document.querySelectorAll('.quiet-panel')]
       .find(element => element.textContent.includes('PDF 组件按需安装')), 'PDF onboarding not shown')
-    assert.equal(prompt.querySelector('a[href="#/settings/pdf"]')?.textContent, '安装 PDF')
+    assert.equal(prompt.querySelector('a[href="#/plugins/pdf"]')?.textContent, '安装 PDF')
+    assert.equal(prompt.querySelector('a[href="#/settings/models"]'), null)
     click(window, [...prompt.querySelectorAll('button')].find(element => element.textContent === '稍后设置'))
     await until(() => !window.document.body.textContent.includes('PDF 组件按需安装'), 'PDF onboarding was not dismissed')
     assert.equal(window.localStorage.getItem('ivoraige.0.1.0.pdf-onboarding-dismissed'), '1')
@@ -221,7 +222,7 @@ test('unsaved PDF token blocks closing settings until the user decides', async (
   try {
     const token = await until(() => window.document.querySelector('dialog input[type="password"]'), 'PDF token field missing')
     setInput(window, token, 'not-yet-saved')
-    click(window, window.document.querySelector('button[aria-label="关闭设置"]'))
+    click(window, window.document.querySelector('button[aria-label="关闭 PDF 组件"]'))
     const continueEditing = await until(() => [...window.document.querySelectorAll('.settings-confirm button')]
       .find(element => element.textContent === '继续编辑'), 'unsaved token did not trigger discard guard')
     click(window, continueEditing)
@@ -233,7 +234,7 @@ test('unsaved PDF token blocks closing settings until the user decides', async (
 })
 
 test('failed local install keeps manifest path for retry and clears it only on success', async () => {
-  const app = fixture('#/settings/pdf', { localFailsOnce: true })
+  const app = fixture('#/plugins/pdf', { localFailsOnce: true })
   const { window, calls } = app
   try {
     const path = await until(() => window.document.querySelector('dialog input[placeholder="填写运行服务的电脑上的完整路径"]'),
@@ -250,4 +251,19 @@ test('failed local install keeps manifest path for retry and clears it only on s
       ['/srv/pdf/components-manifest.json', '/srv/pdf/components-manifest.json'])
     await until(() => !path.value, 'successful install did not clear manifest path')
   } finally { app.close() }
+})
+
+test('old PDF settings bookmark reaches the same resource detail and migrates without dropping edits or query', async t => {
+  const app = fixture('#/settings/pdf?from=bookmark%2520a')
+  t.after(app.close)
+  const { window, calls } = app
+  const draft = await until(() => window.document.querySelector('dialog input[type="password"]'), 'legacy PDF detail did not mount')
+  setInput(window, draft, 'unsaved-token')
+  click(window, button(window, '使用新入口'))
+  await until(() => window.location.hash === '#/plugins/pdf?from=bookmark%2520a', 'canonical route did not preserve query')
+  assert.equal(window.document.querySelector('dialog input[type="password"]'), draft)
+  assert.equal(draft.value, 'unsaved-token')
+  assert.equal(window.document.querySelector('[role="alertdialog"]'), null)
+  assert.equal(calls.filter(call => call.path === '/components' && call.method === 'GET').length, 1)
+  assert.equal(calls.some(call => call.method !== 'GET'), false)
 })

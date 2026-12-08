@@ -1,0 +1,20 @@
+.ordinary-translation { display: grid; gap: 1rem; min-width: 0; padding: clamp(1rem, 3vw, 2.5rem); }
+.ordinary-translation h1, .ordinary-translation h2, .ordinary-translation p { margin: 0; }
+.ordinary-translation header p { margin-top: .5rem; }
+.ordinary-controls, .ordinary-task, .ordinary-links { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.ordinary-controls label, .ordinary-panels label { display: grid; gap: .3rem; }
+.ordinary-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
+.ordinary-panels > section { min-width: 0; display: grid; align-content: start; gap: .55rem; }
+.ordinary-panels textarea { display: block; width: 100%; resize: vertical; min-height: 16rem; box-sizing: border-box; }
+.ordinary-candidate, .ordinary-history { min-width: 0; padding: .75rem; border: 1px solid var(--ink-edge, #988e7a); border-radius: .5rem; }
+.ordinary-translation pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }
+.ordinary-links { justify-content: space-between; align-items: start; }
+@media (max-width: 760px) { .ordinary-panels { grid-template-columns: minmax(0, 1fr); } }
+.ordinary-selection { display: grid; gap: .55rem; }
+.ordinary-selection input { width: 100%; box-sizing: border-box; }
+.ordinary-diff del, .ordinary-diff ins { padding: .04em .15em; border-radius: .14em; }
+.ordinary-diff del { background: color-mix(in srgb, #dc504b 22%, transparent); }
+.ordinary-diff ins { background: color-mix(in srgb, #5a9a67 22%, transparent); }
+.ordinary-history dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem .8rem; }
+.ordinary-history dd { margin: 0; overflow-wrap: anywhere; }
+.ordinary-preview { display: grid; gap: .45rem; justify-items: start; }

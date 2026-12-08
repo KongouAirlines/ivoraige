@@ -22,9 +22,13 @@ ivoraige 将分散的翻译和文档工具组合成可以按需选择的工作�
 
 *0.1.0 源码工作台采用 v1.4 淡彩界面。图中正在审校一份物候札记的第二段，英文草稿由人工录入。当前界面以中文为主。*
 
+WebUI 中通过「PDF 组件」查看资源状态或使用已启用的安装方式。旧 PDF 设置书签仍打开同一个组件详情。
+
 浏览器和 Windows 桌面预览中的首页、文档、任务、审校与设置共用日夜主题。审校时，左栏用衬线字显示原文摘要，用等宽数字显示段号，短竖笔标出当前段落。圆角搜索框可按原文或 `#3` 这样的段号筛选。[界面设计规范](docs/requirements/0.1.x/ui-style.md) · [图解规范（PDF）](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 
 ## 组合适合自己的流程
+
+W02 项目基础为 WebUI 增加持久项目和项目内后台导入。项目可显式加入未归属的已有文档及其文本译稿，文本工作台也提供同一操作；加入保留文档身份、来源、修订和任务，不重复导入或翻译。创建或导入完成前若已经切页，迟到的响应不会打断当前页面。重开项目或任务书签可继续处理；无归属旧任务和 `#/tasks` 继续可用。独立普通翻译页无需建项目，支持手动编辑、显式生成、词句候选和可选即时预览；预览连接的支持范围见[第 2 阶段验收指南](docs/plan/0.1.x/phase2-local-acceptance.md)。见[项目指南](docs/plan/0.1.x/project-foundation-guide.md)与[验证记录](docs/plan/0.1.x/evidence/project-foundation-0.1.x.md)。
 
 - **按需增加能力。** 从文本和 Markdown 开始，需要处理 PDF 时再安装可选组件。
 - **需要时指定实现。** `--format` 表示文档或输出格式，`--adapter ID` 显式指定已安装的适配器。未指定时按兼容输入视图的最高匹配分选择，同分需要显式选择。排队任务固定所选实现及版本，期间变化则报错并提示重试。只接收文本的实现不会替代处理 PDF 文件或二进制上传所需的可选组件。
@@ -34,7 +38,7 @@ ivoraige 将分散的翻译和文档工具组合成可以按需选择的工作�
 - **复用已接受译文。** 从同一冻结快照导出支持的格式，导出不会再次调用模型翻译。导出任务受理冲突时，本次尝试不会留下新快照，已有快照仍可使用。
 - **保留原文结构。** CLI 使用 `--content-mode source` 可在没有目标语言或已接受译文时导出 Markdown/JSON；已导入的 PDF 也可复制经过校验的受管原件。默认仍需 `--target-lang` 导出已接受译文。
 - **有意识地释放任务与产物。** `abandon TASK_ID` 结束失败任务的重试占用并保留错误历史；`artifacts DOC_ID delete ARTIFACT_ID` 默认只删除记录并保留文件字节，仅在需要清理内核默认导出目录中的受管文件时追加 `--file-action delete-owned`（显式 `--out` 外部文件不可使用该动作）。文件清理失败后可通过 `artifacts DOC_ID cleanup` 查看原因并对同一产物 ID 重试删除。备份与恢复边界见[开发指南](docs/plan/0.1.0/development-guide.md)。
-- **升级记录前先备份。** 已有存储无需批量转换即可读取；首次执行归属、清理或 `abandon` 写入会将 DSH 记录存储单元升级到版本 2，首次保存提示词选择或追溯会升级到版本 3，旧版程序随后会拒绝打开。回退须恢复完整 SQLite 和导出文件备份。
+- **升级记录前先备份。** 已有存储无需批量转换即可读取；首次执行归属、清理或 `abandon` 写入会将 DSH 记录存储单元升级到版本 2，首次保存提示词选择或追溯会升级到版本 3，创建项目会升级到版本 4，旧版程序随后会拒绝打开。回退须恢复完整 SQLite 和导出文件备份。
 - **选择使用方式。** 可以打开浏览器工作台或 Windows 桌面预览，也可以使用 CLI，或通过 MCP 将 AI 客户端连接到共享内核。[MCP 指南](docs/plan/0.1.0/mcp-guide.md)
 - **保存前纠正设置错误。** 模型兼容开关若不适用于路由中任何模型的协议，或推理参数无效，会按输入错误返回；CLI `settings --set` 的 JSON 格式错误或非对象根值（如 `null`、数组）在本地和远程模式均返回 `INVALID_ARGUMENT`，退出码 2。
 
@@ -143,7 +147,7 @@ MCP HTTP 任务轮询断连会释放该请求的订阅，不取消持久任务�
 
 ## 了解更多与参与
 
-[工作台使用](docs/plan/0.1.0/workbench-guide.md) · [模型设置](docs/plan/0.1.0/settings-guide.md) · [开发指南](docs/plan/0.1.0/development-guide.md) · [问题反馈](https://github.com/KongouAirlines/ivoraige/issues)
+[工作台使用](docs/plan/0.1.0/workbench-guide.md) · [模型、连接及全局运行设置](docs/plan/0.1.0/settings-guide.md) · [开发指南](docs/plan/0.1.0/development-guide.md) · [问题反馈](https://github.com/KongouAirlines/ivoraige/issues)
 
 欢迎告诉我们你想翻译或处理什么、在哪一步遇到困难，以及希望组合哪些工具。可以复现的反馈与原创或可分享的样本尤其有帮助。
 

@@ -168,6 +168,30 @@ interface RagChunk {
 
 当前内置来源接受 UTF-8 TXT／Markdown，以及在装配 PDF 组件时接受二进制 PDF；`format` 也接受已装配来源插件声明的格式标识符，可由路径识别。`adapterId` 可在同一格式有多个实现时显式指定来源适配器；省略时按匹配分数选择，并列最高分返回 `CONFLICT`。`contentBase64` 保留原始字节，PDF 不作 UTF-8 解码；HTTP 请求体最多 10 MiB。`background: true` 将所选来源交给既有导入队列，受理即返回 `taskId`，可按该 ID 查询进度和最终文档。省略或传 `false` 时沿用适配器的原有受理方式。默认情况下，内置 TXT/MD 有界解析在请求内完成，返回已持久化的完成态 import Task。内置 PDF 解析异步执行，Task 在完成前无 docId，成功时 `result` 包含 document、deduplicated、warnings；可取消，失败后重新提交来源，不提供续跑。调用方须明确原文语言，当前没有自动检测。`path` 是服务端可访问的路径；浏览器上传使用 `contentBase64`。原始 PDF 的受管理副本随 store 保留，供冻结快照重放。
 
+<a id="project-foundation"></a>
+
+### 3.1.1 W02 项目基础先行切片
+
+该切片沿用 API 2.0；不是完整工作流协议。`Project = { id, title, createdAt, updatedAt }`，名称去除首尾空白后为 1–160 字符。Document 和独立导入 Task 可带可选 `projectId`。项目、成员和任务归属由同一 Records/SQLite owner 持久化，浏览器保存的路由不是归属依据。
+
+| 方法 | 路径 | 请求 / 响应 |
+| --- | --- | --- |
+| POST | `/api/projects` | `{ title }` → `{ project: Project }` |
+| GET | `/api/projects` | `?cursor=&limit=` → 分页 Project[]，最近更新优先 |
+| GET | `/api/projects/{projectId}` | `{ project: Project }` |
+| GET | `/api/projects/{projectId}/documents` | `?cursor=&limit=` → 仅所属项目的分页 Document[] |
+| GET | `/api/projects/{projectId}/tasks` | `?cursor=&limit=` → 仅所属项目的分页 Task[] |
+| GET | `/api/projects/{projectId}/tasks/{taskId}` | `?waitSeconds=` → `{ task: Task }`；与 `getTask` 一样需要 Records 和 Tasks，只有 Records 时仍可列出项目任务历史；任务不属于该项目时 `NOT_FOUND`，不返回任务内容 |
+| POST | `/api/projects/{projectId}/documents` | `{ docId }` → `{ document: Document }`；显式加入尚无归属的文档，同项目重复加入幂等，其他归属 `CONFLICT` |
+
+既有 `/api/documents/import` 增加可选 `projectId`。指定时须先验证项目存在，始终使用现有异步队列并返回 `{ taskId }`，即使 `background` 为 false；任务成功后查询其真实 `result.document` / `docId`。未指定时保留原受理方式、无归属语义和全局查询。所有新增路由沿用现有 owner cookie / CSRF 和 generic operation 的授权，不增加匿名旁路或其他用户的访问权。
+
+同源去重命中文档时，只有归属完全相同才可返回原 documentId；不同项目或无归属与有归属不一致均报 `CONFLICT`，不隐式接收或复制旧文档。显式加入保留来源、修订与原任务 ID；已有无归属任务可通过结果文档关联被项目列出，原行不回填项目。失败、取消或尚未提交的导入无虚构结果文档。
+
+重启恢复时，任务显式保存的 projectId 必须与已提交目标完全一致；缺失目标或显式上下文不符仍失败。原本无项目声明的任务，可恢复已提交后被显式加入项目的文档，保留原 taskId 与缺失的 task.projectId，不把加入动作回填为原导入上下文。新建目标仍先保存 preparedDocId 再提交文档；已有/并发目标复用则先核验归属，再记录 preparedDocId，防止拒绝的复用在中断后误报成功。尚未落库的来源仍不支持续传，不自动再次导入。
+
+共享 operation 名称对应为 `createProject`、`listProjects`、`getProject`、`listProjectDocuments`、`listProjectTasks`、`getProjectTask`、`addProjectDocument`。本切片只接 WebUI/HTTP 和既有 generic operation；没有新增专用 CLI 子命令或 MCP 工具。`#/tasks`、`#/tasks/<taskId>` 与旧工作台深链保留，新增 `#/projects/<projectId>/tasks/<taskId>` 不替代它们。存储门禁与实际验收边界见[项目基础指南](../../plan/0.1.x/project-foundation-guide.md)。
+
 ### 3.2 翻译与编辑
 
 | 方法 | 路径 | 请求 | 响应 |
@@ -239,13 +263,22 @@ interface RagChunk {
 |---|---|---|---|
 | GET | `/api/capabilities` | — | `{ features: string[], settingsPages: { id, label, order }[], inputFormats: string[], outputFormats: string[], components?: object }`；`settingsPages` 是已装配插件通过生命周期注册的有序纯数据描述，按 `order`、`id` 排序；非空时 `features` 才含 `settings`，卸载插件后页面消失。PDF 组件状态 `components.babeldoc` 为 `unchecked`／`ready`／`unavailable`，可带 `message`；已装配但不可用仍注册 PDF 设置页。配置只表示可尝试，首次操作前不能声称已就绪 |
 | GET | `/api/settings/modelconfig` | — | `{ settings: { selected: { provider, model, timeoutMs } \| null, savedModels: { provider, model, timeoutMs }[], presets, routes, credentials, revisions: { routes, selected } } }`；凭据只返回状态，不返回值；presets 是提供商模板及固定版本模型候选，不是账号实时可用性声明 |
-| PATCH | `/api/settings/modelconfig` | `{ provider, model, api?, baseURL?, credentialRef?, contextWindow?, maxTokens?, reasoning?, compat?, reasoningEfforts?, timeoutMs?, select?, selectOnly?, routesRevision?, selectedRevision? }` | `{ settings: ... }`；`select: false` 只保存到模型列表，默认 `select: true` 保持旧版保存并选择行为；`selectOnly: true` 仅切换已保存模型，此时只接受 provider、model、selectOnly 和两个 revision 字段；DSH schema 校验，显式 revision 过期返回 409。修改路由及模型选择分两次 DSH 写入；若路由已持久化而第二次失败，错误 `details.partialSave` 为 `{ persisted: "routes", failed: "selected", revisions: { routes: number|null } }`；其中 `selected` 指第二次 DSH 写入（保存模型列表及可选的当前选择）。`savedModels` 读取时也会从已保存路由推导模型，因此失败后仍可能显示新模型，不能把列表显示视为第二次写入成功。已知内核错误码及冲突详情保留，其他第二次写入错误映射为 `UPSTREAM_FAILURE`。客户端须重新 GET 后核对，不能假设事务或自动重试旧 revision |
+| PATCH | `/api/settings/modelconfig` | `{ provider, model, api?, baseURL?, credentialRef?, contextWindow?, maxTokens?, reasoning?, compat?, reasoningEfforts?, timeoutMs?, select?, selectOnly?, newConnection?, allowCredentialDestinationChange?, routesRevision?, selectedRevision? }` | `{ settings: ... }`；`select: false` 只保存到模型列表，默认 `select: true` 保持旧版保存并选择行为；`selectOnly: true` 仅切换已保存模型，此时只接受 provider、model、selectOnly 和两个 revision 字段；`newConnection: true` 时须提供非空的 `api`、`baseURL` 及当前 `routesRevision`、`selectedRevision`，成功时 `settings.createdConnectionId` 返回系统分配的新连接 ID；DSH schema 校验，显式 revision 过期返回 409。修改路由及模型选择分两次 DSH 写入；若路由已持久化而第二次失败，错误 `details.partialSave` 为 `{ persisted: "routes", failed: "selected", revisions: { routes: number \| null }, connectionId?: string }`；其中 `selected` 指第二次 DSH 写入（保存模型列表及可选的当前选择）。新增连接发生此类部分保存时，`details.partialSave.connectionId` 是已持久化的新连接 ID，可在重新 GET 后用它定位连接。`savedModels` 读取时也会从已保存路由推导模型，因此失败后仍可能显示新模型，不能把列表显示视为第二次写入成功。已知内核错误码及冲突详情保留，其他第二次写入错误映射为 `UPSTREAM_FAILURE`。客户端须重新 GET 后核对，不能假设事务或自动重试旧 revision |
+| PATCH | `/api/settings/modelconfig/preview` | `{ reference: { connectionId, model } \| null, selectedRevision, routesRevision? }` | `{ settings }`；保存或清除独立即时预览默认，不切换正式模型、不触发预览；已存引用不可用时保留其身份及原因，不回退到另一模型 |
+| GET | `/api/settings/runtime` | — | `{ settings: { revision, translationTimeout: { overrideMs, effectiveMs, source, builtInMs, maximumMs } } }`；读取正式翻译全局请求超时 |
+| PATCH | `/api/settings/runtime` | `{ timeoutMs: number \| null, revision }` | `{ settings }`；正整数不得超过运行时计时器上限，`null` 恢复内置默认，不影响在途或历史任务 |
+| POST | `/api/settings/modelconfig/impact` | `{ connectionId, model?, candidateBaseURL? }` | `{ impact }`；只读，列出关联模型、现用/预览引用、已有任务引用和移除阻塞；包含两项设置修订；候选端点若改变实际来源，仅返回确认要求及来源，不回传凭据值或 URL 详细成分 |
+| PATCH | `/api/settings/modelconfig/connection` | `{ connectionId, api?, baseURL?, credentialRef?, reasoning?, compat?, allowCredentialDestinationChange?, routesRevision, selectedRevision }` | `{ settings }`；只写共享连接，省略项不改，`null` 恢复继承或清除，校验 DSH 路由；可能将凭据改送到另一来源时需显式提供 `allowCredentialDestinationChange: true` |
+| POST | `/api/settings/modelconfig/remove` | `{ connectionId, model?, routesRevision, selectedRevision }` | `{ settings }`；未传模型时是移除整个连接，已用默认与宿主继承阻止移除，不改凭据或历史；第二步路由移除失败时报告 `details.partialSave: { persisted: "selected", failed: "routes" }`，重新读取后核对 |
+| POST | `/api/settings/modelconfig/clear-selection` | `{ selectedRevision }` | `{ settings }`；仅清除当前翻译模型，不改预览引用或连接 |
 | PUT | `/api/settings/credentials` | `{ ref, value }` | `{ configured, source?, writable }` 等 DSH 凭据状态字段；秘密仅写入 `dsh-credentials-local`，响应不回显 `value` |
 | GET | `/api/artifacts/{artifactId}/download` | — | 产物文件流；文件下载是 §1.1 JSON 规则的二进制例外 |
 
 初次启动可无模型配置，`selected` 为 `null`；若发起翻译时仍无选择，`POST /translate` 仍先返回 taskId，执行时模型服务抛出 `COMPONENT_MISSING`，任务随后记为失败。模型配置只存命名凭据引用，例如 `DeepSeek_API_TOKEN`；密钥值走凭据端点。`GET` 的 `credentials` 以提供商路由名为键，值是 DSH 的存在性与可写性描述，不是密钥。
 
 模型配置 `PATCH` 中字段省略表示保留原值；`api`／`baseURL`／`credentialRef`／`reasoning`／`compat` 显式 `null` 表示删除对应路由覆盖。`contextWindow` 与 `maxTokens` 必须成对提供正整数，或同时为 `null` 以移除该模型的目录容量覆盖；`reasoningEfforts: null` 移除该模型的推理档位覆盖。未知自定义模型须声明实际容量，不能用清空来制造无声明模型；目录路由没有显式 models 列表时仅允许选择已收录模型，未收录模型用独立自定义路由声明。不满足声明条件返回 `INVALID_ARGUMENT`，不写入路由或列表。
+
+`timeoutMs: null` 使模型继承全局超时；新模型未显式设置也继承，已有模型字段省略则保留原来的继承或显式模式。正式翻译在接受任务时保存有效超时及来源与配置身份，应用默认的后续变化不会影响已接收的任务。没有公布并发或重试配置。
 
 路由与模型列表／当前选择分别属于 DSH 的两个可编辑插件条目。`PATCH` 保存配置时先保存路由，再保存列表和（如需）选择；每步由 DSH config-editor 持久化并热更新，但这两个条目之间不是一个跨条目原子事务。若第二步失败，已成功的路由写入仍保留，客户端应重新 `GET` 后修正。纯切换只修改选择、不写路由。`PATCH` 只接受表中列出的字段，未知字段返回 `INVALID_ARGUMENT`。`routesRevision` 与 `selectedRevision` 在写前检查，后者也保护 savedModels 列表。旧配置的显式 route.models／modelOverrides 和当前选择在读取时补入列表，读取优先级为显式 savedModels、当前选择、推导路由；下次保存配置时随列表持久化。同一提供商标识下的模型共享路由级端点／凭据／推理设置；不同端点或账号使用不同提供商标识。内置目录模型的单项容量调整使用 modelOverrides，避免用显式 models 列表意外收窄目录；已存在显式 models 列表的语义不变。设置和凭据更新继续遵守 §1.4 的运行任务互斥，包括仅保存非当前模型的请求。
 
@@ -324,6 +357,9 @@ MCP 是可选入口服务 `ivoraige.mcp`，不拥有文档或 PDF 业务逻辑�
 | `artifacts_list` / `snapshots_list` / `snapshot_get` / `snapshot_delete` | 同名列表、读取、删除操作 | 删除只允许未被引用的快照 |
 | `tasks_list` / `task_status` / `task_pause` / `task_resume` / `task_cancel` | `listTasks` / `getTask` / `pauseTask` / `resumeTask` / `cancelTask` | `task_status` 支持 `waitSeconds≤60`；断开等待不取消持久任务 |
 | `settings_get` / `settings_update` / `credential_set` | `getSettings` / `updateSettings` / `setCredential` | 仅在设置服务装配时注册；写设置和凭据须有用户明确授权 |
+| `runtime_settings_get` / `runtime_settings_update` | `getRuntimeSettings` / `updateRuntimeSettings` | 正式翻译的全局请求超时；与 HTTP 复用设置和修订 |
+| `settings_preview_update` | `updatePreviewSettings` | 独立预览配置，保存不会启用预览 |
+| `settings_model_impact` / `settings_connection_update` / `settings_model_remove` / `settings_model_clear_selection` | `getModelReferenceImpact` / `updateModelConnection` / `removeModelReference` / `clearTranslationModel` | 与 HTTP 共享操作；改动前先核对影响，不发起模型调用 |
 | `component_status` / `component_catalog` / `component_credential` / `component_credential_clear` / `component_install` / `component_local` / `component_task` / `component_cancel` | 对应 `component*` 操作 | 仅在组件服务装配时注册；安装、令牌写入或移除须有用户明确授权 |
 
 resources：`ivoraige://docs/{docId}`、`ivoraige://docs/{docId}/units/{unitId}?targetLang={language}`、`ivoraige://tasks/{taskId}` 返回包含对应 JSON 的 Markdown；`ivoraige://artifacts/{artifactId}` 返回已存产物的 MIME 类型与 base64 二进制内容，读取不会重建或翻译。资源模板不提供枚举，先用列表工具取得 ID。

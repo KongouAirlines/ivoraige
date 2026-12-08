@@ -1,6 +1,7 @@
 import { KernelError } from './errors.mjs'
 import { parameters, results, paginate, taskView, canonicalInputFormats } from './protocol.mjs'
 import { resourcePolicy } from './resource-policy.mjs'
+import { ordinaryCandidate, describeOrdinaryPreview, runOrdinaryPreview } from './ordinary-tools.mjs'
 
 function capabilityHandlers(ctx, ops) {
   return {
@@ -12,6 +13,7 @@ function capabilityHandlers(ctx, ops) {
       const components = parser?.componentStatus() ?? {}
       return { features: [
         ...(hasRecords ? ['documents', 'workbench'] : []),
+        ...(hasRecords ? ['projects'] : []),
         ...(hasTasks ? ['tasks'] : []),
         ...(ctx.get('ivoraige.components') ? ['component-installation'] : []),
         ...(settingsPages.length ? ['settings'] : []),
@@ -32,10 +34,24 @@ function recordHandlers(ctx, ops) {
   const tasks = () => ctx.get('ivoraige.tasks')
   return {
     importDocument: async p => {
-      const { language, origin, sourceId, externalRef, background, ...file } = p
-      return tasks().importDocument(file, { language, origin, sourceId, externalRef },
-        { wait: background ? false : undefined, waitForQueued: false, legacyWire: true })
+      const { language, origin, sourceId, externalRef, projectId, background, ...file } = p
+      if (projectId) records().getProject(projectId)
+      return tasks().importDocument(file, { language, origin, sourceId, externalRef, projectId },
+        { wait: projectId || background ? false : undefined, waitForQueued: false, legacyWire: true })
     },
+    createProject: async p => ({ project: await records().createProject(p.title) }),
+    listProjects: async p => paginate(records().listProjects().sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)), p),
+    getProject: async p => ({ project: records().getProject(p.projectId) }),
+    listProjectDocuments: async p => paginate(records().listProjectDocuments(p.projectId)
+      .sort((a, b) => b.importedAt.localeCompare(a.importedAt) || a.id.localeCompare(b.id)), p),
+    listProjectTasks: async p => paginate(records().listProjectTasks(p.projectId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).map(taskView), p),
+    getProjectTask: async (p, { signal }) => {
+      records().getProjectTask(p.projectId, p.taskId)
+      return { task: taskView(await ops.waitTask(p.taskId, p.waitSeconds, signal)) }
+    },
+    addProjectDocument: async p => ({ document: await records().addDocumentToProject(p.projectId, p.docId) }),
     listDocuments: async p => paginate(records().listDocuments().filter(item =>
       (!p.origin || item.origin === p.origin) && (!p.format || item.format === p.format)), p),
     getDocument: async p => ({ document: records().getDocument(p.docId) }),
@@ -48,6 +64,9 @@ function recordHandlers(ctx, ops) {
     acceptRevision: async p => ({ accepted: await records().acceptRevision(p.revisionId, p) }),
     unaccept: async p => records().unaccept(p.unitId, p),
     translate: async p => ops.withModelAdmission(() => tasks().submit(p.docId, p)),
+    ordinaryCandidate: async (p, { signal }) => ordinaryCandidate(records(), ctx.get('ivoraige.translationModel'), p, signal),
+    getOrdinaryPreview: async () => describeOrdinaryPreview(ops.settings()),
+    ordinaryPreview: async (p, { signal }) => runOrdinaryPreview(ops.settings(), ctx.get('credentials'), p, signal),
     exportDocument: async p => tasks().exportDocument(p.docId, p),
     listArtifacts: async p => paginate(records().listArtifacts(p.docId), p),
     listArtifactCleanup: async p => paginate(records().listArtifactCleanup(p.docId), p),
@@ -76,10 +95,20 @@ function recordHandlers(ctx, ops) {
   }
 }
 
-function settingsHandlers(ops) {
+function settingsHandlers(ctx, ops) {
+  const runtime = () => ctx.get('ivoraige.runtimeSettings')
   return {
+    getRuntimeSettings: async () => ({ settings: runtime().get() }),
+    // Translation admission and default edits share ordering, but editing a
+    // default does not mutate the pinned settings of an active task.
+    updateRuntimeSettings: async p => ({ settings: await ops.withModelAdmission(() => runtime().update(p)) }),
     getSettings: async () => ({ settings: await ops.settings().get() }),
     updateSettings: async p => ({ settings: await ops.changeModel(() => ops.settings().update(p)) }),
+    updatePreviewSettings: async p => ({ settings: await ops.withModelAdmission(() => ops.settings().updatePreview(p)) }),
+    getModelReferenceImpact: async p => ({ impact: await ops.settings().referenceImpact(p) }),
+    updateModelConnection: async p => ({ settings: await ops.changeModel(() => ops.settings().updateConnection(p)) }),
+    removeModelReference: async p => ({ settings: await ops.changeModel(() => ops.settings().removeReference(p)) }),
+    clearTranslationModel: async p => ({ settings: await ops.changeModel(() => ops.settings().clearSelection(p)) }),
     setCredential: async p => ops.changeModel(() => ops.settings().setCredential(p)),
   }
 }
@@ -120,24 +149,29 @@ function componentHandlers(ops) {
 const documentOps = new Set(['listDocuments', 'getDocument', 'listUnits', 'getUnit', 'listRevisions',
   'writeRevision', 'acceptRevision', 'unaccept', 'listArtifacts', 'listArtifactCleanup',
   'deleteArtifact', 'listSnapshots', 'getSnapshot',
-  'deleteSnapshot', 'listTasks'])
-const taskOps = new Set(['importDocument', 'translate', 'exportDocument', 'getTask', 'pauseTask',
+  'deleteSnapshot', 'listTasks', 'createProject', 'listProjects', 'getProject', 'listProjectDocuments',
+  'listProjectTasks', 'addProjectDocument'])
+const taskOps = new Set(['importDocument', 'translate', 'exportDocument', 'getTask', 'getProjectTask', 'pauseTask',
   'resumeTask', 'cancelTask', 'abandonTask'])
 const taskAdmissions = new Set(['importDocument', 'translate', 'exportDocument', 'resumeTask',
   'componentInstall', 'componentLocal'])
-const requestWaits = new Set(['getTask'])
+const requestWaits = new Set(['getTask', 'getProjectTask', 'ordinaryCandidate', 'ordinaryPreview'])
 
 export const inject = ['ivoraige.operationCatalog', 'ivoraige.operations']
 export function apply(ctx) {
     const catalog = ctx.get('ivoraige.operationCatalog')
     const ops = ctx.get('ivoraige.operations')
     const handlers = { ...capabilityHandlers(ctx, ops), ...recordHandlers(ctx, ops),
-      ...settingsHandlers(ops), ...promptHandlers(ctx), ...componentHandlers(ops) }
+      ...settingsHandlers(ctx, ops), ...promptHandlers(ctx), ...componentHandlers(ops) }
     for (const [id, handler] of Object.entries(handlers)) {
       const requires = id === 'capabilities' ? ['ivoraige.outputs'] :
+        id === 'ordinaryCandidate' ? ['ivoraige.records', 'ivoraige.translationModel'] :
+        ['getOrdinaryPreview', 'ordinaryPreview'].includes(id) ? ['ivoraige.modelSettings'] :
         ['getPromptLibrary', 'copyPrompt', 'updatePrompt', 'bindPrompt', 'restorePrompt', 'resolvePrompt'].includes(id) ? ['ivoraige.prompts'] :
         id.startsWith('component') ? ['ivoraige.components'] :
-          ['getSettings', 'updateSettings', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
+          ['getRuntimeSettings', 'updateRuntimeSettings'].includes(id) ? ['ivoraige.runtimeSettings'] :
+          ['getSettings', 'updateSettings', 'updatePreviewSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
+            'clearTranslationModel', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
             id === 'importDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.parse', 'ivoraige.import'] :
             ['writeRevision', 'acceptRevision'].includes(id) ? ['ivoraige.records', 'ivoraige.parse'] :
             id === 'exportDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.export', 'ivoraige.outputs'] :
@@ -145,6 +179,8 @@ export function apply(ctx) {
               documentOps.has(id) ? ['ivoraige.records'] : []
       ctx.effect(() => catalog.register({ id, inputSchema: parameters[id], resultSchema: results[id],
         requires, handler, longRunning: taskAdmissions.has(id),
+        ...(id === 'ordinaryCandidate' ? { isAvailable: () =>
+          typeof ctx.get('ivoraige.translationModel')?.rewrite === 'function' } : {}),
         ...(id === 'exportDocument' ? { isAvailable: () =>
           ['source', 'accepted-translation'].some(contentMode =>
             ctx.get('ivoraige.outputs').listFormats({ contentMode }).length > 0) } : {}),

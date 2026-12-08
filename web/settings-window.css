@@ -1,0 +1,43 @@
+.settings-window .settings-navigation-group + .settings-navigation-group {
+  margin-top: 24px;
+}
+
+.settings-window .settings-navigation-group h2 {
+  margin: 0 10px 8px;
+  color: var(--fg-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.settings-window .settings-navigation-description {
+  margin: 0 10px 8px;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.settings-window .settings-navigation-group [data-ui="navigation"] {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .settings-window .settings-navigation {
+    flex-wrap: wrap;
+    gap: 16px;
+    max-height: 35dvh;
+    overflow-y: auto;
+  }
+
+  .settings-window .settings-navigation-group {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .settings-window .settings-navigation-group + .settings-navigation-group {
+    margin-top: 0;
+  }
+}

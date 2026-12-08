@@ -47,7 +47,8 @@ function columns(db, table) {
 
 function verifyLayout(db) {
   const version = db.prepare('PRAGMA user_version').get().user_version
-  const tables = ['units', 'unit_globals', 'u_ivoraige_records_documents', 'u_ivoraige_records_imports']
+  const tables = ['units', 'unit_globals', 'u_ivoraige_records_documents', 'u_ivoraige_records_imports',
+    'u_ivoraige_records_projects']
   const present = tables.map(name => hasTable(db, name))
   const userTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
   if (version === 0 && userTables.length === 0) return 'new'
@@ -57,13 +58,15 @@ function verifyLayout(db) {
     [['unit', 'TEXT', 1, 1], ['value', 'TEXT', 1, 0]],
     [['key', 'TEXT', 1, 1], ['value', 'TEXT', 1, 0]],
     [['key', 'TEXT', 1, 1], ['value', 'TEXT', 1, 0]],
+    [['key', 'TEXT', 1, 1], ['value', 'TEXT', 1, 0]],
   ]
   for (let i = 0; i < tables.length; i++) {
     if (present[i] && (!isStrictTable(db, tables[i]) ||
         JSON.stringify(columns(db, tables[i])) !== JSON.stringify(expected[i]))) throw layoutError()
   }
   const row = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)
-  if (!row && (present[2] || present[3]) || row && (!present[2] || !present[3])) throw layoutError()
+  if (!row && present.slice(2).some(Boolean) || row && (!present[2] || !present[3])) throw layoutError()
+  if (row?.version === 4 && !present[4]) throw layoutError()
   return row ? row.version : 'new-unit'
 }
 
@@ -119,9 +122,9 @@ function promote(storePath, target = 2) {
     db.exec('BEGIN IMMEDIATE')
     try {
       const layoutVersion = verifyLayout(db)
-      if (![1, 2, 3].includes(layoutVersion)) throw versionError(layoutVersion)
+      if (![1, 2, 3, 4].includes(layoutVersion)) throw versionError(layoutVersion)
       const current = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)?.version
-      if (![1, 2, 3].includes(current)) throw versionError(current)
+      if (![1, 2, 3, 4].includes(current)) throw versionError(current)
       if (current < target) {
         const result = db.prepare('UPDATE units SET version = ? WHERE name = ? AND version = ?')
           .run(target, unitName, current)
@@ -136,7 +139,7 @@ function promote(storePath, target = 2) {
 export function inspectRetentionDomain(storePath) {
   verifyPin()
   if (!existsSync(storePath)) return { version: 2, activateRetention() {},
-    activatePromptTrace() { promote(storePath, 3) } }
+    activatePromptTrace() { promote(storePath, 3) }, activateProjects() { promote(storePath, 4) } }
   let db
   let version, preexistingRetention, preexistingPrompt
   try {
@@ -144,8 +147,9 @@ export function inspectRetentionDomain(storePath) {
     version = verifyLayout(db)
     if (version === 'new' || version === 'new-unit') return {
       version: 2, activateRetention() {}, activatePromptTrace() { promote(storePath, 3) },
+      activateProjects() { promote(storePath, 4) },
     }
-    if (![1, 2, 3].includes(version)) throw versionError(version)
+    if (![1, 2, 3, 4].includes(version)) throw versionError(version)
     preexistingRetention = version === 1 && hasRetentionRows(db)
     preexistingPrompt = version < 3 && hasPromptRows(db)
   } catch (error) { throw inspectError(error) }
@@ -160,9 +164,14 @@ export function inspectRetentionDomain(storePath) {
       version = 2
     },
     activatePromptTrace() {
-      if (version === 3) return
+      if (version >= 3) return
       promote(storePath, 3)
       version = 3
+    },
+    activateProjects() {
+      if (version >= 4) return
+      promote(storePath, 4)
+      version = 4
     },
   }
 }
