@@ -1,45 +1,58 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { runInNewContext } from 'node:vm'
+import { JSDOM } from 'jsdom'
 
-const source = readFileSync(new URL('../desktop/src/caption.js', import.meta.url), 'utf8')
-
-function documentFixture({ origin = 'http://127.0.0.1:9090', frame = false } = {}) {
-  const window = {}
-  window.top = frame ? {} : window
-  const titles = []
-  let mutate
-  let forcedChanged
-  const forced = { matches: false, addEventListener: (_, action) => { forcedChanged = action } }
-  const document = {
-    readyState: 'complete', documentElement: { dataset: { theme: 'day' } },
-    set title(title) { titles.push(title) },
-  }
-  runInNewContext(source, {
-    document, window, location: { origin }, ownerOrigin: 'http://127.0.0.1:9090',
-    matchMedia: () => forced,
-    MutationObserver: class { constructor(action) { mutate = action } observe() {} },
+const owner = 'http://127.0.0.1:43621'
+const script = await readFile(new URL('../desktop/src/caption.js', import.meta.url), 'utf8')
+async function page(t, url = owner) {
+  const { window } = new JSDOM('<title>ivoraige</title><main>Home</main><dialog>Settings</dialog>', {
+    url, runScripts: 'outside-only',
   })
-  return { titles, setTheme(theme) { document.documentElement.dataset.theme = theme; mutate?.() },
-    forceColors(enabled) { forced.matches = enabled; forcedChanged?.() } }
+  t.after(() => window.close())
+  const { document } = window
+  const query = document.querySelectorAll.bind(document)
+  // JSDOM does not implement the dialog top layer.
+  document.querySelectorAll = selector => query(selector === 'dialog:modal' ? 'dialog[open]' : selector)
+  window.eval(`(() => { const ownerOrigin = ${JSON.stringify(owner)}; ${script} })()`)
+  if (document.readyState === 'loading') {
+    await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }))
+  }
+  return window
 }
 
-test('the native caption follows the rendered theme and yields to forced colors', () => {
-  const page = documentFixture()
-  page.setTheme('night')
-  page.setTheme('night')
-  page.forceColors(true)
-  page.setTheme('day')
-  page.forceColors(false)
-  assert.deepEqual(page.titles, ['ivoraige:caption:day', 'ivoraige:caption:night',
-    'ivoraige:caption:system', 'ivoraige:caption:day'])
+test('only the exact owner gets integrated window controls and scripted clicks do not dispatch actions', async t => {
+  const window = await page(t)
+  const { document } = window
+  assert.equal(document.documentElement.dataset.desktopChrome, 'integrated')
+  const buttons = Array.from(document.querySelectorAll('.desktop-window-controls button'))
+  assert.deepEqual(buttons.map(button => button.dataset.windowAction), ['minimize', 'maximize', 'close'])
+  assert.ok(buttons.every(button => button.getAttribute('aria-label')))
+  assert.match(document.title, /^ivoraige:window:ready:/)
+  for (const button of buttons) button.click()
+  assert.match(document.title, /^ivoraige:window:ready:/)
+  const unrelated = await page(t, 'http://127.0.0.1:43622')
+  assert.equal(unrelated.document.querySelector('.desktop-window-controls'), null)
+  assert.equal(unrelated.document.title, 'ivoraige')
 })
 
-test('the caption hook ignores another owner, child frames, and unknown theme values', () => {
-  assert.deepEqual(documentFixture({ origin: 'http://127.0.0.1:9091' }).titles, [])
-  assert.deepEqual(documentFixture({ frame: true }).titles, [])
-  const page = documentFixture()
-  page.setTheme('custom')
-  assert.deepEqual(page.titles, ['ivoraige:caption:day'])
+test('controls stay inside the active settings modal and return to the canvas on close', async t => {
+  const { document } = await page(t)
+  const controls = document.querySelector('.desktop-window-controls')
+  const drag = document.querySelector('.desktop-window-drag')
+  const dialog = document.querySelector('dialog')
+  assert.equal(controls.parentElement, document.body)
+  dialog.open = true
+  await Promise.resolve()
+  assert.equal(controls.parentElement, dialog)
+  assert.equal(drag.parentElement, dialog)
+  dialog.open = false
+  await Promise.resolve()
+  assert.equal(controls.parentElement, document.body)
+  dialog.open = true
+  await Promise.resolve()
+  assert.equal(controls.parentElement, dialog)
+  dialog.remove()
+  await Promise.resolve()
+  assert.equal(controls.parentElement, document.body)
 })

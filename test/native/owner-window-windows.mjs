@@ -33,12 +33,13 @@ async function open(args, view) {
   })
   for (let i = 0; i < 120; i++) {
     if (failure) throw failure
-    if (log.includes(`ivoraige desktop: ${view} page finished loading`)) return
+    if (log.includes(`ivoraige desktop: ${view} page finished loading`) &&
+        log.includes(`ivoraige desktop: ${view} integrated window controls ready`)) return
     if (child.exitCode !== null) break
     await delay(250)
   }
   const milestones = log.split(/\r?\n/).filter(line => line.startsWith('ivoraige desktop:'))
-  throw new Error(`Windows ${view} did not load its owner page. Milestones: ${milestones.join('; ')}`)
+  throw new Error(`Windows ${view} did not load its owner page and activate the integrated frame. Milestones: ${milestones.join('; ')}`)
 }
 try {
   await open([], 'workbench')
@@ -48,7 +49,7 @@ try {
   const second = host('state').state
   assert.equal(second.generation, first.generation)
   assert.equal(second.dataDomainRef, first.dataDomainRef)
-  console.log('Windows WebView2 loaded both workbench and settings-only windows against one resident owner')
+  console.log('Windows loaded both undecorated WebView2 windows and their integrated controls against one resident owner')
 } finally {
   try { host('exit', ['--budget-ms', '15000']) } catch { /* The owner might not have started. */ }
   for (const child of owned)

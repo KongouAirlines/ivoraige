@@ -81,6 +81,32 @@ try {
   await attach(mainWindow)
   await eventually(() => evaluate('Boolean(document.querySelector(".sidebar .workspace-nav") && document.querySelector(".welcome-upload"))'),
     'Owner pairing did not render the shared home')
+  const integratedFrame = `(() => {
+    const chrome = document.querySelector('.desktop-window-controls')
+    if (!chrome || document.documentElement.dataset.desktopChrome !== 'integrated') return false
+    const rect = chrome.getBoundingClientRect()
+    return rect.top < 10 && rect.right > innerWidth - 12 &&
+      getComputedStyle(chrome).position === 'fixed' &&
+      getComputedStyle(chrome).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      Array.from(chrome.querySelectorAll('button')).map(button => button.dataset.windowAction)
+        .join() === 'minimize,maximize,close'
+  })()`
+  assert.equal(await evaluate(integratedFrame), true, 'Window controls must lie on the app canvas without a separate row')
+  const windowSize = () => evaluate('`${innerWidth}x${innerHeight}`')
+  async function clickMaximize() {
+    const [x, y] = await evaluate(`(() => {
+      const r = document.querySelector('[data-window-action="maximize"]').getBoundingClientRect()
+      return [r.x + r.width / 2, r.y + r.height / 2]
+    })()`)
+    await request('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
+    await request('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })
+  }
+  const originalSize = await windowSize()
+  await clickMaximize()
+  await eventually(async () => await windowSize() !== originalSize, 'Integrated maximize did not resize the native window')
+  await clickMaximize()
+  await eventually(async () => await windowSize() === originalSize, 'Integrated restore did not restore the native window')
+
   await request('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
   await eventually(() => evaluate("document.documentElement.dataset.theme === 'day'"), 'Light theme did not activate')
   assert.equal(await evaluate(`Boolean(
@@ -95,6 +121,7 @@ try {
   await evaluate(`document.querySelector('.sidebar a[href="/?view=desktop-settings"]').click(); true`)
   await attach(await findView('desktop-settings'))
   await eventually(() => evaluate('Boolean(document.querySelector(".appearance-settings"))'), 'Standalone settings did not open')
+  assert.equal(await evaluate(integratedFrame), true, 'The independent settings window must also use integrated controls')
   assert.equal(await evaluate('Boolean(document.querySelector("main.standalone-settings") && !document.querySelector(".sidebar"))'), true)
   await evaluate(`(() => {
     const [theme, water] = document.querySelectorAll('.appearance-settings select');
