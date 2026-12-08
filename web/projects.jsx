@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { api, allPages } from './client.mjs'
 import { documentPath, navigate, projectPath, projectTaskPath } from './navigation.mjs'
 import { Upload } from './document-upload.jsx'
@@ -6,13 +6,15 @@ import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Button, Empty, ErrorBox, fmt, Icon, useRemote } from './ui.jsx'
 import './projects.css'
 
-export function Projects({ epoch, captureRouteVisit }) {
+export function Projects({ epoch, captureRouteVisit, startCreating = false }) {
   const [tick, setTick] = useState(0)
   const projects = useRemote(() => allPages('/projects'), [epoch, tick])
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const submitting = useRef(false)
+  const titleInput = useRef(null)
+  useEffect(() => { if (startCreating) titleInput.current?.focus() }, [startCreating])
   async function create(event) {
     event.preventDefault()
     if (!title.trim() || submitting.current) return
@@ -30,7 +32,7 @@ export function Projects({ epoch, captureRouteVisit }) {
     <div className="page-head"><div><h1>项目</h1><p>按项目继续导入和审校。</p></div></div>
     <form className="project-create" onSubmit={create}>
       <label htmlFor="project-title">项目名称</label>
-      <div className="row"><input id="project-title" data-ui="input" value={title} maxLength={160}
+      <div className="row"><input ref={titleInput} id="project-title" data-ui="input" value={title} maxLength={160}
         required onChange={event => setTitle(event.target.value)} disabled={busy} />
       <Button type="submit" busy={busy} disabled={!title.trim()}>创建项目</Button></div>
     </form>

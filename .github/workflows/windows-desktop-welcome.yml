@@ -1,0 +1,39 @@
+name: Windows desktop welcome
+
+on:
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'scripts/desktop*.mjs'
+      - 'web/**'
+      - 'test/native/**'
+      - '.github/workflows/windows-desktop-welcome.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  webview2-welcome:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run setup:dsh
+      - run: npm run build
+      - run: cargo build --locked --manifest-path desktop/Cargo.toml
+      - run: node test/native/welcome-windows.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-welcome
+          path: desktop-welcome.png
+          retention-days: 7

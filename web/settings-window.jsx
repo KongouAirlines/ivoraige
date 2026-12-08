@@ -5,7 +5,7 @@ import './settings-window.css'
 
 export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, refreshKey,
   confirmDiscard, confirmation, answerConfirmation,
-  capabilities, refreshCapabilities, api, useRemote, Button, ErrorBox }) {
+  capabilities, refreshCapabilities, api, useRemote, Button, ErrorBox, appearance }) {
   const pages = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
   const dialog = useRef(null)
   const cancelButton = useRef(null)
@@ -17,6 +17,8 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   const firstSetting = groups[0]?.pages[0]?.id
   const hasPdf = pages.some(page => page.id === 'pdf')
   const id = settingsPageId(path)
+  const hasAppearance = Boolean(appearance)
+  const shownAppearance = id === 'appearance' && hasAppearance
   const active = pages.find(page => page.id === id)
   useEffect(() => { if (active) lastPage.current = active }, [active])
   const retained = !active && lastPage.current?.id === id ? lastPage.current : null
@@ -35,8 +37,8 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
     }
   }, [])
   useEffect(() => {
-    if (!id && firstSetting) navigate(`/settings/${firstSetting}`, { replace: true, confirmed: true })
-  }, [id, firstSetting, navigate])
+    if (!id && (firstSetting || hasAppearance)) navigate(`/settings/${firstSetting || 'appearance'}`, { replace: true, confirmed: true })
+  }, [id, firstSetting, navigate, hasAppearance])
   useEffect(() => {
     if (!confirmation) return
     const previousFocus = document.activeElement
@@ -69,15 +71,17 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
         {group.pages.map(item => <button key={item.id} data-ui="navigation" className={item.id === id ? 'selected' : undefined} aria-current={item.id === id ? 'page' : undefined}
           onClick={() => navigate(item.id === 'models' && id === 'models' ? path : `/settings/${item.id}`)}>{item.label}</button>)}
       </section>)}
-      {!groups.length && <p className="muted">没有可用的设置页面</p>}
+      {!managerEntry && appearance && <button data-ui="navigation" className={shownAppearance ? 'selected' : undefined}
+        aria-current={shownAppearance ? 'page' : undefined} onClick={() => navigate('/settings/appearance')}>外观</button>}
+      {!groups.length && !appearance && <p className="muted">没有可用的设置页面</p>}
       {hasPdf && <button data-ui="text-link" onClick={() => navigate(pdfPluginPath)}>打开 PDF 组件</button>}
-    </nav>}<section className="settings-content" aria-label={page?.label || '设置内容'}>
+    </nav>}<section className="settings-content" aria-label={shownAppearance ? '外观' : page?.label || '设置内容'}>
       {capabilities.error && <ErrorBox message={capabilities.error}/>}
       {legacyPdfEntry && <p className="notice">PDF 资源准备已移至组件详情。{' '}
         <button data-ui="text-link" onClick={() => navigate(canonicalPdfDetail(path))}>使用新入口</button>
       </p>}
       {retained && <div role="alert" className="notice error">此设置插件已卸载，已禁止提交。可核对下方未保存内容后返回其他页面。</div>}
-      {Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
+      {shownAppearance ? appearance : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
         available={!!active} onGuardChange={onGuardChange} refreshKey={refreshKey} confirmDiscard={confirmDiscard}
         pagePath={path} onPagePathChange={next => navigate(
           managerEntry ? next.replace(/^\/settings\/models(?=\?|$)/, '/models') : next,

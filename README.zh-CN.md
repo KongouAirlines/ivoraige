@@ -60,7 +60,7 @@ Windows owner IPC 还需要内置 Windows PowerShell 5.1 与 .NET Framework，�
 
 启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。HTTP MCP 默认关闭，须显式使用 `serve --mcp-enabled`。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。大响应分块发送在业务处理完成后限时 30 秒；发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。
 
-Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。勾选**后台导入**后可关闭窗口，宿主继续处理。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
+Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。在首页选择文件后，确认导入到已有项目或作为独立文档；独立导入可勾选**后台导入**，关窗后宿主继续处理。主题和水纹在**设置 → 外观**。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
 桌面浏览器打开程序失败时，启动器会提示警告，但保留本地 owner 供 CLI/MCP 使用。请在有浏览器的会话中重新运行启动器进行配对。Linux 沙箱浏览器可能无法读取私有配对页，该桌面路径仍待实测，详见[主机控制指南](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits)。
 

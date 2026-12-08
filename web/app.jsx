@@ -5,12 +5,13 @@ import { RuntimeSettings } from './runtime-settings.jsx'
 import { sameModelManagerView } from './model-settings-state.mjs'
 import { PdfSettings } from './pdf-settings.jsx'
 import { SettingsWindow } from './settings-window.jsx'
+import { AppearanceSettings } from './appearance-settings.jsx'
 import { createSettingsRuntime } from './settings-runtime.mjs'
 import {
   isSettingsPath,
   isSettingsOverlayPath,
   isModelManagerPath,
-  isPdfDetailPath, pdfPluginPath, samePdfDetail, settingsNavigationGroups,
+  isPdfDetailPath, pdfPluginPath, samePdfDetail,
   initialSettingsLocation,
   settingsLocation,
   readSettingsHistory,
@@ -1273,6 +1274,7 @@ function App({ dataDomainRef }) {
   const [settingsTick, setSettingsTick] = useState(0)
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
+  const [water, setWater] = useState(() => readPreference('ivoraige.bridge-water') || 'little')
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)')
   const [collapsed, setCollapsed] = useState(
     () => readPreference('ivoraige.sidebar') === 'collapsed'
@@ -1328,7 +1330,6 @@ function App({ dataDomainRef }) {
     createSettingsRuntime({ models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
   )
   const settingsPages = useSyncExternalStore(settingsRuntime.subscribe, settingsRuntime.getSnapshot)
-  const hasAppSettings = settingsNavigationGroups(settingsPages).length > 0
   const [settingsError, setSettingsError] = useState('')
   const [confirmation, setConfirmation] = useState(null)
   const confirmationRef = useRef(null)
@@ -1534,6 +1535,10 @@ function App({ dataDomainRef }) {
   }, [theme, systemDark])
 
   useEffect(() => {
+    writePreference('ivoraige.bridge-water', water)
+  }, [water])
+
+  useEffect(() => {
     writePreference('ivoraige.sidebar', collapsed ? 'collapsed' : 'expanded')
   }, [collapsed])
 
@@ -1551,14 +1556,13 @@ function App({ dataDomainRef }) {
 
   const pages = [
     ['/', '主页', 'home'],
-    ...(capabilities.value ? [['/translate', '普通翻译', 'doc']] : []),
+    ...(capabilities.value ? [['/translate', '文本翻译', 'doc']] : []),
     ...(features.includes('projects') ? [['/projects', '项目', 'book']] : []),
     ...(features.includes('documents') ? [['/documents', '文档', 'book']] : []),
     ...(capabilities.value?.features?.includes('workbench')
       ? [['/workbench', '工作台', '◫']]
       : []),
     ...(settingsPages.some(page => page.id === 'models') ? [['/models', '模型', 'model']] : []),
-    ...(settingsPages.some(page => page.id === 'pdf') ? [[pdfPluginPath, 'PDF 组件', 'book']] : []),
   ]
 
   useEffect(() => {
@@ -1575,43 +1579,14 @@ function App({ dataDomainRef }) {
     return () => window.removeEventListener('keydown', key)
   }, [pages.map(p => p[0]).join(','), settingsOpen])
 
-  const title = path === '/translate' ? '普通翻译' : path.startsWith('/workbench/')
-    ? '精翻工作台'
-    : path.startsWith('/projects')
-      ? '项目'
-    : path.startsWith('/documents')
-      ? '文档'
-      : path.startsWith('/tasks')
-        ? '任务'
-        : path.startsWith('/settings')
-          ? '设置'
-          : '主页'
-
-  const home = path === '/'
-  const systemTheme = systemDark ? 'dark' : 'light'
-  const themeOrder = ['system', systemDark ? 'light' : 'dark', systemTheme]
-  const nextTheme = themeOrder[(themeOrder.indexOf(theme) + 1) % themeOrder.length]
-  const themeAction = { light: '切换到日间模式', dark: '切换到夜间模式', system: '跟随系统主题' }[nextTheme]
-  const themeButton = (
-    <button data-ui="theme" onClick={() => setTheme(nextTheme)} title={themeAction} aria-label={themeAction}>
-      <Icon name={{ light: 'sun', dark: 'moon', system: 'palette' }[nextTheme]} />
-    </button>
-  )
   const connection = <span className={`connection ${connected ? 'online' : 'offline'}`} role="status">
     {connected ? '已连接' : '正在连接'}
   </span>
 
   return (
     <>
-      <div className={`app-shell ${home ? 'welcome-shell' : ''} ${collapsed ? 'collapsed' : ''}`}>
-        {home ? <header className="welcome-masthead">
-          <Brand />
-          <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
-          <div className="masthead-tools">
-            {connection}{themeButton}
-            {hasAppSettings && <a data-ui="icon" href="#/settings" aria-label="设置" title="设置"><Icon name="settings" /></a>}
-          </div>
-        </header> : <aside className="sidebar">
+      <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
+        <aside className="sidebar">
           <Brand />
           <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
           <div className="sidebar-bottom">
@@ -1622,7 +1597,7 @@ function App({ dataDomainRef }) {
             >
               <Icon name={collapsed ? 'next' : 'back'} /><span>折叠侧栏</span>
             </button>
-            {hasAppSettings && (
+            {capabilities.value && (
               <a
                 data-ui="navigation" aria-current={isSettingsPath(locationState.path) ? 'page' : undefined} className={isSettingsPath(locationState.path) ? 'selected' : undefined}
                 href="#/settings"
@@ -1636,24 +1611,11 @@ function App({ dataDomainRef }) {
                 <span className="nav-text">设置</span>
               </a>
             )}
-            <div className="sidebar-footer">v0.1 · LOCAL</div>
+            <div className="sidebar-footer">{connection}</div>
           </div>
-        </aside>}
+        </aside>
 
         <div className="content">
-          {!home && <header className="topbar">
-            <div className="breadcrumbs">
-              工作空间 <span>/</span> <strong>{title}</strong>
-            </div>
-            <div className="top-actions">
-              {themeButton}
-              {hasTasks && <a data-ui="quiet" className="task-indicator" href="#/tasks">
-                {active > 0 && <span className="pulse" />} {active} 项进行中
-              </a>}
-              {connection}
-            </div>
-          </header>}
-
           <div className="content-scroll">
             {capabilities.error && <ErrorBox message={capabilities.error} />}
             {path === '/translate' ? (
@@ -1667,8 +1629,9 @@ function App({ dataDomainRef }) {
                 inputFormats={capabilities.value?.inputFormats}
                 pdfStatus={capabilities.value?.components?.babeldoc} mineruStatus={capabilities.value?.components?.mineru}
                 TaskCard={TaskCard} DocumentCard={DocumentCard} />
-            ) : path === '/projects' && features.includes('projects') ? (
-              <Projects epoch={epoch} captureRouteVisit={captureRouteVisit} />
+            ) : path.split('?')[0] === '/projects' && features.includes('projects') ? (
+              <Projects epoch={epoch} captureRouteVisit={captureRouteVisit}
+                startCreating={new URLSearchParams(path.split('?')[1]).get('new') === '1'} />
             ) : path.startsWith('/workbench/') && features.includes('workbench') ? (
               <Workbench
                 docId={path.split('/')[2]?.split('?')[0]}
@@ -1689,7 +1652,8 @@ function App({ dataDomainRef }) {
             ) : path.startsWith('/tasks') && features.includes('tasks') ? (
               <Tasks data={taskData} refresh={() => setTaskTick(n => n + 1)} />
             ) : (
-              <Welcome epoch={epoch} capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents} />
+              <Welcome epoch={epoch} capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents}
+                water={water} projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />
             )}
           </div>
         </div>
@@ -1699,6 +1663,7 @@ function App({ dataDomainRef }) {
         <SettingsWindow
           runtime={settingsRuntime}
           path={locationState.path}
+          appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
           navigate={moveSettings}
           close={closeSettings}
           confirmDiscard={confirmDiscard}

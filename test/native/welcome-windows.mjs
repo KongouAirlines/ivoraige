@@ -1,0 +1,101 @@
+// An opt-in smoke in a disposable Windows runner, not a production debug flag.
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
+
+assert.equal(process.platform, 'win32', 'Requires a real Windows WebView2')
+const data = await mkdtemp(join(tmpdir(), 'ivoraige-desktop-smoke-'))
+const env = { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: join(data, 'registry') }
+const listener = createServer()
+await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve))
+const port = listener.address().port
+await new Promise(resolve => listener.close(resolve))
+const child = spawn(process.execPath, ['scripts/desktop.mjs', '--data-dir', data], {
+  env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1` },
+  stdio: 'inherit', windowsHide: true,
+})
+let ws
+let pending
+let sequence = 0
+async function eventually(read, reason) {
+  for (let i = 0; i < 120; i++) {
+    if (child.exitCode !== null) throw new Error(`Desktop exited early (${child.exitCode}): ${reason}`)
+    const result = await read()
+    if (result) return result
+    await delay(250)
+  }
+  throw new Error(reason)
+}
+function request(method, params = {}) {
+  assert.equal(pending, undefined)
+  const id = ++sequence
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending = undefined; reject(new Error(`WebView2 did not answer ${method}`)) }, 5000)
+    pending = data => {
+      if (data.id !== id) return
+      clearTimeout(timer)
+      pending = undefined
+      if (data.error) reject(new Error(`WebView2 refused ${method}`))
+      else resolve(data.result)
+    }
+    ws.send(JSON.stringify({ id, method, params }))
+  })
+}
+async function evaluate(expression) {
+  const reply = await request('Runtime.evaluate', { expression, returnByValue: true })
+  if (reply.exceptionDetails) throw new Error('Homepage assertion could not read the WebView2 DOM')
+  return reply.result.value
+}
+try {
+  const target = await eventually(async () => {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(500) })
+      return (await response.json()).find(target => target.type === 'page' &&
+        new URL(target.url).searchParams.get('view') === 'desktop')
+    } catch { return null }
+  }, 'No ivoraige desktop page from the WebView2 runner')
+  const targetSocket = new URL(target.webSocketDebuggerUrl)
+  assert.equal(targetSocket.origin, `ws://127.0.0.1:${port}`)
+  ws = new WebSocket(targetSocket)
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Could not connect to the owned WebView2 test window')), 4000)
+    ws.addEventListener('open', () => { clearTimeout(timeout); resolve() }, { once: true })
+    ws.addEventListener('error', () => { clearTimeout(timeout); reject(new Error('WebView2 debugging connection failed')) }, { once: true })
+  })
+  ws.addEventListener('message', event => pending?.(JSON.parse(event.data)))
+  await eventually(() => evaluate('Boolean(document.querySelector(".sidebar .workspace-nav") && document.querySelector(".welcome-upload"))'),
+    'Owner pairing did not render the shared home')
+  await request('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+  await eventually(() => evaluate("document.documentElement.dataset.theme === 'day'"), 'Light theme did not activate')
+  assert.equal(await evaluate(`Boolean(
+    document.querySelector('.welcome-landscape[aria-hidden="true"]') &&
+    getComputedStyle(document.querySelector('.bridge-art')).backgroundImage.includes('bridge-day.webp') &&
+    !document.querySelector('.welcome-masthead, .welcome-intro')
+  )`), true, 'The desktop must render the shared background and left rail')
+  const screenshot = await request('Page.captureScreenshot', { format: 'png' })
+  await writeFile('desktop-welcome.png', Buffer.from(screenshot.data, 'base64'))
+
+  await evaluate(`document.querySelector('.sidebar a[href="#/settings"]').click(); true`)
+  await eventually(() => evaluate('Boolean(document.querySelector(".settings-navigation"))'), 'Settings did not open')
+  await evaluate(`Array.from(document.querySelectorAll('.settings-navigation button')).find(button => button.textContent === '外观')?.click(); true`)
+  await eventually(() => evaluate('Boolean(document.querySelector(".appearance-settings"))'), 'Appearance controls did not open')
+  await evaluate(`(() => {
+    const [theme, water] = document.querySelectorAll('.appearance-settings select');
+    theme.value = 'dark'; theme.dispatchEvent(new Event('change', { bubbles: true }));
+    water.value = 'off'; water.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`)
+  await eventually(() => evaluate(`document.documentElement.dataset.theme === 'night' && !document.querySelector('.ripple')`),
+    'Changing appearance did not update the shared page')
+  console.log('Windows WebView2: owner pairing, shared homepage and appearance passed')
+} finally {
+  ws?.close()
+  spawnSync(process.execPath, ['src/launch.mjs', 'host', 'exit', '--store', join(data, 'store.sqlite'), '--budget-ms', '15000'],
+    { env, stdio: 'ignore', timeout: 18000, windowsHide: true })
+  if (child.pid && child.exitCode === null)
+    spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+}

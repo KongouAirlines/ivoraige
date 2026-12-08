@@ -3,7 +3,7 @@ import { resourcePolicy } from '../src/resource-policy.mjs'
 import { api } from './client.mjs'
 import { Button, ErrorBox, Icon, Select } from './ui.jsx'
 
-export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus, projectId, captureRouteVisit }) {
+export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus, projectId, captureRouteVisit, confirmUpload = false, projectOptions = [] }) {
   const input = useRef()
   const submitting = useRef(false)
   const [drag, setDrag] = useState(false)
@@ -12,6 +12,17 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
   const [error, setError] = useState('')
   const [language, setLanguage] = useState('en')
   const [background, setBackground] = useState(false)
+  const [pendingFile, setPendingFile] = useState(null)
+  const [chosenProject, setChosenProject] = useState('')
+  const targetProject = projectId || (projectOptions.some(project => project.id === chosenProject) ? chosenProject : '')
+  function offer(file) {
+    if (!file || submitting.current) return
+    if (!confirmUpload) return upload(file)
+    if (input.current) input.current.value = ''
+    setError('')
+    setChosenProject('')
+    setPendingFile(file)
+  }
 
   const pdfEnabled = inputFormats.includes('pdf')
   const supported = pdfEnabled ? 'TXT、Markdown 或 PDF' : 'TXT 或 Markdown'
@@ -59,11 +70,12 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
           language,
           title: file.name,
           sourceId: `upload:${file.name}`,
-          ...(projectId ? { projectId, background: true } : background ? { background: true } : {}),
+          ...(targetProject ? { projectId: targetProject, background: true } : background ? { background: true } : {}),
         },
         timeout: 300000,
       })
-      onDone?.(result, isCurrent)
+      setPendingFile(null)
+      onDone?.(result, isCurrent, targetProject)
     } catch (e) {
       setError(e.message)
     } finally {
@@ -91,7 +103,7 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
         onDrop={e => {
           e.preventDefault()
           setDrag(false)
-          upload(e.dataTransfer.files[0])
+          offer(e.dataTransfer.files[0])
         }}
       >
         <div className="upload-icon"><Icon name="import" /></div>
@@ -122,9 +134,11 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
               : '.txt,.md,text/plain,text/markdown'
           }
           hidden
-          onChange={e => upload(e.target.files[0])}
+          onChange={e => offer(e.target.files[0])}
         />
       </div>
+      {confirmUpload && pendingFile && <div className="upload-pending-file" role="status">{pendingFile.name}</div>}
+      {(!confirmUpload || pendingFile) && <>
       <div className={`upload-options ${compact ? 'upload-compact' : ''}`} role="group" aria-label="导入选项">
         <label className="upload-language">
           原文{' '}
@@ -133,9 +147,20 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
             <option value="zh">中文</option>
           </Select>
         </label>
-        <label className="option"><input data-ui="checkbox" type="checkbox" checked={Boolean(projectId) || background} disabled={Boolean(projectId)}
+        {confirmUpload && <label>导入到{' '}
+          <Select value={targetProject} onChange={event => setChosenProject(event.target.value)} disabled={busy}>
+            <option value="">独立文档</option>
+            {projectOptions.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
+          </Select>
+        </label>}
+        <label className="option"><input data-ui="checkbox" type="checkbox" checked={Boolean(targetProject) || background} disabled={Boolean(targetProject)}
           onChange={e => setBackground(e.target.checked)} />后台导入</label>
       </div>
+      {confirmUpload && <div className="row upload-confirm">
+        <Button busy={busy} onClick={() => upload(pendingFile)}>导入</Button>
+        <Button variant="quiet" disabled={busy} onClick={() => { setPendingFile(null); setError('') }}>取消</Button>
+      </div>}
+      </>}
       {pdfStatus && (
         <p className={`pdf-component-status ${pdfStatus.state}`} role="status">
           {pdfStatus.state === 'ready'

@@ -202,17 +202,13 @@ test('failed catalog refresh clears the old install choice and shows retry guida
   } finally { app.close() }
 })
 
-test('first empty workspace offers optional PDF setup once and can dismiss it', async () => {
+test('optional PDF does not get a sidebar entry or take over an empty home', async () => {
   const app = fixture('#/')
   const { window } = app
   try {
-    const prompt = await until(() => [...window.document.querySelectorAll('.quiet-panel')]
-      .find(element => element.textContent.includes('PDF 组件按需安装')), 'PDF onboarding not shown')
-    assert.equal(prompt.querySelector('a[href="#/plugins/pdf"]')?.textContent, '安装 PDF')
-    assert.equal(prompt.querySelector('a[href="#/settings/models"]'), null)
-    click(window, [...prompt.querySelectorAll('button')].find(element => element.textContent === '稍后设置'))
-    await until(() => !window.document.body.textContent.includes('PDF 组件按需安装'), 'PDF onboarding was not dismissed')
-    assert.equal(window.localStorage.getItem('ivoraige.0.1.0.pdf-onboarding-dismissed'), '1')
+    await until(() => window.document.querySelector('.welcome-upload'), 'home did not load')
+    assert.equal(window.document.querySelector('.sidebar [href="#/plugins/pdf"]'), null)
+    assert.doesNotMatch(window.document.querySelector('.welcome-page').textContent, /PDF 组件按需安装|安装 PDF/)
   } finally { app.close() }
 })
 

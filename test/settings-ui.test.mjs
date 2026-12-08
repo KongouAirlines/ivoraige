@@ -221,7 +221,7 @@ test('PDF component detail uses the same overlay history and returns to document
     assert.deepEqual(groups.map(group => group.querySelector('h2').textContent), ['连接与运行'])
     assert.equal(groups[0].querySelector('button').textContent, '模型')
     assert.equal(groups[0].querySelector('button').getAttribute('aria-current'), 'page')
-    assert.ok(window.document.querySelector('a[href="#/plugins/pdf"][title="PDF 组件"]'))
+    assert.equal(window.document.querySelector('.workspace-nav a[href="#/plugins/pdf"]'), null)
     const pdf = await until(() => [...window.document.querySelectorAll('.settings-navigation button')].find(button => button.textContent === '打开 PDF 组件'), 'PDF detail link did not register')
     click(window, pdf)
     await until(() => window.location.hash === '#/plugins/pdf', 'PDF detail did not open')
@@ -318,11 +318,12 @@ test('a missing models deep link keeps its query and offers the installed PDF de
   const app = fixture({ hash: '#/settings/models?provider=missing&model=literal%252Fvalue',
     settingsPages: [capabilities.settingsPages[1]] })
   try {
-    await until(() => app.window.document.querySelector('.settings-navigation button'), 'PDF navigation missing')
+    const pdfLink = await until(() => [...app.window.document.querySelectorAll('.settings-navigation button')]
+      .find(button => button.textContent === '打开 PDF 组件'), 'PDF navigation missing')
     assert.equal(app.window.location.hash, '#/settings/models?provider=missing&model=literal%252Fvalue')
     assert.match(app.window.document.querySelector('.settings-content').textContent, /设置页面不可用/)
     assert.deepEqual([...app.window.document.querySelectorAll('.settings-navigation-group h2')].map(node => node.textContent), [])
-    click(app.window, app.window.document.querySelector('.settings-navigation button'))
+    click(app.window, pdfLink)
     await until(() => app.window.location.hash === '#/plugins/pdf', 'PDF fallback not clickable')
     assert.deepEqual(writes(app.calls), [])
   } finally { app.close() }
