@@ -47,6 +47,12 @@ not a test of menus, independent install, desktop focus or shutdown.
    Verify a valid stop separately; blocked and unconfirmed are not reported as
    released. Select Quit tray and verify the Owner is unaffected.
 
+### Same-window acceptance for the later minimize-to-tray integration
+
+- Settings-only cold start must not open a workbench. With a main window open, open Settings from its sidebar, leave an edited draft unsaved, then click the tray Settings entry twice. Check that it focuses the same native window and retains the draft, rather than opening another settings window.
+- On a workbench task detail route, opt into minimize to tray and use the tray Workbench entry twice. Check the same native window, route, task ID and Owner generation, with no second window. With no compatible tray, standard system minimize must still work.
+- Neither existing-window check is established by the first slice: its tray bridge acknowledges launching a process, not reusing or focusing an existing native window. Verify these cases interactively after implementing reuse; the current difference is source evidence, not a click-through result.
+
 The first slice does not ship an installer, auto-start, per-service/MCP controls,
 or a desktop minimize/restore hook. The desktop uses standard system minimize
 unless a separate, explicit integration is added. The tray never kills a process.
