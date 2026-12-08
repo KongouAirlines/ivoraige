@@ -20,7 +20,7 @@ const modelSettings = { selected: null, savedModels: [], routes: {}, credentials
 
 function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
-  translationPreference } = {}) {
+  translationPreference, ordinarySession } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: `http://localhost/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -127,6 +127,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
     return { ok: true, status: 200, json: async () => data }
   }
   mockOwnerSession(window)
+  if (ordinarySession) window.sessionStorage.setItem('ivoraige.u01.test-domain', JSON.stringify(ordinarySession))
   window.eval(bundle)
   return { window, calls, streams, snapshots, releaseSave: () => releaseSave?.(), close: () => window.close() }
 }
@@ -683,6 +684,79 @@ test('fixed entry service saves exact connection, preserves current editor then 
     window.location.hash = '#/translate'
     await until(() => doc.querySelector('.ordinary-service select')?.value === key(alternateService),
       'fixed selection did not take effect on re-entry')
+  } finally { app.close() }
+})
+
+test('default translation languages save as a pair without mutating an open editor', async () => {
+  const app = fixture({ hash: '#/translate', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures,
+    translationPreference: { languages: { source: 'ja', target: 'en' } } })
+  const { window, calls } = app
+  const doc = window.document
+  const editorPair = () => [...doc.querySelectorAll('.ordinary-language-pair select')].map(select => select.value)
+  const serializedPair = () => editorPair().join()
+  const pref = label => [...doc.querySelectorAll('.translation-entry-preferences label')]
+    .find(node => node.textContent === label)?.control
+  try {
+    await until(() => serializedPair() === 'ja,en', 'editor did not use the entered default languages')
+    const input = doc.querySelector('#ordinary-source')
+    setInput(window, input, '未保存的原文')
+    click(window, doc.querySelector('.ordinary-translation a[href="#/settings/translation"]'))
+    const from = await until(() => pref('默认原文语言'), 'language settings did not mount')
+    const to = pref('默认目标语言')
+    assert.equal(from.closest('.setting-row').querySelectorAll('select').length, 1)
+    assert.deepEqual([from.value, to.value], ['ja', 'en'])
+    from.value = 'en'
+    from.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => to.value === 'ja', 'selecting the counterpart did not reverse the pair')
+    assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]),
+      [['/settings/translation-entry', { languages: { source: 'en', target: 'ja' } }]])
+    click(window, doc.querySelector('button[aria-label="关闭设置"]'))
+    await until(() => !doc.querySelector('dialog[open]'), 'did not return to current text')
+    assert.equal(input.value, '未保存的原文')
+    assert.deepEqual(editorPair(), ['ja', 'en'])
+    window.location.hash = '#/'
+    await until(() => !doc.querySelector('.ordinary-translation'), 'ordinary page did not unmount')
+    window.location.hash = '#/translate'
+    await until(() => serializedPair() === 'en,ja', 'new visit did not use the saved default')
+    assert.equal(writes(calls).length, 1)
+  } finally { app.close() }
+})
+
+test('a resumed text keeps its languages until the user starts a new text', async () => {
+  const app = fixture({ hash: '#/translate', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures,
+    translationPreference: { languages: { source: 'ja', target: 'ko' } },
+    ordinarySession: { docId: 'doc', sourceLang: 'en', targetLang: 'zh-CN' } })
+  const { window, calls } = app
+  const doc = window.document
+  const editorPair = () => [...doc.querySelectorAll('.ordinary-language-pair select')].map(select => select.value)
+  try {
+    await until(() => doc.querySelector('#ordinary-source')?.value === 'Source text', 'saved text did not load')
+    await until(() => calls.some(({ path }) => path === '/settings/translation-entry'), 'did not read the owner setting')
+    assert.deepEqual(editorPair(), ['en', 'zh-CN'])
+    const fresh = [...doc.querySelectorAll('.ordinary-translation button')].find(button => button.textContent === '新建文本')
+    click(window, fresh)
+    await until(() => editorPair().join() === 'ja,ko', 'new text did not use default languages')
+    assert.equal(doc.querySelector('#ordinary-source').value, '')
+    assert.deepEqual(writes(calls), [])
+  } finally { app.close() }
+})
+
+test('independent Settings can update language defaults without model override capability', async () => {
+  const app = fixture({ hash: '?view=desktop-settings#/settings/translation', operations: translationOps,
+    translationPreference: { languages: { source: 'en', target: 'zh-CN' } } })
+  const { window, calls } = app
+  const doc = window.document
+  try {
+    const to = await until(() => [...doc.querySelectorAll('.translation-entry-preferences label')]
+      .find(node => node.textContent === '默认目标语言')?.control, 'standalone default language did not render')
+    await until(() => !to.disabled, 'default language was not loaded')
+    assert.equal(doc.querySelector('.translation-service-preference'), null)
+    to.value = 'de'
+    to.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => writes(calls).length === 1, 'standalone change did not persist')
+    assert.deepEqual(JSON.parse(writes(calls)[0].body), { languages: { source: 'en', target: 'de' } })
   } finally { app.close() }
 })
 

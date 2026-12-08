@@ -5,13 +5,13 @@ import { ownerFetch } from './host-session.mjs'
 import { documentPath, taskPath } from './navigation.mjs'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { resourcePolicy } from '../src/resource-policy.mjs'
+import { defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
 import { Button, ErrorBox, Select, status, useRemote } from './ui.jsx'
 import { SettingRow, SettingSwitch } from './settings-row.jsx'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import './ordinary-translation.css'
 
 const active = new Set(['queued', 'running', 'paused'])
-const languages = [['en', '英语'], ['zh-CN', '简体中文'], ['zh-TW', '繁体中文'], ['ja', '日语'], ['ko', '韩语'], ['fr', '法语'], ['de', '德语'], ['es', '西班牙语']]
 const enc = encodeURIComponent
 const post = (path, body) => api(path, { method: 'POST', body })
 function savedDraft(detail, history = []) {
@@ -87,8 +87,17 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const [saved] = useState(() => readSession(dataDomainRef))
   const [session, setSession] = useState(saved)
   const [source, setSource] = useState('')
-  const [sourceLang, setSourceLang] = useState(saved?.sourceLang ?? 'en')
-  const [targetLang, setTargetLang] = useState(saved?.targetLang ?? 'zh-CN')
+  const [sourceLang, setSourceLang] = useState(saved?.sourceLang ?? defaultTranslationLanguages.source)
+  const [targetLang, setTargetLang] = useState(saved?.targetLang ?? defaultTranslationLanguages.target)
+  const [languageReady, setLanguageReady] = useState(Boolean(saved))
+  useEffect(() => {
+    if (languageReady || servicePreferenceLoading) return
+    // Only seed a new editor; changes made in Settings do not alter this text.
+    const pair = servicePreference?.languages ?? defaultTranslationLanguages
+    setSourceLang(pair.source)
+    setTargetLang(pair.target)
+    setLanguageReady(true)
+  }, [languageReady, servicePreferenceLoading, servicePreference])
   const [task, setTask] = useState(null)
   const [document, setDocument] = useState(null)
   const [units, setUnits] = useState([])
@@ -376,7 +385,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }, [session?.docId, session?.targetLang, unitId, retry])
 
   function guardChange(apply) {
-    if (inProgress || !loaded) return
+    if (inProgress || !loaded || !languageReady) return
     // Never let an unresolved paragraph edit disappear on selection/input changes.
     if (dirty && !globalThis.confirm('当前译文尚未保存，放弃本次修改？')) return
     if (dirty) { setEdit(initial); setUndo(null) }
@@ -400,7 +409,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       suspendPreview()
       original.current = null
       setSource(''); setManual(''); setUnitId(''); setUnits([]); setDocument(null)
-      setPollError(''); setTask(null); remember(null)
+      setPollError(''); setTask(null); remember(null); setLanguageReady(false)
     })
   }
 
@@ -526,7 +535,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   const canImport = Boolean(has('importDocument') && capabilities?.inputFormats?.includes('txt') &&
-    source.trim() && sourceLang !== targetLang && loaded && !inProgress)
+    source.trim() && sourceLang !== targetLang && loaded && languageReady && !inProgress)
   const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun && !dirty
   function chooseService(key) {
     const next = runChoices.find(item => item.key === key)
@@ -545,14 +554,14 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   return <main className="ordinary-translation" aria-label="文本翻译">
     <div className="ordinary-translation-bar" aria-label="翻译语言与操作">
       <div className="ordinary-language-pair">
-        <label><span>原文语言</span><Select disabled={inProgress || !loaded} value={sourceLang}
+        <label><span>原文语言</span><Select disabled={inProgress || !loaded || !languageReady} value={sourceLang}
           onChange={event => changeLanguages(event.target.value, targetLang)}>
-          {languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          {translationLanguages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
         </Select></label>
-        <Button variant="secondary" disabled={inProgress || !loaded || sourceLang === targetLang} title="交换原文和目标语言，不交换文本" onClick={() => changeLanguages(targetLang, sourceLang)}>交换语言</Button>
-        <label><span>目标语言</span><Select disabled={inProgress || !loaded} value={targetLang}
+        <Button variant="secondary" disabled={inProgress || !loaded || !languageReady || sourceLang === targetLang} title="交换原文和目标语言，不交换文本" onClick={() => changeLanguages(targetLang, sourceLang)}>交换语言</Button>
+        <label><span>目标语言</span><Select disabled={inProgress || !loaded || !languageReady} value={targetLang}
           onChange={event => changeLanguages(sourceLang, event.target.value)}>
-          {languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          {translationLanguages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
         </Select></label>
       </div>
       <div className="ordinary-controls ordinary-submit">
@@ -644,7 +653,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
             ? <>输入停顿时向 {preview.model}（{preview.destination}）发送原文和语言方向，可能计费。</>
             : '请先在文本翻译页选择可用的服务。')}>
           <SettingSwitch checked={previewEnabled}
-            disabled={!previewEnabled && (!previewAvailable || inProgress || sourceLang === targetLang)}
+            disabled={!previewEnabled && (!languageReady || !previewAvailable || inProgress || sourceLang === targetLang)}
             onChange={enabled => {
               if (enabled) {
                 setPreviewConsent(previewPolicy); setPreviewError(''); setPreviewPhase('idle')

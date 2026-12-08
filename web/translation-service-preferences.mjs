@@ -1,3 +1,5 @@
+import { defaultTranslationLanguages } from '../src/translation-languages.mjs'
+
 export function modelReference(item) {
   const connectionId = item?.connectionId ?? item?.provider
   return typeof connectionId === 'string' && connectionId && typeof item.model === 'string' && item.model
@@ -9,7 +11,7 @@ export const serviceKey = item => {
   return ref ? JSON.stringify([ref.connectionId, ref.model]) : ''
 }
 
-export const defaultTranslationEntry = { mode: 'remember', fixed: null, last: null }
+export const defaultTranslationEntry = { mode: 'remember', fixed: null, last: null, languages: defaultTranslationLanguages }
 
 export function translationServiceChoices(settings) {
   return (settings?.savedModels ?? []).flatMap(item => {

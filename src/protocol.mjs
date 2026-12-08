@@ -1,6 +1,7 @@
 import { reportFailure } from './diagnostics.mjs'
 import { z } from '../dist/dsh.mjs'
 import { MAX_TRANSLATION_TIMEOUT_MS } from './request-timeout.mjs'
+import { translationLanguages } from './translation-languages.mjs'
 import { ERROR_STATUSES, KernelError } from './errors.mjs'
 
 export const API_VERSION = '2.0'
@@ -15,6 +16,9 @@ const shape = fields => z.object(fields).strict()
 const modelReference = shape({ connectionId: id, model: id })
 const translationEntryMode = z.enum(['remember', 'fixed'])
 const translationEntryReference = modelReference.nullable()
+const translationEntryLanguage = z.enum(translationLanguages.map(([code]) => code))
+const translationEntryLanguages = shape({ source: translationEntryLanguage, target: translationEntryLanguage })
+  .refine(({ source, target }) => source !== target, { path: ['target'], message: 'Source and target must be different' })
 export const parameters = {
   capabilities: shape({}),
   componentStatus: shape({}), componentCatalog: shape({}),
@@ -74,7 +78,7 @@ export const parameters = {
   abandonTask: shape({ taskId: id }),
   getTranslationEntry: shape({}),
   updateTranslationEntry: shape({ mode: translationEntryMode.optional(),
-    fixed: translationEntryReference.optional(), last: translationEntryReference.optional() }),
+    fixed: translationEntryReference.optional(), last: translationEntryReference.optional(), languages: translationEntryLanguages.optional() }),
   getRuntimeSettings: shape({}),
   updateRuntimeSettings: shape({
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).nullable(),
@@ -118,7 +122,7 @@ const anyObject = result({})
 const pageResult = result({ items: z.array(z.unknown()), nextCursor: z.string().optional() })
 const taskResult = result({ task: z.object({ id: id, state: z.string() }).passthrough() })
 const translationEntryResult = result({ preference: shape({ mode: translationEntryMode,
-  fixed: translationEntryReference, last: translationEntryReference }) })
+  fixed: translationEntryReference, last: translationEntryReference, languages: translationEntryLanguages }) })
 const componentTaskResult = result({ task: z.object({ taskId: id, state: z.string() }).passthrough() })
 export const results = {
   capabilities: result({ features: z.array(z.string()), settingsPages: z.array(z.unknown()),

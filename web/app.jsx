@@ -1312,7 +1312,7 @@ function App({ dataDomainRef }) {
   const hasOrdinarySettings = capabilities.value?.operations?.some(op => op.id === 'getSettings' && op.available)
   const hasPreviewSettings = capabilities.value?.operations?.some(op => op.id === 'getOrdinaryPreview' && op.available)
   const canChooseService = hasOrdinarySettings && features.includes('translation-run-overrides')
-  const supportsEntryPreference = canChooseService && ['getTranslationEntry', 'updateTranslationEntry']
+  const supportsEntryPreference = ['getTranslationEntry', 'updateTranslationEntry']
     .every(id => capabilities.value?.operations?.some(op => op.id === id && op.available))
   const translationSettingsPage = locationState.path.split('?')[0] === '/settings/translation'
   const readOrdinarySettings = hasOrdinarySettings && (ordinaryEditor || translationSettingsPage)
@@ -1323,7 +1323,7 @@ function App({ dataDomainRef }) {
   const translationSettings = { value: modelReadCurrent ? translationModels.value.settings : null,
     error: translationModels.error, loading: !!readOrdinarySettings &&
       (translationModels.loading || !modelReadCurrent && !translationModels.error) }
-  const readEntryPreference = supportsEntryPreference && readOrdinarySettings
+  const readEntryPreference = supportsEntryPreference && (ordinaryEditor || translationSettingsPage)
   const entrySettingsVersion = JSON.stringify([snapshot?.generation,
     snapshot?.state?.settings?.find(({ namespace }) => namespace === 'ivoraige-translation-entry')?.revision])
   const entryRequest = useMemo(() => readEntryPreference ? {} : null,
@@ -1337,6 +1337,7 @@ function App({ dataDomainRef }) {
   const entryCurrent = entryPreference.value?.request === entryRequest ? entryPreference.value : null
   const translationPreference = entryCurrent?.preference ?? defaultTranslationEntry
   const entryLoading = Boolean(entryRequest && !entryCurrent)
+  const entryPending = entryLoading || (!capabilities.value && !capabilities.error)
   const entryReadError = entryCurrent?.error
   function updateTranslationPreference(patch) {
     if (!supportsEntryPreference) return
@@ -1682,7 +1683,8 @@ function App({ dataDomainRef }) {
           translation={supportsEntryPreference || hasPreviewSettings ? {
             preview: hasPreviewSettings,
             mount: ordinaryEditor ? setPreviewSettingsTarget : undefined,
-            service: supportsEntryPreference ? { preference: translationPreference, settings: translationSettings,
+            entry: supportsEntryPreference ? { preference: translationPreference, settings: translationSettings,
+              allowServiceChoice: canChooseService,
               updatePreference: updateTranslationPreference, saving: entryWrites > 0, loading: entryLoading,
               preferenceError: entryWriteError || entryReadError } : undefined,
           } : undefined}
@@ -1758,7 +1760,7 @@ function App({ dataDomainRef }) {
               <OrdinaryTranslation capabilities={capabilities.value} dataDomainRef={dataDomainRef}
                 settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion}
                 settings={translationSettings} servicePreference={translationPreference}
-                servicePreferenceLoading={entryLoading} servicePreferenceError={entryWriteError || entryReadError}
+                servicePreferenceLoading={entryPending} servicePreferenceError={entryWriteError || entryReadError}
                 updateServicePreference={updateTranslationPreference}
                 previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen} />
             ) : projectLocation && features.includes('projects') ? (
