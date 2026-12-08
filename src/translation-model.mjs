@@ -60,7 +60,7 @@ function requestEnvelope(value, sourceLang, targetLang) {
 export class TranslationModel extends Service {
   static inject = ['llm']
 
-  constructor(ctx, { provider, model, timeoutMs = DEFAULT_TRANSLATION_TIMEOUT_MS, select, route } = {}) {
+  constructor(ctx, { provider, model, timeoutMs = DEFAULT_TRANSLATION_TIMEOUT_MS, select, route, selectReference } = {}) {
     super(ctx, 'ivoraige.translationModel')
     if (select !== undefined && typeof select !== 'function') {
       throw new KernelError('INVALID_ARGUMENT', 'select must be a function')
@@ -70,6 +70,7 @@ export class TranslationModel extends Service {
     }
     this.select = select
     this.route = route
+    this.selectReference = selectReference
     this.provider = select ? null : requiredString(provider, 'provider')
     this.model = select ? null : requiredString(model, 'model')
     if (!isTranslationTimeout(timeoutMs)) {
@@ -80,8 +81,8 @@ export class TranslationModel extends Service {
     if (prompts) ctx.effect(() => prompts.register(TRANSLATION_FEATURE))
   }
 
-  configuration() {
-    const selection = this.select?.() ?? (this.select ? null :
+  configuration(reference) {
+    const selection = reference ? this.selectReference?.(reference) : this.select?.() ?? (this.select ? null :
       { provider: this.provider, model: this.model, timeoutMs: this.timeoutMs })
     if (!selection) return null
     const provider = requiredString(selection.provider, 'provider')
@@ -93,10 +94,15 @@ export class TranslationModel extends Service {
       configurationId: modelConfigurationId({ provider, model, route: this.route?.(provider) ?? {} }) }
   }
 
-  freezeAdmission() {
-    const selection = this.configuration()
+  freezeAdmission({ modelRef, timeoutMs } = {}) {
+    const selection = this.configuration(modelRef)
+    if (!selection && (modelRef || timeoutMs !== undefined))
+      throw new KernelError('PRECONDITION_FAILED', 'The selected run model is unavailable')
     if (!selection) return null
-    return { ...selection, timeoutSource: selection.timeoutSource ?? (this.select ? 'model' : 'startup') }
+    return { ...selection, ...(modelRef ? { explicitModel: true } : {}),
+      ...(timeoutMs === undefined
+        ? { timeoutSource: selection.timeoutSource ?? (this.select ? 'model' : 'startup') }
+        : { timeoutMs, timeoutSource: 'run' }) }
   }
 
   async preflight({ basis, signal, docId, promptTemplateId, pinned } = {}) {
@@ -122,8 +128,10 @@ export class TranslationModel extends Service {
   }
 
   async resolvePromptSelection({ docId, promptTemplateId, pinned } = {}) {
-    const selection = this.configuration()
-    if (!selection) throw new KernelError('COMPONENT_MISSING', 'No translation model configured')
+    const reference = pinned?.explicitModel ? { connectionId: pinned.provider, model: pinned.model } : undefined
+    const selection = this.configuration(reference)
+    if (!selection) throw new KernelError('COMPONENT_MISSING', reference
+      ? 'The model for this run is no longer available' : 'No translation model configured')
     const { provider, model, configurationId } = selection
     if (pinned && (pinned.provider !== provider || pinned.model !== model ||
         pinned.configurationId !== configurationId))
@@ -143,6 +151,7 @@ export class TranslationModel extends Service {
         pinned.promptTrace?.contentId !== pinned.prompt.contentId))
       throw new KernelError('PRECONDITION_FAILED', 'Pinned translation prompt protocol changed')
     return { provider, model, timeoutMs, configurationId, prompt,
+      ...(reference ? { explicitModel: true } : {}),
       ...(timeoutSource ? { timeoutSource } : {}),
       ...(prompt ? { promptTrace: { templateId: prompt.template.id, version: prompt.template.version,
         contentId: prompt.contentId, source: prompt.source, pluginId: prompt.pluginId,

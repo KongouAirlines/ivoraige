@@ -15,6 +15,8 @@ function capabilityHandlers(ctx, ops) {
         ...(hasRecords ? ['documents', 'workbench'] : []),
         ...(hasRecords ? ['projects'] : []),
         ...(hasTasks ? ['tasks'] : []),
+        ...(hasTasks && typeof ctx.get('ivoraige.translationModel')?.selectReference === 'function'
+          ? ['translation-run-overrides'] : []),
         ...(ctx.get('ivoraige.components') ? ['component-installation'] : []),
         ...(settingsPages.length ? ['settings'] : []),
       ], settingsPages,

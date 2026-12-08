@@ -141,6 +141,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
         })
       } else if (settingsDir !== undefined) {
         await ctx.plugin(TranslationModel, { select: () => ctx.get('ivoraige.modelSettings')?.resolve(),
+          selectReference: reference => ctx.get('ivoraige.modelSettings')?.resolveReference(reference),
           route: provider => ctx.settings.describe({ redactSecrets: true }).find(row => row.ns === 'llm-pi-ai')?.value?.providers?.[provider] })
       }
       await ctx.plugin(Tasks)

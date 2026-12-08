@@ -11,7 +11,7 @@ const data = await mkdtemp(join(tmpdir(), 'ivoraige-desktop-smoke-'))
 const env = { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: join(data, 'registry') }
 const profile = join(data, 'webview')
 const child = spawn(process.execPath, ['scripts/desktop.mjs', '--binary', 'desktop/target/debug/ivoraige-desktop.exe', '--data-dir', data], {
-  env: { ...env, WEBVIEW2_USER_DATA_FOLDER: profile,
+  env: { ...env, IVORAIGE_DESKTOP_DIAGNOSTICS: '1', WEBVIEW2_USER_DATA_FOLDER: profile,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0' },
   stdio: 'inherit', windowsHide: true,
 })
@@ -114,7 +114,24 @@ try {
   await evaluate(`document.querySelector('.project-create button').click(); true`)
   await eventually(() => evaluate(`document.querySelector('.project-detail h1')?.textContent === 'Windows sample project'`),
     'The native window did not create and open its project')
-  console.log('Windows WebView2: owner pairing, shared homepage, appearance and project creation passed')
+  await evaluate(`document.querySelector('.sidebar a[href="#/translate"]').click(); true`)
+  await eventually(() => evaluate(`Boolean(document.querySelector('main[aria-label="文本翻译"]'))`),
+    'The native window did not open shared text translation')
+  await evaluate(`(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    for (const [id, value] of [['ordinary-source', 'Please close the door when you leave.'], ['ordinary-result', '离开时请关门。']]) {
+      const input = document.getElementById(id);
+      setter.call(input, value);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+    return true;
+  })()`)
+  await eventually(() => evaluate(`Array.from(document.querySelectorAll('main button')).some(button =>
+    button.textContent === '保存文本' && !button.disabled)`), 'Saving a draft without a model did not enable')
+  await evaluate(`Array.from(document.querySelectorAll('main button')).find(button => button.textContent === '保存文本').click(); true`)
+  await eventually(() => evaluate(`Array.from(document.querySelectorAll('main button')).some(button =>
+    button.textContent === '接受此草稿' && !button.disabled)`), 'The saved draft was not offered separately for acceptance')
+  console.log('Windows WebView2: shared Home, appearance, project, and manual text draft passed')
 } finally {
   ws?.close()
   spawnSync(process.execPath, ['src/launch.mjs', 'host', 'exit', '--store', join(data, 'store.sqlite'), '--budget-ms', '15000'],

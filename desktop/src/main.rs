@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-use tauri::{Url, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
+use tauri::{Url, WebviewUrl, WebviewWindowBuilder, webview::{NewWindowResponse, PageLoadEvent}};
 
 #[derive(Deserialize)]
 struct Pairing {
@@ -64,8 +64,13 @@ fn window_url() -> Result<Url, Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // Optional diagnostic milestones contain neither the URL nor its pairing fragment.
+    let diagnostics = env::var_os("IVORAIGE_DESKTOP_DIAGNOSTICS").is_some();
+    if diagnostics { eprintln!("ivoraige desktop: requesting owner pairing"); }
     let url = window_url()?;
+    if diagnostics { eprintln!("ivoraige desktop: owner handed off pairing"); }
     let origin = url.origin();
+    let load_origin = origin.clone();
     tauri::Builder::default()
         .runtime(tauri_runtime_wry::Wry::default())
         .setup(move |app| {
@@ -76,7 +81,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .disable_drag_drop_handler()
                 .on_navigation(move |target| target.origin() == origin)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
+                .on_page_load(move |_, payload| {
+                    if diagnostics && matches!(payload.event(), PageLoadEvent::Finished)
+                        && payload.url().origin() == load_origin {
+                        eprintln!("ivoraige desktop: owner page finished loading");
+                    }
+                })
                 .build()?;
+            if diagnostics { eprintln!("ivoraige desktop: workbench window created"); }
             Ok(())
         })
         .run(tauri::generate_context!())?;

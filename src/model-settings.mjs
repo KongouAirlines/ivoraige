@@ -165,6 +165,15 @@ export class ModelSettings extends Service {
       : { timeoutMs: this.config.timeoutMs.get() }) }
   }
 
+  resolveReference({ connectionId, model }) {
+    const { providers } = this.referenceForms()
+    if (!Object.hasOwn(providers, connectionId)) return null
+    const entry = this.savedModels(providers).find(row => row.provider === connectionId && row.model === model)
+    if (!entry) return null
+    return { provider: entry.provider, model: entry.model, ...(entry.inheritTimeout ? this.runtimeTimeout()
+      : { timeoutMs: entry.timeoutMs, timeoutSource: 'model' }) }
+  }
+
   runtimeTimeout() {
     return this.ctx.get('ivoraige.runtimeSettings')?.resolveTimeout() ??
       { timeoutMs: DEFAULT_TIMEOUT_MS, timeoutSource: 'built-in' }
