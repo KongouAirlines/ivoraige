@@ -1,0 +1,52 @@
+# Independent Windows tray slice (D05)
+
+The Windows notification-area process is separate from the desktop application.
+It does not load Tauri, Wry, WebView2, or a hidden browser window. The process has
+one invisible Win32 message window for the notification area and Explorer restart;
+the Node launcher exits. It uses short-lived Node CLI calls on demand against the
+selected local Owner. Starting that Owner is explicit and opens no UI.
+
+## Source build and launch
+
+On Windows, use the x64 Native Tools Command Prompt for Visual Studio (C++ tools
+and Windows SDK). From the repository root:
+
+```bat
+if not exist dist\tray mkdir dist\tray
+cl.exe /nologo /std:c++17 /utf-8 /EHsc /MT /W4 /DUNICODE /D_UNICODE tray\main.cpp /Fo:dist\tray\main.obj /link /SUBSYSTEM:WINDOWS /OUT:dist\tray\ivoraige-tray.exe Shell32.lib User32.lib
+node --test tray/bridge.test.mjs
+node scripts/tray.mjs --data-dir "%TEMP%\ivoraige-tray-owner"
+```
+
+This development entry reuses the repository's Node runtime/kernel build
+prerequisites. It does not build or install the desktop app. To enable the
+Workbench and Settings entries, add `--desktop-binary "path to a matching
+ivoraige desktop executable"` to the launcher. The desktop launcher needs the
+matching built UI assets; its spawn is not evidence that a window became visible.
+Without a desktop executable these entries are unavailable and no browser opens
+automatically. To use a tray executable outside `dist/tray`, pass `--binary`.
+
+`node scripts/tray.mjs --smoke --data-dir "<fresh isolated directory>"` waits for
+`Shell_NotifyIconW(NIM_ADD)`, deletes the icon and checks the native exit code. It
+does not start or query an Owner. Failure on a session without an accessible
+Explorer notification area is not a pass. This is only icon registration/removal,
+not a test of menus, independent install, desktop focus or shutdown.
+
+## Interactive Windows acceptance still needed
+
+1. In a fresh isolated data directory, start only the tray. Check there is no
+   WebView/desktop window, select Refresh, and check the Owner is reported absent.
+2. Select Start; check the status reaches ready and the matching Owner generation
+   from `node src/cli.mjs host state --store "<dir>\store.sqlite" --json`.
+   Confirm no window was opened. Restart Explorer and check the icon returns.
+3. Check Workbench and Settings are disabled without a desktop executable. With
+   one configured, click each and verify the actual desktop windows share the
+   selected Owner. Close them; the tray and Owner should still be available.
+4. Select Stop, cancel once, and confirm no effect. Before a separate Stop request,
+   replace the Owner and verify a stale generation cannot stop the replacement.
+   Verify a valid stop separately; blocked and unconfirmed are not reported as
+   released. Select Quit tray and verify the Owner is unaffected.
+
+The first slice does not ship an installer, auto-start, per-service/MCP controls,
+or a desktop minimize/restore hook. The desktop uses standard system minimize
+unless a separate, explicit integration is added. The tray never kills a process.

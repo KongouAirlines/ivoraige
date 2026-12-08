@@ -53,3 +53,9 @@ If the browser opener fails, the launcher reports a warning and removes the pair
 Ubuntu snap/flatpak browsers may not be able to read pairing pages in a hidden data directory. This has not been tested on the target desktop. A non-sandboxed browser or a data directory permitted by the browser's confinement may provide an alternative. Do not weaken directory permissions or copy pairing credentials into command lines or public links.
 
 CLI relative file paths are read relative to the caller's working directory. The default document sourceId retains the original path argument; an explicit sourceId takes precedence. Attached CLI commands also respect the owner's CLI entry availability and shutdown state.
+
+### Windows 独立托盘预览
+
+托盘是单独的 Win32 可执行文件，不链接 Tauri，也不创建 WebView。匹配版本的托盘预览可执行文件放入源码项目的 `dist/tray` 后，运行 `node scripts/tray.mjs --data-dir <数据目录>`。只有需要由托盘开窗时，才额外传 `--desktop-binary dist/native/ivoraige-desktop.exe`。该可执行文件仍由同一源码项目的桌面启动器调用。未安装桌面时，托盘仍可查看状态、启停同一数据域的宿主和退出自身；不安静回退到未知安装位置的桌面进程。设置直接以独立窗启动。
+
+托盘的「退出托盘」不停止宿主；「停止宿主」会先提示影响，核对当前 generation 并等待安全退出结果。Windows 的系统最小化仍按系统行为；此切片不把主窗隐藏到托盘，也不声称已实现跨进程聚焦或其他平台托盘。原生图标注册/注销与人工菜单、Explorer 重启及资源测量分别验收。

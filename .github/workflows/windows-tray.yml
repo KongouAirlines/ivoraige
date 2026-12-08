@@ -1,0 +1,55 @@
+name: Windows independent tray
+
+on:
+  pull_request:
+    paths:
+      - 'tray/**'
+      - 'scripts/tray.mjs'
+      - '.github/workflows/windows-tray.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  tray:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.0'
+      - run: node --test tray/bridge.test.mjs
+      - name: Compile independent Win32 tray using the installed Windows SDK
+        shell: pwsh
+        run: |
+          $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vs) { throw 'MSVC not installed on this runner' }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          New-Item -ItemType Directory -Force -Path dist/tray | Out-Null
+          $build = Join-Path $env:RUNNER_TEMP 'build-ivoraige-tray.cmd'
+          @(
+            '@echo off'
+            ('call "{0}"' -f $vcvars)
+            'if errorlevel 1 exit /b %errorlevel%'
+            'cl.exe /nologo /std:c++17 /utf-8 /EHsc /MT /W4 /DUNICODE /D_UNICODE tray\main.cpp /Fo:dist\tray\main.obj /link /SUBSYSTEM:WINDOWS /OUT:dist\tray\ivoraige-tray.exe Shell32.lib User32.lib'
+            'exit /b %errorlevel%'
+          ) | Set-Content -LiteralPath $build -Encoding ascii
+          & cmd.exe /d /c $build
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to compile the native tray' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ivoraige-windows-tray-preview
+          path: dist/tray/ivoraige-tray.exe
+          retention-days: 7
+      - name: Register and remove a notification-area icon
+        shell: pwsh
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP ('ivoraige-tray-' + [guid]::NewGuid())
+          node scripts/tray.mjs --smoke --binary dist/tray/ivoraige-tray.exe --data-dir $data
