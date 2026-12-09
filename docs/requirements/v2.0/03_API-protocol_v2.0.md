@@ -168,6 +168,30 @@ interface RagChunk {
 
 当前内置来源接受 UTF-8 TXT／Markdown，以及在装配 PDF 组件时接受二进制 PDF；`format` 也接受已装配来源插件声明的格式标识符，可由路径识别。`adapterId` 可在同一格式有多个实现时显式指定来源适配器；省略时按匹配分数选择，并列最高分返回 `CONFLICT`。`contentBase64` 保留原始字节，PDF 不作 UTF-8 解码；HTTP 请求体最多 10 MiB。`background: true` 将所选来源交给既有导入队列，受理即返回 `taskId`，可按该 ID 查询进度和最终文档。省略或传 `false` 时沿用适配器的原有受理方式。默认情况下，内置 TXT/MD 有界解析在请求内完成，返回已持久化的完成态 import Task。内置 PDF 解析异步执行，Task 在完成前无 docId，成功时 `result` 包含 document、deduplicated、warnings；可取消，失败后重新提交来源，不提供续跑。调用方须明确原文语言，当前没有自动检测。`path` 是服务端可访问的路径；浏览器上传使用 `contentBase64`。原始 PDF 的受管理副本随 store 保留，供冻结快照重放。
 
+<a id="project-foundation"></a>
+
+### 3.1.1 W02 项目基础先行切片
+
+该切片沿用 API 2.0；不是完整工作流协议。`Project = { id, title, createdAt, updatedAt }`，名称去除首尾空白后为 1–160 字符。Document 和独立导入 Task 可带可选 `projectId`。项目、成员和任务归属由同一 Records/SQLite owner 持久化，浏览器保存的路由不是归属依据。
+
+| 方法 | 路径 | 请求 / 响应 |
+| --- | --- | --- |
+| POST | `/api/projects` | `{ title }` → `{ project: Project }` |
+| GET | `/api/projects` | `?cursor=&limit=` → 分页 Project[]，最近更新优先 |
+| GET | `/api/projects/{projectId}` | `{ project: Project }` |
+| GET | `/api/projects/{projectId}/documents` | `?cursor=&limit=` → 仅所属项目的分页 Document[] |
+| GET | `/api/projects/{projectId}/tasks` | `?cursor=&limit=` → 仅所属项目的分页 Task[] |
+| GET | `/api/projects/{projectId}/tasks/{taskId}` | `?waitSeconds=` → `{ task: Task }`；与 `getTask` 一样需要 Records 和 Tasks，只有 Records 时仍可列出项目任务历史；任务不属于该项目时 `NOT_FOUND`，不返回任务内容 |
+| POST | `/api/projects/{projectId}/documents` | `{ docId }` → `{ document: Document }`；显式加入尚无归属的文档，同项目重复加入幂等，其他归属 `CONFLICT` |
+
+既有 `/api/documents/import` 增加可选 `projectId`。指定时须先验证项目存在，始终使用现有异步队列并返回 `{ taskId }`，即使 `background` 为 false；任务成功后查询其真实 `result.document` / `docId`。未指定时保留原受理方式、无归属语义和全局查询。所有新增路由沿用现有 owner cookie / CSRF 和 generic operation 的授权，不增加匿名旁路或其他用户的访问权。
+
+同源去重命中文档时，只有归属完全相同才可返回原 documentId；不同项目或无归属与有归属不一致均报 `CONFLICT`，不隐式接收或复制旧文档。显式加入保留来源、修订与原任务 ID；已有无归属任务可通过结果文档关联被项目列出，原行不回填项目。失败、取消或尚未提交的导入无虚构结果文档。
+
+重启恢复时，任务显式保存的 projectId 必须与已提交目标完全一致；缺失目标或显式上下文不符仍失败。原本无项目声明的任务，可恢复已提交后被显式加入项目的文档，保留原 taskId 与缺失的 task.projectId，不把加入动作回填为原导入上下文。新建目标仍先保存 preparedDocId 再提交文档；已有/并发目标复用则先核验归属，再记录 preparedDocId，防止拒绝的复用在中断后误报成功。尚未落库的来源仍不支持续传，不自动再次导入。
+
+共享 operation 名称对应为 `createProject`、`listProjects`、`getProject`、`listProjectDocuments`、`listProjectTasks`、`getProjectTask`、`addProjectDocument`。本切片只接 WebUI/HTTP 和既有 generic operation；没有新增专用 CLI 子命令或 MCP 工具。`#/tasks`、`#/tasks/<taskId>` 与旧工作台深链保留，新增 `#/projects/<projectId>/tasks/<taskId>` 不替代它们。存储门禁与实际验收边界见[项目基础指南](../../plan/0.1.x/project-foundation-guide.md)。
+
 ### 3.2 翻译与编辑
 
 | 方法 | 路径 | 请求 | 响应 |

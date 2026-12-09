@@ -33,7 +33,7 @@
 | D04 | 现有 host/browser 性能和故障基线 | [测量协议](desktop.md)；可并行 | 草案 | [桌面生命周期](packages/desktop.md#d04) |
 | D05 | Tauri 3 桌面版、独立托盘与原生集成 | 探针并行；最小窗口接所需 D01/D03 接口，各交付按实际功能、平台引用 D01–D04 相关证据，见[渐进路线](desktop-ui-roadmap.md) | Windows Tauri 3/Wry 最小窗口和同域关窗重开已有[分支实测](evidence/desktop-welcome-0.1.x.md)，独立托盘、安装器及其他平台待验 | [桌面生命周期](packages/desktop.md#d05) |
 | W01 | 能力/产物/来源契约与默认链的真实组合证明 | P02、P03、P04；独立插件证据接 P05 | 草案 | [可组合工作流](packages/workflows.md#w01) |
-| W02 | 项目基础、可保存模板/实例版本、运行追溯与局部重跑 | [项目基础](packages/workflows.md#项目基础切片) 接 P02/P04 和现有 Records/Tasks，不等完整 W01；完整工作流依赖 W01，复用 P02/P04/P05；[admission-text@1](packages/workflows.md#w02-admission-text) 先行仅需现有 Records/Tasks/P04，外部另接 I01.shared | 草案 | [可组合工作流](packages/workflows.md#w02)；[W-V02.admission-text](validation/workflows.md#w-v02-admission-text) |
+| W02 | 项目基础、可保存模板/实例版本、运行追溯与局部重跑 | [项目基础](packages/workflows.md#项目基础切片) 接 P02/P04 和现有 Records/Tasks，不等完整 W01；完整工作流依赖 W01，复用 P02/P04/P05；[admission-text@1](packages/workflows.md#w02-admission-text) 先行仅需现有 Records/Tasks/P04，外部另接 I01.shared | 项目基础[分支实现与 Windows 验证](evidence/project-foundation-0.1.x.md)覆盖项目页/文本工作台显式加入、身份保留和状态刷新；独立 U01 接入、完整工作流仍为后续范围 | [可组合工作流](packages/workflows.md#w02)；[W-V02.admission-text](validation/workflows.md#w-v02-admission-text) |
 | W03 | 新增项目/工作流内容工作台与卡片/参数编辑（既有编辑迁移属 D03） | W01、W02、D03；发布管理 UI 子交付 W03.publish-ui@1 另接 I01.callable@1；自动销毁另依赖 D02 | 草案 | [可组合工作流](packages/workflows.md#w03) |
 | W04 | 高级节点图编辑与无损视图切换 | W02、W03；不作为真实组合保存的前置 | 草案 | [可组合工作流](packages/workflows.md#w04) |
 | U01 | 独立普通翻译、可选即时预览、局部候选与修订交互 | P04；仅预览切片另需 U02 模型/连接与预览设置交付（[U-V02.preview-settings](validation/ui.md#u-v02-preview-settings)），普通页不等 U02；保留既有 Records/翻译服务；预览独立选用已有配置模型，内置引擎/语言包及 #39 非前置，转项目另接 W02 项目基础 | 草案 | [普通翻译与管理 UI](packages/ui.md#u01) |

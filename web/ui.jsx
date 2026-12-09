@@ -85,7 +85,7 @@ export function ErrorBox({ message, onRetry }) {
     <div className="notice error" role="alert">
       <span>{message}</span>
       {onRetry && (
-        <button data-ui="text-link" onClick={onRetry}>
+        <button type="button" data-ui="text-link" onClick={onRetry}>
           重试
         </button>
       )}
