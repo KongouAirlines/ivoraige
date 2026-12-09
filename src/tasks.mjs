@@ -120,16 +120,21 @@ export class Tasks extends Service {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
     metadata = metadata && typeof metadata === 'object' ? Object.freeze({ ...metadata }) : metadata
+    if (metadata?.projectId !== undefined) {
+      if (typeof metadata.projectId !== 'string' || !metadata.projectId.trim())
+        throw new KernelError('INVALID_ARGUMENT', 'Invalid projectId')
+      this.records.getProject(metadata.projectId)
+    }
     const selection = this.importCoordinator().prepare({ ...file,
       ...(metadata?.language !== undefined ? { language: metadata.language } : {}) }, { legacyWire, deferSelection })
     const adapter = selection.descriptor
     const pinnedFile = selection.file
     const adapterVersion = selection.adapterVersion
     const queued = selection.importMode === 'queued' || !adapter
-    const shouldWait = wait ?? (!queued || waitForQueued)
+    const shouldWait = metadata?.projectId ? false : wait ?? (!queued || waitForQueued)
     if (queued || !shouldWait) {
       const admission = (async () => {
-        const task = await this.records.createImportTask(file.title ?? (file.path ? basename(file.path) : 'Import'), adapter)
+        const task = await this.records.createImportTask(file.title ?? (file.path ? basename(file.path) : 'Import'), adapter, metadata?.projectId)
         if (this.closing) await this.records.updateTask(task.id, current => ({ ...current, state: 'canceled' }))
         else {
           this.pendingImports.set(task.id, { file: pinnedFile, metadata, selection })

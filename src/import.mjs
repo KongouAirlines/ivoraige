@@ -34,15 +34,17 @@ export class Importer extends Service {
   }
 
   async importDocument(file, metadata = {}, { taskId, adapterVersion, selection } = {}) {
-    const { sourceId, language: sourceLang, origin = 'manual', externalRef } = metadata
+    const { sourceId, language: sourceLang, origin = 'manual', externalRef, projectId } = metadata
     if (!language(sourceLang) || !['manual', 'zotero', 'cli', 'mcp'].includes(origin) ||
         (sourceId !== undefined && (typeof sourceId !== 'string' || !sourceId.trim())) ||
-        (externalRef !== undefined && typeof externalRef !== 'string'))
+        (externalRef !== undefined && typeof externalRef !== 'string') ||
+        (projectId !== undefined && (typeof projectId !== 'string' || !projectId.trim())))
       throw new KernelError('INVALID_ARGUMENT', 'Invalid import metadata')
     await this.records.ready
+    if (projectId) this.records.getProject(projectId)
     if (selection?.error) throw selection.error
     return this.parse.importDocument({ ...file, language: sourceLang },
-      parsed => this.records.persistParsed(file, { sourceId, language: sourceLang, origin, externalRef }, parsed, { taskId }),
+      parsed => this.records.persistParsed(file, { sourceId, language: sourceLang, origin, externalRef, projectId }, parsed, { taskId }),
       sourcePath => this.records.referencesSourcePath(sourcePath), { adapterVersion, selection })
   }
 }

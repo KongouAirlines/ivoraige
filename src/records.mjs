@@ -69,6 +69,7 @@ const generic = z.record(z.string(), z.unknown())
 const recordSchema = z.object({
   document: z.object({ id: z.string(), sourceId: z.string(), format: z.string().min(1), language: z.string(),
     title: z.string(), origin: z.enum(['manual', 'zotero', 'cli', 'mcp']), externalRef: z.string().optional(), unitCount: z.number(),
+    projectId: z.string().optional(),
     translatableCount: z.number(), availableOutputs: z.array(z.string()), importedAt: z.string(),
     sourceAdapterId: z.string().optional(), sourceAdapterVersion: z.string().optional(),
     bindingSchemaVersion: z.number().int().optional(),
@@ -106,24 +107,31 @@ const recordSchema = z.object({
 })
 const importTaskSchema = operationTaskSchema.omit({ docId: true }).extend({ kind: z.literal('import'),
   docId: z.string().optional(), preparedDocId: z.string().optional(), label: z.string(), result: generic.optional(),
+  projectId: z.string().optional(),
   schemaVersion: z.number().int().optional() })
+const projectSchema = z.object({ id: z.string(), title: z.string(), createdAt: z.string(), updatedAt: z.string() }).strict()
 const spec = version => StorageDomain.defineDomain({ name: 'ivoraige_records', version, layout: 'per-record',
-  tables: { documents: StorageDomain.domainTable(recordSchema), imports: StorageDomain.domainTable(importTaskSchema) } })
+  tables: { documents: StorageDomain.domainTable(recordSchema), imports: StorageDomain.domainTable(importTaskSchema),
+    projects: StorageDomain.domainTable(projectSchema) } })
 
 export class Records {
   static inject = ['storageDomain']
 
-  constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace } = {}) {
-    if (![1, 2, 3].includes(storageVersion) ||
+  constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace, activateProjects } = {}) {
+    if (![1, 2, 3, 4].includes(storageVersion) ||
         (storageVersion === 1 && typeof activateRetention !== 'function') ||
         (activateRetention !== undefined && typeof activateRetention !== 'function') ||
-        (activatePromptTrace !== undefined && typeof activatePromptTrace !== 'function')) {
+        (activatePromptTrace !== undefined && typeof activatePromptTrace !== 'function') ||
+        (activateProjects !== undefined && typeof activateProjects !== 'function')) {
       throw new KernelError('INVALID_ARGUMENT', 'Records storage version and retention activation are invalid')
     }
     this.ctx = ctx
     this.activateRetention = activateRetention ?? (() => {})
-    this.activatePromptTrace = activatePromptTrace ?? (storageVersion === 3 ? () => {} : () => {
+    this.activatePromptTrace = activatePromptTrace ?? (storageVersion >= 3 ? () => {} : () => {
       throw new KernelError('PRECONDITION_FAILED', 'Prompt trace requires a Records storage gate')
+    })
+    this.activateProjects = activateProjects ?? (storageVersion === 4 ? () => {} : () => {
+      throw new KernelError('PRECONDITION_FAILED', 'Projects require a Records storage gate')
     })
     this.leases = new Map()
     this.artifactLeases = new Map()
@@ -140,6 +148,8 @@ export class Records {
       this.domain = domain
       this.table = domain.table('documents')
       this.importTable = domain.table('imports')
+      this.projectTable = domain.table('projects')
+      this.assertProjectLinks()
       for (const [docId, record] of this.table.entries()) this.indexDocument(docId, record)
       for (const [taskId, task] of this.importTable.entries()) this.indexImport(taskId, task)
       // DSH emits synchronously after durable storage and its in-memory table
@@ -165,6 +175,69 @@ export class Records {
   }
 
   requireReady() { if (!this.table) throw new KernelError('INTERNAL', 'Records service is not ready') }
+  assertProjectLinks() {
+    for (const [projectId, project] of this.projectTable.entries())
+      if (project.id !== projectId) throw new KernelError('PRECONDITION_FAILED', 'Project identity mismatch', { projectId })
+    for (const [docId, record] of this.table.entries())
+      if (record.document.projectId && !this.projectTable.get(record.document.projectId))
+        throw new KernelError('PRECONDITION_FAILED', 'Document project is missing', { docId })
+    for (const [taskId, task] of this.importTable.entries()) {
+      if (task.projectId && !this.projectTable.get(task.projectId))
+        throw new KernelError('PRECONDITION_FAILED', 'Import task project is missing', { taskId })
+      if (task.docId && task.projectId && task.projectId !== this.table.get(task.docId)?.document.projectId)
+        throw new KernelError('PRECONDITION_FAILED', 'Import task project does not match its document', { taskId })
+    }
+  }
+  getProject(projectId) { this.requireReady(); return clone(this.projectTable.get(projectId) ?? missing('projectId', projectId)) }
+  listProjects() { this.requireReady(); return [...this.projectTable.entries()].map(([, project]) => clone(project)) }
+  async createProject(title) {
+    required(typeof title === 'string' && title.trim() && title.trim().length <= 160, 'Project title must be 1 to 160 characters')
+    this.activateProjects()
+    const stamp = now()
+    const project = { id: `project.${id()}`, title: title.trim(), createdAt: stamp, updatedAt: stamp }
+    await this.projectTable.put(project.id, project)
+    return clone(project)
+  }
+  async #touchProjectRecency(projectId) {
+    try {
+      await this.projectTable.update(projectId, current => ({ ...current, updatedAt: now() }))
+    } catch {
+      // Recency only sorts the project list. Ownership or admission is already
+      // durable; do not report a failed mutation or prevent scheduler admission.
+    }
+  }
+  listProjectDocuments(projectId) {
+    this.getProject(projectId)
+    return this.listDocuments().filter(document => document.projectId === projectId)
+  }
+  #taskBelongsToProject(task, projectId) {
+    const owner = task.projectId ?? (task.docId ? this.table.get(task.docId)?.document.projectId : undefined)
+    return owner === projectId
+  }
+  listProjectTasks(projectId) {
+    this.getProject(projectId)
+    return this.listTasks().filter(task => this.#taskBelongsToProject(task, projectId))
+  }
+  getProjectTask(projectId, taskId) {
+    this.getProject(projectId)
+    const task = this.getTask(taskId)
+    if (!this.#taskBelongsToProject(task, projectId)) missing('taskId', taskId)
+    return task
+  }
+  async addDocumentToProject(projectId, docId) {
+    this.getProject(projectId)
+    const document = this.getDocument(docId)
+    if (document.projectId && document.projectId !== projectId)
+      throw new KernelError('CONFLICT', 'Document belongs to another project', { docId })
+    this.activateProjects()
+    if (document.projectId !== projectId) await this.update(docId, current => {
+      if (current.document.projectId && current.document.projectId !== projectId)
+        throw new KernelError('CONFLICT', 'Document belongs to another project', { docId })
+      return { ...current, document: { ...current.document, projectId } }
+    })
+    if (document.projectId !== projectId) await this.#touchProjectRecency(projectId)
+    return this.getDocument(docId)
+  }
   validateTranslation(record, unit, text) {
     const parse = this.ctx.get('ivoraige.parse')
     if (!parse) throw new KernelError('COMPONENT_MISSING', 'Source validation adapter is unavailable')
@@ -318,8 +391,9 @@ export class Records {
     this.requireReady()
     return [...this.table.keys()].some(docId => this.table.get(docId)?.sourceBinding?.sourcePath === sourcePath)
   }
-  async persistParsed(file, { sourceId, language: sourceLang, origin, externalRef }, parsed, { taskId } = {}) {
+  async persistParsed(file, { sourceId, language: sourceLang, origin, externalRef, projectId }, parsed, { taskId } = {}) {
     await this.ready
+    if (projectId) this.getProject(projectId)
     required(typeof parsed.format === 'string' && parsed.format, 'Parsed format required')
     assertJson(parsed)
     const resources = parsed.resources ?? []
@@ -346,28 +420,48 @@ export class Records {
     const legacy = this.table.get(legacyDocId)
     const retainedLegacy = legacy && !legacy.document.sourceAdapterVersion
     const destination = retainedLegacy ? legacyDocId : docId
-    // Persist the deterministic destination before inserting the document, so
-    // startup can reconcile a crash between document commit and task completion.
-    if (taskId) await this.updateTask(taskId, task => ({ ...task, preparedDocId: destination }))
+    const checkpoint = async () => {
+      if (taskId) await this.updateTask(taskId, task => ({ ...task, preparedDocId: destination }))
+      file.signal?.throwIfAborted()
+    }
+    const reuseDestination = async destinationId => {
+      // Rejected reuse must not leave a marker that startup could mistake for
+      // a committed import. A later explicit join may change document membership.
+      const document = await this.importDestination(destinationId, projectId)
+      await checkpoint()
+      return { document, deduplicated: true }
+    }
     file.signal?.throwIfAborted()
-    if (retainedLegacy) return { document: clone(legacy.document), deduplicated: true }
+    if (retainedLegacy) return reuseDestination(legacyDocId)
     const existing = this.table.get(docId)
-    if (existing) return { document: clone(existing.document), deduplicated: true }
+    if (existing) return reuseDestination(docId)
     const pending = this.imports.get(docId)
     if (pending) {
-      const document = await pending
-      return { document: clone(document), deduplicated: true }
+      await pending
+      return reuseDestination(docId)
     }
-    const operation = this.insertDocument(docId, businessSourceId, sourceLang, origin, externalRef, fingerprint, parsed)
+    // Reserve creation before yielding to durable checkpoint storage. Same-source
+    // waiters validate its committed owner before checkpointing their own task.
+    const operation = (async () => {
+      await checkpoint()
+      return this.insertDocument(docId, businessSourceId, sourceLang, origin, externalRef, fingerprint, parsed, projectId)
+    })()
     this.imports.set(docId, operation)
     try { return { document: clone(await operation), deduplicated: false } }
     finally { this.imports.delete(docId) }
   }
-  async insertDocument(docId, businessSourceId, sourceLang, origin, externalRef, fingerprint, parsed) {
+  async importDestination(docId, projectId) {
+    const document = this.getDocument(docId)
+    if (document.projectId !== projectId)
+      throw new KernelError('CONFLICT', 'Existing document belongs to a different project context', { docId })
+    return document
+  }
+  async insertDocument(docId, businessSourceId, sourceLang, origin, externalRef, fingerprint, parsed, projectId) {
     const units = parsed.units.map((unit, order) => ({ ...clone(unit), id: `${docId}.${order.toString(36)}`,
       docId, order }))
     const document = { id: docId, sourceId: businessSourceId, format: parsed.format, language: sourceLang,
       title: parsed.title, origin, ...(externalRef === undefined ? {} : { externalRef }),
+      ...(projectId ? { projectId } : {}),
       unitCount: units.length, translatableCount: units.filter(unit => unit.translatable).length,
       availableOutputs: clone(parsed.availableOutputs), importedAt: now(),
       sourceAdapterId: parsed.sourceAdapterId, sourceAdapterVersion: parsed.sourceAdapterVersion,
@@ -389,6 +483,7 @@ export class Records {
     assertJson(record)
     recordSchema.parse(record)
     await this.table.put(docId, record)
+    if (projectId) await this.#touchProjectRecency(projectId)
     return clone(this.table.get(docId).document)
   }
 
@@ -491,18 +586,29 @@ export class Records {
     return clone([...records.flatMap(record => [...(record.tasks ?? []), ...(record.operationTasks ?? [])]),
       ...[...this.importTable.entries()].map(([, task]) => task).filter(task => docId === undefined || task.docId === docId)])
   }
-  async createImportTask(label, adapter) {
+  async createImportTask(label, adapter, projectId) {
+    if (projectId) this.getProject(projectId)
+    if (projectId) this.activateProjects()
     const stamp = now()
     const task = { id: `import.${id()}`, kind: 'import', label, state: 'queued',
+      ...(projectId ? { projectId } : {}),
       ...(adapter ? { adapterId: adapter.id, adapterVersion: adapter.version ?? 'unversioned' } : {}),
       progress: { stage: 'import', done: 0, total: 1 }, cursor: 0,
       stats: { stageDurationsMs: {}, llmCalls: 0, reusedUnits: 0, reuseRatio: 0, tokens: {} },
       artifacts: [], createdAt: stamp, updatedAt: stamp }
     importTaskSchema.parse(task)
     await this.importTable.put(task.id, task)
+    if (projectId) await this.#touchProjectRecency(projectId)
     return clone(task)
   }
   async recoverImportTask(taskId) {
+    const pending = this.getTask(taskId)
+    const destination = pending.preparedDocId && this.table.get(pending.preparedDocId)
+    // A task with no project declaration keeps that original context after its
+    // committed document is explicitly joined. Explicit project constraints remain strict.
+    if (destination && pending.projectId !== undefined && destination.document.projectId !== pending.projectId)
+      return this.updateTask(taskId, task => ({ ...task, state: 'failed',
+        error: { stage: 'import', message: 'Import ownership recovery failed: project context mismatch' } }))
     return this.updateTask(taskId, task => {
       const stored = task.preparedDocId ? this.table.get(task.preparedDocId) : null
       if (!stored) return { ...task, state: 'failed',

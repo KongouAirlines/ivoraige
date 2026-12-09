@@ -108,7 +108,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       await ctx.plugin(JobsLocal, { maxConcurrentJobsPerOwner: 1 })
       if (components !== undefined) {
         const { Components } = await import('./components.mjs')
-        await ctx.plugin(Components, { repository: process.env.IVORAIGE_COMPONENTS_REPOSITORY ?? 'KongouAirlines/ivaraige',
+        await ctx.plugin(Components, { repository: process.env.IVORAIGE_COMPONENTS_REPOSITORY ?? 'KongouAirlines/ivoraige',
           releaseTag: process.env.IVORAIGE_RELEASE_TAG ?? 'v0.1.0-dev.0', ...components })
         pdf ??= await ctx.get('ivoraige.components').getInstalledPdf() ?? undefined
       }
@@ -120,7 +120,8 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       await ctx.plugin(StorageDomain, { backend: 'sqlite' })
       await ctx.plugin(Records, { storageVersion: retentionDomain.version,
         activateRetention: retentionDomain.activateRetention,
-        activatePromptTrace: retentionDomain.activatePromptTrace })
+        activatePromptTrace: retentionDomain.activatePromptTrace,
+        activateProjects: retentionDomain.activateProjects })
       await ctx.get('ivoraige.records').ready
       await ctx.plugin(ResourceAccess, { maxArtifactBytes })
       await ctx.plugin(Importer)

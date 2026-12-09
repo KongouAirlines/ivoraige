@@ -10,7 +10,7 @@
 
 ## 问题与影响
 
-[PR #6](https://github.com/KongouAirlines/ivaraige/pull/6) 的配置可保存多个提供商／模型，独立选择当前翻译模型。这些记录是配置，不代表协作角色或自动调度规则；该修复的分支验证不等于协作能力已实现或已合入 main。
+[PR #6](https://github.com/KongouAirlines/ivoraige/pull/6) 的配置可保存多个提供商／模型，独立选择当前翻译模型。这些记录是配置，不代表协作角色或自动调度规则；该修复的分支验证不等于协作能力已实现或已合入 main。
 
 ## 处理条件与范围
 

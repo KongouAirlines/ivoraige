@@ -20,10 +20,12 @@ import {
   hashRoute,
 } from './settings-navigation.mjs'
 import { api, allPages, query, observeOwnerState } from './client.mjs'
-import { navigate, openImported, taskPath, taskIdFromPath, rememberTask, restoreTaskLocation } from './navigation.mjs'
+import { navigate, openImported, taskPath, projectPath, projectTaskPath, projectLocationFromPath, taskIdFromPath, rememberTask, restoreTaskLocation } from './navigation.mjs'
 import { Button, Empty, ErrorBox, fmt, Icon, kindNames, SearchInput, Select, status, Toast, useMediaQuery, useRemote } from './ui.jsx'
 import { Upload } from './document-upload.jsx'
 import { Welcome } from './welcome.jsx'
+import { Projects, ProjectDetail } from './projects.jsx'
+import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Brand, WorkspaceNav } from './workspace-nav.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
 import { refreshDisposition, savedEditIsCurrent } from './editor-state.mjs'
@@ -80,7 +82,7 @@ function PdfCoverage({ coverage, warnings = [] }) {
   )
 }
 
-function TaskCard({ task, refresh }) {
+function TaskCard({ task, refresh, projectId = task.projectId }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -108,7 +110,7 @@ function TaskCard({ task, refresh }) {
       <div className="row spread">
         <div>
           <span className="eyebrow">{kindNames[task.kind] || task.kind}</span>
-          <h3><a data-ui="document" href={`#${taskPath(task.id)}`}>{task.label || task.id}</a></h3>
+          <h3><a data-ui="document" href={`#${projectId ? projectTaskPath(projectId, task.id) : taskPath(task.id)}`}>{task.label || task.id}</a></h3>
         </div>
         {status(task.state)}
       </div>
@@ -195,6 +197,7 @@ function TaskDetail({ id, epoch }) {
     <a data-ui="quiet" href="#/tasks" className="back-to-tasks"><Icon name="back" />所有任务</a>
     <h1>任务详情</h1>
     <p className="task-reference">任务编号 <code>{id}</code></p>
+    {data.value?.task?.projectId && <a data-ui="text-link" href={`#${projectPath(data.value.task.projectId)}`}>所属项目</a>}
     {data.error ? <ErrorBox message={data.error} onRetry={retry} /> :
       data.value?.task ? <TaskCard task={data.value.task} refresh={retry} /> : <p role="status">正在读取任务…</p>}
   </main>
@@ -334,10 +337,11 @@ function Tasks({ data, refresh }) {
   )
 }
 
-function Workbench({ docId, epoch, interactive = true }) {
+function Workbench({ docId, epoch, candidateVersion, interactive = true, projectsEnabled = false }) {
+  const [documentTick, setDocumentTick] = useState(0)
   const document = useRemote(
     () => api(`/documents/${docId}`).then(r => r.document),
-    [docId, epoch]
+    [docId, epoch, documentTick]
   )
   const [targetLang, setTargetLang] = useState('zh')
   const [filter, setFilter] = useState('all')
@@ -794,6 +798,14 @@ function Workbench({ docId, epoch, interactive = true }) {
         </div>
       </div>
 
+      {projectsEnabled && document.value?.id === docId && <ProjectDocumentJoin key={docId}
+        sourceDocument={document.value} candidateVersion={candidateVersion} disabled={!interactive || Boolean(busy)}
+        onJoined={joined => document.setValue(current => current?.id === joined.id ? joined : current)}
+        onRefresh={() => setDocumentTick(value => value + 1)}
+        onOpenProject={event => {
+          if (dirtyRef.current && !window.confirm('当前修改尚未保存。仍要打开项目吗？')) event.preventDefault()
+        }} />}
+
       {document.value?.format === 'pdf' && (
         <PdfCoverage
           coverage={document.value.sourceCoverage}
@@ -1220,7 +1232,7 @@ function Workbench({ docId, epoch, interactive = true }) {
               .filter(t => ['queued', 'running', 'paused', 'failed'].includes(t.state))
               .slice(-2)
               .map(t => (
-                <TaskCard key={t.id} task={t} refresh={refreshSide} />
+                <TaskCard key={t.id} task={t} projectId={document.value?.projectId} refresh={refreshSide} />
               ))}
           </aside>
         )}
@@ -1232,6 +1244,16 @@ function Workbench({ docId, epoch, interactive = true }) {
       )}
     </div>
   )
+}
+
+// Use only the fields shown by the picker. Task progress and project recency
+// change the owner snapshot, but do not change either set of choices.
+function joinCandidateVersion(snapshot, collection) {
+  if (!snapshot || !collection) return null
+  const rows = snapshot.state?.[collection] ?? []
+  const items = rows.filter(item => collection !== 'documents' || !item.projectId)
+    .map(({ id, title }) => [id, title]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  return JSON.stringify([snapshot.generation, snapshot.subscriptionId, items])
 }
 
 function App({ dataDomainRef }) {
@@ -1267,19 +1289,26 @@ function App({ dataDomainRef }) {
   ).length
 
   const path = locationState.background
+  const projectLocation = projectLocationFromPath(path)
+  const candidateCollection = projectLocation ? 'documents' : path.startsWith('/workbench/') ? 'projects' : null
+  const candidateVersion = useMemo(() => joinCandidateVersion(snapshot, candidateCollection), [snapshot, candidateCollection])
   const taskId = taskIdFromPath(path)
   const detailVersion = projectedTasks && taskId
     ? JSON.stringify([snapshot.generation, projectedTasks.find(item => item.id === taskId)])
     : epoch
   const lastTask = useRef(null)
   useEffect(() => {
-    rememberTask(dataDomainRef, taskId, lastTask.current)
+    rememberTask(dataDomainRef, taskId, lastTask.current, projectLocation?.projectId)
     lastTask.current = taskId
-  }, [dataDomainRef, taskId])
+  }, [dataDomainRef, taskId, projectLocation?.projectId])
   const settingsOpen = isSettingsOverlayPath(locationState.path)
   const resourceEntry = isModelManagerPath(locationState.path) ? '/models'
     : isPdfDetailPath(locationState.path) ? pdfPluginPath : path
   const locationRef = useRef(locationState)
+  const captureRouteVisit = useCallback(() => {
+    const visit = locationRef.current
+    return () => locationRef.current === visit && route() === visit.path
+  }, [])
   const historyRef = useRef(
     readSettingsHistory(history.state) ?? {
       index: 0,
@@ -1514,6 +1543,7 @@ function App({ dataDomainRef }) {
 
   const pages = [
     ['/', '主页', 'home'],
+    ...(features.includes('projects') ? [['/projects', '项目', 'book']] : []),
     ...(features.includes('documents') ? [['/documents', '文档', 'book']] : []),
     ...(capabilities.value?.features?.includes('workbench')
       ? [['/workbench', '工作台', '◫']]
@@ -1541,6 +1571,8 @@ function App({ dataDomainRef }) {
 
   const title = path.startsWith('/workbench/')
     ? '精翻工作台'
+    : path.startsWith('/projects')
+      ? '项目'
     : path.startsWith('/documents')
       ? '文档'
       : path.startsWith('/tasks')
@@ -1618,11 +1650,21 @@ function App({ dataDomainRef }) {
 
           <div className="content-scroll">
             {capabilities.error && <ErrorBox message={capabilities.error} />}
-            {path.startsWith('/workbench/') && features.includes('workbench') ? (
+            {projectLocation && features.includes('projects') ? (
+              <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
+                captureRouteVisit={captureRouteVisit} epoch={epoch} candidateVersion={candidateVersion}
+                inputFormats={capabilities.value?.inputFormats}
+                pdfStatus={capabilities.value?.components?.babeldoc} mineruStatus={capabilities.value?.components?.mineru}
+                TaskCard={TaskCard} DocumentCard={DocumentCard} />
+            ) : path === '/projects' && features.includes('projects') ? (
+              <Projects epoch={epoch} captureRouteVisit={captureRouteVisit} />
+            ) : path.startsWith('/workbench/') && features.includes('workbench') ? (
               <Workbench
                 docId={path.split('/')[2]?.split('?')[0]}
                 epoch={epoch}
+                candidateVersion={candidateVersion}
                 interactive={!settingsOpen}
+                projectsEnabled={features.includes('projects')}
               />
             ) : path.startsWith('/documents') && features.includes('documents') ? (
               <Documents

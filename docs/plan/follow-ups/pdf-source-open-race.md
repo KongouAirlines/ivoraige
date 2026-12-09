@@ -4,7 +4,7 @@
 - 状态: 待评估
 - 实施分支／PR: 未安排
 - 类型: 改进
-- 发现依据: [PR #10 最新审阅](https://github.com/KongouAirlines/ivaraige/pull/10#pullrequestreview-5480310787)，2026-10-11 核对 `src/adapters/pdf.mjs` 中先 `exportSource` 校验再将路径传入 sidecar 的调用顺序；静态观察，未运行并发替换探针。
+- 发现依据: [PR #10 最新审阅](https://github.com/KongouAirlines/ivoraige/pull/10#pullrequestreview-5480310787)，2026-10-11 核对 `src/adapters/pdf.mjs` 中先 `exportSource` 校验再将路径传入 sidecar 的调用顺序；静态观察，未运行并发替换探针。
 - 目标分支: main
 
 ## 问题与影响

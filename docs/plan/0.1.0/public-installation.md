@@ -81,7 +81,7 @@ npm 打包新增 `.build-evidence.json`，记录版本、干净源码提交、�
 
 PR #18、#19、#25 已按顺序合入 main，最终发行提交为 `cb7e4a4c08aa6a0984ee920f38e2f10dc1bf80a4`。GitHub 为叠放 PR 自动更新了后续分支历史，已核对更新前后文件树完全相同，再接续本轮版本提交；没有强制覆盖远端分支。软件版本提交为 `4d3662472d6c80dd4d537696c6b26566b610ef2b`。
 
-[v0.1.0](https://github.com/KongouAirlines/ivaraige/releases/tag/v0.1.0) 是非草稿、非预发行的正式 Release，仓库仍为 private。tag、源码包、npm 包和指南来源均固定到上述提交。发布前对干净 tag 重建并核对实际 tarball；以该文件进行隔离安装和同版本换目录验收，同时验证其与 smoke 生成的包字节完全一致。发布后下载全部附件并核对摘要，全部通过。
+[v0.1.0](https://github.com/KongouAirlines/ivoraige/releases/tag/v0.1.0) 是非草稿、非预发行的正式 Release，仓库仍为 private。tag、源码包、npm 包和指南来源均固定到上述提交。发布前对干净 tag 重建并核对实际 tarball；以该文件进行隔离安装和同版本换目录验收，同时验证其与 smoke 生成的包字节完全一致。发布后下载全部附件并核对摘要，全部通过。
 
 | 产物 | 字节数 | SHA-256 |
 | --- | ---: | --- |
