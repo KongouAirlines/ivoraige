@@ -3,6 +3,7 @@
 
 import { Service, BlockAssembler } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
+import { DEFAULT_TRANSLATION_TIMEOUT_MS, isTranslationTimeout } from './request-timeout.mjs'
 import { modelConfigurationId, promptContentId, TRANSLATION_FEATURE } from './prompt-library.mjs'
 
 export const PROMPT_VERSION = 'scientific-translation-v3'
@@ -59,7 +60,7 @@ function requestEnvelope(value, sourceLang, targetLang) {
 export class TranslationModel extends Service {
   static inject = ['llm']
 
-  constructor(ctx, { provider, model, timeoutMs = 120_000, select, route } = {}) {
+  constructor(ctx, { provider, model, timeoutMs = DEFAULT_TRANSLATION_TIMEOUT_MS, select, route } = {}) {
     super(ctx, 'ivoraige.translationModel')
     if (select !== undefined && typeof select !== 'function') {
       throw new KernelError('INVALID_ARGUMENT', 'select must be a function')
@@ -71,8 +72,8 @@ export class TranslationModel extends Service {
     this.route = route
     this.provider = select ? null : requiredString(provider, 'provider')
     this.model = select ? null : requiredString(model, 'model')
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
-      throw new KernelError('INVALID_ARGUMENT', 'timeoutMs must be a positive integer')
+    if (!isTranslationTimeout(timeoutMs)) {
+      throw new KernelError('INVALID_ARGUMENT', 'timeoutMs is outside the runtime timer range')
     }
     this.timeoutMs = timeoutMs
     const prompts = ctx.get('ivoraige.prompts')
@@ -86,10 +87,16 @@ export class TranslationModel extends Service {
     const provider = requiredString(selection.provider, 'provider')
     const model = requiredString(selection.model, 'model')
     const timeoutMs = selection.timeoutMs ?? this.timeoutMs
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
-      throw new KernelError('INVALID_ARGUMENT', 'timeoutMs must be a positive integer')
-    return { provider, model, timeoutMs,
+    if (!isTranslationTimeout(timeoutMs))
+      throw new KernelError('INVALID_ARGUMENT', 'timeoutMs is outside the runtime timer range')
+    return { provider, model, timeoutMs, ...(selection.timeoutSource ? { timeoutSource: selection.timeoutSource } : {}),
       configurationId: modelConfigurationId({ provider, model, route: this.route?.(provider) ?? {} }) }
+  }
+
+  freezeAdmission() {
+    const selection = this.configuration()
+    if (!selection) return null
+    return { ...selection, timeoutSource: selection.timeoutSource ?? (this.select ? 'model' : 'startup') }
   }
 
   async preflight({ basis, signal, docId, promptTemplateId, pinned } = {}) {
@@ -117,7 +124,16 @@ export class TranslationModel extends Service {
   async resolvePromptSelection({ docId, promptTemplateId, pinned } = {}) {
     const selection = this.configuration()
     if (!selection) throw new KernelError('COMPONENT_MISSING', 'No translation model configured')
-    const { provider, model, timeoutMs, configurationId } = selection
+    const { provider, model, configurationId } = selection
+    if (pinned && (pinned.provider !== provider || pinned.model !== model ||
+        pinned.configurationId !== configurationId))
+      throw new KernelError('PRECONDITION_FAILED', 'Model configuration changed since task admission')
+    // Existing prompt snapshots also carried an admitted timeout; honor it
+    // when resuming tasks created before the separate admission record.
+    const timeoutMs = pinned?.timeoutMs ?? selection.timeoutMs
+    if (!isTranslationTimeout(timeoutMs))
+      throw new KernelError('PRECONDITION_FAILED', 'Pinned translation timeout is outside the runtime timer range')
+    const timeoutSource = pinned?.timeoutSource ?? selection.timeoutSource
     const prompts = this.ctx.get('ivoraige.prompts')
     const prompt = pinned?.prompt ?? (prompts ? await prompts.resolve({ ...TRANSLATION_FEATURE,
       configurationId, docId, templateId: promptTemplateId }) : undefined)
@@ -126,10 +142,8 @@ export class TranslationModel extends Service {
     if (pinned?.prompt && (pinned.promptTrace?.protocolVersion !== PROMPT_VERSION ||
         pinned.promptTrace?.contentId !== pinned.prompt.contentId))
       throw new KernelError('PRECONDITION_FAILED', 'Pinned translation prompt protocol changed')
-    if (pinned && (pinned.provider !== provider || pinned.model !== model ||
-        pinned.configurationId !== configurationId))
-      throw new KernelError('PRECONDITION_FAILED', 'Model configuration changed since task admission')
     return { provider, model, timeoutMs, configurationId, prompt,
+      ...(timeoutSource ? { timeoutSource } : {}),
       ...(prompt ? { promptTrace: { templateId: prompt.template.id, version: prompt.template.version,
         contentId: prompt.contentId, source: prompt.source, pluginId: prompt.pluginId,
         featureId: prompt.featureId, configurationId: prompt.configurationId, protocolVersion: PROMPT_VERSION,

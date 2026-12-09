@@ -22,6 +22,8 @@ The goal is a shared foundation for people and AI: choose the capabilities you n
 
 *The 0.1.0 source workbench with the v1.4 watercolor UI. The sample shows the second paragraph of a field note and its manually entered English draft. The interface is primarily in Chinese.*
 
+Use **PDF components** in the WebUI to see PDF resource status or open the available installer. The old PDF settings bookmark still opens the same detail.
+
 The welcome page, documents, tasks, review and settings share light and dark themes in the browser and the Windows desktop preview. In review, the left column uses serif text for paragraph excerpts and monospaced numbers. A short brush mark identifies the current paragraph. The rounded search field accepts source text or a paragraph number such as `#3`. [Visual specification (中文)](docs/requirements/0.1.x/ui-style.md) · [Illustrated guide (PDF, 中文)](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 
 ## Make the workflow your own
@@ -137,7 +139,7 @@ Optional formats and file-processing tools, persistent terminology, richer revie
 
 ## Explore and contribute
 
-[Using the workbench (中文)](docs/plan/0.1.0/workbench-guide.md) · [Model settings (中文)](docs/plan/0.1.0/settings-guide.md) · [Development](docs/plan/0.1.0/development-guide.md) · [Issues](https://github.com/KongouAirlines/ivoraige/issues)
+[Using the workbench (中文)](docs/plan/0.1.0/workbench-guide.md) · [Model, connection and runtime settings (中文)](docs/plan/0.1.0/settings-guide.md) · [Development](docs/plan/0.1.0/development-guide.md) · [Issues](https://github.com/KongouAirlines/ivoraige/issues)
 
 Tell us what you are trying to translate or process, where the workflow gets in your way, and which tools you would like to combine. Reproducible reports and original or shareable samples are especially useful.
 

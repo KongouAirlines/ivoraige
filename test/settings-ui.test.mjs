@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
+import { build } from 'esbuild'
+import { fileURLToPath } from 'node:url'
 import { mockOwnerSession } from './fixtures/browser-owner.mjs'
+import { createSettingsRuntime } from '../dist/settings-runtime-test.mjs'
+import { settingsNavigationGroups } from '../web/settings-navigation.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
@@ -14,7 +18,8 @@ const capabilities = {
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false } = {}) {
+function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false,
+  settingsPages = capabilities.settingsPages, initialSettings = modelSettings } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: `http://localhost/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -22,7 +27,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
   const calls = []
   const streams = [], snapshots = []
   let failures = modelReadFails
-  let settings = structuredClone(modelSettings)
+  let settings = structuredClone(initialSettings)
   let releaseSave
   window.structuredClone = structuredClone
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -47,16 +52,45 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       await new Promise(resolve => { releaseSave = resolve })
     }
     let data
-    if (path === '/capabilities') data = capabilities
+    if (path === '/capabilities') data = { ...capabilities, settingsPages }
     else if (path === '/tasks' || path.startsWith('/tasks?')) data = { items: [], nextCursor: null }
     else if (path === '/settings/modelconfig') {
       if (options.method === 'PATCH') {
         const body = JSON.parse(options.body)
+        const connectionId = body.newConnection ? 'ivoraige-connection-fixture' : body.provider
         settings = { ...settings,
-          routes: { ...settings.routes, [body.provider]: { apiKeyEnv: body.credentialRef } },
-          savedModels: [{ provider: body.provider, model: body.model, timeoutMs: body.timeoutMs }],
+          createdConnectionId: body.newConnection ? connectionId : undefined,
+          routes: { ...settings.routes, [connectionId]: { apiKeyEnv: body.credentialRef, api: body.api, baseURL: body.baseURL } },
+          connections: body.newConnection
+            ? [{ id: connectionId, provider: body.provider, explicit: true }] : settings.connections,
+          savedModels: [{ provider: connectionId, model: body.model, timeoutMs: body.timeoutMs }],
         }
       }
+      data = { settings }
+    }
+    else if (path === '/settings/modelconfig/impact') {
+      const target = JSON.parse(options.body)
+      const matches = (provider, model) => provider === target.connectionId && (!target.model || target.model === model)
+      const formal = settings.selected && matches(settings.selected.provider, settings.selected.model)
+      const candidate = target.candidateBaseURL ? new URL(target.candidateBaseURL).origin : null
+      const before = settings.routes[target.connectionId]?.baseURL ??
+        settings.presets?.find(item => item.defaults.provider === target.connectionId)?.models[0]?.baseURL
+      const destination = before && candidate && new URL(before).origin !== candidate
+        ? { requiresConfirmation: true, origins: [candidate] } : null
+      data = { impact: { connectionId: target.connectionId, destination, models: settings.savedModels.filter(row => matches(row.provider, row.model)).map(row => row.model),
+        formalModel: formal ? settings.selected.model : null, previewModel: null, taskCount: 1, resumableCount: 1,
+        tasks: [{ id: 'task.sample', model: 'alpha', state: 'paused' }],
+        taskReferencesAvailable: true, blockers: formal ? ['formal-default'] : [], revisions: settings.revisions } }
+    }
+    else if (path === '/settings/modelconfig/connection' && options.method === 'PATCH') {
+      const { connectionId, baseURL } = JSON.parse(options.body)
+      settings.routes[connectionId].baseURL = baseURL
+      data = { settings }
+    }
+    else if (path === '/settings/modelconfig/preview' && options.method === 'PATCH') {
+      const { reference } = JSON.parse(options.body)
+      settings = { ...settings, previewDefault: reference && { ...reference, unavailableReason: null },
+        revisions: { ...settings.revisions, selected: settings.revisions.selected + 1 } }
       data = { settings }
     }
     else if (path === '/documents/doc') data = { document: {
@@ -169,7 +203,7 @@ test('nested settings Back cancellation preserves history and Forward returns to
   } finally { app.close() }
 })
 
-test('ordinary hash links establish the background and close skips settings pages', async () => {
+test('PDF component detail uses the same overlay history and returns to documents', async () => {
   const app = fixture()
   const { window } = app
   try {
@@ -178,12 +212,114 @@ test('ordinary hash links establish the background and close skips settings page
     await until(() => window.location.hash === '#/documents', 'ordinary document link did not navigate')
     click(window, window.document.querySelector('a[title="设置"]'))
     await until(() => window.location.hash === '#/settings/models', 'settings did not open from documents')
-    const pdf = await until(() => [...window.document.querySelectorAll('.settings-navigation button')].find(button => button.textContent === 'PDF'), 'PDF page did not register')
+    const groups = [...window.document.querySelectorAll('.settings-navigation-group')]
+    assert.deepEqual(groups.map(group => group.querySelector('h2').textContent), ['连接与运行'])
+    assert.equal(groups[0].querySelector('button').textContent, '模型')
+    assert.equal(groups[0].querySelector('button').getAttribute('aria-current'), 'page')
+    assert.ok(window.document.querySelector('a[href="#/plugins/pdf"][title="PDF 组件"]'))
+    const pdf = await until(() => [...window.document.querySelectorAll('.settings-navigation button')].find(button => button.textContent === '打开 PDF 组件'), 'PDF detail link did not register')
     click(window, pdf)
-    await until(() => window.location.hash === '#/settings/pdf', 'nested PDF route did not open')
-    click(window, window.document.querySelector('button[aria-label="关闭设置"]'))
+    await until(() => window.location.hash === '#/plugins/pdf', 'PDF detail did not open')
+    assert.equal(window.document.querySelector('#settings-title').textContent, 'PDF 组件')
+    assert.equal(window.document.querySelector('.settings-navigation'), null)
+    click(window, window.document.querySelector('button[aria-label="关闭 PDF 组件"]'))
     await until(() => window.location.hash === '#/documents' && !window.document.querySelector('dialog[open]'), 'close did not return to document history entry')
     assert.ok(window.document.querySelector('.page-head h1')?.textContent.includes('文档'))
+  } finally { app.close() }
+})
+
+test('settings grouping keeps identities and contribution order without empty or per-plugin groups', () => {
+  const future = Array.from({ length: 12 }, (_, order) => ({ id: `future-${order}`, label: `Future ${order}`, order }))
+  const pages = Object.freeze([capabilities.settingsPages[1], ...future, capabilities.settingsPages[0]])
+  const groups = settingsNavigationGroups(pages)
+  assert.deepEqual(groups.map(group => group.label), ['连接与运行', '其他设置'])
+  assert.equal(groups[0].pages[0], pages.at(-1))
+  assert.deepEqual(groups[1].pages, future)
+  assert.deepEqual(settingsNavigationGroups([]), [])
+  assert.deepEqual(settingsNavigationGroups(future).map(group => group.label), ['其他设置'])
+})
+
+// Exercise future contributions through the real window and DSH runtime without
+// adding them to the application's installed component catalog.
+const windowBuild = await build({
+  stdin: { contents: `export { default as React } from 'react';
+    export { createRoot } from 'react-dom/client';
+    export { SettingsWindow } from './settings-window.jsx'`,
+    resolveDir: fileURLToPath(new URL('../web/', import.meta.url)) },
+  bundle: true, write: false, outfile: 'settings-window-test.js',
+  format: 'iife', globalName: 'SettingsWindowTest', platform: 'browser', target: 'es2022',
+})
+const windowBundle = windowBuild.outputFiles.find(file => file.path.endsWith('.js')).text
+
+test('future pages stay clickable and dynamic removal retains the active draft without empty groups', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true,
+  })
+  const { window } = dom
+  window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+  window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+  window.eval(windowBundle)
+  const { React, createRoot, SettingsWindow } = window.SettingsWindowTest
+  const Page = ({ available }) => React.createElement('input', { 'aria-label': 'contribution draft',
+    defaultValue: 'unsaved draft', disabled: !available })
+  const runtime = createSettingsRuntime({ models: Page, pdf: Page, future: Page, another: Page })
+  const pdf = { id: 'pdf', label: 'PDF', order: 10 }
+  const future = { id: 'future', label: 'Future contribution', order: 20 }
+  const another = { id: 'another', label: 'Another contribution', order: 30 }
+  let path = '/settings'
+  const navigations = []
+  function Harness() {
+    const [current, setCurrent] = React.useState(path)
+    return React.createElement(SettingsWindow, { runtime, path: current,
+      navigate: next => { path = next; navigations.push(next); setCurrent(next) },
+      capabilities: {}, close() {}, refreshCapabilities() {} })
+  }
+  const root = createRoot(window.document.getElementById('root'))
+  const headings = () => [...window.document.querySelectorAll('.settings-navigation-group h2')].map(node => node.textContent)
+  const navButton = label => [...window.document.querySelectorAll('.settings-navigation button')].find(node => node.textContent === label)
+  try {
+    await runtime.sync([pdf])
+    root.render(React.createElement(Harness))
+    await until(() => navButton('打开 PDF 组件'), 'PDF-only fallback link missing')
+    assert.equal(path, '/settings')
+    assert.deepEqual(headings(), [])
+    await runtime.sync([pdf, future, another])
+    await until(() => navButton('Future contribution')?.getAttribute('aria-current') === 'page', 'first available setting was not selected')
+    assert.ok(navButton('Another contribution'))
+    assert.equal(path, '/settings/future')
+    assert.deepEqual(headings(), ['其他设置'])
+    const draft = window.document.querySelector('input[aria-label="contribution draft"]')
+    draft.value = 'keep this draft'
+    await runtime.sync([pdf])
+    await until(() => draft.disabled, 'removed page must disable its retained form')
+    assert.match(window.document.querySelector('[role="alert"]').textContent, /已卸载/)
+    assert.equal(draft.value, 'keep this draft')
+    assert.deepEqual(headings(), [])
+    assert.equal(path, '/settings/future')
+    assert.deepEqual(navigations, ['/settings/future'])
+    assert.match(window.document.querySelector('nav').textContent, /没有可用的设置页面/)
+    click(window, navButton('打开 PDF 组件'))
+    await until(() => path === '/plugins/pdf' && !window.document.querySelector('[role="alert"]'), 'remaining detail inaccessible')
+    await runtime.sync([])
+    await until(() => window.document.querySelector('input[aria-label="contribution draft"]')?.disabled, 'removed PDF detail can still submit')
+  } finally {
+    root.unmount()
+    await runtime.dispose()
+    dom.window.close()
+  }
+})
+
+test('a missing models deep link keeps its query and offers the installed PDF detail without creating another settings group', async () => {
+  const app = fixture({ hash: '#/settings/models?provider=missing&model=literal%252Fvalue',
+    settingsPages: [capabilities.settingsPages[1]] })
+  try {
+    await until(() => app.window.document.querySelector('.settings-navigation button'), 'PDF navigation missing')
+    assert.equal(app.window.location.hash, '#/settings/models?provider=missing&model=literal%252Fvalue')
+    assert.match(app.window.document.querySelector('.settings-content').textContent, /设置页面不可用/)
+    assert.deepEqual([...app.window.document.querySelectorAll('.settings-navigation-group h2')].map(node => node.textContent), [])
+    click(app.window, app.window.document.querySelector('.settings-navigation button'))
+    await until(() => app.window.location.hash === '#/plugins/pdf', 'PDF fallback not clickable')
+    assert.deepEqual(writes(app.calls), [])
   } finally { app.close() }
 })
 
@@ -283,4 +419,255 @@ test('existing WebUI waits for the ready barrier and drains a final invalidation
     await until(() => f.window.document.querySelector('.connection.online'), 'quiescent state did not synchronize')
     assert.equal(f.snapshots.length, 2)
   } finally { f.close() }
+})
+
+
+test('model form creates and reuses an independent connection through the existing settings entry', async () => {
+  const { window, calls, close } = fixture({ hash: '#/settings/models?new=1' })
+  const doc = window.document
+  const btn = name => [...doc.querySelectorAll('dialog button')].find(node => node.textContent === name)
+  const input = title => [...doc.querySelectorAll('dialog label')].find(node => node.textContent.startsWith(title))?.querySelector('input')
+  function choose(value) {
+    const select = [...doc.querySelectorAll('dialog select')].find(node => [...node.options].some(option => option.value === value))
+    assert.ok(select, 'independent connection chooser')
+    select.value = value
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  try {
+    await until(() => input('模型 ID'), 'new model form did not open')
+    choose('new')
+    setInput(window, await until(() => input('提供商标识（'), 'independent provider field missing'), 'local-family')
+    setInput(window, input('模型 ID'), 'one-model')
+    setInput(window, input('上下文窗口'), '8192')
+    setInput(window, input('最大 token'), '512')
+    click(window, btn('提供商'))
+    setInput(window, await until(() => input('API 类型'), 'connection settings missing'), 'openai-completions')
+    setInput(window, input('端点 URL'), 'http://127.0.0.1:9090/v1')
+    assert.equal(input('凭据引用').value, '')
+    setInput(window, input('凭据引用'), 'OTHER_KEY')
+    click(window, btn('仅保存'))
+    await until(() => new URLSearchParams(window.location.hash.split('?')[1]).get('provider') === 'ivoraige-connection-fixture', 'new model must navigate with the returned identity')
+    const mutation = () => calls.filter(call => call.method === 'PATCH' && call.path === '/settings/modelconfig').map(call => JSON.parse(call.body))
+    assert.equal(mutation()[0].newConnection, true)
+    assert.equal(mutation()[0].select, false)
+    assert.equal(mutation()[0].provider, 'local-family')
+    click(window, await until(() => btn('← 返回模型列表'), 'saved model detail missing'))
+    click(window, await until(() => btn('添加模型'), 'model list missing'))
+    await until(() => input('模型 ID'), 'add-model form missing')
+    choose('existing:ivoraige-connection-fixture')
+    await until(() => [...doc.querySelectorAll('dialog .form-grid p')].some(node => node.textContent.includes('127.0.0.1:9090')), 'chosen connection identity missing')
+    setInput(window, input('模型 ID'), 'another-model')
+    setInput(window, input('上下文窗口'), '8192')
+    setInput(window, input('最大 token'), '512')
+    click(window, await until(() => !btn('仅保存')?.disabled && btn('仅保存'), 'shared model was not ready to save'))
+    const body = await until(() => mutation()[1], 'shared connection write missing')
+    assert.equal(body.provider, 'ivoraige-connection-fixture')
+    assert.equal(body.newConnection, undefined)
+    assert.equal(body.credentialRef, 'OTHER_KEY')
+    assert.equal(body.baseURL, 'http://127.0.0.1:9090/v1')
+    await until(() => new URLSearchParams(window.location.hash.split('?')[1]).get('model') === 'another-model' && btn('← 返回模型列表'), 'shared model detail did not open')
+  } finally { close() }
+})
+
+const independentConnection = 'ivoraige-connection-fixture'
+const twoConnections = {
+  ...modelSettings,
+  routes: {
+    [independentConnection]: { baseURL: 'https://one.example/v1?token=not-visible', api: 'openai-completions' },
+    custom: { baseURL: 'https://two.example/v1', api: 'openai-completions' },
+  },
+  connections: [{ id: independentConnection, provider: 'custom', explicit: true }, { id: 'custom', provider: 'custom' }],
+  credentials: { [independentConnection]: { exists: true } },
+  savedModels: [{ provider: independentConnection, model: 'same/model' }, { provider: 'custom', model: 'different-model' }],
+}
+
+test('model sidebar and settings alias share one draft and preserve the unsaved workbench behind it', async () => {
+  const app = fixture({ initialSettings: twoConnections })
+  const { window, calls } = app
+  try {
+    const editor = await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench did not load')
+    const document = window.document
+    setInput(window, editor, 'Unsaved translation from this unit')
+    click(window, await until(() => document.querySelector('.workspace-nav a[href="#/models"]'), 'model sidebar did not register'))
+    await until(() => document.querySelector('dialog[open] .model-settings h2')?.textContent === '已保存的模型', 'manager list did not load')
+    assert.equal(window.location.hash, '#/models')
+    const model = [...document.querySelectorAll('.model-settings .saved-model')].find(node => node.querySelector('strong')?.textContent === 'same/model')
+    click(window, model.querySelector('button'))
+    const field = await until(() => document.querySelector('.model-settings input[placeholder="服务实际支持的模型 ID"]'), 'edit form did not load')
+    assert.equal(field.value, 'same/model')
+    setInput(window, field, 'edited-but-unsaved')
+    const detail = window.location.hash
+    assert.equal(detail, '#/models?provider=ivoraige-connection-fixture&model=same%2Fmodel')
+    window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: detail.replace('/models', '/settings/models') }))
+    await until(() => window.location.hash.startsWith('#/settings/models?'), 'alias transition did not finish')
+    assert.equal(document.querySelector('.model-settings input[placeholder="服务实际支持的模型 ID"]'), field)
+    assert.equal(field.value, 'edited-but-unsaved')
+    assert.equal(document.querySelector('.settings-confirm'), null)
+    window.history.back()
+    await until(() => window.location.hash === detail && document.querySelector('[aria-label="关闭模型管理"]'), 'alias Back did not keep the object')
+    assert.equal(field.value, 'edited-but-unsaved')
+    click(window, document.querySelector('[aria-label="关闭模型管理"]'))
+    const discard = await until(() => [...document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '放弃修改'), 'closing manager did not protect model draft')
+    click(window, discard)
+    await until(() => !document.querySelector('dialog[open]') && window.location.hash === '#/workbench/doc', 'origin not restored')
+    assert.equal(document.querySelector('textarea[aria-label="译文编辑"]'), editor)
+    assert.equal(editor.value, 'Unsaved translation from this unit')
+    assert.deepEqual(writes(calls), [])
+    assert.equal(calls.filter(call => call.path === '/settings/modelconfig').length, 1)
+  } finally { app.close() }
+})
+
+test('connection list uses configured route identities, does not expose query strings or write, and links to the existing edit form', async () => {
+  const app = fixture({ hash: '#/settings/models?tab=connections', initialSettings: twoConnections })
+  const { window, calls } = app
+  try {
+    const list = await until(() => window.document.querySelectorAll('.model-settings .saved-model').length === 2 && window.document.querySelector('.model-settings'), 'connections list did not load')
+    assert.equal(list.querySelector('h2').textContent, '提供商连接')
+    assert.match(list.textContent, /one\.example\/v1/)
+    assert.doesNotMatch(list.textContent, /not-visible/)
+    assert.match(list.textContent, /凭据已配置/)
+    assert.match(list.textContent, /凭据未配置/)
+    const open = [...list.querySelectorAll('button')].find(button => button.textContent === 'same/model')
+    click(window, open)
+    await until(() => window.document.querySelector('.model-settings h2')?.textContent === '编辑 same/model', 'bound model did not open')
+    assert.equal(window.location.hash, '#/settings/models?provider=ivoraige-connection-fixture&model=same%2Fmodel')
+    assert.deepEqual(writes(calls), [])
+  } finally { app.close() }
+})
+
+test('model manager does not advertise an entry when only PDF settings are mounted', async () => {
+  const app = fixture({ hash: '#/models', settingsPages: capabilities.settingsPages.filter(page => page.id === 'pdf') })
+  try {
+    const { window, calls } = app
+    await until(() => window.document.querySelector('.settings-navigation button')?.textContent === '打开 PDF 组件', 'PDF detail entry did not mount')
+    assert.equal(window.document.querySelector('.workspace-nav a[href="#/models"]'), null)
+    assert.match(window.document.querySelector('dialog[open]').textContent, /设置页面不可用/)
+    assert.ok(!calls.some(call => call.path === '/settings/modelconfig'))
+  } finally { app.close() }
+})
+
+
+test('preview settings show a missing connection, then save the exact chosen connection and clear it', async () => {
+  const stored = { connectionId: 'missing-route', model: 'same/model', unavailableReason: 'connection-missing' }
+  const first = { connectionId: 'custom', model: 'same/model' }
+  const second = { connectionId: independentConnection, model: 'same/model' }
+  const app = fixture({ hash: '#/settings/models?tab=preview', initialSettings: {
+    ...twoConnections, previewDefault: stored, previewOptions: [first, second],
+  } })
+  const { window, calls } = app
+  const doc = window.document
+  const button = label => [...doc.querySelectorAll('dialog button')].find(node => node.textContent === label)
+  const patch = () => calls.filter(x => x.method === 'PATCH').map(x => [x.path, JSON.parse(x.body)])
+  try {
+    const select = await until(() => doc.querySelector('dialog .model-settings select'), 'preview model selector did not load')
+    assert.match(doc.querySelector('dialog .model-settings').textContent, /原连接不存在/)
+    assert.equal(select.value, '')
+    assert.equal(button('保存预览默认').disabled, true)
+    select.value = JSON.stringify([second.connectionId, second.model])
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => !button('保存预览默认')?.disabled, 'saving a changed reference remained disabled')
+    assert.deepEqual(patch(), [])
+    click(window, button('保存预览默认'))
+    await until(() => doc.querySelector('dialog .model-settings')?.textContent.includes('未开启预览'), 'preview save did not settle')
+    assert.deepEqual(patch(), [['/settings/modelconfig/preview', {
+      reference: second, selectedRevision: 1, routesRevision: 1,
+    }]])
+    click(window, button('清除预览默认'))
+    await until(() => !button('清除预览默认'), 'preview clear did not settle')
+    assert.deepEqual(patch()[1], ['/settings/modelconfig/preview', { reference: null, selectedRevision: 2 }])
+    assert.equal(select.value, '')
+    assert.ok(calls.every(x => x.method === 'GET' || x.path === '/settings/modelconfig/preview'))
+  } finally { app.close() }
+})
+
+test('shared connection edit puts impact before mutation, and a formal reference blocks removal', async () => {
+  const app = fixture({ hash: '#/settings/models?tab=connections',
+    initialSettings: { ...modelSettings, selected: { provider: 'local', model: 'alpha' },
+      routes: { local: { baseURL: 'http://127.0.0.1:9000/v1', api: 'openai-completions' } },
+      connections: [{ id: 'local', provider: 'local', explicit: false }],
+      savedModels: [{ provider: 'local', model: 'alpha' }, { provider: 'local', model: 'beta' }] } })
+  const { window, calls } = app
+  const btn = label => [...window.document.querySelectorAll('button')].find(item => item.textContent.trim() === label)
+  const panel = () => window.document.querySelector('[aria-label="连接引用影响"]')
+  try {
+    click(window, await until(() => btn('核对移除连接'), 'connection was not loaded'))
+    await until(panel, 'connection effect did not render')
+    assert.match(panel().textContent, /alpha.*beta/)
+    assert.match(panel().textContent, /task.sample/)
+    assert.equal(btn('确认移除').disabled, true)
+    assert.equal(writes(calls).some(call => call.path.endsWith('/remove')), false)
+    click(window, btn('取消确认'))
+    click(window, btn('编辑连接'))
+    const endpoint = await until(() => [...window.document.querySelectorAll('label')]
+      .find(label => label.textContent.includes('端点 URL'))?.querySelector('input'), 'connection editor was not opened')
+    setInput(window, endpoint, 'http://127.0.0.1:8000/v1')
+    click(window, await until(() => !btn('核对并保存连接')?.disabled && btn('核对并保存连接'), 'edit was not ready'))
+    await until(() => btn('确认影响并保存连接'), 'change effect did not render')
+    assert.equal(writes(calls).some(call => call.path.endsWith('/connection')), false)
+    click(window, btn('确认影响并保存连接'))
+    await until(() => writes(calls).find(call => call.path.endsWith('/connection')), 'connection save did not run')
+    const edit = writes(calls).find(call => call.path.endsWith('/connection'))
+    assert.deepEqual(JSON.parse(edit.body), { connectionId: 'local', routesRevision: 1, selectedRevision: 1,
+      baseURL: 'http://127.0.0.1:8000/v1', allowCredentialDestinationChange: true })
+    assert.equal(writes(calls).some(call => call.path.includes('/translate')), false)
+  } finally { app.close() }
+})
+
+
+test('discarding a reviewed draft also discards its pending connection confirmation', async () => {
+  const app = fixture({ hash: '#/settings/models?new=1', initialSettings: twoConnections })
+  const { window, calls } = app
+  const btn = label => [...window.document.querySelectorAll('dialog button')].find(item => item.textContent.trim() === label)
+  const field = label => [...window.document.querySelectorAll('.model-settings label')]
+    .find(node => node.firstChild?.textContent?.trim().startsWith(label))
+  const choose = (select, value) => {
+    select.value = value
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  try {
+    const picker = await until(() => field('连接')?.querySelector('select'), 'connection picker missing')
+    choose(picker, 'existing:custom')
+    const model = await until(() => field('模型 ID')?.querySelector('input'), 'model input missing')
+    setInput(window, model, 'reviewed-model')
+    click(window, btn('提供商'))
+    const url = await until(() => field('端点 URL')?.querySelector('input'), 'endpoint input missing')
+    setInput(window, url, 'http://127.0.0.1:8765/v1')
+    click(window, await until(() => !btn('仅保存')?.disabled && btn('仅保存'), 'save not enabled'))
+    await until(() => btn('确认影响并保存'), 'impact panel was not shown')
+    click(window, [...window.document.querySelectorAll('.model-settings .tabs button')].find(item => item.textContent === '模型'))
+    choose(await until(() => field('连接')?.querySelector('select'), 'connection picker did not return'), 'existing:' + independentConnection)
+    click(window, await until(() => btn('放弃修改'), 'draft discard was not requested'))
+    await until(() => field('模型 ID')?.querySelector('input').value === '', 'new connection draft was not selected')
+    assert.equal(btn('确认影响并保存'), undefined)
+    assert.equal(writes(calls).some(call => call.method === 'PATCH'), false)
+  } finally { app.close() }
+})
+
+test('model creation recognizes first catalog route override and shows credential destination before saving', async () => {
+  const app = fixture({ hash: '#/settings/models?new=1',
+    initialSettings: { ...modelSettings, presets: [{ id: 'deepseek', label: 'DeepSeek',
+      defaults: { provider: 'deepseek', model: 'catalog-test', timeoutMs: 120_000 },
+      models: [{ id: 'catalog-test', name: 'Catalog Test', baseURL: 'https://catalog.example/v1' }] }] } })
+  const { window, calls } = app
+  const btn = label => [...window.document.querySelectorAll('button')].find(item => item.textContent.trim() === label)
+  const panel = () => window.document.querySelector('[aria-label="连接引用影响"]')
+  try {
+    const preset = await until(() => [...window.document.querySelectorAll('select')]
+      .find(select => [...select.options].some(option => option.value === 'deepseek')), 'preset was not loaded')
+    preset.value = 'deepseek'
+    preset.dispatchEvent(new window.Event('change', { bubbles: true }))
+    click(window, await until(() => btn('提供商'), 'provider tab is missing'))
+    const endpoint = await until(() => [...window.document.querySelectorAll('label')]
+      .find(label => label.textContent.includes('端点 URL'))?.querySelector('input'), 'endpoint field is missing')
+    setInput(window, endpoint, 'https://override.example/v1?secret=never-shown')
+    click(window, await until(() => !btn('仅保存')?.disabled && btn('仅保存'), 'save did not become ready'))
+    await until(panel, 'first catalog redirect impact was not shown')
+    assert.match(panel().textContent, /https:\/\/override\.example/)
+    assert.doesNotMatch(panel().textContent, /never-shown/)
+    assert.equal(writes(calls).some(call => call.method === 'PATCH'), false)
+    click(window, btn('确认影响并保存'))
+    const saved = await until(() => writes(calls).find(call => call.method === 'PATCH'), 'confirmed save did not run')
+    assert.equal(JSON.parse(saved.body).allowCredentialDestinationChange, true)
+    await until(() => window.location.hash.includes('provider=deepseek&model=catalog-test'), 'confirmed save did not settle')
+  } finally { app.close() }
 })

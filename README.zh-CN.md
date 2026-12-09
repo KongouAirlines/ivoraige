@@ -22,6 +22,8 @@ ivoraige 将分散的翻译和文档工具组合成可以按需选择的工作�
 
 *0.1.0 源码工作台采用 v1.4 淡彩界面。图中正在审校一份物候札记的第二段，英文草稿由人工录入。当前界面以中文为主。*
 
+WebUI 中通过「PDF 组件」查看资源状态或使用已启用的安装方式。旧 PDF 设置书签仍打开同一个组件详情。
+
 浏览器和 Windows 桌面预览中的首页、文档、任务、审校与设置共用日夜主题。审校时，左栏用衬线字显示原文摘要，用等宽数字显示段号，短竖笔标出当前段落。圆角搜索框可按原文或 `#3` 这样的段号筛选。[界面设计规范](docs/requirements/0.1.x/ui-style.md) · [图解规范（PDF）](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 
 ## 组合适合自己的流程
@@ -145,7 +147,7 @@ MCP HTTP 任务轮询断连会释放该请求的订阅，不取消持久任务�
 
 ## 了解更多与参与
 
-[工作台使用](docs/plan/0.1.0/workbench-guide.md) · [模型设置](docs/plan/0.1.0/settings-guide.md) · [开发指南](docs/plan/0.1.0/development-guide.md) · [问题反馈](https://github.com/KongouAirlines/ivoraige/issues)
+[工作台使用](docs/plan/0.1.0/workbench-guide.md) · [模型、连接及全局运行设置](docs/plan/0.1.0/settings-guide.md) · [开发指南](docs/plan/0.1.0/development-guide.md) · [问题反馈](https://github.com/KongouAirlines/ivoraige/issues)
 
 欢迎告诉我们你想翻译或处理什么、在哪一步遇到困难，以及希望组合哪些工具。可以复现的反馈与原创或可分享的样本尤其有帮助。
 
