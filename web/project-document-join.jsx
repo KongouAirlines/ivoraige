@@ -46,7 +46,7 @@ export function ProjectDocumentJoin({ sourceDocument, candidateVersion, disabled
   }
 
   if (sourceDocument?.projectId) return <div className="document-project">
-    <a data-ui="text-link" href={`#${projectPath(sourceDocument.projectId)}`} onClick={onOpenProject}>所属项目 →</a>
+    <a data-ui="text-link" href={`#${projectPath(sourceDocument.projectId)}`} onClick={onOpenProject}>{t('Owning project →')}</a>
   </div>
 
   return <form className="project-document-join" onSubmit={join} aria-label={t('Add to project')}>

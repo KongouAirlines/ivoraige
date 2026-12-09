@@ -467,7 +467,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   function translate(scope = 'all') {
-    if (direct && dirty && !globalThis.confirm('当前译文有手动修改。重新翻译将替换它，继续？')) return
+    if (direct && dirty && !globalThis.confirm(t('The translation has manual edits. Translating again replaces them. Continue?'))) return
     return act('translate', async () => {
       const current = await ensureDocument()
       if (!current) return
@@ -558,7 +558,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
   function guardProjectLink(event) {
-    if (dirty && !globalThis.confirm('译文的手动修改只在本页，离开前可下载。仍要离开？')) event.preventDefault()
+    if (dirty && !globalThis.confirm(t('Manual translation edits stay in this page. You can download them first. Leave anyway?'))) event.preventDefault()
   }
   const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun && (direct || !dirty)
   function chooseService(key) {

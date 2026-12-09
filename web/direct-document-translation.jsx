@@ -1,3 +1,4 @@
+import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { allPages, api, query } from './client.mjs'
 import { Button, ErrorBox, Select, status, useRemote } from './ui.jsx'
@@ -5,8 +6,7 @@ import { modelReference, serviceKey, translationServiceChoices, translationServi
 import './direct-document-translation.css'
 
 const enc = encodeURIComponent
-const languages = [['zh-CN', '简体中文'], ['zh-TW', '繁體中文'], ['en', '英语'], ['ja', '日语'], ['ko', '韩语'],
-  ['fr', '法语'], ['de', '德语'], ['es', '西班牙语']]
+const languages = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'fr', 'de', 'es']
 const active = new Set(['queued', 'running'])
 const retryable = new Set(['paused', 'failed'])
 const done = new Set(['succeeded', 'failed', 'canceled', 'abandoned', 'paused'])
@@ -36,6 +36,7 @@ function useTask(path, refresh) {
 export function DirectDocumentTranslation({ projectId, docId, taskId: requestedTaskId, capabilities,
   onTask, captureRouteVisit, settings, servicePreference, servicePreferenceLoading, servicePreferenceError,
   updateTranslationPreference }) {
+  const { t, date, languageName, number } = useLocale()
   const has = id => capabilities?.operations?.some(op => op.id === id && op.available)
   const path = '/documents/' + enc(docId)
   const projectTask = id => '/projects/' + enc(projectId) + '/tasks/' + enc(id)
@@ -123,66 +124,66 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
     })
   }
   const retry = () => setTick(value => value + 1)
-  if (metadata.loading && !document) return <main className="page"><p role="status">正在读取项目文档…</p></main>
-  if (!owned) return <main className="page"><ErrorBox message={metadata.error || '此文档不属于当前项目。'} onRetry={metadata.error ? retry : undefined} /></main>
-  return <main className="direct-document-translation" aria-label={document.title + ' · 文档翻译'}>
+  if (metadata.loading && !document) return <main className="page"><p role="status">{t('Loading project document…')}</p></main>
+  if (!owned) return <main className="page"><ErrorBox message={metadata.error || t('This document does not belong to this project.')} onRetry={metadata.error ? retry : undefined} /></main>
+  return <main className="direct-document-translation" aria-label={t('{title} · Document translation', { title: document.title })}>
     <div className="direct-document-actions">
-      <div className="direct-document-identity"><strong>{document.title}</strong> <span className="hint">{document.translatableCount} 段</span></div>
-      <label>目标语言 <Select value={targetLang} disabled={waiting || busy} onChange={event => setTarget(event.target.value)}>
-        {!languages.some(([code]) => code === targetLang) && <option value={targetLang}>{targetLang}</option>}
-        {languages.map(([code, title]) => <option key={code} value={code}>{title}</option>)}
+      <div className="direct-document-identity"><strong>{document.title}</strong> <span className="hint">{t('{count} segments', { count: number(document.translatableCount) })}</span></div>
+      <label>{t('Target language')} <Select value={targetLang} disabled={waiting || busy} onChange={event => setTarget(event.target.value)}>
+        {!languages.includes(targetLang) && <option value={targetLang}>{targetLang}</option>}
+        {languages.map(code => <option key={code} value={code}>{languageName(code)}</option>)}
       </Select></label>
-      {canUseOverrides && <label>翻译服务 <Select value={choice ?? ''} disabled={waiting || busy || !serviceChoices.length}
+      {canUseOverrides && <label>{t('Translation service')} <Select value={choice ?? ''} disabled={waiting || busy || !serviceChoices.length}
         onChange={event => {
           const next = serviceChoices.find(item => item.key === event.target.value)
           if (next) { setChoice(next.key); updateTranslationPreference?.({ last: modelReference(next) }) }
         }}>
-        <option value="" disabled>请选择服务</option>
-        {choice && !chosenService && <option value={choice} disabled>所选服务已不可用</option>}
+        <option value="" disabled>{t('Choose a service')}</option>
+        {choice && !chosenService && <option value={choice} disabled>{t('Selected service unavailable')}</option>}
         {serviceChoices.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings?.value, item)}</option>)}
       </Select></label>}
-      <Button disabled={!canStart} onClick={start}>{resultId ? '重新翻译全文' : '翻译全文'}</Button>
-      {job && (active.has(job.state) || job.state === 'paused') && has('cancelTask') && <Button variant="secondary" disabled={busy} onClick={() => control('cancel')}>取消</Button>}
-      {job && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>继续原任务</Button>}
+      <Button disabled={!canStart} onClick={start}>{resultId ? t('Translate the entire document again') : t('Translate the entire document')}</Button>
+      {job && (active.has(job.state) || job.state === 'paused') && has('cancelTask') && <Button variant="secondary" disabled={busy} onClick={() => control('cancel')}>{t('Cancel')}</Button>}
+      {job && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
     </div>
-    {!chosenService && has('getSettings') && !settings?.loading && <p className="hint">请先在<a href="#/services" data-ui="text-link">服务</a>中配置翻译服务。</p>}
-    {document.language === targetLang && <p className="hint">目标语言需与原文不同。</p>}
-    {document.translatableCount === 0 && <p className="hint">此文档没有可翻译的正文。</p>}
-    {(waiting || job) && <p role="status" className="direct-document-progress">{job ? <>{status(job.state)} · {job.progress?.done ?? 0}/{job.progress?.total ?? document.translatableCount} 段</> : '正在读取翻译进度…'}</p>}
-    {translation.task && !job && <ErrorBox message="这个任务不是本文档的直接翻译。" />}
+    {!chosenService && has('getSettings') && !settings?.loading && <p className="hint"><a href="#/services" data-ui="text-link">{t('Set up a translation service in Services first.')}</a></p>}
+    {document.language === targetLang && <p className="hint">{t('Target language must differ from the source.')}</p>}
+    {document.translatableCount === 0 && <p className="hint">{t('This document has no translatable body text.')}</p>}
+    {(waiting || job) && <p role="status" className="direct-document-progress">{job ? <>{status(job.state)} · {number(job.progress?.done ?? 0)}/{t('{count} segments', { count: number(job.progress?.total ?? document.translatableCount) })}</> : t('Loading translation progress…')}</p>}
+    {translation.task && !job && <ErrorBox message={t('This task is not a direct translation of this document.')} />}
     <ErrorBox message={job?.error?.message || translation.error || history.error} onRetry={translation.error || history.error ? retry : undefined} />
     <ErrorBox message={complaint} />
-    {resultId && <section aria-label="直接译文">
+    {resultId && <section aria-label={t('Direct result')}>
       <div className="direct-document-actions">
-        <span className="hint">直接译文 · {job.targetLang}</span>
-        {formatsReady && has('exportDocument') && <label>导出格式 <Select value={format} onChange={event => setOutput(event.target.value)}>
+        <span className="hint">{t('Direct result')} · {job.targetLang}</span>
+        {formatsReady && has('exportDocument') && <label>{t('Export format')} <Select value={format} onChange={event => setOutput(event.target.value)}>
           {exportOutputs.map(item => <option key={item} value={item}>{item.toUpperCase()}</option>)}
         </Select></label>}
         {formatsReady && has('exportDocument') && <Button variant="secondary"
           disabled={busy || !!exportTaskId && (!exportJob.task || active.has(exportJob.task.state)) && !exportJob.error}
-          onClick={exportResult}>导出译文</Button>}
-        {exportJob.task && <span role="status">导出：{status(exportJob.task.state)}</span>}
+          onClick={exportResult}>{t('Export translation')}</Button>}
+        {exportJob.task && <span role="status">{t('Export: {state}', { state: status(exportJob.task.state) })}</span>}
       </div>
       <ErrorBox message={exportJob.error || exportJob.task?.error?.message || savedExports.error}
         onRetry={exportJob.error || savedExports.error ? retry : undefined} />
       {savedExports.value?.run === resultId && savedExports.value.items.length > 0 &&
-        <ul className="direct-export-links" aria-label="译文文件">{savedExports.value.items.map(item =>
-        <li key={item.id}><a data-ui="text-link" href={'/api/artifacts/' + enc(item.id) + '/download'}>下载 {item.format.toUpperCase()} · {new Date(item.createdAt).toLocaleString()}</a></li>)}</ul>}
-      {result.loading && !shown && <p role="status">正在读取译文…</p>}
+        <ul className="direct-export-links" aria-label={t('Translation files')}>{savedExports.value.items.map(item =>
+        <li key={item.id}><a data-ui="text-link" href={'/api/artifacts/' + enc(item.id) + '/download'}>{t('Download {format} · {date}', { format: item.format.toUpperCase(), date: date(item.createdAt) })}</a></li>)}</ul>}
+      {result.loading && !shown && <p role="status">{t('Loading translation…')}</p>}
       <ErrorBox message={result.error} onRetry={retry} />
       {shown && <>
         <div className="direct-result-table">
           {shown.items.map(({ unit, text, decision, sourceText, readableText }) => <article key={unit.id}>
-            <pre aria-label={'第 ' + (unit.order + 1) + ' 段原文'}>{sourceText ?? unit.sourceText}</pre>
-            <pre aria-label={'第 ' + (unit.order + 1) + ' 段译文'}>{readableText ?? text}{decision.type === 'keepOriginal' && <span className="hint">（保留原文）</span>}</pre>
+            <pre aria-label={t('Segment {number} source', { number: number(unit.order + 1) })}>{sourceText ?? unit.sourceText}</pre>
+            <pre aria-label={t('Segment {number} translation', { number: number(unit.order + 1) })}>{readableText ?? text}{decision.type === 'keepOriginal' && <span className="hint">{t(' (original kept)')}</span>}</pre>
           </article>)}
         </div>
         {(activeCursors.length > 0 || shown.nextCursor) && <div className="direct-document-actions">
           <Button variant="secondary" disabled={!activeCursors.length || result.loading}
-            onClick={() => setPage({ taskId: resultId, cursors: activeCursors.slice(0, -1) })}>上一页</Button>
-          <span className="hint">第 {activeCursors.length + 1} 页</span>
+            onClick={() => setPage({ taskId: resultId, cursors: activeCursors.slice(0, -1) })}>{t('Previous page')}</Button>
+          <span className="hint">{t('Page {number}', { number: number(activeCursors.length + 1) })}</span>
           <Button variant="secondary" disabled={!shown.nextCursor || result.loading}
-            onClick={() => setPage({ taskId: resultId, cursors: [...activeCursors, shown.nextCursor] })}>下一页</Button>
+            onClick={() => setPage({ taskId: resultId, cursors: [...activeCursors, shown.nextCursor] })}>{t('Next page')}</Button>
         </div>}
       </>}
     </section>}

@@ -323,7 +323,7 @@ function ProjectDocument({ location, epoch, interactive }) {
 }
 
 function Workbench({ docId, projectId, document: record, epoch, interactive = true }) {
-  const { date: fmt } = useLocale()
+  const { t, date: fmt } = useLocale()
   const document = { value: record }
   const [targetLang, setTargetLang] = useState('zh')
   const [filter, setFilter] = useState('all')
@@ -719,13 +719,13 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
       <div className="workbench-head">
         <div>
           <a data-ui="quiet" href={`#${projectPath(projectId)}`} onClick={event => {
-            if (dirtyRef.current && !window.confirm('修改尚未保存。仍要返回项目吗？')) event.preventDefault()
+            if (dirtyRef.current && !window.confirm(t('Your changes are unsaved. Return to the project anyway?'))) event.preventDefault()
           }}>
             <Icon name="back" />返回项目
           </a>
           <a data-ui="text-link" href={`#${projectDocumentPath(projectId, docId)}`} onClick={event => {
-            if (dirtyRef.current && !window.confirm('修改尚未保存。仍要返回直接翻译吗？')) event.preventDefault()
-          }}>直接翻译</a>
+            if (dirtyRef.current && !window.confirm(t('Your changes are unsaved. Return to direct translation anyway?'))) event.preventDefault()
+          }}>{t('Direct translation')}</a>
           <h1>{document.value?.title || '工作台'}</h1>
           <span className="muted">
             {document.value?.format?.toUpperCase()} · {document.value?.unitCount ?? '—'} 个单位
@@ -1726,8 +1726,8 @@ function App({ dataDomainRef }) {
                 location={projectLocation} epoch={epoch} interactive={!settingsOpen} /> :
               <div className="project-document-surface">
                 <div className="project-document-links">
-                  <a data-ui="text-link" href={`#${projectPath(projectLocation.projectId)}`}><Icon name="back" />返回项目</a>
-                  <a data-ui="text-link" href={`#${projectDocumentPath(projectLocation.projectId, projectLocation.documentId, { review: true })}`}>逐段审阅</a>
+                  <a data-ui="text-link" href={`#${projectPath(projectLocation.projectId)}`}><Icon name="back" />{t('Back to project')}</a>
+                  <a data-ui="text-link" href={`#${projectDocumentPath(projectLocation.projectId, projectLocation.documentId, { review: true })}`}>{t('Segment review')}</a>
                 </div>
                 <DirectDocumentTranslation key={JSON.stringify([projectLocation.projectId, projectLocation.documentId])}
                   projectId={projectLocation.projectId} docId={projectLocation.documentId} taskId={projectLocation.directTaskId}

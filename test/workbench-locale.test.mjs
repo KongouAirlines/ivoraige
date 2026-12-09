@@ -49,8 +49,13 @@ function openWindow(app, path, languages) {
     const path = pathname.replace(/^\/api/, '')
     const input = body ? JSON.parse(body) : Object.fromEntries(searchParams)
     calls.push({ path, method })
+    const scoped = path.match(/^\/projects\/([^/]+)(?:\/(documents|tasks))?$/)
     let result
-    if (path === '/state') {
+    if (scoped) {
+      const operation = scoped[2] === 'documents' ? 'listProjectDocuments' :
+        scoped[2] === 'tasks' ? 'listProjectTasks' : 'getProject'
+      result = await app.operations.invoke(operation, { ...input, projectId: decodeURIComponent(scoped[1]) })
+    } else if (path === '/state') {
       const session = app.events.getSession(input.subscriptionId)
       result = session.snapshot()
       session.acknowledge(result.stateRevision)
@@ -111,13 +116,13 @@ test('two workbench windows adopt the committed locale and retain the open edito
   assert.deepEqual([...main.calls, ...settings.calls].filter(call => call.method !== 'GET'),
     [{ path: '/settings/locale', method: 'PATCH' }, { path: '/settings/locale', method: 'PATCH' }])
 
-  main.window.location.hash = '#/documents'
-  await until(() => main.document.querySelector('.doc-grid a')?.textContent.includes(document.title), 'standalone library loads')
-  assert.equal(main.document.querySelector('.page h1').textContent, 'Documents')
-  assert.ok(main.document.querySelector('.doc-grid a').href.endsWith('#/workbench/' + document.id))
   main.window.location.hash = '#/projects'
   await until(() => main.document.querySelector('.project-list a')?.textContent.includes(project.title), 'user project title preserved')
   assert.equal(main.document.querySelector('label[for="project-title"]').textContent, 'New project name')
+  main.window.location.hash = '#/projects/' + project.id
+  await until(() => main.document.querySelector('.doc-grid a')?.textContent.includes(document.title), 'project document loads')
+  assert.equal(main.document.querySelector('.project-section h2').textContent, 'Documents')
+  assert.ok(main.document.querySelector('.doc-grid a').href.endsWith('#/projects/' + project.id + '/documents/' + document.id))
   closeWindows()
   await app.dispose()
   app = await createApp(config)
