@@ -8,7 +8,7 @@ const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'u
 
 async function coverageText(sourceCoverage) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
-    url: 'http://localhost/#/workbench/doc', runScripts: 'outside-only', pretendToBeVisual: true,
+    url: 'http://localhost/#/projects/fixture-project/documents/doc/review', runScripts: 'outside-only', pretendToBeVisual: true,
   })
   const { window } = dom
   window.structuredClone = structuredClone
@@ -17,8 +17,8 @@ async function coverageText(sourceCoverage) {
   window.fetch = async url => {
     const path = String(url).replace(/^\/api/, '')
     let data
-    if (path === '/capabilities') data = { features: ['workbench', 'documents'], settingsPages: [], inputFormats: [], outputFormats: [] }
-    else if (path === '/documents/doc') data = { document: { id: 'doc', format: 'pdf',
+    if (path === '/capabilities') data = { features: ['workbench', 'documents', 'projects'], settingsPages: [], inputFormats: [], outputFormats: [] }
+    else if (path === '/documents/doc') data = { document: { id: 'doc', projectId: 'fixture-project', format: 'pdf',
       language: 'en', title: 'Invented document', unitCount: 3, availableOutputs: ['json'], sourceCoverage } }
     else if (path.startsWith('/documents/doc/units') || path.startsWith('/documents/doc/artifacts') ||
       path.startsWith('/documents/doc/snapshots') || path.startsWith('/tasks')) {

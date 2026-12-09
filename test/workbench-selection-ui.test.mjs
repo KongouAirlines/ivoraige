@@ -16,7 +16,7 @@ async function until(check) {
 
 test('reselecting the current unit preserves the editor and unsaved edits; switching still confirms', async () => {
   const dom = new JSDOM('<div id="root"></div>', {
-    url: 'http://localhost/#/workbench/doc', runScripts: 'outside-only', pretendToBeVisual: true,
+    url: 'http://localhost/#/projects/fixture-project/documents/doc/review', runScripts: 'outside-only', pretendToBeVisual: true,
   })
   const { window } = dom
   window.structuredClone = structuredClone
@@ -30,9 +30,9 @@ test('reselecting the current unit preserves the editor and unsaved edits; switc
   window.fetch = async url => {
     const path = String(url).replace(/^\/api/, '').split('?')[0]
     let data
-    if (path === '/capabilities') data = { features: ['workbench', 'documents'], settingsPages: [], inputFormats: [], outputFormats: [] }
+    if (path === '/capabilities') data = { features: ['workbench', 'documents', 'projects'], settingsPages: [], inputFormats: [], outputFormats: [] }
     else if (path === '/documents/doc') data = { document: {
-      id: 'doc', format: 'md', language: 'en', title: 'Synthetic selection', unitCount: 2, availableOutputs: ['md'],
+      id: 'doc', projectId: 'fixture-project', format: 'md', language: 'en', title: 'Synthetic selection', unitCount: 2, availableOutputs: ['md'],
     } }
     else if (path === '/documents/doc/units') data = { items: units, nextCursor: null }
     else if (/^\/units\/u[01]$/.test(path)) {

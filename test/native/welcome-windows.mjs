@@ -79,7 +79,7 @@ try {
   }
   const mainWindow = await findView('desktop')
   await attach(mainWindow)
-  await eventually(() => evaluate('Boolean(document.querySelector(".sidebar .workspace-nav") && document.querySelector(".welcome-upload"))'),
+  await eventually(() => evaluate('Boolean(document.querySelector(".sidebar .workspace-nav") && document.querySelector(".welcome-page"))'),
     'Owner pairing did not render the shared home')
   const integratedFrame = `(() => {
     const chrome = document.querySelector('.desktop-window-controls')

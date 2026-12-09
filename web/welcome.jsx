@@ -1,7 +1,7 @@
 import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useState } from 'react'
 import { allPages } from './client.mjs'
-import { documentPath, navigate, openImported, projectPath, projectTaskPath, taskPath } from './navigation.mjs'
+import { navigate, projectDocumentPath, projectPath, projectTaskPath, taskPath } from './navigation.mjs'
 import { Upload } from './document-upload.jsx'
 import { ErrorBox, Icon, kindNames, status, useRemote } from './ui.jsx'
 import './welcome.css'
@@ -31,7 +31,7 @@ function RecentList({ title, href, link, children }) {
   </section>
 }
 
-export function Welcome({ epoch, capabilities, tasks, documents, water, projects, captureRouteVisit }) {
+export function Welcome({ capabilities, tasks, documents, water, projects, captureRouteVisit }) {
   const { t, date: fmt, number } = useLocale()
   const hasDocs = capabilities?.features?.includes('documents')
   const hasTasks = capabilities?.features?.includes('tasks')
@@ -40,11 +40,8 @@ export function Welcome({ epoch, capabilities, tasks, documents, water, projects
     [hasProjects, Boolean(projects)])
   const projectList = projects ?? fallbackProjects.value ?? []
   const recentProjects = [...projectList].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 4)
-  const fallbackEpoch = documents ? null : epoch
-  const initialDocs = useRemote(() => hasDocs && !documents ? allPages('/documents') : Promise.resolve([]),
-    [hasDocs, fallbackEpoch])
-  const docs = documents ? { value: documents } : initialDocs
-  const recent = [...(docs.value || [])].sort((a, b) => Date.parse(b.importedAt) - Date.parse(a.importedAt)).slice(0, 4)
+  const recent = (documents ?? []).filter(doc => doc.projectId)
+    .sort((a, b) => Date.parse(b.importedAt) - Date.parse(a.importedAt)).slice(0, 4)
   const activity = [...(tasks.value || [])]
     .filter(t => t.kind === 'import' || ['queued', 'running', 'paused'].includes(t.state))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 3)
@@ -57,13 +54,13 @@ export function Welcome({ epoch, capabilities, tasks, documents, water, projects
           <a data-ui="secondary" href="#/translate"><Icon name="doc" />{t('Text translation')}</a>
           {hasProjects && <a data-ui="secondary" href="#/projects?new=1"><Icon name="book" />{t('New project')}</a>}
         </nav>
-        {canImport && <section aria-label={t('Import document')}>
+        {hasProjects && canImport && projectList.length > 0 && <section aria-label={t('Import document')}>
           <Upload inputFormats={capabilities.inputFormats} captureRouteVisit={captureRouteVisit}
-            confirmUpload projectOptions={hasProjects ? projectList : []}
+            confirmUpload projectOptions={projectList}
             onDone={(result, isCurrent, projectId) => {
               if (isCurrent && !isCurrent()) return
-              if (projectId && result.taskId) navigate(projectTaskPath(projectId, result.taskId))
-              else openImported(result)
+              if (result.taskId) navigate(projectTaskPath(projectId, result.taskId))
+              else if (result.document?.id) navigate(projectDocumentPath(projectId, result.document.id))
             }} welcome />
         </section>}
         {hasProjects && <RecentList title={t('Recently updated projects')} link={t('All projects')} href="#/projects">
@@ -74,15 +71,14 @@ export function Welcome({ epoch, capabilities, tasks, documents, water, projects
                 <span className="row-copy"><strong>{project.title}</strong></span><Icon name="next" />
               </a></li>)}</ul> : <p className="list-empty">{!projects && fallbackProjects.loading ? t('Loading projects…') : t('No projects yet')}</p>}
         </RecentList>}
-        {hasDocs && <RecentList title={t('Recent documents')} link={t('All documents')} href="#/documents">
-          {docs.error ? <ErrorBox message={docs.error} /> : recent.length ? <ul>{recent.map(doc =>
-            <li key={doc.id}><a data-ui="document" className="welcome-row" href={`#${documentPath(doc.id)}`}>
+        {hasProjects && recent.length > 0 && <RecentList title={t('Recent project documents')} link={t('All projects')} href="#/projects">
+          <ul>{recent.map(doc =>
+            <li key={doc.id}><a data-ui="document" className="welcome-row" href={`#${projectDocumentPath(doc.projectId, doc.id)}`}>
               <span className="row-icon"><Icon name="doc" /></span>
               <span className="row-copy"><strong>{doc.title}</strong>
                 <small>{doc.format?.toUpperCase()} · {t(doc.unitCount === 1 ? '{count} unit' : '{count} units', { count: number(doc.unitCount) })}</small></span>
               <time dateTime={doc.importedAt}>{fmt(doc.importedAt)}</time><Icon name="next" />
             </a></li>)}</ul>
-            : <p className="list-empty">{docs.loading ? t('Loading documents…') : t('No documents yet')}</p>}
         </RecentList>}
         {hasTasks && <RecentList title={t('Task history')} link={t('All tasks')} href="#/tasks">
           {tasks.error ? <ErrorBox message={tasks.error} /> : activity.length ? <ul>{activity.map(task =>

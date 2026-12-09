@@ -27,6 +27,7 @@ const routes = [
   ['GET', /^\/api\/documents$/, 'listDocuments'],
   ['GET', new RegExp(`^/api/documents/${id}$`), 'getDocument', ['docId']],
   ['GET', new RegExp(`^/api/documents/${id}/units$`), 'listUnits', ['docId']],
+  ['GET', new RegExp(`^/api/documents/${id}/direct-translations/${id}/units$`), 'listDirectTranslationUnits', ['docId', 'translationTaskId']],
   ['POST', new RegExp(`^/api/documents/${id}/translate$`), 'translate', ['docId']],
   ['POST', new RegExp(`^/api/documents/${id}/export$`), 'exportDocument', ['docId']],
   ['GET', new RegExp(`^/api/documents/${id}/artifacts$`), 'listArtifacts', ['docId']],

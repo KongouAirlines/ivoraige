@@ -253,7 +253,7 @@ export function MinerUSource(ctx, config = {}) {
       if (![1, 2].includes(projectionVersion))
         fail('PRECONDITION_FAILED', 'MinerU text projection version is unsupported')
       if (frozen.snapshot.contentMode === 'source') return await originalPdf()
-      if (frozen.snapshot.contentMode !== 'accepted-translation')
+      if (!['accepted-translation', 'direct-translation'].includes(frozen.snapshot.contentMode))
         fail('PRECONDITION_FAILED', 'MinerU snapshot mode is unsupported')
       const middle = JSON.parse(await readFile(join(binding.bundlePath, 'middle_json.json'), 'utf8'))
       const structured = JSON.parse(await readFile(join(binding.bundlePath, 'structured_content.json'), 'utf8'))
@@ -271,7 +271,7 @@ export function MinerUSource(ctx, config = {}) {
           fail('PRECONDITION_FAILED', 'MinerU frozen units do not match the saved source')
         if (decision.type === 'revision') {
           if (!unit.translatable || typeof text !== 'string' || !text.trim())
-            fail('PRECONDITION_FAILED', 'MinerU accepted text is invalid')
+            fail('PRECONDITION_FAILED', 'MinerU frozen translation text is invalid')
           replacements.push({ ...original.locator, sourceText: original.sourceText, text })
         }
       }

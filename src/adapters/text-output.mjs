@@ -29,6 +29,7 @@ export const json = {
     return JSON.stringify({
       snapshotId: snapshot.id,
       contentMode: snapshot.contentMode ?? 'accepted-translation',
+      ...(snapshot.translationTaskId ? { translationTaskId: snapshot.translationTaskId } : {}),
       revisionSetHash: snapshot.revisionSetHash,
       document: {
         id: document.id, sourceId: document.sourceId, title: document.title,

@@ -41,7 +41,6 @@
 .project-ingest > section { min-width: 0; }
 .project-ingest .upload { min-height: 0; margin: 0; padding: 12px; flex-wrap: wrap; }
 .project-ingest .upload-compact { margin-bottom: 0; }
-.project-ingest .project-document-join { margin-block: 0; }
 .project-detail .task-grid { display: grid; gap: 12px; }
 .project-detail .task-detail { max-width: none; margin: 0 0 16px; scroll-margin-top: 10px; }
 .project-detail .task-reference code { overflow-wrap: anywhere; }
@@ -52,7 +51,6 @@
 .project-document-join button { flex: none; }
 .project-document-join p { margin: .5rem 0 0; }
 .document-project { margin: 1rem 24px; }
-.workbench > .project-document-join { margin: 0 24px 1rem; }
 @media (max-width: 560px) {
   .project-create .row { flex-wrap: wrap; }
   .project-create input { flex-basis: 100%; }
@@ -60,3 +58,11 @@
   .project-document-join .row { flex-wrap: wrap; }
   .project-document-join .select-wrap { flex-basis: 100%; }
 }
+
+.project-document-links {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px var(--workspace-gutter) 0;
+}
+[data-desktop-chrome="integrated"] .project-document-links { padding-top: 36px; }
