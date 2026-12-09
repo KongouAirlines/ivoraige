@@ -56,7 +56,8 @@ export const parameters = {
   getRuntimeSettings: shape({}),
   updateRuntimeSettings: shape({
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).nullable(),
-    revision: z.number().int().min(0),
+    // Older open clients may still send a numeric revision; it must conflict, not save.
+    revision: z.union([z.string().min(1).max(80), z.number().int().min(0)]),
   }),
   getSettings: shape({}), updateSettings: shape({
     provider: id, model: id,
