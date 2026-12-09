@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom'
 import { startHost } from '../src/app.mjs'
 import { serve } from '../src/http.mjs'
 import { Service } from '../dist/dsh.mjs'
-import { mockOwnerSession } from './fixtures/browser-owner.mjs'
+import { mockOwnerSession, setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
 async function until(read) {
   for (let i = 0; i < 300; i++) {
@@ -46,6 +46,7 @@ async function setup(t, { model = true } = {}) {
     }
   }
   if (model) await app.ctx.plugin(ControlledModel)
+  setBrowserLanguages(window, ['zh-CN'])
   window.structuredClone = structuredClone
   window.Headers = Headers
   window.TextEncoder = TextEncoder
@@ -69,6 +70,7 @@ async function setup(t, { model = true } = {}) {
   await until(() => window.document.querySelector('.welcome-page'))
   window.location.hash = '#/translate'
   const ui = await until(() => window.document.querySelector('.ordinary-translation'))
+  await until(() => window.document.documentElement.lang === 'zh-CN')
   const button = name => [...ui.querySelectorAll('button')].find(x => x.textContent.trim() === name)
   const input = (id, value) => {
     const node = ui.querySelector(id)
