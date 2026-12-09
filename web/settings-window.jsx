@@ -1,7 +1,7 @@
 import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Icon, Select } from './ui.jsx'
-import { SettingRow, SettingSwitch } from './settings-row.jsx'
+import { SettingRow } from './settings-row.jsx'
 import { changeDefaultLanguage, defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import { isModelManagerPath, isServicePath, isPdfDetailPath, isLegacyPdfSettingsPath, canonicalPdfDetail, pdfPluginPath, settingsNavigationItems, settingsPageId } from './settings-navigation.mjs'
@@ -24,9 +24,10 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   const id = settingsPageId(path)
   const shownAppearance = id === 'appearance' && Boolean(appearance)
   const items = settingsNavigationItems(pages, { appearance: Boolean(appearance), entries: Boolean(entries),
-    translation: Boolean(translation) }, t, localizedLabel)
+    translation: Boolean(translation), preview: Boolean(translation?.preview) }, t, localizedLabel)
   const shownEntries = id === 'interfaces' && Boolean(entries)
   const shownTranslation = id === 'translation' && Boolean(translation)
+  const shownPreview = id === 'translation/preview' && Boolean(translation?.preview)
   const firstSetting = items[0]?.id
   const active = pages.find(page => page.id === id)
   const title = pdfEntry ? t('PDF component') : servicePage ? t('Services') : managerEntry ? t('Models and connections') : t('Settings')
@@ -89,7 +90,8 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
     <div className="settings-window-body">{showNavigation && <div className="settings-navigation">
       {!managerEntry && <nav className="settings-category-navigation" aria-label={t('Settings navigation')}>
         {items.map(item => <button key={item.id} type="button" data-ui="navigation"
-          className={item.id === id ? 'selected' : undefined} aria-current={item.id === id ? 'page' : undefined}
+          className={[item.id === id && 'selected', item.nested && 'settings-subcategory'].filter(Boolean).join(' ') || undefined}
+          aria-current={item.id === id ? 'page' : undefined}
           onClick={() => navigate(`/settings/${item.id}`)}>{item.label}</button>)}
         {!items.length && <p className="muted">{t('No settings pages available')}</p>}
       </nav>}
@@ -107,12 +109,11 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
         <button data-ui="text-link" onClick={() => navigate(canonicalPdfDetail(path))}>{t('Open component details')}</button>
       </p>}
       {retained && <div role="alert" className="notice error">{t('This settings plugin was unloaded. Review your unsaved changes before leaving.')}</div>}
-      {shownTranslation ? <div className="settings-preference-page">
-        {translation.entry && <TranslationEntryPreferences {...translation.entry} />}
-        {translation.preview && (translation.mount ? <div ref={translation.mount} /> :
-          <SettingRow label={t('Live preview')} note={t('Open preview settings from the text translation page.')}>
-            <SettingSwitch checked={false} disabled />
-          </SettingRow>)}
+      {shownPreview ? <div className="settings-preference-page">
+        {translation.mount ? <div ref={translation.mount} /> : translation.preview}
+      </div> : shownTranslation ? <div className="settings-preference-page">
+        {translation.entry ? <TranslationEntryPreferences {...translation.entry} /> :
+          <p className="hint">{t('This host does not provide text translation defaults.')}</p>}
       </div> : shownEntries ? <div className="settings-preference-page">{entries}</div>
         : shownAppearance ? <div className="settings-preference-page">{appearance}</div>
         : Page ? <Page key={page.id} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
@@ -138,28 +139,28 @@ function TranslationEntryPreferences({ preference, settings, allowServiceChoice,
   const { t, languageName } = useLocale()
   const options = translationServiceChoices(settings.value)
   const fixed = serviceKey(preference.fixed)
-  const value = preference.mode === 'remember' ? 'remember' : fixed
   const missing = Boolean(fixed && !options.some(item => item.key === fixed))
   const pair = preference.languages ?? defaultTranslationLanguages
   return <section className="translation-entry-preferences" aria-label={t('Text translation defaults')}>
     {allowServiceChoice && <section className="translation-service-preference" aria-label={t('Translation service')}>
       <SettingRow label={t('When opening text translation')}>
-        <Select value={value} disabled={loading || saving} onChange={event => {
-          if (event.target.value === 'remember') {
-            updatePreference({ mode: 'remember' })
-          } else {
-            const item = options.find(option => option.key === event.target.value)
-            if (item) updatePreference({ mode: 'fixed', fixed: modelReference(item) })
-          }
-        }}>
+        <Select value={preference.mode} disabled={loading || saving}
+          onChange={event => updatePreference({ mode: event.target.value })}>
           <option value="remember">{t('Remember last service')}</option>
-          <option value="" hidden disabled>{settings.loading ? t('Loading service…') : t('Select a fixed service')}</option>
-          {missing && <option value={fixed} disabled>{t('{model} (unavailable)', { model: preference.fixed.model })}</option>}
-          {!!options.length && <optgroup label={t('Fixed service')}>
-            {options.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings.value, item)}</option>)}
-          </optgroup>}
+          <option value="fixed">{t('Fixed service')}</option>
         </Select>
       </SettingRow>
+      {preference.mode === 'fixed' && <SettingRow label={t('Fixed service')}>
+        <Select value={fixed} disabled={loading || saving || settings.loading || !options.length}
+          onChange={event => {
+            const item = options.find(option => option.key === event.target.value)
+            if (item) updatePreference({ fixed: modelReference(item) })
+          }}>
+          <option value="" hidden disabled>{settings.loading ? t('Loading service…') : options.length ? t('Select a fixed service') : t('Add a translation service first')}</option>
+          {missing && <option value={fixed} disabled>{t('{model} (unavailable)', { model: preference.fixed.model })}</option>}
+          {options.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings.value, item)}</option>)}
+        </Select>
+      </SettingRow>}
       {!settings.loading && settings.error && <p role="status">{t('Could not load translation services.')}</p>}
     </section>}
     {[['source', t('Default source language')], ['target', t('Default target language')]].map(([field, label]) =>

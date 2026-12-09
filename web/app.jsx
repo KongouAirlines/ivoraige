@@ -13,7 +13,7 @@ import { AppearanceSettings } from './appearance-settings.jsx'
 import { EntrySettings } from './entry-settings.jsx'
 import { createSettingsRuntime } from './settings-runtime.mjs'
 import {
-  isSettingsPath,
+  isSettingsPath, isTranslationSettings,
   isSettingsOverlayPath,
   isModelManagerPath, isServicePath, isPluginListPath, canonicalPluginPath,
   isPdfDetailPath, pdfPluginPath, samePdfDetail,
@@ -35,7 +35,9 @@ import { Projects, ProjectDetail } from './projects.jsx'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Brand, WorkspaceNav } from './workspace-nav.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
-import { defaultTranslationEntry } from './translation-service-preferences.mjs'
+import { defaultTranslationEntry, initialTranslationModel } from './translation-service-preferences.mjs'
+import { DefaultPreviewSettings } from './translation-preview-settings.jsx'
+import { clearEntryPreview, entryPreviewStorage, readEntryPreview, writeEntryPreview } from './preview-entry-consent.mjs'
 import { refreshDisposition, savedEditIsCurrent } from './editor-state.mjs'
 import {
   computeWordDiff,
@@ -1277,7 +1279,7 @@ function joinCandidateVersion(snapshot, collection) {
   return JSON.stringify([snapshot.generation, snapshot.subscriptionId, items])
 }
 
-function App({ dataDomainRef }) {
+function App({ dataDomainRef, ownerGeneration }) {
   const [locationState, setLocationState] = useState(() => {
     const path = route()
     const meta = readSettingsHistory(history.state)
@@ -1292,6 +1294,23 @@ function App({ dataDomainRef }) {
   const [capabilityTick, setCapabilityTick] = useState(0)
   const [settingsTick, setSettingsTick] = useState(0)
   const [previewSettingsTarget, setPreviewSettingsTarget] = useState(null)
+  const previewGrantKey = dataDomainRef ? entryPreviewStorage(dataDomainRef) : null
+  const [previewEntryGrant, setPreviewEntryGrant] = useState(() => readEntryPreview(previewGrantKey, ownerGeneration))
+  const grantEntryPreview = useCallback(policy => {
+    setPreviewEntryGrant(writeEntryPreview(previewGrantKey, ownerGeneration, policy))
+  }, [previewGrantKey, ownerGeneration])
+  const revokeEntryPreview = useCallback(grant => {
+    if (!grant) return
+    clearEntryPreview(previewGrantKey, ownerGeneration, grant)
+    setPreviewEntryGrant(current => current?.id === grant.id ? null : current)
+  }, [previewGrantKey, ownerGeneration])
+  useEffect(() => {
+    const changed = event => {
+      if (event.key === previewGrantKey || event.key === null) setPreviewEntryGrant(readEntryPreview(previewGrantKey, ownerGeneration))
+    }
+    window.addEventListener('storage', changed)
+    return () => window.removeEventListener('storage', changed)
+  }, [previewGrantKey, ownerGeneration])
   const [entryWrites, setEntryWrites] = useState(0)
   const [entryWriteError, setEntryWriteError] = useState('')
   const entryWriteQueue = useRef(Promise.resolve())
@@ -1328,11 +1347,12 @@ function App({ dataDomainRef }) {
   const path = locationState.background
   const ordinaryEditor = !settingsOnly && path === '/translate'
   const hasOrdinarySettings = capabilities.value?.operations?.some(op => op.id === 'getSettings' && op.available)
-  const hasPreviewSettings = capabilities.value?.operations?.some(op => op.id === 'getOrdinaryPreview' && op.available)
+  const hasPreviewSettings = ['getOrdinaryPreview', 'ordinaryPreview']
+    .every(id => capabilities.value?.operations?.some(op => op.id === id && op.available))
   const canChooseService = hasOrdinarySettings && features.includes('translation-run-overrides')
   const supportsEntryPreference = ['getTranslationEntry', 'updateTranslationEntry']
     .every(id => capabilities.value?.operations?.some(op => op.id === id && op.available))
-  const translationSettingsPage = locationState.path.split('?')[0] === '/settings/translation'
+  const translationSettingsPage = isTranslationSettings(locationState.path)
   const readOrdinarySettings = hasOrdinarySettings && (ordinaryEditor || translationSettingsPage)
   const translationModels = useRemote(() => readOrdinarySettings ?
     api('/settings/modelconfig').then(value => ({ settings: value.settings, version: ordinarySettingsVersion })) :
@@ -1359,6 +1379,7 @@ function App({ dataDomainRef }) {
   const entryReadError = entryCurrent?.error
   function updateTranslationPreference(patch) {
     if (!supportsEntryPreference) return
+    revokeEntryPreview(previewEntryGrant)
     setEntryWrites(count => count + 1)
     setEntryWriteError('')
     // Keep rapid editor selections ordered, including a read on re-entry.
@@ -1699,7 +1720,11 @@ function App({ dataDomainRef }) {
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
           entries={<EntrySettings />}
           translation={supportsEntryPreference || hasPreviewSettings ? {
-            preview: hasPreviewSettings,
+            preview: hasPreviewSettings ? <DefaultPreviewSettings
+              model={entryReadError ? null : initialTranslationModel(translationSettings.value, translationPreference, canChooseService)}
+              languages={translationPreference.languages ?? defaultTranslationEntry.languages}
+              version={ordinarySettingsVersion} loading={entryPending || translationSettings.loading}
+              grant={previewEntryGrant} setGrant={grantEntryPreview} revokeGrant={revokeEntryPreview} /> : undefined,
             mount: ordinaryEditor ? setPreviewSettingsTarget : undefined,
             entry: supportsEntryPreference ? { preference: translationPreference, settings: translationSettings,
               allowServiceChoice: canChooseService,
@@ -1780,7 +1805,8 @@ function App({ dataDomainRef }) {
                 settings={translationSettings} servicePreference={translationPreference}
                 servicePreferenceLoading={entryPending} servicePreferenceError={entryWriteError || entryReadError}
                 updateServicePreference={updateTranslationPreference}
-                previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen} />
+                previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen}
+                entryPreviewGrant={previewEntryGrant} revokeEntryPreview={revokeEntryPreview} />
             ) : projectLocation && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
                 captureRouteVisit={captureRouteVisit} epoch={epoch} candidateVersion={candidateVersion}
@@ -1841,5 +1867,5 @@ const pairing = <Pairing />
 window.addEventListener('ivoraige:owner-lost', () => { clearOwnerSession(); root.render(pairing) })
 bootstrapOwnerSession().then(result => {
   if (result.authorized && !settingsOnly) restoreTaskLocation(result.dataDomainRef)
-  root.render(result.authorized ? <App dataDomainRef={result.dataDomainRef} /> : pairing)
+  root.render(result.authorized ? <App dataDomainRef={result.dataDomainRef} ownerGeneration={result.generation} /> : pairing)
 })
