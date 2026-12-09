@@ -112,11 +112,12 @@ test('standalone text directly displays a complete result and can join the same 
 test('saving the original does not turn a quick text edit into a draft or dispatch a model', async t => {
   const f = await setup(t, { model: false })
   const manual = '手写译文。\n\n第二段。'
+  await until(() => f.button('保存原文') && !f.ui.querySelector('#ordinary-result').disabled)
   f.input('#ordinary-source', 'Manual source\n\nSecond paragraph')
   f.input('#ordinary-result', manual)
   assert.deepEqual(f.writes.filter(path => !['/api/host/session', '/api/host/session/refresh'].includes(path)), [])
-  await until(() => !f.button('保存原文').disabled)
-  f.button('保存原文').click()
+  const save = await until(() => f.button('保存原文') && !f.button('保存原文').disabled && f.button('保存原文'))
+  save.click()
   const doc = await until(() => f.app.records.listDocuments()[0])
   const units = f.app.records.listUnits(doc.id, { targetLang: 'zh-CN' })
   assert.equal(units.length, 2)
