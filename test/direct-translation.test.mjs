@@ -62,7 +62,15 @@ test('whole-document direct translation reopens and exports a pinned run without
     { code: 'PRECONDITION_FAILED' })
 
   await f.restart()
-  const first = await translation(f.app, document.id, taskId, { limit: 1 })
+  // The API must not resolve or copy revisions outside the requested window.
+  const ownership = f.app.records.ownership.revisions
+  const get = ownership.get
+  let revisionLookups = 0
+  ownership.get = function (id) { revisionLookups++; return get.call(this, id) }
+  let first
+  try { first = await translation(f.app, document.id, taskId, { limit: 1 }) }
+  finally { delete ownership.get }
+  assert.equal(revisionLookups, 1)
   assert.equal(first.targetLang, 'zh')
   assert.equal(first.items.length, 1)
   assert.match(first.items[0].text, /初稿/)

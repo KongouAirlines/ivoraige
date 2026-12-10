@@ -17,16 +17,25 @@ async function until(read) {
   for (let i = 0; i < 200; i++) { const value = read(); if (value) return value; await delay(10) }
   assert.fail('Project direct-translation state was not reached')
 }
-function mount(t, hash, initialState = 'succeeded') {
+function mount(t, hash, initialState = 'succeeded', { stream = false } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
   t.after(() => window.close())
   window.structuredClone = structuredClone
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
-  window.EventSource = class { addEventListener() {} close() {} }
+  const listeners = new Map()
+  const subscription = { subscriptionId: 'same-host', generation: 'fixture', scope: {} }
+  const send = (event, value) => listeners.get(event)?.({ data: JSON.stringify(value) })
+  window.EventSource = class {
+    constructor() {
+      if (stream) queueMicrotask(() => send('state.ready', { ...subscription, barrierRevision: 0 }))
+    }
+    addEventListener(type, callback) { listeners.set(type, callback) }
+    close() { listeners.clear() }
+  }
   const reads = [], writes = []
-  let exported = false, state = initialState
+  let exported = false, state = initialState, revision = 0
   const reply = data => ({ ok: true, status: 200, json: async () => data })
   window.fetch = async (url, options = {}) => {
     const path = String(url).split('?')[0]
@@ -34,6 +43,8 @@ function mount(t, hash, initialState = 'succeeded') {
     else writes.push([path, options.body ? JSON.parse(options.body) : null])
     if (path === '/api/capabilities') return reply({ features: ['projects', 'documents', 'workbench', 'tasks'],
       operations: operations.map(id => ({ id, available: true })) })
+    if (path === '/api/state') return reply({ ...subscription, stateRevision: revision,
+      state: { tasks: [{ id: translation.id, state }] } })
     if (path === '/api/projects/project.a') return reply({ project })
     if (path === '/api/projects/project.a/documents') return reply({ items: [document] })
     if (path === '/api/documents/book') return reply({ document })
@@ -55,7 +66,12 @@ function mount(t, hash, initialState = 'succeeded') {
   }
   mockOwnerSession(window)
   window.eval(bundle)
-  return { doc: window.document, window, reads, writes }
+  return { doc: window.document, window, reads, writes,
+    externalState(value) {
+      state = value
+      send('state.invalidated', { ...subscription, stateRevision: ++revision })
+    },
+  }
 }
 const button = (doc, name) => [...doc.querySelectorAll('button')].find(el => el.textContent.trim() === name)
 
@@ -103,4 +119,31 @@ test('a paused direct task resumes in place instead of spawning another run', as
   await until(() => doc.querySelector('[aria-label="第 2 段译文"]'))
   assert.deepEqual(writes.filter(([path]) => path.startsWith('/api/tasks/') || path.startsWith('/api/documents/')),
     [['/api/tasks/translation.1/resume', {}]])
+})
+
+test('an owner event updates a failed direct task resumed in another window', async t => {
+  const { doc, reads, writes, externalState } = mount(t, prefix + '?task=translation.1', 'failed', { stream: true })
+  await until(() => button(doc, '继续原任务'))
+  const stateRead = '/api/state'
+  const taskRead = '/api/projects/project.a/tasks/translation.1'
+  assert.ok(reads.includes(stateRead))
+  const stateReads = reads.filter(path => path === stateRead).length
+  const taskReads = reads.filter(path => path === taskRead).length
+  externalState('failed') // An unrelated owner invalidation leaves this task unchanged.
+  await until(() => reads.filter(path => path === stateRead).length > stateReads)
+  await delay(50)
+  assert.equal(reads.filter(path => path === taskRead).length, taskReads)
+  externalState('running')
+  await until(() => !button(doc, '继续原任务') && button(doc, '取消'))
+  externalState('succeeded')
+  await until(() => doc.querySelector('[aria-label="第 2 段译文"]'))
+  assert.deepEqual(writes, [], 'following cross-window progress must not submit or resume locally')
+})
+
+test('a paused run still notices external completion when the owner stream is unavailable', async t => {
+  const { doc, writes, externalState } = mount(t, prefix + '?task=translation.1', 'paused')
+  await until(() => button(doc, '继续原任务'))
+  externalState('succeeded')
+  await until(() => doc.querySelector('[aria-label="第 2 段译文"]'))
+  assert.deepEqual(writes, [])
 })

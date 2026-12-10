@@ -6,6 +6,7 @@ import { Service, StorageDomain, z } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
 import { basisFor, digest, sameBasis } from './basis.mjs'
 import { documentRequiresRetention, importRequiresRetention } from './retention-payload.mjs'
+import { paginate } from './protocol.mjs'
 import { managedPathKey } from './managed-path.mjs'
 
 const clone = value => structuredClone(value)
@@ -119,12 +120,13 @@ const spec = version => StorageDomain.defineDomain({ name: 'ivoraige_records', v
 export class Records {
   static inject = ['storageDomain']
 
-  constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace, activateProjects } = {}) {
-    if (![1, 2, 3, 4].includes(storageVersion) ||
+  constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace, activateProjects, activateDirectTranslation } = {}) {
+    if (![1, 2, 3, 4, 5].includes(storageVersion) ||
         (storageVersion === 1 && typeof activateRetention !== 'function') ||
         (activateRetention !== undefined && typeof activateRetention !== 'function') ||
         (activatePromptTrace !== undefined && typeof activatePromptTrace !== 'function') ||
-        (activateProjects !== undefined && typeof activateProjects !== 'function')) {
+        (activateProjects !== undefined && typeof activateProjects !== 'function') ||
+        (activateDirectTranslation !== undefined && typeof activateDirectTranslation !== 'function')) {
       throw new KernelError('INVALID_ARGUMENT', 'Records storage version and retention activation are invalid')
     }
     this.ctx = ctx
@@ -132,9 +134,13 @@ export class Records {
     this.activatePromptTrace = activatePromptTrace ?? (storageVersion >= 3 ? () => {} : () => {
       throw new KernelError('PRECONDITION_FAILED', 'Prompt trace requires a Records storage gate')
     })
-    this.activateProjects = activateProjects ?? (storageVersion === 4 ? () => {} : () => {
+    this.activateProjects = activateProjects ?? (storageVersion >= 4 ? () => {} : () => {
       throw new KernelError('PRECONDITION_FAILED', 'Projects require a Records storage gate')
     })
+    this.activateDirectTranslation = activateDirectTranslation ?? (storageVersion >= 5 ? () => {} : () => {
+      throw new KernelError('PRECONDITION_FAILED', 'Direct translation requires a Records storage gate')
+    })
+    this.directCheckpointIndexes = new WeakMap()
     this.leases = new Map()
     this.artifactLeases = new Map()
     this.deletingArtifacts = new Set()
@@ -246,7 +252,7 @@ export class Records {
     parse.validateTranslation(record.sourceBinding, unit, text, record.document)
   }
   record(docId) { this.requireReady(); return this.table.get(docId) ?? missing('docId', docId) }
-  async update(docId, transform) {
+  async update(docId, transform, { directTranslation = false } = {}) {
     this.record(docId)
     return this.table.update(docId, current => {
       if (![1, 2, 3].includes(current.schemaVersion ?? 1) ||
@@ -269,6 +275,7 @@ export class Records {
       }
       assertJson(next)
       recordSchema.parse(next)
+      if (directTranslation) this.activateDirectTranslation()
       if (documentRequiresRetention(next)) this.activateRetention()
       if (next.revisions.some(revision => revision.promptTrace) ||
           next.tasks?.some(task => task.promptTemplateId || task.promptSelection)) this.activatePromptTrace()
@@ -577,7 +584,7 @@ export class Records {
           reuseRatio: 0, tokens: { translation: { input: null, output: null } } },
         artifacts: [], createdAt: timestamp, updatedAt: timestamp }
       return { ...current, tasks: [...(current.tasks ?? []), created] }
-    })
+    }, { directTranslation: mode === 'direct' })
     return clone(created)
   }
   getTask(taskId) {
@@ -918,24 +925,33 @@ export class Records {
     return clone(constraints)
   }
 
-  directResult(record, translationTaskId) {
+  directResult(record, translationTaskId, paging) {
     const task = (record.tasks ?? []).find(item => item.id === translationTaskId && item.mode === 'direct')
       ?? missing('translationTaskId', translationTaskId)
     if (task.state !== 'succeeded')
       throw new KernelError('PRECONDITION_FAILED', 'Direct translation has not finished', { translationTaskId })
-    const revisionIds = new Map(task.checkpoints.map(item => [item.unitId, item.revisionId]))
-    const revisions = new Map(record.revisions.filter(item => item.directTaskId === task.id).map(item => [item.id, item]))
-    const items = record.units.map(unit => {
+    // DSH returns the immutable stored task until its containing record changes.
+    // Reuse its checkpoint index across page reads, and use the existing
+    // Records ownership index to resolve just the revisions on this page.
+    let revisionIds = this.directCheckpointIndexes.get(task)
+    if (!revisionIds) {
+      revisionIds = new Map(task.checkpoints.map(item => [item.unitId, item.revisionId]))
+      this.directCheckpointIndexes.set(task, revisionIds)
+    }
+    const page = paging ? paginate(record.units, paging) : { items: record.units }
+    const items = page.items.map(unit => {
       if (!unit.translatable) return { unit, decision: { type: 'keepOriginal' }, text: unit.sourceText }
-      const revision = revisions.get(revisionIds.get(unit.id))
-      if (!revision || revision.unitId !== unit.id || revision.targetLang !== task.targetLang)
+      const matches = this.ownership.revisions.get(revisionIds.get(unit.id))
+      const entry = matches?.size === 1 ? matches.values().next().value : undefined
+      const revision = entry?.docId === record.document.id ? record.revisions[entry.position] : undefined
+      if (!revision || revision.directTaskId !== task.id || revision.unitId !== unit.id || revision.targetLang !== task.targetLang)
         throw new KernelError('PRECONDITION_FAILED', 'Direct translation result is incomplete', { translationTaskId, unitId: unit.id })
       return { unit, decision: { type: 'revision', revisionId: revision.id }, text: revision.text }
     })
-    return { targetLang: task.targetLang, items }
+    return { ...page, targetLang: task.targetLang, items }
   }
-  getDirectTranslation(docId, translationTaskId) {
-    return clone(this.directResult(this.record(docId), translationTaskId))
+  getDirectTranslation(docId, translationTaskId, paging) {
+    return clone(this.directResult(this.record(docId), translationTaskId, paging))
   }
   async createSnapshot(docId, { contentMode = 'accepted-translation', targetLang, onMissingAccepted = 'fail',
     translationTaskId } = {}) {

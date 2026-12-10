@@ -1349,6 +1349,8 @@ function App({ dataDomainRef }) {
   const restoringRef = useRef(null)
   const handlingRef = useRef(false)
   const guardRef = useRef({ dirty: false, busy: false })
+  const workspaceDirty = useRef(false)
+  const onWorkspaceDirtyChange = useCallback(dirty => { workspaceDirty.current = dirty }, [])
   const [settingsRuntime] = useState(() =>
     createSettingsRuntime({ general: GeneralSettings, models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
   )
@@ -1389,16 +1391,21 @@ function App({ dataDomainRef }) {
     )
   }, [confirmDiscard])
 
+  const allowWorkspaceExit = useCallback((current, next) =>
+    current.background === next.background || !workspaceDirty.current ||
+    window.confirm(t('Discard unsaved text and leave?')), [t])
+
   const moveSettings = useCallback(
     async (next, { replace = false, confirmed = false } = {}) => {
       next = hashRoute(next)
       if (catalogExists.current) next = canonicalPluginPath(next)
       if (settingsOnly && !isSettingsPath(next)) return
       const current = locationRef.current
-      if (next === current.path) return
+      if (next === current.path || restoringRef.current !== null) return
       if (isSettingsOverlayPath(current.path) && !confirmed &&
         !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) && !(await allowSettingsExit())) return
       const state = settingsLocation(current, next)
+      if (locationRef.current !== current || !allowWorkspaceExit(current, state)) return
       const meta = nextSettingsHistory(historyRef.current, current, next, replace)
       history[replace ? 'replaceState' : 'pushState'](
         settingsHistoryState(history.state, meta),
@@ -1409,7 +1416,7 @@ function App({ dataDomainRef }) {
       locationRef.current = state
       setLocationState(state)
     },
-    [allowSettingsExit]
+    [allowSettingsExit, allowWorkspaceExit]
   )
 
   useEffect(() => {
@@ -1497,6 +1504,9 @@ function App({ dataDomainRef }) {
           target = nextSettingsHistory(previous, current, next)
           history.replaceState(settingsHistoryState(history.state, target), '')
         }
+        // A single hash traversal can emit both popstate and hashchange.
+        // Until canceled navigation has been reversed, ignore its duplicate event.
+        if (restoringRef.current !== null && restoringRef.current !== target.index) return
         const confirmedTraversal = restoringRef.current === target.index
         if (confirmedTraversal) {
           restoringRef.current = null
@@ -1506,18 +1516,20 @@ function App({ dataDomainRef }) {
           historyRef.current = target
           return
         }
-        if (
-          isSettingsOverlayPath(current.path) &&
-          !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) &&
-          !confirmedTraversal &&
-          !(await allowSettingsExit())
-        ) {
+        const state = settingsLocation(current, next)
+        const exitsSettings = isSettingsOverlayPath(current.path) &&
+          !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next)
+        if (!confirmedTraversal &&
+          ((exitsSettings && !(await allowSettingsExit())) || !allowWorkspaceExit(current, state))) {
           const delta = reverseSettingsTraversal(previous, target)
-          restoringRef.current = previous.index
-          if (delta) history.go(delta)
+          if (delta) {
+            restoringRef.current = previous.index
+            history.go(delta)
+          } else {
+            history.replaceState(settingsHistoryState(history.state, previous), '', `#${current.path}`)
+          }
           return
         }
-        const state = settingsLocation(current, next)
         historyRef.current = target
         locationRef.current = state
         setLocationState(state)
@@ -1531,7 +1543,7 @@ function App({ dataDomainRef }) {
       window.removeEventListener('popstate', sync)
       window.removeEventListener('hashchange', sync)
     }
-  }, [allowSettingsExit])
+  }, [allowSettingsExit, allowWorkspaceExit])
 
   useEffect(() => {
     let alive = true
@@ -1600,7 +1612,10 @@ function App({ dataDomainRef }) {
         setEpoch(x => x + 1)
         setCapabilityTick(x => x + 1)
       },
-      onStatus: status => setConnected(status === 'synchronized'),
+      onStatus(status) {
+        // Reading the next snapshot does not disconnect an established stream.
+        if (status !== 'synchronizing') setConnected(status === 'synchronized')
+      },
     })
     return () => sync.stop()
   }, [])
@@ -1720,7 +1735,8 @@ function App({ dataDomainRef }) {
                 settings={translationSettings} servicePreference={translationPreference}
                 servicePreferenceLoading={entryPending} servicePreferenceError={entryWriteError || entryReadError}
                 updateServicePreference={updateTranslationPreference}
-                previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen} />
+                previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen}
+                onWorkspaceDirtyChange={onWorkspaceDirtyChange} />
             ) : projectLocation?.documentId && features.includes('projects') && features.includes('workbench') ? (
               projectLocation.review ? <ProjectDocument key={JSON.stringify([projectLocation.projectId, projectLocation.documentId])}
                 location={projectLocation} epoch={epoch} interactive={!settingsOpen} /> :
@@ -1732,6 +1748,8 @@ function App({ dataDomainRef }) {
                 <DirectDocumentTranslation key={JSON.stringify([projectLocation.projectId, projectLocation.documentId])}
                   projectId={projectLocation.projectId} docId={projectLocation.documentId} taskId={projectLocation.directTaskId}
                   capabilities={capabilities.value} captureRouteVisit={captureRouteVisit}
+                  taskState={projectedTasks && { generation: snapshot.generation, tasks: projectedTasks }}
+                  taskStateSynchronized={connected}
                   settings={translationSettings} servicePreference={translationPreference}
                   servicePreferenceLoading={entryPending} servicePreferenceError={entryWriteError || entryReadError}
                   updateTranslationPreference={updateTranslationPreference}

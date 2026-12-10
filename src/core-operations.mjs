@@ -59,9 +59,8 @@ function recordHandlers(ctx, ops) {
       (!p.origin || item.origin === p.origin) && (!p.format || item.format === p.format)), p),
     getDocument: async p => ({ document: records().getDocument(p.docId) }),
     listDirectTranslationUnits: async p => {
-      const { targetLang, items } = records().getDirectTranslation(p.docId, p.translationTaskId)
+      const { targetLang, ...page } = records().getDirectTranslation(p.docId, p.translationTaskId, p)
       const { sourceBinding: binding, document: provenance } = records().record(p.docId)
-      const page = paginate(items, p)
       const parser = ctx.get('ivoraige.parse')
       const views = ['readable-text']
       // The persisted task stores replayable tokens; the reader shows the

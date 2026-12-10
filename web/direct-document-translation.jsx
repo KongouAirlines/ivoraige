@@ -9,10 +9,9 @@ const enc = encodeURIComponent
 const languages = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'fr', 'de', 'es']
 const active = new Set(['queued', 'running'])
 const retryable = new Set(['paused', 'failed'])
-const done = new Set(['succeeded', 'failed', 'canceled', 'abandoned', 'paused'])
 const post = (path, body) => api(path, { method: 'POST', body })
 
-function useTask(path, refresh) {
+function useTask(path, refresh, revision, synchronized, { canResume = false } = {}) {
   const [value, setValue] = useState(null)
   const [error, setError] = useState(null)
   useEffect(() => {
@@ -24,18 +23,22 @@ function useTask(path, refresh) {
         const { task } = await api(path)
         if (stopped) return
         setValue({ path, task })
-        if (!done.has(task.state)) timer = setTimeout(read, 450)
+        setError(null)
+        // Synchronized windows get a scoped revision from the owner stream;
+        // poll only when it is unavailable, and less often for resumable jobs.
+        if (!synchronized && (active.has(task.state) || canResume && retryable.has(task.state)))
+          timer = setTimeout(read, active.has(task.state) ? 450 : 1500)
       } catch (failure) { if (!stopped) setError({ path, message: failure.message }) }
     }
     void read()
     return () => { stopped = true; clearTimeout(timer) }
-  }, [path, refresh])
+  }, [path, refresh, revision, synchronized, canResume])
   return { task: path && value?.path === path ? value.task : null, error: path && error?.path === path ? error.message : null }
 }
 
 export function DirectDocumentTranslation({ projectId, docId, taskId: requestedTaskId, capabilities,
   onTask, captureRouteVisit, settings, servicePreference, servicePreferenceLoading, servicePreferenceError,
-  updateTranslationPreference }) {
+  updateTranslationPreference, taskState, taskStateSynchronized = false }) {
   const { t, date, languageName, number } = useLocale()
   const has = id => capabilities?.operations?.some(op => op.id === id && op.available)
   const path = '/documents/' + enc(docId)
@@ -70,9 +73,14 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
   const last = history.value?.at(-1)
   const translationTaskId = requestedTaskId || selection || last?.id || ''
   const loadingHistory = owned && !requestedTaskId && !selection && history.loading
-  const translation = useTask(owned && translationTaskId ? projectTask(translationTaskId) : null, tick)
+  const taskRevision = id => taskState && JSON.stringify([
+    taskState.generation, taskState.tasks.find(row => row.id === id),
+  ])
+  const translation = useTask(owned && translationTaskId ? projectTask(translationTaskId) : null,
+    tick, taskRevision(translationTaskId), taskStateSynchronized && !!taskState, { canResume: true })
   const job = translation.task?.docId === docId && translation.task?.mode === 'direct' ? translation.task : null
-  const exportJob = useTask(owned && exportTaskId ? projectTask(exportTaskId) : null, tick)
+  const exportJob = useTask(owned && exportTaskId ? projectTask(exportTaskId) : null,
+    tick, taskRevision(exportTaskId), taskStateSynchronized && !!taskState)
   const savedExports = useRemote(() => owned && job?.state === 'succeeded' && has('listArtifacts')
     ? allPages(path + '/artifacts').then(items => ({ run: job.id, items: items.filter(item => item.translationTaskId === job.id) }))
     : Promise.resolve([]), [owned, job?.id, job?.state, has('listArtifacts'), path, exportJob.task?.state, tick])

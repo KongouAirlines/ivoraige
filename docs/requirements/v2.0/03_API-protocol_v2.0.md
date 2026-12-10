@@ -271,8 +271,8 @@ interface RagChunk {
 | PATCH | `/api/settings/translation-entry` | `{ mode?, fixed?, last? }` | `{ preference }`；仅更新提供的字段。偏好在现有宿主配置中持久化，不改变正式默认、凭据或预览授权；引用失效不会阻止移除服务 |
 | GET | `/api/ordinary/preview` | 查询参数 `connectionId`、`model` 一起提供或都不提供 | `{ preview }`；只读当前精确连接与模型的实际目的地、配置修订和上限等信息，或不可用原因；省略引用时仅解析正式翻译默认，不读旧预览引用 |
 | POST | `/api/ordinary/preview` | `{ modelRef?: { connectionId, model }, revision, confirmed: true, sourceText, sourceLang, targetLang }` | `{ text }`；使用同一目标重新核验修订，过期返回 409，显式引用失效不回退。预览只发送允许的输入，不跟随重定向 |
-| GET | `/api/settings/runtime` | — | `{ settings: { revision, translationTimeout: { overrideMs, effectiveMs, source, builtInMs, maximumMs } } }`；读取正式翻译全局请求超时 |
-| PATCH | `/api/settings/runtime` | `{ timeoutMs: number \| null, revision }` | `{ settings }`；正整数不得超过运行时计时器上限，`null` 恢复内置默认，不影响在途或历史任务 |
+| GET | `/api/settings/runtime` | — | `{ settings: { revision, translationTimeout: { overrideMs, effectiveMs, source, builtInMs, maximumMs } } }`；读取正式翻译全局请求超时；`revision` 是不透明字符串 |
+| PATCH | `/api/settings/runtime` | `{ timeoutMs: number \| null, revision: string }` | `{ settings }`；正整数不得超过运行时计时器上限，`null` 恢复内置默认，不影响在途或历史任务；设置变更或宿主重启后的旧修订返回 409，须重新读取，不自动重试旧草稿 |
 | POST | `/api/settings/modelconfig/impact` | `{ connectionId, model?, candidateBaseURL? }` | `{ impact }`；只读，列出关联模型、现用及旧版预览元数据引用、已有任务引用和移除阻塞；包含两项设置修订；候选端点若改变实际来源，仅返回确认要求及来源，不回传凭据值或 URL 详细成分 |
 | PATCH | `/api/settings/modelconfig/connection` | `{ connectionId, api?, baseURL?, credentialRef?, reasoning?, compat?, allowCredentialDestinationChange?, routesRevision, selectedRevision }` | `{ settings }`；只写共享连接，省略项不改，`null` 恢复继承或清除，校验 DSH 路由；可能将凭据改送到另一来源时需显式提供 `allowCredentialDestinationChange: true` |
 | POST | `/api/settings/modelconfig/remove` | `{ connectionId, model?, routesRevision, selectedRevision }` | `{ settings }`；未传模型时是移除整个连接，已用默认与宿主继承阻止移除，不改凭据或历史；第二步路由移除失败时报告 `details.partialSave: { persisted: "selected", failed: "routes" }`，重新读取后核对 |

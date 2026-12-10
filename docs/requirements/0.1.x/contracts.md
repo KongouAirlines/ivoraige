@@ -99,7 +99,7 @@ Records 去掉具体 parse 依赖不能丢掉现有 `validateTranslation` 保护
 纯解析产物拟使用 `contentMode: source`，保存原文结构与资源；翻译快照拟使用 `contentMode: accepted-translation` 并携带 targetLang。二者必须区分，旧快照按旧规则解读。原文导出不读取已有 accepted 译文，不创建假的修订。OCR/VLM、翻译和重建外部服务的用途/授权/usage 分开声明，禁用翻译不等于禁止已授权的识别模型。
 P02 首次启用该区分：省略 `contentMode` 的旧快照按 `accepted-translation` 读取，`source` 快照没有 `targetLang`，所有 unit 均固定为原文决策。记录载荷按需由 v1 升至 v2，旧数据在只读操作中不改写；未知的更高记录版本拒绝写入。此阶段保留存储 domain v1 与现有来源 binding/适用性语义，真实用户库迁移不在此合同启用范围。
 
-直接翻译 `mode: direct` 生成与任务绑定的全文译文，不更新草稿或接受映射。`GET /api/documents/:docId/direct-translations/:taskId/units` 只读取已成功且属于该文档的直接翻译任务，分页返回该次结果。导出用 `contentMode: direct-translation` 和同一 `translationTaskId`（或匹配的已冻结 `snapshotId`）；未完成、错误文档或语言不匹配不能导出，也不能用原文或其他任务的译文填空。无需接受、导出时不重新调用模型，且产物不标为已人工确认。
+直接翻译 `mode: direct` 生成与任务绑定的全文译文，不更新草稿或接受映射。`GET /api/documents/:docId/direct-translations/:taskId/units` 只读取已成功且属于该文档的直接翻译任务，分页返回该次结果。导出用 `contentMode: direct-translation` 和同一 `translationTaskId`（或匹配的已冻结 `snapshotId`）；未完成、错误文档或语言不匹配不能导出，也不能用原文或其他任务的译文填空。无需接受、导出时不重新调用模型，且产物不标为已人工确认。直接翻译页只读取与构造当前页的结果，并通过宿主状态同步观察本次任务在其他窗口继续；连接不可用时按任务状态低频复查。
 
 ## 术语服务与翻译复用
 

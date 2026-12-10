@@ -233,6 +233,7 @@ export const zh = {
   'Load in editor': '载入编辑框',
   'Before': '修改前',
   'After': '修改后',
+  'Discard unsaved text and leave?': '文本尚未保存，确定放弃修改并离开？',
   'Discard the unsaved translation edits?': '当前译文尚未保存，放弃本次修改？',
   'Changing the languages will discard the unsaved translation. Continue?': '暂存译文尚未保存，变更语言后将放弃暂存译文。继续？',
   'Discard the unsaved text and start a new one?': '当前文本尚未保存，放弃后新建？',

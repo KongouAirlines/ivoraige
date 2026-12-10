@@ -86,7 +86,7 @@ function errorText(error) {
 
 export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersion, projectCandidateVersion,
   settings, servicePreference, servicePreferenceLoading, servicePreferenceError,
-  updateServicePreference, previewSettingsTarget, interactive = true }) {
+  updateServicePreference, previewSettingsTarget, interactive = true, onWorkspaceDirtyChange }) {
   const { t, languageName, number } = useLocale()
   const [saved] = useState(() => readSession(dataDomainRef))
   const [session, setSession] = useState(saved)
@@ -243,12 +243,18 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     return () => { alive.current = false; rewriteRequest.current?.abort() }
   }, [])
 
+  const hasUnsavedText = Boolean(dirty || manual || (source.trim() && (!session || differs)))
+  useLayoutEffect(() => {
+    onWorkspaceDirtyChange?.(hasUnsavedText)
+    return () => onWorkspaceDirtyChange?.(false)
+  }, [hasUnsavedText, onWorkspaceDirtyChange])
+
   useEffect(() => {
-    if (!dirty && !manual && !(source.trim() && (!session || differs))) return
+    if (!hasUnsavedText) return
     const before = event => { event.preventDefault(); event.returnValue = '' }
     window.addEventListener('beforeunload', before)
     return () => window.removeEventListener('beforeunload', before)
-  }, [dirty, manual, source, session, differs])
+  }, [hasUnsavedText])
 
   useLayoutEffect(() => {
     rewriteRequest.current?.abort(); rewriteRequest.current = null
