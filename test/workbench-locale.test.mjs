@@ -111,7 +111,21 @@ test('two workbench windows adopt the committed locale and retain the open edito
   assert.deepEqual([...main.calls, ...settings.calls].filter(call => call.method !== 'GET'),
     [{ path: '/settings/locale', method: 'PATCH' }, { path: '/settings/locale', method: 'PATCH' }])
 
-  main.window.location.hash = '#/documents'
+  const destination = main.document.querySelector('.workspace-nav a[href="#/documents"]')
+  assert.ok(destination, 'workspace destination is linked')
+  const leavePrompts = []
+  let discard = false
+  main.window.confirm = message => { leavePrompts.push(message); return discard }
+  destination.click()
+  await until(() => leavePrompts.length === 1, 'leaving a dirty editor prompts')
+  assert.equal(main.window.location.hash, '#/translate')
+  assert.equal(main.document.querySelector('#ordinary-source'), editor)
+  assert.equal(editor.value, '未保存 Δ draft')
+
+  discard = true
+  destination.click()
+  await until(() => main.window.location.hash === '#/documents', 'confirmed navigation leaves the editor')
+  assert.deepEqual(leavePrompts, Array(2).fill('Discard unsaved text and leave?'))
   await until(() => main.document.querySelector('.doc-grid a')?.textContent.includes(document.title), 'standalone library loads')
   assert.equal(main.document.querySelector('.page h1').textContent, 'Documents')
   assert.ok(main.document.querySelector('.doc-grid a').href.endsWith('#/workbench/' + document.id))
