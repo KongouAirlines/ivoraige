@@ -111,6 +111,34 @@ test('HTTP owns a versioned global default; explicit models stay explicit, clear
   assert.equal(f.app.settings.resolve().timeoutSource, 'built-in')
 })
 
+test('runtime settings reject drafts from a previous host and accept the current revision', async t => {
+  const f = await fixture(t)
+  const initial = await f.read()
+  const saved = await f.update(9000, initial.revision)
+  assert.equal(saved.status, 200)
+  const beforeRestart = saved.body.settings
+  await f.open()
+  const reopened = await f.read()
+  assert.equal(reopened.translationTimeout.overrideMs, 9000)
+
+  for (const revision of [initial.revision, beforeRestart.revision]) {
+    const stale = await f.update(8000, revision)
+    assert.equal(stale.status, 409)
+    assert.equal(stale.body.error.code, 'CONFLICT')
+    assert.equal(stale.body.error.details.actual, reopened.revision)
+    assert.deepEqual(await f.read(), reopened)
+  }
+
+  const legacy = await f.update(8000, 0)
+  assert.equal(legacy.status, 409)
+  assert.equal(legacy.body.error.code, 'CONFLICT')
+  assert.deepEqual(await f.read(), reopened)
+
+  const fresh = await f.update(7000, reopened.revision)
+  assert.equal(fresh.status, 200)
+  assert.equal(fresh.body.settings.translationTimeout.overrideMs, 7000)
+})
+
 function output(response, message) {
   response.writeHead(200, { 'content-type': 'text/event-stream' })
   response.end([

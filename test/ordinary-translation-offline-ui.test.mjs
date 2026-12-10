@@ -73,3 +73,64 @@ test('ordinary translation is reachable, does not auto-send and saves manual tex
   await until(() => accepted)
   assert.deepEqual(writes[2].slice(0, 2), ['POST', '/api/revisions/rev.1/accept'])
 })
+
+for (const exit of ['link', 'back']) {
+  test(`unsaved translation survives canceling workspace exit via ${exit}`, async t => {
+    const { window } = new JSDOM(html, { url: 'http://localhost/#/', runScripts: 'outside-only', pretendToBeVisual: true })
+    const { document } = window
+    t.after(() => window.close())
+    window.structuredClone = structuredClone
+    window.TextEncoder = TextEncoder
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+    window.EventSource = class { addEventListener() {} close() {} }
+    window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+    window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+    window.fetch = async url => {
+      const path = String(url).split('?')[0]
+      const payload = path === '/api/capabilities'
+        ? { features: ['documents', 'tasks'], inputFormats: ['txt'], operations: [], settingsPages: [] }
+        : { items: [], nextCursor: null }
+      return { ok: true, status: 200, json: async () => payload }
+    }
+    let confirms = 0
+    let discard = false
+    window.confirm = () => { confirms++; return discard }
+    mockOwnerSession(window)
+    window.eval(bundle)
+    ;(await until(() => document.querySelector('nav a[href="#/translate"]'))).click()
+    const node = await until(() => document.querySelector('#ordinary-source:not(:disabled)'))
+    const input = async (element, value) => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(element, value)
+      element.dispatchEvent(new window.Event('input', { bubbles: true }))
+      // A controlled rerender must commit the input before issuing another navigation.
+      await delay(30)
+      assert.equal(element.value, value)
+    }
+    await input(node, 'An unsaved sentence.')
+    await input(document.querySelector('#ordinary-result'), '一段未保存的译文。')
+
+    if (exit === 'link') {
+      document.querySelector('a[href="#/settings"]').click()
+      await until(() => document.querySelector('dialog[open]'))
+      assert.equal(confirms, 0)
+      window.history.back()
+      await until(() => window.location.hash === '#/translate' && !document.querySelector('dialog[open]'))
+      assert.equal(document.querySelector('#ordinary-source'), node)
+    }
+
+    const leave = () => exit === 'link'
+      ? document.querySelector('nav a[href="#/"]').click()
+      : window.history.back()
+    leave()
+    await until(() => confirms === 1 && window.location.hash === '#/translate')
+    assert.equal(document.querySelector('#ordinary-source').value, 'An unsaved sentence.')
+    assert.equal(document.querySelector('#ordinary-result').value, '一段未保存的译文。')
+
+    discard = true
+    leave()
+    await until(() => confirms === 2 && !document.querySelector('#ordinary-source'))
+    ;(await until(() => document.querySelector('nav a[href="#/translate"]'))).click()
+    assert.equal((await until(() => document.querySelector('#ordinary-source'))).value, '')
+    assert.equal(confirms, 2)
+  })
+}
