@@ -1426,6 +1426,8 @@ function App({ dataDomainRef, ownerGeneration }) {
   const restoringRef = useRef(null)
   const handlingRef = useRef(false)
   const guardRef = useRef({ dirty: false, busy: false })
+  const workspaceDirty = useRef(false)
+  const onWorkspaceDirtyChange = useCallback(dirty => { workspaceDirty.current = dirty }, [])
   const [settingsRuntime] = useState(() =>
     createSettingsRuntime({ general: GeneralSettings, models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
   )
@@ -1466,16 +1468,21 @@ function App({ dataDomainRef, ownerGeneration }) {
     )
   }, [confirmDiscard])
 
+  const allowWorkspaceExit = useCallback((current, next) =>
+    current.background === next.background || !workspaceDirty.current ||
+    window.confirm(t('Discard unsaved text and leave?')), [t])
+
   const moveSettings = useCallback(
     async (next, { replace = false, confirmed = false } = {}) => {
       next = hashRoute(next)
       if (catalogExists.current) next = canonicalPluginPath(next)
       if (settingsOnly && !isSettingsPath(next)) return
       const current = locationRef.current
-      if (next === current.path) return
+      if (next === current.path || restoringRef.current !== null) return
       if (isSettingsOverlayPath(current.path) && !confirmed &&
         !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) && !(await allowSettingsExit())) return
       const state = settingsLocation(current, next)
+      if (locationRef.current !== current || !allowWorkspaceExit(current, state)) return
       const meta = nextSettingsHistory(historyRef.current, current, next, replace)
       history[replace ? 'replaceState' : 'pushState'](
         settingsHistoryState(history.state, meta),
@@ -1486,7 +1493,7 @@ function App({ dataDomainRef, ownerGeneration }) {
       locationRef.current = state
       setLocationState(state)
     },
-    [allowSettingsExit]
+    [allowSettingsExit, allowWorkspaceExit]
   )
 
   useEffect(() => {
@@ -1574,6 +1581,9 @@ function App({ dataDomainRef, ownerGeneration }) {
           target = nextSettingsHistory(previous, current, next)
           history.replaceState(settingsHistoryState(history.state, target), '')
         }
+        // A single hash traversal can emit both popstate and hashchange.
+        // Until canceled navigation has been reversed, ignore its duplicate event.
+        if (restoringRef.current !== null && restoringRef.current !== target.index) return
         const confirmedTraversal = restoringRef.current === target.index
         if (confirmedTraversal) {
           restoringRef.current = null
@@ -1583,18 +1593,20 @@ function App({ dataDomainRef, ownerGeneration }) {
           historyRef.current = target
           return
         }
-        if (
-          isSettingsOverlayPath(current.path) &&
-          !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) &&
-          !confirmedTraversal &&
-          !(await allowSettingsExit())
-        ) {
+        const state = settingsLocation(current, next)
+        const exitsSettings = isSettingsOverlayPath(current.path) &&
+          !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next)
+        if (!confirmedTraversal &&
+          ((exitsSettings && !(await allowSettingsExit())) || !allowWorkspaceExit(current, state))) {
           const delta = reverseSettingsTraversal(previous, target)
-          restoringRef.current = previous.index
-          if (delta) history.go(delta)
+          if (delta) {
+            restoringRef.current = previous.index
+            history.go(delta)
+          } else {
+            history.replaceState(settingsHistoryState(history.state, previous), '', `#${current.path}`)
+          }
           return
         }
-        const state = settingsLocation(current, next)
         historyRef.current = target
         locationRef.current = state
         setLocationState(state)
@@ -1608,7 +1620,7 @@ function App({ dataDomainRef, ownerGeneration }) {
       window.removeEventListener('popstate', sync)
       window.removeEventListener('hashchange', sync)
     }
-  }, [allowSettingsExit])
+  }, [allowSettingsExit, allowWorkspaceExit])
 
   useEffect(() => {
     let alive = true
@@ -1724,6 +1736,7 @@ function App({ dataDomainRef, ownerGeneration }) {
               model={entryReadError ? null : initialTranslationModel(translationSettings.value, translationPreference, canChooseService)}
               languages={translationPreference.languages ?? defaultTranslationEntry.languages}
               version={ordinarySettingsVersion} loading={entryPending || translationSettings.loading}
+              contextError={entryReadError || translationSettings.error}
               grant={previewEntryGrant} setGrant={grantEntryPreview} revokeGrant={revokeEntryPreview} /> : undefined,
             mount: ordinaryEditor ? setPreviewSettingsTarget : undefined,
             entry: supportsEntryPreference ? { preference: translationPreference, settings: translationSettings,
@@ -1806,7 +1819,8 @@ function App({ dataDomainRef, ownerGeneration }) {
                 servicePreferenceLoading={entryPending} servicePreferenceError={entryWriteError || entryReadError}
                 updateServicePreference={updateTranslationPreference}
                 previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen}
-                entryPreviewGrant={previewEntryGrant} revokeEntryPreview={revokeEntryPreview} />
+                entryPreviewGrant={previewEntryGrant} revokeEntryPreview={revokeEntryPreview}
+                onWorkspaceDirtyChange={onWorkspaceDirtyChange} />
             ) : projectLocation && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
                 captureRouteVisit={captureRouteVisit} epoch={epoch} candidateVersion={candidateVersion}

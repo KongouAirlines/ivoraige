@@ -86,10 +86,11 @@ function errorText(error) {
 
 export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersion, projectCandidateVersion,
   settings, servicePreference, servicePreferenceLoading, servicePreferenceError,
-  updateServicePreference, previewSettingsTarget, interactive = true, entryPreviewGrant, revokeEntryPreview }) {
+  updateServicePreference, previewSettingsTarget, interactive = true, entryPreviewGrant, revokeEntryPreview, onWorkspaceDirtyChange }) {
   const { t, languageName, number } = useLocale()
   const [saved] = useState(() => readSession(dataDomainRef))
-  const [entryGrant] = useState(() => entryPreviewGrant)
+  const [entryGrant, setEntryGrant] = useState(() => entryPreviewGrant)
+  const [freshText, setFreshText] = useState(!saved)
   const [session, setSession] = useState(saved)
   const [source, setSource] = useState('')
   const [sourceLang, setSourceLang] = useState(saved?.sourceLang ?? defaultTranslationLanguages.source)
@@ -189,8 +190,8 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const preview = previewConfig.value?.request === previewRequest ? previewConfig.value?.preview : null
   const basePolicy = previewPolicyKey(preview, previewModel, sourceLang, targetLang)
   const previewPolicy = basePolicy && JSON.stringify([basePolicy, session?.docId ?? ''])
-  const entryGrantCurrent = !saved?.docId && !session?.docId && entryGrant && entryGrant.id === entryPreviewGrant?.id
-  const entryGrantEnabled = Boolean(entryGrantCurrent && entryGrant.policy === basePolicy)
+  const entryGrantCurrent = freshText && !session && entryGrant && entryGrant.id === entryPreviewGrant?.id
+  const entryGrantEnabled = Boolean(languageReady && entryGrantCurrent && entryGrant.policy === basePolicy)
   const previewStamp = JSON.stringify([previewPolicy, source])
   previewRef.current = interactive ? previewStamp : null
   const previewEnabled = Boolean(previewPolicy && (previewConsent === previewPolicy || entryGrantEnabled))
@@ -245,12 +246,18 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     return () => { alive.current = false; rewriteRequest.current?.abort() }
   }, [])
 
+  const hasUnsavedText = Boolean(dirty || manual || (source.trim() && (!session || differs)))
+  useLayoutEffect(() => {
+    onWorkspaceDirtyChange?.(hasUnsavedText)
+    return () => onWorkspaceDirtyChange?.(false)
+  }, [hasUnsavedText, onWorkspaceDirtyChange])
+
   useEffect(() => {
-    if (!dirty && !manual && !(source.trim() && (!session || differs))) return
+    if (!hasUnsavedText) return
     const before = event => { event.preventDefault(); event.returnValue = '' }
     window.addEventListener('beforeunload', before)
     return () => window.removeEventListener('beforeunload', before)
-  }, [dirty, manual, source, session, differs])
+  }, [hasUnsavedText])
 
   useLayoutEffect(() => {
     rewriteRequest.current?.abort(); rewriteRequest.current = null
@@ -421,6 +428,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     if (!dirty && (manual || (!session?.docId && source.trim()) || differs) && !globalThis.confirm(t('Discard the unsaved text and start a new one?'))) return
     guardChange(() => {
       suspendPreview()
+      setFreshText(true); setEntryGrant(entryPreviewGrant)
       original.current = null
       setSource(''); setManual(''); setUnitId(''); setUnits([]); setDocument(null)
       setPollError(''); setTask(null); remember(null); setLanguageReady(false)

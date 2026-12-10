@@ -20,7 +20,7 @@ const capabilities = {
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false,
+function fixture({ hash = '#/workbench/doc', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -30,6 +30,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
   const calls = []
   const streams = [], snapshots = []
   let failures = modelReadFails
+  let previewFailures = previewReadFails
   let mcpEnabled = false
   let settings = structuredClone(initialSettings)
   let entry = { mode: 'remember', fixed: null, last: null, ...translationPreference }
@@ -101,6 +102,8 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
     }
     else if (path === '/ordinary/preview' && options.method === 'POST') data = { text: '预览译文' }
     else if (path.startsWith('/ordinary/preview?') && options.method !== 'POST') {
+      if (previewFailures-- > 0) return { ok: false, status: 503,
+        json: async () => ({ error: { message: 'temporary preview read failure' } }) }
       const q = new URL(path, 'http://localhost').searchParams
       data = { preview: { connectionId: q.get('connectionId'), model: q.get('model'),
         destination: 'http://127.0.0.1:8042/v1', revision: String(settings.revisions.selected) } }
@@ -896,7 +899,47 @@ test('armed default preview does not send restored text, and previous-owner cons
       assert.ok(calls.some(call => call.path.startsWith('/ordinary/preview?')))
       assert.equal(writes(calls).filter(call => call.path === '/ordinary/preview').length, 0)
     }
+    const doc = restored.window.document
+    click(restored.window, [...doc.querySelectorAll('.ordinary-translation button')]
+      .find(button => button.textContent === '新建文本'))
+    const freshInput = await until(() => doc.querySelector('#ordinary-source')?.value === '' &&
+      doc.querySelector('#ordinary-source'), 'new text did not clear the restored text')
+    setInput(restored.window, freshInput, 'New text after restore')
+    const call = await until(() => writes(restored.calls).find(call => call.path === '/ordinary/preview'),
+      'pre-armed preview did not resume for an explicitly new text')
+    assert.deepEqual(JSON.parse(call.body), { revision: '1', confirmed: true, sourceText: 'New text after restore',
+      sourceLang: 'ja', targetLang: 'en', modelRef: alternateService })
   } finally { restored.close(); restarted.close() }
+})
+
+test('a temporary preview metadata error keeps an existing grant visible and revocable', async () => {
+  const languages = { source: 'ja', target: 'en' }
+  const policy = JSON.stringify([alternateService.connectionId, alternateService.model,
+    'http://127.0.0.1:8042/v1', '1', languages.source, languages.target])
+  const app = fixture({ hash: '#/settings/translation/preview', operations: translationOps,
+    features: translationFeatures, initialSettings: translationServiceFixtures, languages: ['en'],
+    translationPreference: { mode: 'fixed', fixed: alternateService, languages }, previewReadFails: 1,
+    entryPreviewGrant: { generation: 'test-generation', id: 'existing', policy } })
+  const { window, calls } = app
+  const doc = window.document
+  try {
+    await until(() => doc.body.textContent.includes('temporary preview read failure'), 'preview read did not fail')
+    const section = doc.querySelector('[aria-label="Live preview for new text"]')
+    const control = section.querySelector('[role="switch"]')
+    assert.match(section.textContent, /cannot verify/i)
+    assert.equal(control.getAttribute('aria-checked'), 'true')
+    assert.equal(control.disabled, false)
+    click(window, control)
+    await until(() => control.getAttribute('aria-checked') === 'false', 'preview grant was not revoked')
+    assert.equal(control.disabled, true, 'cannot grant consent without live route details')
+    click(window, doc.querySelector('button[aria-label="Close settings"]'))
+    await until(() => !doc.querySelector('dialog[open]'), 'could not return to home')
+    click(window, doc.querySelector('.workspace-nav a[href="#/translate"]'))
+    const input = await until(() => doc.querySelector('#ordinary-source'), 'new editor is missing')
+    setInput(window, input, 'No preview after revocation')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.equal(writes(calls).filter(call => call.path === '/ordinary/preview').length, 0)
+  } finally { app.close() }
 })
 
 test('shared connection edit puts impact before mutation, and a formal reference blocks removal', async () => {
