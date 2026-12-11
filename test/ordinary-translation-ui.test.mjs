@@ -109,23 +109,33 @@ test('standalone text directly displays a complete result and can join the same 
   assert.match(href.hash, /[?]task=/)
 })
 
-test('saving the original does not turn a quick text edit into a draft or dispatch a model', async t => {
+test('saving handwritten translation persists drafts without accepting them or invoking a model', async t => {
   const f = await setup(t, { model: false })
-  const manual = '手写译文。\n\n第二段。'
-  await until(() => f.button('保存原文') && !f.ui.querySelector('#ordinary-result').disabled)
-  f.input('#ordinary-source', 'Manual source\n\nSecond paragraph')
-  f.input('#ordinary-result', manual)
+  const source = 'Manual source\n\nSecond paragraph'
+  const handwritten = ['手写译文。', '第二段。']
+  await until(() => f.button('保存文本') && !f.ui.querySelector('#ordinary-result').disabled)
+  f.input('#ordinary-source', source)
+  f.input('#ordinary-result', handwritten.join('\n\n'))
   assert.deepEqual(f.writes.filter(path => !['/api/host/session', '/api/host/session/refresh'].includes(path)), [])
-  const save = await until(() => f.button('保存原文') && !f.button('保存原文').disabled && f.button('保存原文'))
+
+  const save = await until(() => {
+    const button = f.button('保存文本')
+    return button && !button.disabled && button
+  })
   save.click()
   const doc = await until(() => f.app.records.listDocuments()[0])
-  const units = f.app.records.listUnits(doc.id, { targetLang: 'zh-CN' })
-  assert.equal(units.length, 2)
-  assert.ok(units.every(unit => !unit.acceptedRevisionId && !unit.draftRevisionId))
-  assert.equal(f.ui.querySelector('#ordinary-result').value, manual)
-  assert.equal(f.button('下载译文').disabled, false)
+  const options = { docId: doc.id, targetLang: 'zh-CN' }
+  const units = f.app.records.listUnits(doc.id, options)
+  assert.deepEqual(units.map(unit => unit.sourceText), source.split('\n\n'))
+  const revisions = await until(() => {
+    const rows = units.map(unit => f.app.records.getUnit(unit.id, options))
+    return rows.every(row => row.draft) && rows
+  })
+  assert.deepEqual(revisions.map(row => row.draft.text), handwritten)
+  assert.ok(revisions.every(row => row.draft.origin === 'human' && !row.accepted))
+  await until(() => f.ui.querySelector('#ordinary-result').value === handwritten[0])
   assert.deepEqual(f.messages, [])
-  assert.equal(f.writes.some(path => path.endsWith('/translate')), false)
+  assert.equal(f.writes.some(path => /\/(translate|accept)$/.test(path)), false)
 })
 
 // Intentionally mock the HTTP boundary in interaction tests, so request shape,
