@@ -22,7 +22,7 @@ const modelSettings = { selected: null, savedModels: [], routes: {}, credentials
 
 function fixture({ hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
-  translationPreference, ordinarySession, entryPreviewGrant, languages = ['zh-CN'] } = {}) {
+  translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: `http://localhost/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -112,6 +112,11 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
       if (options.method === 'PATCH') entry = { ...entry, ...JSON.parse(options.body) }
       data = { preference: entry }
     }
+    else if (completeTranslation && path === '/documents/import') data = { document: { id: 'doc' } }
+    else if (completeTranslation && path === '/documents/doc/translate') data = { taskId: 'task.translation' }
+    else if (completeTranslation && path === '/tasks/task.translation') data = { task: {
+      id: 'task.translation', kind: 'translate', state: 'succeeded', result: { document: { id: 'doc' } },
+    } }
     else if (path === '/documents/doc') data = { document: {
       id: 'doc', projectId: 'fixture-project', title: 'Test document', language: 'en', format: 'txt', unitCount: 1,
       availableOutputs: ['md'],
@@ -929,6 +934,49 @@ test('accepting one fresh preview pauses that text without revoking the next tex
     type(await open(), 'Third draft after revocation')
     await new Promise(resolve => setTimeout(resolve, 725))
     assert.equal(posts().length, 2)
+  } finally { app.close() }
+})
+
+test('after Translate the editor Settings can revoke new-text preview before New text', async () => {
+  const languages = { source: 'ja', target: 'en' }
+  const policy = JSON.stringify([alternateService.connectionId, alternateService.model,
+    'http://127.0.0.1:8042/v1', '1', languages.source, languages.target])
+  const app = fixture({ hash: '#/translate', operations: [...translationOps, { id: 'translate', available: true }],
+    features: translationFeatures, initialSettings: translationServiceFixtures, languages: ['en'],
+    translationPreference: { mode: 'fixed', fixed: alternateService, languages },
+    entryPreviewGrant: { generation: 'test-generation', id: 'existing', policy }, completeTranslation: true })
+  const { window, calls } = app
+  const doc = window.document
+  const posts = () => writes(calls).filter(call => call.path === '/ordinary/preview')
+  const btn = name => [...doc.querySelectorAll('.ordinary-translation button')]
+    .find(button => button.textContent === name && !button.disabled)
+  try {
+    const source = await until(() => doc.querySelector('#ordinary-source:not([disabled])'), 'editor did not open')
+    setInput(window, source, 'First draft before Translate')
+    await until(() => posts()[0], 'first preview did not send')
+    click(window, await until(() => btn('Translate'), 'Translate is not available'))
+    await until(() => btn('New text') && writes(calls).some(call => call.path === '/documents/doc/translate'),
+      'the translated text did not become a saved session')
+
+    click(window, doc.querySelector('.ordinary-service a[href="#/settings/translation/preview"]'))
+    const control = await until(() => doc.querySelector('[aria-label="Live preview for this text"] [role="switch"]'),
+      'editor preview settings did not open')
+    assert.equal(control.getAttribute('aria-checked'), 'true', 'permission survives Translate even though this text is paused')
+    assert.equal(control.disabled, false)
+    assert.match(doc.querySelector('[aria-label="Live preview for this text"]').textContent, /Permission still applies to matching new texts/)
+    click(window, control)
+    await until(() => control.getAttribute('aria-checked') === 'false', 'permission was not revoked')
+    assert.equal(window.localStorage.getItem('ivoraige.entry-preview.test-domain'), null)
+    click(window, doc.querySelector('button[aria-label="Close settings"]'))
+    await until(() => !doc.querySelector('dialog[open]'), 'settings did not close')
+    click(window, btn('New text'))
+    const fresh = await until(() => {
+      const input = doc.querySelector('#ordinary-source:not([disabled])')
+      return input?.value === '' && input
+    }, 'New text did not clear the previous session')
+    setInput(window, fresh, 'Do not send after turning it off')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.deepEqual(posts().map(call => JSON.parse(call.body).sourceText), ['First draft before Translate'])
   } finally { app.close() }
 })
 

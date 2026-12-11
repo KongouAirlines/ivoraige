@@ -190,14 +190,15 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     detail?.draft?.id ?? detail?.accepted?.id ?? null, modelChoice, settingsVersion,
     settings.value?.revisions?.routes, settings.value?.revisions?.selected])
   formalRef.current = editIdentity
-  const wholeData = useRemote(() => whole && units.length > 1 && session?.docId && !differs
+  const showWhole = !direct && whole && !differs
+  const wholeData = useRemote(() => showWhole && units.length > 1 && session?.docId
     ? Promise.all(units.map(async item => {
       const row = await detailFor(session.docId, item.id, session.targetLang)
       const list = row.draft && row.draft.origin !== 'human' ?
         await allPages('/units/' + enc(item.id) + '/revisions', { targetLang: session.targetLang }) : []
       return { ...row, visibleText: visibleText(row, list), hasSavedDraft: Boolean(savedDraft(row, list)) }
     }))
-    : Promise.resolve(null), [whole, session?.docId, session?.targetLang, units, differs, wholeTick])
+    : Promise.resolve(null), [showWhole, session?.docId, session?.targetLang, units, wholeTick])
 
   const preview = previewConfig.value?.request === previewRequest ? previewConfig.value?.preview : null
   const basePolicy = previewPolicyKey(preview, previewModel, sourceLang, targetLang)
@@ -207,7 +208,9 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const previewStamp = JSON.stringify([previewPolicy, source])
   previewRef.current = interactive ? previewStamp : null
   const previewEnabled = Boolean(previewPolicy && (previewConsent === previewPolicy || (entryGrantEnabled && !entryPreviewPaused)))
-  const previewAuthorized = previewEnabled || entryGrantEnabled
+  // A translated or restored document cannot inherit a grant for new text,
+  // but Settings must still show and allow revoking that live host grant.
+  const previewAuthorized = previewEnabled || Boolean(entryPreviewGrant)
   const previewAvailable = canPreview && !previewConfig.loading && !previewConfig.error && Boolean(previewPolicy)
   const previewSourceOK = sourceLang !== targetLang && source.trim() && source.length <= 16000
 
@@ -495,6 +498,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function translate(scope = 'all') {
     if (canDirect && (dirty || manual.trim()) && !globalThis.confirm(t('The translation has manual edits. Translating again replaces them. Continue?'))) return
     return act('translate', async () => {
+      if (canDirect) setWhole(false)
       const current = await ensureDocument()
       if (!current) return
       const { taskId } = await post('/documents/' + enc(current.docId) + '/translate', {
@@ -709,15 +713,15 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       <section className="ordinary-preview-controls" aria-label={t('Live preview for this text')}>
         <PreviewSwitch preview={preview} checked={previewAuthorized} loading={previewConfig.loading && Boolean(previewModel)}
           disabled={!previewAuthorized && (!languageReady || !previewAvailable || inProgress || sourceLang === targetLang)}
-          error={previewConfig.error} onChange={enabled => {
+          error={previewConfig.error} unverifiedGrant={Boolean(entryPreviewGrant)} onChange={enabled => {
             if (enabled) {
               setPreviewConsent(previewPolicy); setPreviewError(''); setPreviewPhase('idle')
             } else {
-              if (entryGrantCurrent) revokeEntryPreview?.(entryGrant)
+              if (entryPreviewGrant) revokeEntryPreview?.(entryPreviewGrant)
               pausePreview()
             }
           }} />
-        {entryGrantEnabled && entryPreviewPaused && !previewEnabled &&
+        {entryPreviewGrant && !previewEnabled &&
           <p className="hint">{t('Preview is paused for this text. Permission still applies to matching new texts.')}</p>}
       </section>, previewSettingsTarget)}
     {interactive && (previewEnabled || previewError) && <section className="ordinary-preview" aria-label={t('Live preview results')}>
@@ -738,7 +742,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         </section>}
       </section>}
     {copied && <p role="status">{copied}</p>}
-    {whole && !differs && <section className="ordinary-history" aria-label={t('Full translation')}>
+    {showWhole && <section className="ordinary-history" aria-label={t('Full translation')}>
       <h2>{t('Full translation')}</h2>
       {wholeData.loading && <p role="status">{t('Loading translated segments…')}</p>}
       {wholeData.error && <ErrorBox message={wholeData.error} onRetry={() => setWholeTick(value => value + 1)} />}
