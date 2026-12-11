@@ -185,7 +185,11 @@ test('real replacement HTTP operation calls only the chosen provider route', asy
   const { join } = await import('node:path')
   const { createServer } = await import('node:http')
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-rewrite-operation-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cleanup = []
+  t.after(async () => {
+    try { for (const close of cleanup.reverse()) await close() }
+    finally { await rm(dir, { recursive: true, force: true }) }
+  })
   const calls = []
   const mock = createServer(async (req, res) => {
     const chunks = []
@@ -198,9 +202,9 @@ test('real replacement HTTP operation calls only the chosen provider route', asy
     ].map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n')
   })
   await new Promise((resolve, reject) => { mock.once('error', reject); mock.listen(0, '127.0.0.1', resolve) })
-  t.after(() => new Promise(resolve => { mock.close(resolve); mock.closeAllConnections() }))
+  cleanup.push(() => new Promise(resolve => { mock.close(resolve); mock.closeAllConnections() }))
   const app = await createApp({ store: join(dir, 'records.sqlite'), settingsDir: join(dir, 'settings') })
-  t.after(() => app.dispose())
+  cleanup.push(() => app.dispose())
   const provider = (connectionId, model, select) => ({ provider: connectionId, model, select,
     api: 'openai-completions', baseURL: `http://127.0.0.1:${mock.address().port}/${connectionId}/v1`,
     contextWindow: 8192, maxTokens: 512, credentialRef: 'LOCAL_ORDINARY_REWRITE_KEY' })
@@ -210,7 +214,7 @@ test('real replacement HTTP operation calls only the chosen provider route', asy
   const { document } = await app.records.importDocument({ format: 'txt', content: 'A red apple.' }, { language: 'en' })
   const [unit] = app.records.listUnits(document.id, { targetLang: 'zh' })
   const endpoint = await serve(app, { port: 0, mcp: false })
-  t.after(() => endpoint.close())
+  cleanup.push(() => endpoint.close())
   const request = { ...input, docId: document.id, unitId: unit.id, baseRevisionId: null }
   const post = body => fetch(endpoint.url + '/api/ordinary/candidate', { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
