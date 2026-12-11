@@ -142,18 +142,20 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const has = id => capabilities?.operations?.some(op => op.id === id && op.available)
   const canGetSettings = has('getSettings')
   const canPreview = has('getOrdinaryPreview') && has('ordinaryPreview')
-  const direct = has('listDirectTranslationUnits')
-  const directId = direct && session?.docId && session?.directTaskId ? session.directTaskId : ''
-  const directData = useRemote(() => directId
+  const canDirect = has('listDirectTranslationUnits')
+  const differs = Boolean(original.current && (source !== original.current.source || sourceLang !== original.current.sourceLang || targetLang !== original.current.targetLang))
+  const directId = session?.docId && session?.directTaskId ? session.directTaskId : ''
+  // Direct capability determines new runs; only an actual direct result changes the editor.
+  const direct = Boolean(directId && !differs)
+  const directData = useRemote(() => canDirect && directId
     ? allPages('/documents/' + enc(session.docId) + '/direct-translations/' + enc(directId) + '/units')
       .then(rows => ({ id: directId, text: rows.map(row => row.readableText ?? row.text).join('\n\n') }))
-    : Promise.resolve(null), [directId, session?.docId, retry])
+    : Promise.resolve(null), [canDirect, directId, session?.docId, retry])
   const directText = directData.value?.id === directId ? directData.value.text : ''
   const taskId = session?.taskId
   const pending = !!taskId && (!task || active.has(task.state) || (task.state === 'succeeded' && !pollError))
   const running = pending && task?.state !== 'paused'
   const inProgress = !!busy || running
-  const differs = Boolean(original.current && (source !== original.current.source || sourceLang !== original.current.sourceLang || targetLang !== original.current.targetLang))
   const unit = units.find(item => item.id === unitId)
   const draft = savedDraft(detail, history)
   const candidate = detail?.draft && detail.draft.origin !== 'human' && detail.draft.id !== candidateId ? detail.draft : null
@@ -181,7 +183,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     setModelChoice(serviceKey(preferred))
   }, [permitsOverrides, modelChoice, settings.loading, settings.value, servicePreferenceLoading, servicePreferenceError, servicePreference, defaultModel])
   const editIdentity = JSON.stringify([session?.docId, unitId, source, sourceLang, targetLang, edit,
-    detail?.draft?.id ?? detail?.accepted?.id ?? null, settingsVersion,
+    detail?.draft?.id ?? detail?.accepted?.id ?? null, modelChoice, settingsVersion,
     settings.value?.revisions?.routes, settings.value?.revisions?.selected])
   formalRef.current = editIdentity
   const wholeData = useRemote(() => whole && units.length > 1 && session?.docId && !differs
@@ -275,7 +277,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   async function propose(mode) {
-    if (!range || !detail || !session?.docId || rewriteRequest.current || differs) return
+    if (!canRewrite || !session?.docId || rewriteRequest.current) return
     const { start, end } = range
     if (end - start > (mode === 'word' ? 256 : 2048) || /[\r\n]/.test(edit.slice(start, end))) {
       setError('Select a word, phrase or sentence on a single line.'); return
@@ -289,6 +291,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         mode, docId: session.docId, unitId, targetLang,
         baseRevisionId: detail.draft?.id ?? detail.accepted?.id ?? null,
         draftText: before, start, end,
+        ...(permitsOverrides && runModel ? { modelRef: modelReference(runModel) } : {}),
         ...(instruction.trim() ? { instruction: instruction.trim() } : {}),
       }, ref.signal)
       if (alive.current && !ref.signal.aborted && formalRef.current === stamp && rewriteRequest.current === ref)
@@ -371,7 +374,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
           if (!docId) throw new Error('The task finished without a document to open.')
           const next = { ...session, docId, taskId: '',
             ...(latest.mode === 'direct' ? { directTaskId: latest.id } : {}) }
-          if (latest.mode === 'direct') setDirectEdit(null)
+          if (latest.mode === 'direct') { setDirectEdit(null); setManual('') }
           await hydrate(next, session.unitId, { restore: !original.current, valid: () => !stopped })
           if (stopped) return
           remember(next)
@@ -473,13 +476,13 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   function translate(scope = 'all') {
-    if (direct && dirty && !globalThis.confirm(t('The translation has manual edits. Translating again replaces them. Continue?'))) return
+    if (canDirect && (dirty || manual.trim()) && !globalThis.confirm(t('The translation has manual edits. Translating again replaces them. Continue?'))) return
     return act('translate', async () => {
       const current = await ensureDocument()
       if (!current) return
       const { taskId } = await post('/documents/' + enc(current.docId) + '/translate', {
-        targetLang: current.targetLang, mode: direct ? 'direct' : 'careful',
-        ...(!direct && scope === 'unit' && unitId ? { unitIds: [unitId] } : {}),
+        targetLang: current.targetLang, mode: canDirect ? 'direct' : 'careful',
+        ...(!canDirect && scope === 'unit' && unitId ? { unitIds: [unitId] } : {}),
         ...(permitsOverrides && runModel ? { modelRef: { connectionId: runModel.connectionId, model: runModel.model } } : {}),
       })
       if (!taskId) throw new Error('No translation task ID was returned. Check the task history.')
@@ -566,7 +569,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function guardProjectLink(event) {
     if (dirty && !globalThis.confirm(t('Manual translation edits stay in this page. You can download them first. Leave anyway?'))) event.preventDefault()
   }
-  const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun && (direct || !dirty)
+  const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun && (canDirect || !dirty)
   function chooseService(key) {
     const next = runChoices.find(item => item.key === key)
     if (!next || key === modelChoice) return
@@ -576,7 +579,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     updateServicePreference?.({ last: modelReference(next) })
   }
   const canRewrite = has('ordinaryCandidate') && detail && range && !differs && !inProgress &&
-    !(settings.value && !defaultModel)
+    !invalidRun && !(settings.value && !destination)
   const wholeRows = !wholeData.loading && !wholeData.error && !differs && wholeData.value || []
   const wholeRowText = row => row.unit.id === unitId && detail ? edit : row.visibleText
   const wholeText = wholeRows.map(wholeRowText).filter(text => text.trim()).join('\n\n')
@@ -658,19 +661,23 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
           placeholder={t('Edit the translation here')} onSelect={selectRange} onPointerUp={selectRange} onKeyUp={selectRange} />
         <div className="ordinary-controls ordinary-pane-actions">
           <Button variant="secondary" disabled={!output} onClick={() => copy(output)}>{t('Copy translation')}</Button>
-          {direct && <Button variant="secondary" disabled={!output} onClick={downloadText}>{t('Download translation')}</Button>}
+          {canDirect && <Button variant="secondary" disabled={!output} onClick={downloadText}>{t('Download translation')}</Button>}
           {!direct && units.length > 1 && !differs &&
             <Button variant="secondary" onClick={() => setWhole(value => !value)}>{t(whole ? 'Hide full text' : 'View full text')}</Button>}
           {detail && !differs && <Button variant="secondary" disabled={!dirty || !edit.trim() || inProgress}
             onClick={saveResult}>{t('Save translation draft')}</Button>}
           {draft && !dirty && !differs && <Button variant="secondary" disabled={inProgress}
             onClick={acceptDraft}>{t('Accept this draft')}</Button>}
-          {!direct && unit && units.length > 1 && !differs && <Button variant="secondary" disabled={!canTranslate} onClick={() => translate('unit')}>{t('Translate this segment')}</Button>}
+          {!canDirect && unit && units.length > 1 && !differs && <Button variant="secondary" disabled={!canTranslate} onClick={() => translate('unit')}>{t('Translate this segment')}</Button>}
           {undo !== null && <Button variant="secondary" disabled={inProgress} onClick={() => { setEdit(undo); setUndo(null); setCandidateId('') }}>{t('Undo acceptance')}</Button>}
         </div>
         {direct && dirty && <p className="hint">{t('Manual edits stay in this page. You can copy or download them.')}</p>}
         {!direct && has('ordinaryCandidate') && detail && !differs && <div className="ordinary-selection">
-          <p className="hint">{t('Select a word or sentence on one line to request a replacement. The default translation model receives the source segment, the selection, its surrounding translation and any instructions.')}</p>
+          <p className="hint">{t('Select a word or sentence on one line to request a replacement. The service receives the source segment, the selection, surrounding translation and any instructions.')}</p>
+          <p className="hint">{destination
+            ? t('Rewrite service: {service}', { service: translationServiceLabel(settings.value, destination) })
+            : permitsOverrides ? t('Select an available service on the text translation page first.')
+              : t('Rewrite uses the host’s default translation model.')}</p>
           {range && <label>{t('Instructions (optional)')}<input value={instruction} maxLength={500}
             onChange={event => { cancelRewrite(); setRewrite(null); setInstruction(event.target.value) }} /></label>}
           <div className="ordinary-controls">

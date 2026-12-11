@@ -17,7 +17,7 @@ async function until(read) {
   for (let i = 0; i < 200; i++) { const value = read(); if (value) return value; await delay(10) }
   assert.fail('Project direct-translation state was not reached')
 }
-function mount(t, hash, initialState = 'succeeded', { stream = false } = {}) {
+function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLanguage = 'en', historicalFormat } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -36,18 +36,27 @@ function mount(t, hash, initialState = 'succeeded', { stream = false } = {}) {
   }
   const reads = [], writes = []
   let exported = false, state = initialState, revision = 0
+  let historical = { id: 'existing.1', title: 'Existing file', format: historicalFormat }
   const reply = data => ({ ok: true, status: 200, json: async () => data })
   window.fetch = async (url, options = {}) => {
     const path = String(url).split('?')[0]
     if ((options.method ?? 'GET') === 'GET') reads.push(path)
     else writes.push([path, options.body ? JSON.parse(options.body) : null])
     if (path === '/api/capabilities') return reply({ features: ['projects', 'documents', 'workbench', 'tasks'],
-      operations: operations.map(id => ({ id, available: true })) })
+      operations: [...operations, ...(historicalFormat ? ['addProjectDocument'] : [])].map(id => ({ id, available: true })) })
     if (path === '/api/state') return reply({ ...subscription, stateRevision: revision,
       state: { tasks: [{ id: translation.id, state }] } })
+    if (path === '/api/projects') return reply({ items: [project] })
+    if (path === '/api/tasks/historical.1') return reply({ task: { id: 'historical.1', label: 'Old import',
+      kind: 'import', state: 'succeeded', result: { document: { id: historical.id } }, createdAt: '2026-12-08T00:00:00Z' } })
+    if (path === '/api/documents/existing.1') return reply({ document: historical })
+    if (historicalFormat && path === '/api/projects/project.a/documents' && options.method === 'POST') {
+      historical = { ...historical, projectId: project.id }
+      return reply({ document: historical })
+    }
     if (path === '/api/projects/project.a') return reply({ project })
     if (path === '/api/projects/project.a/documents') return reply({ items: [document] })
-    if (path === '/api/documents/book') return reply({ document })
+    if (path === '/api/documents/book') return reply({ document: { ...document, language: sourceLanguage } })
     if (path === '/api/documents/book/translate') return reply({ taskId: translation.id })
     if (path === '/api/projects/project.a/tasks/translation.1') return reply({ task: { ...translation, state } })
     if (path === '/api/tasks/translation.1/resume') { state = 'succeeded'; return reply({}) }
@@ -72,6 +81,10 @@ function mount(t, hash, initialState = 'succeeded', { stream = false } = {}) {
       send('state.invalidated', { ...subscription, stateRevision: ++revision })
     },
   }
+}
+function select(window, element, value) {
+  element.value = value
+  element.dispatchEvent(new window.Event('change', { bubbles: true }))
 }
 const button = (doc, name) => [...doc.querySelectorAll('button')].find(el => el.textContent.trim() === name)
 
@@ -147,3 +160,44 @@ test('a paused run still notices external completion when the owner stream is un
   await until(() => doc.querySelector('[aria-label="第 2 段译文"]'))
   assert.deepEqual(writes, [])
 })
+
+
+for (const sourceLanguage of ['zh', 'zh-CN', 'zh-Hans']) {
+  test(`an imported ${sourceLanguage} document needs an explicit target before it can run, and traditional Chinese is allowed`, async t => {
+    const { doc, window, writes } = mount(t, prefix, 'succeeded', { sourceLanguage })
+    const run = await until(() => button(doc, '翻译全文'))
+    const target = doc.querySelector('.direct-document-actions select')
+    assert.equal(target.value, '')
+    assert.equal(run.disabled, true)
+    run.click()
+    assert.deepEqual(writes, [])
+    if (sourceLanguage !== 'zh') {
+      select(window, target, 'zh-CN')
+      await until(() => doc.querySelector('.direct-document-translation').textContent.includes('目标语言需与原文不同。'))
+      assert.equal(run.disabled, true)
+    }
+    select(window, target, 'zh-TW')
+    await until(() => !run.disabled)
+    run.click()
+    await until(() => window.location.hash === prefix + '?task=translation.1' &&
+      doc.querySelector('[aria-label="第 2 段译文"]'))
+    assert.deepEqual(writes, [['/api/documents/book/translate', { targetLang: 'zh-TW', mode: 'direct' }]])
+  })
+}
+
+for (const historicalFormat of ['pdf', 'txt']) {
+  test(`a historical unassigned ${historicalFormat} import can join a project without importing again`, async t => {
+    const { doc, window, writes } = mount(t, '#/tasks/historical.1', 'succeeded', { historicalFormat })
+    const picker = await until(() => {
+      const picker = doc.querySelector('.project-document-join select')
+      return picker?.querySelector('option[value="project.a"]') && picker
+    })
+    assert.equal(doc.querySelector('nav a[href="#/documents"]'), null)
+    assert.deepEqual(writes, [])
+    select(window, picker, project.id)
+    const add = await until(() => doc.querySelector('.project-document-join button:not(:disabled)'))
+    add.click()
+    await until(() => doc.querySelector('.task-card a[href="#/projects/project.a/documents/existing.1"]'))
+    assert.deepEqual(writes, [['/api/projects/project.a/documents', { docId: 'existing.1' }]])
+  })
+}

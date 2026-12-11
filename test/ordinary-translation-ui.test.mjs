@@ -290,6 +290,31 @@ test('selected rewrite sends exact range, ignores stale answers and only changes
   await until(() => edit.value === '更改译文。其余不变。')
 })
 
+test('selected rewrite discloses and uses the editor service, not the global default', async t => {
+  const f = await interaction(t, { overrides: true })
+  f.input('#ordinary-source', 'The library opens at nine.')
+  f.input('#ordinary-result', '图书馆九点开门。')
+  await until(() => !f.button('保存文本').disabled)
+  f.button('保存文本').click()
+  const edit = f.ui.querySelector('#ordinary-result')
+  await until(() => !edit.disabled && f.ui.querySelector('.ordinary-selection'))
+  const service = f.ui.querySelector('.ordinary-service select')
+  service.value = JSON.stringify(['alternate', 'alternate-model'])
+  service.dispatchEvent(new f.window.Event('change', { bubbles: true }))
+  await until(() => /改写服务：alternate-model · alternate · https:\/\/fixture\.invalid\/v1/.test(
+    f.ui.querySelector('.ordinary-selection').textContent))
+  assert.equal(f.effects.length, 0)
+  edit.setSelectionRange(0, 3)
+  edit.dispatchEvent(new f.window.Event('pointerup', { bubbles: true }))
+  await until(() => !f.button('替换选词').disabled)
+  f.button('替换选词').click()
+  const candidate = await until(() => f.effects[0])
+  assert.deepEqual(candidate.input.modelRef, { connectionId: 'alternate', model: 'alternate-model' })
+  service.value = JSON.stringify(['default-connection', 'default-model'])
+  service.dispatchEvent(new f.window.Event('change', { bubbles: true }))
+  await until(() => candidate.signal.aborted)
+})
+
 test('preview consent lives in Settings, sends only on return to the editor, and preserves IME and stale-response protection', async t => {
   const f = await interaction(t, { overrides: true })
   const selector = '[aria-label="当前文本即时预览"] [role="switch"]'

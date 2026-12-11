@@ -4,7 +4,7 @@ import { api, allPages } from './client.mjs'
 import { projectPath } from './navigation.mjs'
 import { Button, ErrorBox, Select, useRemote } from './ui.jsx'
 
-// Place the current quick text translation in a project without importing it twice.
+// Give an existing unassigned document a project without importing it twice.
 export function ProjectDocumentJoin({ sourceDocument, candidateVersion, disabled, onJoined, onRefresh, onOpenProject }) {
   const { t } = useLocale()
   const inputId = useId()

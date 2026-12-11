@@ -10,6 +10,16 @@ const languages = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'fr', 'de', 'es']
 const active = new Set(['queued', 'running'])
 const retryable = new Set(['paused', 'failed'])
 const post = (path, body) => api(path, { method: 'POST', body })
+function chineseScript(code) {
+  try {
+    const locale = new Intl.Locale(code)
+    return locale.language === 'zh' ? locale.maximize().script : null
+  } catch { return null }
+}
+function sameTranslationLanguage(source, target) {
+  const script = chineseScript(source)
+  return source === target || Boolean(script && source !== 'zh' && script === chineseScript(target))
+}
 
 function useTask(path, refresh, revision, synchronized, { canResume = false } = {}) {
   const [value, setValue] = useState(null)
@@ -86,7 +96,13 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
     : Promise.resolve([]), [owned, job?.id, job?.state, has('listArtifacts'), path, exportJob.task?.state, tick])
   const waiting = !!translationTaskId && (!translation.task && !translation.error || !!job && (active.has(job.state) || job.state === 'paused'))
   const resultId = job?.state === 'succeeded' ? job.id : ''
-  const targetLang = target || job?.targetLang || servicePreference?.languages?.target || 'zh-CN'
+  const preferred = job?.targetLang || servicePreference?.languages?.target || 'zh-CN'
+  // Import's plain ‘zh’ has no script information. Never silently use a
+  // Chinese default for it, but allow an explicitly chosen Chinese script.
+  const sameDefault = sameTranslationLanguage(document?.language, preferred) ||
+    document?.language === 'zh' && Boolean(chineseScript(preferred))
+  const targetLang = target || (sameDefault ? '' : preferred)
+  const sameLanguage = targetLang && sameTranslationLanguage(document?.language, targetLang)
   const activeCursors = resultId && resultId === page.taskId ? page.cursors : []
   const result = useRemote(() => {
     if (!resultId) return Promise.resolve(null)
@@ -98,7 +114,7 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
   const exportOutputs = shown?.outputFormats ?? []
   const format = exportOutputs.includes(output) ? output : exportOutputs.includes('md') ? 'md' : exportOutputs[0]
   const formatsReady = Boolean(shown && !result.error && format)
-  const canStart = owned && !loadingHistory && !waiting && !busy && document.language !== targetLang &&
+  const canStart = owned && !loadingHistory && !waiting && !busy && targetLang && !sameLanguage &&
     document.translatableCount > 0 && has('translate') && has('listDirectTranslationUnits') &&
     (!canUseOverrides || !!chosenService) && !(has('getSettings') && (settings?.loading || settings?.error || settings?.value && !chosenService))
 
@@ -138,7 +154,8 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
     <div className="direct-document-actions">
       <div className="direct-document-identity"><strong>{document.title}</strong> <span className="hint">{t('{count} segments', { count: number(document.translatableCount) })}</span></div>
       <label>{t('Target language')} <Select value={targetLang} disabled={waiting || busy} onChange={event => setTarget(event.target.value)}>
-        {!languages.includes(targetLang) && <option value={targetLang}>{targetLang}</option>}
+        <option value="" disabled>{t('Choose target language')}</option>
+        {targetLang && !languages.includes(targetLang) && <option value={targetLang}>{targetLang}</option>}
         {languages.map(code => <option key={code} value={code}>{languageName(code)}</option>)}
       </Select></label>
       {canUseOverrides && <label>{t('Translation service')} <Select value={choice ?? ''} disabled={waiting || busy || !serviceChoices.length}
@@ -155,7 +172,7 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
       {job && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
     </div>
     {!chosenService && has('getSettings') && !settings?.loading && <p className="hint"><a href="#/services" data-ui="text-link">{t('Set up a translation service in Services first.')}</a></p>}
-    {document.language === targetLang && <p className="hint">{t('Target language must differ from the source.')}</p>}
+    {sameLanguage && <p className="hint">{t('Target language must differ from the source.')}</p>}
     {document.translatableCount === 0 && <p className="hint">{t('This document has no translatable body text.')}</p>}
     {(waiting || job) && <p role="status" className="direct-document-progress">{job ? <>{status(job.state)} · {number(job.progress?.done ?? 0)}/{t('{count} segments', { count: number(job.progress?.total ?? document.translatableCount) })}</> : t('Loading translation progress…')}</p>}
     {translation.task && !job && <ErrorBox message={t('This task is not a direct translation of this document.')} />}

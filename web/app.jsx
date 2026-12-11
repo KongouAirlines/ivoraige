@@ -32,6 +32,7 @@ import { Welcome } from './welcome.jsx'
 import { OrdinaryTranslation } from './ordinary-translation.jsx'
 import { DirectDocumentTranslation } from './direct-document-translation.jsx'
 import { Projects, ProjectDetail } from './projects.jsx'
+import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Brand, WorkspaceNav } from './workspace-nav.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
 import { defaultTranslationEntry } from './translation-service-preferences.mjs'
@@ -93,6 +94,12 @@ function PdfCoverage({ coverage, warnings = [] }) {
   )
 }
 
+function taskDocumentId(task) {
+  if (task?.kind === 'import')
+    return task.state === 'succeeded' ? (task.result?.document?.id ?? task.docId) : undefined
+  return task?.docId
+}
+
 function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false }) {
   const { t, date: fmt, number } = useLocale()
   const usage = n => n == null ? t('Unknown') : number(n)
@@ -115,9 +122,7 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
   const p = task.progress || {}
   const pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0
 
-  const documentId = task.kind === 'import'
-    ? task.state === 'succeeded' && (task.result?.document?.id ?? task.docId)
-    : task.docId
+  const documentId = taskDocumentId(task)
   return (
     <article className="task-card">
       <div className="row spread">
@@ -131,7 +136,7 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
         {documentId && projectId ? (
           <a data-ui="text-link" href={`#${projectDocumentPath(projectId, documentId, { taskId: task.mode === 'direct' ? task.id : undefined })}`}>{t('Open document →')}</a>
         ) : documentId ? (
-          <span>{t('Text translation')}</span>
+          <span>{t('Unassigned document')}</span>
         ) : task.kind === 'import' ? (
           ['queued', 'running'].includes(task.state) ? t('Waiting for import') : t('No resulting document')
         ) : (
@@ -204,18 +209,28 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
   )
 }
 
-function TaskDetail({ id, epoch }) {
+function TaskDetail({ id, epoch, canJoinDocument, candidateVersion }) {
   const { t } = useLocale()
   const [refresh, setRefresh] = useState(0)
   const data = useRemote(() => api(`/tasks/${encodeURIComponent(id)}`), [id, epoch, refresh])
+  const task = data.value?.task
+  const docId = canJoinDocument && !task?.projectId ? taskDocumentId(task) : undefined
+  const document = useRemote(() => docId
+    ? api(`/documents/${encodeURIComponent(docId)}`).then(data => data.document)
+    : Promise.resolve(null), [docId, epoch, refresh])
+  const source = docId && document.value?.id === docId ? document.value : null
+  const projectId = task?.projectId ?? source?.projectId
   const retry = () => setRefresh(n => n + 1)
   return <main className="page task-detail">
     <a data-ui="quiet" href="#/tasks" className="back-to-tasks"><Icon name="back" />{t('View all tasks')}</a>
     <h1>{t('Task details')}</h1>
     <p className="task-reference">{t('Task ID')} <code>{id}</code></p>
-    {data.value?.task?.projectId && <a data-ui="text-link" href={`#${projectPath(data.value.task.projectId)}`}>{t('Parent project')}</a>}
+    {projectId && <a data-ui="text-link" href={`#${projectPath(projectId)}`}>{t('Parent project')}</a>}
     {data.error ? <ErrorBox message={data.error} onRetry={retry} /> :
-      data.value?.task ? <TaskCard task={data.value.task} refresh={retry} /> : <p role="status">{t('Loading tasks…')}</p>}
+      task ? <TaskCard task={task} projectId={projectId} refresh={retry} /> : <p role="status">{t('Loading tasks…')}</p>}
+    {source && !projectId && <ProjectDocumentJoin sourceDocument={source} candidateVersion={candidateVersion}
+      onJoined={document.setValue} onRefresh={retry} />}
+    {docId && document.error && <ErrorBox message={document.error} onRetry={retry} />}
   </main>
 }
 
@@ -1315,8 +1330,11 @@ function App({ dataDomainRef }) {
         entryPreference.setValue({ request: entryRequest, preference: result.preference })
     }, error => setEntryWriteError(error.message)).finally(() => setEntryWrites(count => count - 1))
   }
-  const candidateVersion = useMemo(() => ordinaryEditor ? joinCandidateVersion(snapshot) : null, [snapshot, ordinaryEditor])
   const taskId = taskIdFromPath(path)
+  const canJoinTaskDocument = Boolean(taskId && !projectLocation &&
+    capabilities.value?.operations?.some(op => op.id === 'addProjectDocument' && op.available))
+  const needsJoinCandidates = ordinaryEditor || canJoinTaskDocument
+  const candidateVersion = useMemo(() => needsJoinCandidates ? joinCandidateVersion(snapshot) : null, [snapshot, needsJoinCandidates])
   const detailVersion = projectedTasks && taskId
     ? JSON.stringify([snapshot.generation, projectedTasks.find(item => item.id === taskId)])
     : epoch
@@ -1767,7 +1785,8 @@ function App({ dataDomainRef }) {
               <Projects epoch={epoch} captureRouteVisit={captureRouteVisit}
                 startCreating={new URLSearchParams(path.split('?')[1]).get('new') === '1'} />
             ) : taskId && features.includes('tasks') ? (
-              <TaskDetail key={taskId} id={taskId} epoch={detailVersion} />
+              <TaskDetail key={taskId} id={taskId} epoch={detailVersion}
+                canJoinDocument={canJoinTaskDocument} candidateVersion={candidateVersion} />
             ) : path.startsWith('/tasks') && features.includes('tasks') ? (
               <Tasks data={taskData} refresh={() => setTaskTick(n => n + 1)} />
             ) : (
