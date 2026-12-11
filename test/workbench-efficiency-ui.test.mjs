@@ -90,7 +90,7 @@ test('workbench-helpers: insertAtSelection, filterWorkbenchUnits, and computeWor
 for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [false, true]) test(
   `Workbench retries partial saves and batch acceptance (new edit during save: ${editDuringRequest}, dirty batch: ${dirtyDuringBatch})`, async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
-    url: 'http://localhost/#/workbench/doc',
+    url: 'http://localhost/#/projects/fixture-project/documents/doc/review',
     runScripts: 'outside-only',
     pretendToBeVisual: true,
   })
@@ -157,11 +157,11 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
 
     let data
     if (path === '/capabilities') {
-      data = { features: ['workbench', 'documents'], settingsPages: [], inputFormats: ['pdf'], outputFormats: ['pdf', 'md'] }
+      data = { features: ['workbench', 'documents', 'projects'], settingsPages: [], inputFormats: ['pdf'], outputFormats: ['pdf', 'md'] }
     } else if (path === '/documents/doc') {
       data = {
         document: {
-          id: 'doc',
+          id: 'doc', projectId: 'fixture-project',
           format: 'pdf',
           language: 'en',
           title: 'PDF Efficiency Doc',

@@ -80,29 +80,22 @@ async function setup(t, { model = true } = {}) {
   return { app, button, input, messages, writes, ui }
 }
 
-test('standalone ordinary translation makes a real candidate and transfers original document without retranslating', async t => {
+test('standalone text directly displays a complete result and can join the same document without retranslation', async t => {
   const f = await setup(t)
   const { project } = await f.app.operations.invoke('createProject', { title: '普通翻译验收' })
-  f.input('#ordinary-source', 'Controlled text.')
+  f.input('#ordinary-source', 'Controlled text.\n\nSecond paragraph.')
   await until(() => !f.button('翻译').disabled)
   assert.deepEqual(f.messages, [])
   f.button('翻译').click()
-  await until(() => f.button('采纳到编辑框'))
-  assert.deepEqual(f.messages, ['Controlled text.'])
+  await until(() => f.ui.querySelector('#ordinary-result').value === '测试译文。\n\n测试译文。')
+  assert.deepEqual(f.messages, ['Controlled text.', 'Second paragraph.'])
   const [doc] = f.app.records.listDocuments()
   assert.equal(doc.projectId ?? null, null)
-  const [unit] = f.app.records.listUnits(doc.id, { targetLang: 'zh-CN' })
-  assert.equal(unit.acceptedRevisionId, undefined)
-  assert.ok(unit.draftRevisionId)
-  f.button('采纳到编辑框').click()
-  await until(() => f.ui.querySelector('#ordinary-result').value === '测试译文。')
-  assert.equal(f.app.records.getUnit(unit.id, { targetLang: 'zh-CN' }).accepted, undefined)
-  f.button('保存译文草稿').click()
-  await until(() => f.button('接受此草稿'))
-  assert.equal(f.app.records.getUnit(unit.id, { targetLang: 'zh-CN' }).accepted, undefined)
-  assert.equal(f.app.records.getUnit(unit.id, { targetLang: 'zh-CN' }).draft.text, '测试译文。')
-  f.button('接受此草稿').click()
-  await until(() => f.app.records.getUnit(unit.id, { targetLang: 'zh-CN' }).accepted?.text === '测试译文。')
+  const units = f.app.records.listUnits(doc.id, { targetLang: 'zh-CN' })
+  assert.ok(units.every(unit => !unit.acceptedRevisionId && !unit.draftRevisionId))
+  assert.equal(f.button('采纳到编辑框'), undefined)
+  assert.equal(f.button('保存译文草稿'), undefined)
+  assert.equal(f.button('接受此草稿'), undefined)
   const picker = await until(() => f.ui.querySelector('.project-document-join select'))
   await until(() => [...picker.options].some(option => option.value === project.id))
   picker.value = project.id
@@ -110,34 +103,44 @@ test('standalone ordinary translation makes a real candidate and transfers origi
   await until(() => !f.button('加入项目').disabled)
   f.button('加入项目').click()
   await until(() => f.app.records.getDocument(doc.id).projectId === project.id)
-  assert.deepEqual(f.messages, ['Controlled text.'])
+  assert.deepEqual(f.messages, ['Controlled text.', 'Second paragraph.'])
   assert.equal(f.writes.filter(path => path === '/api/documents/import').length, 1)
+  const href = await until(() => [...f.ui.querySelectorAll('a')].find(link => link.textContent === '在项目中打开文档'))
+  assert.match(href.hash, /[?]task=/)
 })
 
-test('manual original and translation can be saved with no model; editing is not generation', async t => {
+test('saving handwritten translation persists drafts without accepting them or invoking a model', async t => {
   const f = await setup(t, { model: false })
-  f.input('#ordinary-source', 'Manual source\n\nSecond paragraph')
-  f.input('#ordinary-result', '手写译文。\n\n第二段。')
+  const source = 'Manual source\n\nSecond paragraph'
+  const handwritten = ['手写译文。', '第二段。']
+  await until(() => f.button('保存文本') && !f.ui.querySelector('#ordinary-result').disabled)
+  f.input('#ordinary-source', source)
+  f.input('#ordinary-result', handwritten.join('\n\n'))
   assert.deepEqual(f.writes.filter(path => !['/api/host/session', '/api/host/session/refresh'].includes(path)), [])
-  await until(() => !f.button('保存文本').disabled)
-  f.button('保存文本').click()
+
+  const save = await until(() => {
+    const button = f.button('保存文本')
+    return button && !button.disabled && button
+  })
+  save.click()
   const doc = await until(() => f.app.records.listDocuments()[0])
-  const units = f.app.records.listUnits(doc.id, { targetLang: 'zh-CN' })
-  assert.equal(units.length, 2)
-  const rows = () => units.map(unit => f.app.records.getUnit(unit.id, { targetLang: 'zh-CN' }))
-  await until(() => rows().every(row => row.draft))
-  assert.deepEqual(rows().map(row => row.draft.text), ['手写译文。', '第二段。'])
-  assert.ok(rows().every(row => !row.accepted))
-  await until(() => f.button('查看全文'))
-  f.button('查看全文').click()
-  await until(() => f.button('复制全文') && !f.button('复制全文').disabled)
+  const options = { docId: doc.id, targetLang: 'zh-CN' }
+  const units = f.app.records.listUnits(doc.id, options)
+  assert.deepEqual(units.map(unit => unit.sourceText), source.split('\n\n'))
+  const revisions = await until(() => {
+    const rows = units.map(unit => f.app.records.getUnit(unit.id, options))
+    return rows.every(row => row.draft) && rows
+  })
+  assert.deepEqual(revisions.map(row => row.draft.text), handwritten)
+  assert.ok(revisions.every(row => row.draft.origin === 'human' && !row.accepted))
+  await until(() => f.ui.querySelector('#ordinary-result').value === handwritten[0])
   assert.deepEqual(f.messages, [])
-  assert.equal(f.writes.some(path => path.endsWith('/translate')), false)
+  assert.equal(f.writes.some(path => /\/(translate|accept)$/.test(path)), false)
 })
 
 // Intentionally mock the HTTP boundary in interaction tests, so request shape,
 // cancellation/late delivery, and DOM behavior do not depend on network binds.
-async function interaction(t, { overrides = false, multi = false, noService = false, preference } = {}) {
+async function interaction(t, { overrides = false, multi = false, noService = false, direct = false, preference } = {}) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/#/translate', runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -170,7 +173,7 @@ async function interaction(t, { overrides = false, multi = false, noService = fa
     if (path === '/api/capabilities') return Response.json({
       features: ['documents', 'tasks', ...(overrides ? ['translation-run-overrides'] : [])],
       settingsPages: overrides ? [{ id: 'models', label: '服务' }] : [], inputFormats: ['txt'], components: {},
-      operations: ['importDocument', 'translate', 'ordinaryCandidate', 'getOrdinaryPreview', 'ordinaryPreview',
+      operations: ['importDocument', 'translate', ...(direct ? ['listDirectTranslationUnits'] : []), 'ordinaryCandidate', 'getOrdinaryPreview', 'ordinaryPreview',
         ...(overrides ? ['getSettings', 'getTranslationEntry', 'updateTranslationEntry'] : [])]
         .map(id => ({ id, available: true })),
     })
@@ -207,7 +210,10 @@ async function interaction(t, { overrides = false, multi = false, noService = fa
       messages.push(JSON.parse(options.body))
       return Response.json({ taskId: 'task.fixture' })
     }
-    if (path === '/api/tasks/task.fixture') return Response.json({ task: { id: 'task.fixture', kind: 'translate', state: 'failed' } })
+    if (path === '/api/tasks/task.fixture') return Response.json({ task: { id: 'task.fixture', kind: 'translate',
+      ...(direct ? { mode: 'direct', state: 'succeeded' } : { state: 'failed' }) } })
+    if (path.startsWith('/api/documents/' + doc.id + '/direct-translations/task.fixture/units?'))
+      return Response.json({ targetLang: 'zh-CN', items: units.map((unit, i) => ({ unit, text: '译文 ' + (i + 1) })) })
     if (path.startsWith('/api/documents/' + doc.id + '/units?')) return Response.json({ items: units })
     for (const row of units) {
       const base = '/api/units/' + row.id
@@ -402,11 +408,16 @@ test('formal run override is capability-gated and explicit in the translate requ
   f.input('#ordinary-source', 'Input for translation')
   const settings = await until(() => f.ui.querySelector('[aria-label="翻译服务选项"]'))
   const select = settings.querySelector('select')
-  await until(() => [...select.options].some(option => option.textContent.includes('alternate-model')))
-  select.value = [...select.options].find(option => option.textContent.includes('alternate-model')).value
+  // Wait for the controlled default to be rendered, not just the list of choices.
+  await until(() => !select.disabled && select.title.includes('default-model'))
+  const alternate = [...select.options].find(option => option.textContent.includes('alternate-model'))
+  assert.ok(alternate)
+  select.value = alternate.value
   select.dispatchEvent(new f.window.Event('change', { bubbles: true }))
   assert.equal(f.ui.querySelector('input[type="number"]'), null)
-  await until(() => !f.button('翻译').disabled && select.title.includes('fixture.invalid'))
+  // The native select value was set above; the title changes only after the
+  // editor commits the new service. Both services use fixture.invalid.
+  await until(() => select.title.includes('alternate-model') && f.button('翻译')?.disabled === false)
   assert.deepEqual(f.messages, [])
   f.button('翻译').click()
   await until(() => f.messages.length)
@@ -503,4 +514,45 @@ test('a missing fixed service does not silently fall back to the configured defa
   assert.equal(f.button('保存文本').disabled, false)
   assert.deepEqual(f.previewReads, [])
   assert.deepEqual(f.entryWrites, [])
+})
+
+test('quick text shows whole direct output, restores it on re-entry, and keeps local edits out of review', async t => {
+  const f = await interaction(t, { overrides: true, multi: true, direct: true })
+  f.input('#ordinary-source', 'A controlled paragraph.\n\nSecond paragraph.')
+  await until(() => !f.button('翻译').disabled)
+  f.button('翻译').click()
+  const text = '译文 1\n\n译文 2'
+  const output = () => f.window.document.querySelector('#ordinary-result')
+  await until(() => output()?.value === text)
+  assert.deepEqual(f.messages, [{ targetLang: 'zh-CN', mode: 'direct', modelRef: { connectionId: 'default-connection', model: 'default-model' } }])
+  assert.equal(f.button('接受此草稿'), undefined)
+  assert.equal(f.button('保存译文草稿'), undefined)
+  f.input('#ordinary-result', text + '（手动修改）')
+  f.button('复制译文').click()
+  await until(() => f.copied.at(-1)?.endsWith('（手动修改）'))
+  assert.equal(f.drafts.size, 0)
+  f.window.location.hash = '#/'
+  await until(() => !output())
+  f.window.location.hash = '#/translate'
+  await until(() => output()?.value === text)
+  assert.equal(f.messages.length, 1)
+})
+
+test('switching an existing multi-segment draft to direct translation hides the old full text', async t => {
+  const f = await interaction(t, { overrides: true, multi: true, direct: true })
+  f.input('#ordinary-source', 'First paragraph.\n\nSecond paragraph.')
+  f.input('#ordinary-result', '旧译文一。\n\n旧译文二。')
+  await until(() => !f.button('保存文本')?.disabled && f.button('保存文本'))
+  f.button('保存文本').click()
+  await until(() => f.drafts.size === 2 && f.button('查看全文'))
+  f.button('查看全文').click()
+  await until(() => f.button('复制全文') && !f.button('复制全文').disabled)
+  assert.match(f.ui.textContent, /旧译文二/)
+  await until(() => f.button('翻译') && !f.button('翻译').disabled)
+  f.button('翻译').click()
+  await until(() => f.ui.querySelector('#ordinary-result').value === '译文 1\n\n译文 2')
+  assert.ok(!f.ui.querySelector('.ordinary-history'), 'old full text panel must be hidden')
+  assert.equal(f.button('复制全文'), undefined)
+  assert.equal(f.drafts.size, 2, 'the old saved draft is not deleted')
+  assert.equal(f.messages[0].mode, 'direct')
 })

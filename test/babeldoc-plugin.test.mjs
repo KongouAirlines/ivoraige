@@ -10,7 +10,7 @@ import { createApp } from '../src/app.mjs'
 import { runCli } from '../src/cli.mjs'
 import { serve } from './fixtures/owner-http.mjs'
 import { errorEnvelope } from '../src/protocol.mjs'
-import { z } from '../dist/dsh.mjs'
+import { Service, z } from '../dist/dsh.mjs'
 import BabelDOCSource from '../plugins/babeldoc/index.mjs'
 import { Pdf } from '../src/adapters/pdf.mjs'
 
@@ -84,6 +84,46 @@ test('BabelDOC independent package imports, freezes, reopens and routes PDF/MD/J
   assert.deepEqual(await readFile(replay.artifacts[0].path), frozenBytes)
   const source = await app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] })
   assert.deepEqual(await readFile(source.artifacts[0].path), pdf)
+})
+
+test('BabelDOC direct translation exports installed PDF replay only for the task’s supported target', async t => {
+  const f = await fixture(t)
+  const app = await f.open()
+  await app.ctx.plugin(BabelDOCSource, f.config)
+  const doc = await importPdf(app)
+  let calls = 0
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    preflight() {}
+    translate({ basis }) { calls++; return { text: '译文：' + basis.sourceText, modelId: 'fixture' } }
+  }
+  await app.ctx.plugin(Model)
+  const run = async targetLang => {
+    const { taskId } = await app.operations.invoke('translate', { docId: doc.id, mode: 'direct', targetLang })
+    const task = await app.tasks.wait(taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    const result = await app.operations.invoke('listDirectTranslationUnits', { docId: doc.id, translationTaskId: taskId })
+    return { taskId, result }
+  }
+  const chinese = await run('zh-CN')
+  assert.deepEqual([...chinese.result.outputFormats].sort(), ['json', 'md', 'pdf'])
+  assert.match(chinese.result.items[0].readableText, /E = mc²/)
+  assert.doesNotMatch(chinese.result.items[0].readableText, /<b1>/)
+  const request = ({ taskId }, targetLang, format) => app.operations.invoke('exportDocument', {
+    docId: doc.id, contentMode: 'direct-translation', translationTaskId: taskId, targetLang, outputs: [{ format }],
+  })
+  const reflow = await request(chinese, 'zh-CN', 'pdf')
+  const exported = await app.tasks.wait(reflow.taskId)
+  assert.equal(exported.state, 'succeeded', exported.error?.message)
+  assert.equal(exported.artifacts[0].translationTaskId, chinese.taskId)
+  assert.match(await readFile(exported.artifacts[0].path, 'utf8'), /译文：/)
+  assert.ok(app.records.listUnits(doc.id, { targetLang: 'zh-CN' }).every(unit => !unit.acceptedRevisionId))
+  const french = await run('fr')
+  assert.deepEqual([...french.result.outputFormats].sort(), ['json', 'md'])
+  await assert.rejects(request(french, 'fr', 'pdf'), { code: 'PRECONDITION_FAILED', message: /Translated PDF replay supports only/ })
+  const text = await request(french, 'fr', 'md')
+  assert.equal((await app.tasks.wait(text.taskId)).state, 'succeeded')
+  assert.equal(calls, doc.translatableCount * 2)
 })
 
 test('BabelDOC source absence and missing runtime leave stored records and TXT usable', async t => {

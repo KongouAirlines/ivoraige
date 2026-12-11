@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { createApp } from '../src/app.mjs'
-import { AppBoot } from '../dist/dsh.mjs'
+import { AppBoot, Service } from '../dist/dsh.mjs'
 import { MinerUSource, projectStructured, verifyMineruBundle } from '../plugins/mineru/index.mjs'
 
 const pdf = Buffer.from('%PDF-1.4\n%%EOF\n')
@@ -111,6 +111,39 @@ test('MinerU source imports complete saved bundle and exports source MD/JSON wit
     command: process.execPath, runner })
   assert.equal(reopened.records.getDocument(document.id).sourceAdapterId, 'mineru')
   await reopened.dispose()
+})
+
+test('MinerU exports exact direct-run text through its own PDF, MD and JSON paths', async t => {
+  const dir = await fixture(t)
+  const runner = await fakeRunner(dir)
+  const app = await createFixtureApp(t, { store: join(dir, 'db.sqlite') })
+  await app.ctx.plugin(MinerUSource, { directory: join(dir, 'mineru-data'), command: process.execPath, runner })
+  const admitted = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
+    contentBase64: pdf.toString('base64'), language: 'en', sourceId: 'direct-mineru' })
+  const imported = await app.tasks.wait(admitted.taskId)
+  assert.equal(imported.state, 'succeeded')
+  const { document } = imported.result
+  let calls = 0
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    preflight() {}
+    translate({ basis }) { calls++; return { text: '直译' + basis.sourceText, modelId: 'fixture' } }
+  }
+  await app.ctx.plugin(Model)
+  const { taskId } = await app.operations.invoke('translate', { docId: document.id, mode: 'direct', targetLang: 'zh' })
+  assert.equal((await app.tasks.wait(taskId)).state, 'succeeded')
+  const result = await app.operations.invoke('listDirectTranslationUnits', { docId: document.id, translationTaskId: taskId })
+  assert.deepEqual([...result.outputFormats].sort(), ['json', 'md', 'pdf'])
+  assert.equal(result.items[1].decision.type, 'keepOriginal')
+  const queued = await app.operations.invoke('exportDocument', { docId: document.id, contentMode: 'direct-translation',
+    translationTaskId: taskId, targetLang: 'zh', outputs: ['pdf', 'md', 'json'].map(format => ({ format })) })
+  const output = await app.tasks.wait(queued.taskId)
+  assert.equal(output.state, 'succeeded', output.error?.message)
+  assert.ok(output.artifacts.every(item => item.translationTaskId === taskId && item.snapshotId === queued.snapshotId))
+  const bytes = await readFile(output.artifacts.find(item => item.format === 'pdf').path, 'utf8')
+  assert.match(bytes, /直译A\|直译B/)
+  assert.equal(calls, 2)
+  assert.ok(app.records.listUnits(document.id, { targetLang: 'zh' }).every(unit => !unit.acceptedRevisionId))
 })
 
 test('MinerU rejects a saved MiddleJson from another producer version', async t => {

@@ -8,6 +8,7 @@ import { mockOwnerSession } from './fixtures/browser-owner.mjs'
 
 const html = await readFile(new URL('../dist/web/index.html', import.meta.url), 'utf8')
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
+const projectFixture = { id: 'p-one', title: 'Fixture project', updatedAt: '2026-12-01T09:00:00Z' }
 const task = { id: 'import.notes', kind: 'import', label: 'notes.txt', state: 'running' }
 
 async function until(read) {
@@ -54,7 +55,7 @@ function mount(t, hash, record, { saved, domain = 'test-domain', view = '', proj
 }
 
 test('the shared welcome page loads the design kit and binds native controls in both themes', async t => {
-  const { window, doc } = mount(t, '#/', task)
+  const { window, doc } = mount(t, '#/', task, { projects: [projectFixture] })
   const styles = [...doc.querySelectorAll('link[rel="stylesheet"]')].map(link => link.getAttribute('href'))
   assert.deepEqual(styles, ['/assets/tokens.css', '/assets/controls.css', '/app.css'])
   const archive = await readFile(new URL('../docs/assets/0.1.x/ui/ivoraige-svg-kit.zip', import.meta.url))
@@ -97,41 +98,6 @@ test('the shared welcome page loads the design kit and binds native controls in 
 
 })
 
-for (const route of ['#/', '#/documents']) {
-  test('queued import from ' + route + ' opens its own recoverable task', async t => {
-    const { window, doc, imports } = mount(t, route, task)
-    const input = await until(() => doc.querySelector('input[type=file]')?.accept.includes('.txt') && doc.querySelector('input[type=file]'))
-    if (route !== '#/') {
-      doc.querySelector('[aria-label="导入选项"] input[type="checkbox"]').click()
-      await delay(0)
-    }
-    Object.defineProperty(input, 'files', { value: [new window.File(['Notes.'], 'notes.txt')] })
-    input.dispatchEvent(new window.Event('change', { bubbles: true }))
-    if (route === '#/') {
-      const options = await until(() => doc.querySelector('[aria-label="导入选项"]'))
-      assert.equal(imports.length, 0, 'files are not uploaded before the scope is confirmed')
-      options.querySelector('input[type="checkbox"]').click()
-      await delay(0)
-      doc.querySelector('.upload-confirm button').click()
-    }
-    await until(() => doc.querySelector('.task-reference')?.textContent.includes(task.id))
-    assert.equal(window.location.hash, '#/tasks/' + task.id)
-    assert.equal(imports.length, 1)
-    assert.equal(imports[0].background, true)
-    assert.equal(doc.querySelector('.task-detail a[href^="#/workbench/"]'), null)
-    await until(() => window.localStorage.getItem('ivoraige.focused-task.test-domain') === task.id)
-
-    const finished = { ...task, state: 'succeeded', result: { document: { id: 'real-document' } } }
-    for (const nextHash of [window.location.hash, '#owner=' + 'z'.repeat(43)]) {
-      const reopened = mount(t, nextHash, finished, { saved: task.id })
-      await until(() => reopened.doc.querySelector('.task-card a[href="#/workbench/real-document"]'))
-      assert.equal(reopened.window.location.hash, window.location.hash)
-      assert.equal(reopened.imports.length, 0)
-      assert.equal(reopened.window.history.state?.credential, undefined)
-    }
-  })
-}
-
 test('task bookmarks take precedence and recovery is scoped to the paired data domain', async t => {
   const failed = { ...task, state: 'failed', docId: 'uncommitted' }
   const legacy = mount(t, '#/tasks', failed, { saved: task.id })
@@ -140,7 +106,7 @@ test('task bookmarks take precedence and recovery is scoped to the paired data d
   assert.equal(legacy.doc.querySelector('.task-card a[href^="#/workbench/"]'), null)
   assert.doesNotMatch(legacy.doc.querySelector('.task-card').textContent, /正在解析源文件|恢复/)
   const other = mount(t, '', task, { saved: task.id, domain: 'different-domain' })
-  await until(() => other.doc.querySelector('.welcome-upload'))
+  await until(() => other.doc.querySelector('.welcome-page'))
   assert.equal(other.window.location.hash, '')
   assert.equal(other.imports.length, 0)
 })
@@ -169,14 +135,23 @@ test('homepage waits for the explicit project destination before sending an impo
   input.dispatchEvent(new window.Event('change', { bubbles: true }))
   const destination = await until(() => [...doc.querySelectorAll('.upload-options select')]
     .find(select => select.querySelector('option[value="p-one"]')))
+  assert.equal(doc.querySelector('.upload-confirm button').disabled, true)
+  assert.equal(destination.querySelector('option[value=""]').disabled, true)
   destination.value = 'p-one'
   destination.dispatchEvent(new window.Event('change', { bubbles: true }))
   assert.deepEqual(imports, [])
+  await until(() => !doc.querySelector('.upload-confirm button').disabled)
   doc.querySelector('.upload-confirm button').click()
   await until(() => window.location.hash === '#/projects/p-one/tasks/import.notes' && doc.querySelector('.task-card'))
   assert.equal(imports.length, 1)
   assert.equal(imports[0].projectId, 'p-one')
   assert.equal(imports[0].background, true)
+  const savedLocation = window.localStorage.getItem('ivoraige.focused-task.test-domain.location')
+  assert.equal(savedLocation, '/projects/p-one/tasks/import.notes')
+  const finished = mount(t, '#' + savedLocation, { ...task, projectId: project.id,
+    state: 'succeeded', result: { document: { id: 'real-document' } } }, { projects: [project] })
+  await until(() => finished.doc.querySelector('.task-card a[href="#/projects/p-one/documents/real-document"]'))
+  assert.equal(finished.imports.length, 0)
 })
 
 

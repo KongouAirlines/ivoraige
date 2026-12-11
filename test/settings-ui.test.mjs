@@ -13,14 +13,14 @@ import { modelPresets } from '../src/model-presets.mjs'
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
 const capabilities = {
-  features: ['settings', 'workbench', 'documents', 'tasks'],
+  features: ['settings', 'workbench', 'documents', 'tasks', 'projects'],
   settingsPages: [{ id: 'models', label: '模型', order: 10 }, { id: 'pdf', label: 'PDF', order: 20 }],
   inputFormats: ['txt', 'md'], components: {},
 }
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave = false,
+function fixture({ hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, deferModelSave = false,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -107,7 +107,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, deferModelSave 
       data = { preference: entry }
     }
     else if (path === '/documents/doc') data = { document: {
-      id: 'doc', title: 'Test document', language: 'en', format: 'txt', unitCount: 1,
+      id: 'doc', projectId: 'fixture-project', title: 'Test document', language: 'en', format: 'txt', unitCount: 1,
       availableOutputs: ['md'],
     } }
     else if (path.startsWith('/documents/doc/units')) data = { items: [{
@@ -217,15 +217,15 @@ test('nested settings Back cancellation preserves history and Forward returns to
   } finally { app.close() }
 })
 
-test('PDF component detail uses the same overlay history and returns to documents', async () => {
+test('PDF component detail uses the same overlay history and returns to projects', async () => {
   const app = fixture()
   const { window } = app
   try {
     await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench did not load')
-    click(window, window.document.querySelector('a[href="#/documents"]'))
-    await until(() => window.location.hash === '#/documents', 'ordinary document link did not navigate')
+    click(window, window.document.querySelector('a[href="#/projects"]'))
+    await until(() => window.location.hash === '#/projects', 'project link did not navigate')
     click(window, window.document.querySelector('a[title="设置"]'))
-    await until(() => window.location.hash === '#/settings/appearance', 'settings did not open from documents')
+    await until(() => window.location.hash === '#/settings/appearance', 'settings did not open from projects')
     const dialog = window.document.querySelector('dialog[open].full-page-settings')
     assert.ok(dialog)
     assert.equal(dialog.querySelector('.eyebrow'), null)
@@ -239,8 +239,8 @@ test('PDF component detail uses the same overlay history and returns to document
     assert.equal(window.document.querySelector('#settings-title').textContent, 'PDF 组件')
     assert.equal(window.document.querySelector('.settings-navigation'), null)
     click(window, window.document.querySelector('button[aria-label="关闭 PDF 组件"]'))
-    await until(() => window.location.hash === '#/documents' && !window.document.querySelector('dialog[open]'), 'close did not return to document history entry')
-    assert.ok(window.document.querySelector('.page-head h1')?.textContent.includes('文档'))
+    await until(() => window.location.hash === '#/projects' && !window.document.querySelector('dialog[open]'), 'close did not return to project history entry')
+    assert.ok(window.document.querySelector('.projects-page'))
   } finally { app.close() }
 })
 
@@ -585,7 +585,7 @@ test('model sidebar and settings alias share one draft and preserve the unsaved 
     click(window, document.querySelector('[aria-label="关闭模型管理"]'))
     const discard = await until(() => [...document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '放弃修改'), 'closing manager did not protect model draft')
     click(window, discard)
-    await until(() => !document.querySelector('dialog[open]') && window.location.hash === '#/workbench/doc', 'origin not restored')
+    await until(() => !document.querySelector('dialog[open]') && window.location.hash === '#/projects/fixture-project/documents/doc/review', 'origin not restored')
     assert.equal(document.querySelector('textarea[aria-label="译文编辑"]'), editor)
     assert.equal(editor.value, 'Unsaved translation from this unit')
     assert.deepEqual(writes(calls), [])

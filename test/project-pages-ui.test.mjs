@@ -47,13 +47,10 @@ function mount(t, hash, state, saved = {}) {
       state.imports.push(JSON.parse(options.body))
       await state.importGate?.promise
       value = { taskId: state.task.id }
-    } else if (path === '/api/projects/' + project.id + '/documents' && options.method === 'POST') {
-      state.joins.push(JSON.parse(options.body))
-      code = 500
-      value = { error: { code: 'INTERNAL', message: 'Join failed' } }
-    } else if (path === '/api/documents' && state.candidates) {
-      state.candidateReads++
-      value.items = state.candidates
+    } else if (path.startsWith('/api/documents/') && state.documents?.some(doc => path.endsWith('/' + doc.id))) {
+      value = { document: state.documents.find(doc => path.endsWith('/' + doc.id)) }
+    } else if (path === '/api/documents') {
+      state.unscopedDocumentReads = (state.unscopedDocumentReads ?? 0) + 1
     } else if (path === '/api/projects/' + project.id + '/tasks/' + state.task.id) {
       state.detailReads = (state.detailReads ?? 0) + 1
       if (state.recordsOnly) {
@@ -101,7 +98,7 @@ test('offline project UI creates through the operation and imports once with exp
   assert.equal(state.imports[0].projectId, project.id)
   assert.equal(state.imports[0].background, true)
   assert.equal(doc.querySelectorAll('.project-detail .task-card').length, 1)
-  assert.equal(doc.querySelector('a[href^="#/workbench/"]'), null)
+  assert.equal(doc.querySelector('a[href^="#/projects/project.a/documents/"]'), null)
   await until(() => window.localStorage.getItem('ivoraige.focused-task.test-domain.location'))
   const saved = Object.fromEntries(Object.keys(window.localStorage).map(key => [key, window.localStorage.getItem(key)]))
   window.close()
@@ -112,7 +109,7 @@ test('offline project UI creates through the operation and imports once with exp
   reopened.window.close()
   state.task = { ...state.task, state: 'succeeded', result: { document: { id: 'actual-document' } } }
   const finished = mount(t, '#/projects/project.a/tasks/import.one', state)
-  await until(() => finished.doc.querySelector('.task-detail a[href="#/workbench/actual-document"]'))
+  await until(() => finished.doc.querySelector('.task-detail a[href="#/projects/project.a/documents/actual-document"]'))
   assert.equal(state.imports.length, 1)
 })
 
@@ -141,7 +138,7 @@ test('project pages keep the shared rail and opening a task does not reread proj
   assert.equal(doc.querySelector('.sidebar nav[aria-label="主导航"]'), rail)
   const files = doc.querySelector('[aria-label="项目文档"]')
   assert.ok(files.querySelector('input[type=file]'))
-  assert.ok(files.querySelector('.project-document-join'))
+  assert.equal(files.querySelector('.project-document-join'), null)
   assert.equal(state.projectReads.length, 3)
 
   task.click()
@@ -189,34 +186,25 @@ test('offline project UI reports a foreign task and shows no document or import 
   state.task = { ...state.task, state: 'failed', docId: 'uncommitted', error: { stage: 'import', message: 'Failed parsing' } }
   const failed = mount(t, '#/projects/project.a/tasks/import.one', state)
   await until(() => failed.doc.querySelector('.task-detail .task-card'))
-  assert.equal(failed.doc.querySelector('a[href^="#/workbench/"]'), null)
+  assert.equal(failed.doc.querySelector('a[href^="#/projects/project.a/documents/"]'), null)
   assert.equal([...failed.doc.querySelectorAll('.task-detail button')].some(button => button.textContent === '恢复'), false)
   assert.equal(state.imports.length, 0)
 })
 
-test('retry after joining fails refreshes candidates without posting the newly selected document', async t => {
-  const state = { ...initial(), joins: [], candidateReads: 0,
-    candidates: [{ id: 'doc.first', title: 'First' }, { id: 'doc.second', title: 'Second' }] }
+test('only project membership exposes a document; old standalone routes are not compatibility views', async t => {
+  const state = { ...initial(), documents: [{ id: 'doc.current', title: 'Project document', projectId: project.id }] }
   const { window, doc } = mount(t, '#/projects/project.a', state)
-  const form = await until(() => doc.querySelector('.project-document-join'))
-  const select = form.querySelector('select')
-  const submit = form.querySelector('button[type=submit]')
-  await until(() => select.options.length === 3 && !select.disabled)
-  const choose = id => {
-    select.value = id
-    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+  const documentLink = await until(() => doc.querySelector('.doc-card'))
+  assert.equal(documentLink.getAttribute('href'), '#/projects/project.a/documents/doc.current')
+  for (const retired of ['/documents', '/workbench/doc.current']) {
+    navigateTo(window, retired)
+    await until(() => !doc.querySelector('.project-detail') && doc.querySelector('.welcome-page'))
+    assert.equal(doc.querySelector('.workbench, .doc-card, .workspace-nav [href="#/documents"]'), null)
   }
-  choose('doc.first')
-  await until(() => !submit.disabled)
-  submit.click()
-  const retry = await until(() => form.querySelector('[role=alert] button'))
-  await until(() => state.candidateReads >= 2 && !select.disabled)
-  choose('doc.second')
-  await until(() => !submit.disabled)
-  const reads = state.candidateReads
-  retry.click()
-  await until(() => state.candidateReads > reads && !select.disabled)
-  assert.deepEqual(state.joins, [{ docId: 'doc.first' }])
+  navigateTo(window, '/projects/another/documents/doc.current/review')
+  await until(() => doc.querySelector('main[aria-label="项目文档"] [role=alert]'))
+  assert.doesNotMatch(doc.body.textContent, /Project document/)
+  assert.equal(state.unscopedDocumentReads ?? 0, 0)
 })
 
 function holdResponse() {
@@ -237,12 +225,12 @@ test('a late create response does not leave the page the user moved to', async t
   doc.querySelector('.project-create').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
   await until(() => state.creates.length === 1)
 
-  navigateTo(window, '/documents')
-  await until(() => window.location.hash === '#/documents' && !doc.querySelector('.project-create'))
+  navigateTo(window, '/translate')
+  await until(() => window.location.hash === '#/translate' && !doc.querySelector('.project-create'))
   state.createGate.release()
   await until(() => state.createReplied)
   assert.deepEqual(state.creates, [{ title: 'Reading' }])
-  assert.equal(window.location.hash, '#/documents')
+  assert.equal(window.location.hash, '#/translate')
 })
 
 test('a delayed project import keeps running without navigating after leaving and returning', async t => {
@@ -257,7 +245,7 @@ test('a delayed project import keeps running without navigating after leaving an
   input.dispatchEvent(new window.Event('change', { bubbles: true }))
   await until(() => readFile)
   assert.equal(state.imports.length, 0)
-  navigateTo(window, '/documents')
+  navigateTo(window, '/translate')
   await until(() => !doc.querySelector('.project-detail'))
   navigateTo(window, '/projects/project.a')
   await until(() => doc.querySelector('.project-detail input[type=file]'))
