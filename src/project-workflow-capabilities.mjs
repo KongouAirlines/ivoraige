@@ -94,11 +94,26 @@ export function workflowAdapters(ctx) {
       }
       fail('INVALID_ARGUMENT', 'Select a supported existing project input')
     },
-    async freezeCapability(projectId, step) {
+    async freezeCapability(projectId, step, _capability, execution) {
       if (step.operation !== 'directTranslate') return { implementation: step.capability.version }
       const admission = currentModel(step.params)
       if (!admission) fail('PRECONDITION_FAILED', 'Configure a translation service before running this workflow')
-      return { implementation: step.capability.version, model: admission, endpoint: disclosedEndpoint(admission), terms: await currentTerms(projectId) }
+      const frozen = { implementation: step.capability.version, model: admission, endpoint: disclosedEndpoint(admission),
+        terms: execution?.phase === 'dispatch' ? step.frozen.terms : await currentTerms(projectId) }
+      if (execution?.phase === 'dispatch') {
+        // The live route/provision still has to match; content resources
+        // come from the already selected immutable versions, not current settings.
+        if (!step.frozen.promptSelection)
+          fail('PRECONDITION_FAILED', 'This draft run did not record its prompt; start a new run from the checked plan')
+        frozen.promptSelection = step.frozen.promptSelection
+      } else if (execution?.phase === 'admission') {
+        const ref = execution.inputs[step.bindings.document?.input]
+        if (!ref) fail('PRECONDITION_FAILED', 'Translation step requires an existing project document input')
+        checkDocument(projectId, ref)
+        const selection = await model().resolvePromptSelection({ docId: ref.id, pinned: admission })
+        frozen.promptSelection = { docId: ref.id, selection: JSON.parse(JSON.stringify(selection)) }
+      }
+      return frozen
     },
     async dispatch(projectId, action, workflowAttempt) {
       const { operation, inputs, params, frozen } = action
@@ -112,7 +127,8 @@ export function workflowAdapters(ctx) {
         const ops = ctx.get('ivoraige.operations')
         return ops.withModelAdmission(() => tasks.submit(inputs.document.id, {
           targetLang: params.targetLang, mode: 'direct', modelRef: params.modelRef, workflowAttempt,
-          expectedModelAdmission: frozen.model, expectedTermsSnapshot: frozen.terms,
+          expectedModelAdmission: frozen.model, workflowPromptSelection: frozen.promptSelection,
+          workflowTermsSnapshot: frozen.terms,
         }))
       }
       if (operation === 'directExport') {

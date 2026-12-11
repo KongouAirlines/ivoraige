@@ -1,0 +1,13 @@
+{
+  "name": "@ivoraige/pdf-tools-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Optional ivoraige P11 local PDF tools protocol-1 source runner",
+  "license": "MIT",
+  "files": [
+    "runner.py",
+    "requirements-bookmarks.txt",
+    "LICENSE",
+    "README.md"
+  ]
+}

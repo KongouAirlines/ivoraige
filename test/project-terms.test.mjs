@@ -13,6 +13,7 @@ import { TxtSource } from '../src/adapters/txt-source.mjs'
 import { Importer } from '../src/import.mjs'
 import { Tasks } from '../src/tasks.mjs'
 import { TranslationModel } from '../src/translation-model.mjs'
+import { PromptLibrary, TRANSLATION_FEATURE } from '../src/prompt-library.mjs'
 import { inspectRetentionDomain } from '../src/retention-domain.mjs'
 
 async function open(store, { modelUrl } = {}) {
@@ -36,11 +37,12 @@ async function open(store, { modelUrl } = {}) {
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(LlmPiAi, { providers: { local: { apiKeyEnv: 'IVORAIGE_TERM_TEST_KEY', api: 'openai-completions',
       baseURL: modelUrl, models: [{ id: 'term-test', contextWindow: 8192, maxTokens: 512 }] } } })
+    await ctx.plugin(PromptLibrary)
     await ctx.plugin(TranslationModel, { provider: 'local', model: 'term-test', timeoutMs: 8_000 })
     await ctx.plugin(Tasks)
   }
   return { ctx, records: ctx.get('ivoraige.records'), terms: ctx.get('ivoraige.projectTerms'),
-    tasks: ctx.get('ivoraige.tasks'), model: ctx.get('ivoraige.translationModel') }
+    tasks: ctx.get('ivoraige.tasks'), model: ctx.get('ivoraige.translationModel'), prompts: ctx.get('ivoraige.prompts') }
 }
 
 async function workspace(t) {
@@ -231,21 +233,45 @@ test('real admitted translation freezes terms, keeps previous outputs, and never
   assert.equal(mounted.records.getTask(old.taskId).termsSnapshot.libraries[0].revisionId, library.revisionId)
   const current = mounted.terms.freezeProject({ projectId: project.id })
   assert.equal(current.libraries[0].revisionId, revised.revisionId)
+  const { prompts } = mounted
+  const saved = await prompts.copyTemplate({ name: 'Book style' })
+  const styleA = await prompts.updateTemplate({ id: saved.id, expectedVersion: saved.version, style: 'Style approved at workflow start.' })
+  await prompts.bind({ ...TRANSLATION_FEATURE, configurationId: modelAdmission.configurationId, docId, templateId: styleA.id })
+  const frozenPrompt = await mounted.model.resolvePromptSelection({ docId, pinned: modelAdmission })
+  await prompts.updateTemplate({ id: styleA.id, expectedVersion: styleA.version, style: 'A later project edit changed the style.' })
+  assert.notEqual((await mounted.model.resolvePromptSelection({ docId, pinned: modelAdmission })).prompt.contentId,
+    frozenPrompt.prompt.contentId)
+  const workflowAttempt = { runId: 'flow-run.example', stepId: 'translate', attemptId: 'flow-attempt.translation' }
+  await assert.rejects(mounted.tasks.submit(otherDoc, { targetLang: langs.targetLanguage, mode: 'direct',
+    expectedModelAdmission: modelAdmission, workflowAttempt, workflowTermsSnapshot: frozen,
+    workflowPromptSelection: { docId, selection: frozenPrompt } }),
+  error => error.code === 'PRECONDITION_FAILED' && error.details.reason === 'workflow-prompt-mismatch')
+  const workflow = await mounted.tasks.submit(docId, { targetLang: langs.targetLanguage, mode: 'direct',
+    expectedModelAdmission: modelAdmission, workflowAttempt, workflowTermsSnapshot: frozen,
+    workflowPromptSelection: { docId, selection: frozenPrompt } })
+  assert.equal((await mounted.tasks.wait(workflow.taskId)).state, 'succeeded')
+  assert.deepEqual(mounted.records.getTask(workflow.taskId).promptSelection, frozenPrompt)
+  assert.deepEqual(mounted.records.getTask(workflow.taskId).termsSnapshot, frozen)
+  assert.ok(requests.slice(2, 4).every(({ payload }) => payload.terminology[0].target === '本书旧译' &&
+    payload.effectiveTarget.stylePreference === styleA.style))
+  await assert.rejects(mounted.records.updateTask(workflow.taskId, task => ({ ...task, promptSelection: undefined })),
+    { code: 'INVALID_ARGUMENT' })
   await assert.rejects(mounted.tasks.submit(docId, { targetLang: langs.targetLanguage, mode: 'direct',
     expectedTermsSnapshot: frozen }), error => error.code === 'PRECONDITION_FAILED' && error.details.reason === 'terms-snapshot-mismatch')
   const fresh = await mounted.tasks.submit(docId, { targetLang: langs.targetLanguage, mode: 'direct',
     expectedTermsSnapshot: current })
   assert.equal((await mounted.tasks.wait(fresh.taskId)).state, 'succeeded')
-  assert.ok(requests.slice(2, 4).every(({ payload }) => payload.terminology[0].target === '本书新译'))
+  assert.ok(requests.slice(4, 6).every(({ payload }) => payload.terminology[0].target === '本书新译' &&
+    payload.effectiveTarget.stylePreference === 'A later project edit changed the style.'))
   assert.ok(mounted.records.getDirectTranslation(docId, old.taskId).items.every(row => row.text === '本书旧译'))
 
   const other = await mounted.tasks.submit(otherDoc, { targetLang: langs.targetLanguage, mode: 'direct' })
   assert.equal((await mounted.tasks.wait(other.taskId)).state, 'succeeded')
-  assert.ok(requests.slice(4, 6).every(({ payload, system }) => !payload.terminology && !system.includes('In terminology')))
+  assert.ok(requests.slice(6, 8).every(({ payload, system }) => !payload.terminology && !system.includes('In terminology')))
   const conflict = await mounted.terms.saveLibrary({ name: 'Global convention', entries: [general('H field', '磁场强度')] })
   await mounted.terms.setProjectTerms({ projectId: project.id, expectedSelectionId: linked.selectionId,
     libraryIds: [library.libraryId, conflict.libraryId] })
   await assert.rejects(mounted.tasks.submit(docId, { targetLang: langs.targetLanguage, mode: 'direct' }),
     error => error.code === 'PRECONDITION_FAILED' && error.details.conflicts[0].alternatives.length === 2)
-  assert.equal(requests.length, 6)
+  assert.equal(requests.length, 8)
 })

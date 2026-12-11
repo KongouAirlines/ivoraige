@@ -299,10 +299,11 @@ export class Records {
       assertJson(next)
       recordSchema.parse(next)
       if (directTranslation) this.activateDirectTranslation()
-      // The v6 gate also fences workflow task markers from older builds
-      // that would otherwise strip the marker and allow a generic resume.
+      // Older builds would strip v6-only metadata on read and could
+      // then overwrite a pending workflow or lose the exact PDF tool options.
       if (next.tasks?.some(task => task.termsSnapshot || task.workflowAttempt) ||
-          next.operationTasks?.some(task => task.workflowAttempt) ||
+          next.operationTasks?.some(task => task.workflowAttempt ||
+            task.outputs?.some(output => output.parameters !== undefined)) ||
           next.revisions.some(revision => revision.basis.termConstraintSetId?.startsWith('termset.')))
         this.activateProjectTerms()
       if (documentRequiresRetention(next)) this.activateRetention()
@@ -630,7 +631,7 @@ export class Records {
     return null
   }
 
-  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot, workflowAttempt } = {}) {
+  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot, workflowAttempt, workflowPromptSelection, workflowTermsSnapshot } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
     required(['fast', 'careful', 'direct'].includes(mode), 'Invalid translation mode')
@@ -642,6 +643,12 @@ export class Records {
       unitIds.every(unitId => typeof unitId === 'string') && new Set(unitIds).size === unitIds.length),
     'unitIds must be a unique string array')
     const workflow = workflowAttemptFor(workflowAttempt)
+    if (!workflow && (workflowPromptSelection !== undefined || workflowTermsSnapshot !== undefined))
+      throw new KernelError('INVALID_ARGUMENT', 'Only workflow tasks accept a frozen prompt or terms selection')
+    const frozenTerms = workflowTermsSnapshot == null ? workflowTermsSnapshot :
+      projectTermsSnapshotSchema.safeParse(workflowTermsSnapshot)
+    if (frozenTerms && !frozenTerms.success)
+      throw new KernelError('INVALID_ARGUMENT', 'Invalid frozen workflow terms selection')
     let created
     await this.update(docId, current => {
       if (workflow) {
@@ -657,10 +664,14 @@ export class Records {
       required(ordered.length === selected.size, 'unitIds must identify translatable units in the document')
       const projectId = current.document.projectId
       const termsService = this.ctx.get('ivoraige.projectTerms')
-      const selection = projectId && termsService ? termsService.freezeProject({ projectId }) : null
+      const selection = workflowTermsSnapshot === undefined
+        ? projectId && termsService ? termsService.freezeProject({ projectId }) : null
+        : frozenTerms?.data ?? null
+      if (selection && selection.projectId !== projectId)
+        throw new KernelError('PRECONDITION_FAILED', 'Frozen terms belong to another project')
       const termsSnapshot = selection?.libraries.length ? selection : null
       const expectedTerms = expectedTermsSnapshot?.libraries?.length === 0 ? null : expectedTermsSnapshot
-      if (expectedTerms !== undefined && !isDeepStrictEqual(termsSnapshot, expectedTerms))
+      if (workflowTermsSnapshot === undefined && expectedTerms !== undefined && !isDeepStrictEqual(termsSnapshot, expectedTerms))
         throw new KernelError('PRECONDITION_FAILED', 'Project terminology selection changed before admission',
           { reason: 'terms-snapshot-mismatch' })
       if (termsSnapshot?.libraries.length) {
@@ -675,6 +686,7 @@ export class Records {
         ...(modelAdmission !== undefined ? { modelAdmission: modelAdmissionSchema.nullable().parse(modelAdmission) } : {}),
         ...(termsSnapshot?.libraries.length ? { termsSnapshot } : {}),
         ...(workflow ? { workflowAttempt: workflow } : {}),
+        ...(workflowPromptSelection ? { promptSelection: workflowPromptSelection } : {}),
         unitIds: ordered, state: 'queued',
         progress: { stage: 'translate', done: 0, total: ordered.length }, cursor: 0,
         checkpoints: [], stats: { stageDurationsMs: {}, llmCalls: 0, reusedUnits: 0,
@@ -832,6 +844,8 @@ export class Records {
         JSON.stringify(updated.checkpoints) === JSON.stringify(tasks[index].checkpoints) &&
         isDeepStrictEqual(updated.termsSnapshot, tasks[index].termsSnapshot) &&
         isDeepStrictEqual(updated.workflowAttempt, tasks[index].workflowAttempt) &&
+        (!tasks[index].workflowAttempt || !tasks[index].promptSelection ||
+          isDeepStrictEqual(updated.promptSelection, tasks[index].promptSelection)) &&
         updated.progress.done === tasks[index].cursor,
       'Task identity and cursor are immutable outside commitTaskUnit')
       if (activeTask(updated.state) && tasks.some((task, i) => i !== index && activeTask(task.state))) {

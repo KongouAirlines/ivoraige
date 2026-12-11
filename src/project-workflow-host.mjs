@@ -27,7 +27,14 @@ export function presentWorkflowRun(run, active = false) {
     decisions: run.actions.filter(action => action.kind === 'decision')
       .map(action => ({ stepId: action.stepId, choices: action.inputs })),
   }
-  return { ...run, availableActions: controls, externalDestinations: publicDestinations(run.steps) }
+  const scrub = ({ frozen, ...item }) => {
+    if (!frozen) return item
+    const { promptSelection, ...safe } = frozen
+    return { ...item, frozen: safe, ...(promptSelection?.selection?.promptTrace
+      ? { promptVersion: promptSelection.selection.promptTrace.version } : {}) }
+  }
+  return { ...run, steps: run.steps.map(scrub), actions: run.actions.map(scrub),
+    availableActions: controls, externalDestinations: publicDestinations(run.steps) }
 }
 
 // This driver only correlates a frozen run with authoritative ivoraige Tasks.
@@ -85,7 +92,7 @@ export class ProjectWorkflowHost extends Service {
   }
   consent(projectId, workflowId, revisionId, targets, steps) {
     return digest({ projectId, workflowId, revisionId, targets, steps: steps.map(({ id, operation, params, frozen }) =>
-      ({ id, operation, params, frozen })) })
+      ({ id, operation, params, destination: frozen.endpoint, model: frozen.model, terms: frozen.terms })) })
   }
   async start(projectId, input) {
     if (input.confirmedExternal === true) {
@@ -93,11 +100,15 @@ export class ProjectWorkflowHost extends Service {
       if (!preview.consentToken || preview.consentToken !== input.consentToken)
         throw new KernelError('PRECONDITION_FAILED', 'The workflow service has changed; review and confirm it again')
     }
-    const run = await this.flows.createRun(projectId, input)
-    const steps = externalSteps(run.steps)
-    if (steps.length && (input.confirmedExternal !== true ||
-        input.consentToken !== this.consent(projectId, run.workflowId, run.revisionId, run.targets, steps)))
-      throw new KernelError('PRECONDITION_FAILED', 'Review the workflow plan and confirm the current service before sending text')
+    const verifyAdmission = run => {
+      const steps = externalSteps(run.steps)
+      if (steps.length && (input.confirmedExternal !== true ||
+          input.consentToken !== this.consent(projectId, run.workflowId, run.revisionId, run.targets, steps)))
+        throw new KernelError('PRECONDITION_FAILED', 'Review the workflow plan and confirm the current service before sending text')
+    }
+    const run = await this.flows.createRun(projectId, input, { verifyAdmission })
+    // Existing idempotent records are also checked before further dispatch.
+    verifyAdmission(run)
     // A repeated request is idempotent. It cannot turn an already attached
     // or orphaned attempt into another dispatch.
     await this.serialize(projectId, run.id, () => this.advance(projectId, run.id, input.confirmedExternal === true))

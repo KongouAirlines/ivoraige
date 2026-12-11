@@ -1,0 +1,2 @@
+# Tested Python dependency for the optional source runner. No automatic install.
+pypdf==6.21.4

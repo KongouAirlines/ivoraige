@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createApp } from '../src/app.mjs'
+import { serve } from '../src/http.mjs'
 
 const input = { input: 'document' }
 const artifact = step => ({ step, output: 'artifact' })
@@ -153,6 +154,9 @@ test('real workflow exposes the configured destination, rejects stale consent an
     const params = { workflowId: workflow.id, revisionId: workflow.revision.id,
       inputs: { document: { type: 'document', id: docId, version: 'current' } },
       idempotencyKey: 'model-workflow', confirmedExternal: true, consentToken: plan.consentToken }
+    await assert.rejects(invoke('startProjectWorkflowRun', { ...params, confirmedExternal: false, consentToken: undefined }),
+      { code: 'PRECONDITION_FAILED' })
+    assert.equal((await invoke('listProjectWorkflows')).runs.length, 0, 'refused confirmation must not create a history entry')
     provider.baseURL = endpoint + '/changed'
     await assert.rejects(invoke('startProjectWorkflowRun', params), { code: 'PRECONDITION_FAILED' })
     assert.equal(requests.length, 0)
@@ -171,6 +175,47 @@ test('real workflow exposes the configured destination, rejects stale consent an
     await app?.dispose()
     server.closeAllConnections()
     await new Promise(resolve => server.close(resolve))
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('owner-scoped HTTP can plan and run an actual source workflow without exposing it to anonymous callers', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ivoraige-flow-http-'))
+  let app, http
+  try {
+    app = await createApp({ store: join(dir, 'records.sqlite'), mcp: false, entries: { http: false } })
+    const project = await app.records.createProject('Authorized source')
+    const alien = await app.records.createProject('Not the owner of this document')
+    const admitted = await app.tasks.importDocument({ content: 'Project source exported by HTTP.', format: 'txt' },
+      { projectId: project.id, language: 'en', origin: 'manual' })
+    const docId = (await app.tasks.wait(admitted.taskId)).docId
+    // Use the existing caller-owned HTTP contract to test route mapping to the
+    // real operations; resident cookie/CSRF pairing keeps its own coverage.
+    http = await serve({ operations: app.operations, operationCatalog: app.operationCatalog },
+      { port: 0, authorizeOwner: req => req.headers.authorization === 'Bearer fixture-owner' })
+    const route = `/api/projects/${project.id}`
+    assert.equal((await fetch(http.url + route + '/workflows')).status, 401)
+    const request = async (path, body) => {
+      const response = await fetch(http.url + path, { method: body === undefined ? 'GET' : 'POST',
+        headers: { authorization: 'Bearer fixture-owner', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+      assert.equal(response.status, 200, await response.clone().text())
+      return response.json()
+    }
+    const { workflow } = await request(route + '/workflows', { name: 'HTTP source', definition: one })
+    const { plan } = await request(route + '/workflows/' + workflow.id + '/plan', {})
+    assert.deepEqual(plan.requiredInputs, { document: 'document' })
+    assert.deepEqual(plan.externalDestinations, [])
+    const { run } = await request(route + '/workflows/' + workflow.id + '/runs',
+      { inputs: { document: { type: 'document', id: docId, version: 'current' } } })
+    const view = await until(() => request(route + '/runs/' + run.id).then(x => x.run), x => x.state === 'succeeded')
+    assert.equal(view.outputs.output.type, 'artifact')
+    assert.equal((await fetch(http.url + '/api/projects/' + alien.id + '/runs/' + run.id,
+      { headers: { authorization: 'Bearer fixture-owner' } })).status, 404)
+    assert.equal(app.records.listProjectTasks(project.id).filter(task => task.kind === 'translate').length, 0)
+  } finally {
+    await http?.close()
+    await app?.dispose()
     await rm(dir, { recursive: true, force: true })
   }
 })

@@ -94,14 +94,31 @@ export class Tasks extends Service {
     const admission = (async () => {
       const model = this.ctx.get('ivoraige.translationModel')
       // Record a known absence; a mounted provider without freezing keeps its existing contract.
-      const { modelRef, timeoutMs, expectedModelAdmission } = options
+      const { modelRef, timeoutMs, expectedModelAdmission, workflowAttempt, workflowPromptSelection } = options
       if ((modelRef || timeoutMs !== undefined) && typeof model?.selectReference !== 'function')
         throw new KernelError('PRECONDITION_FAILED', 'This translation service does not support run overrides')
       const modelAdmission = model ? model.freezeAdmission?.({ modelRef, timeoutMs }) : null
       if (expectedModelAdmission !== undefined && !isDeepStrictEqual(modelAdmission, expectedModelAdmission))
         throw new KernelError('PRECONDITION_FAILED', 'Translation model configuration changed before admission',
           { reason: 'model-admission-mismatch' })
-      const task = await this.records.createTranslationTask(docId, { ...options, modelAdmission })
+      let verifiedWorkflowPrompt
+      if (workflowPromptSelection !== undefined) {
+        const { selection: pinned, docId: frozenDocId } = structuredClone(workflowPromptSelection ?? {})
+        if (!workflowAttempt || !expectedModelAdmission || !modelAdmission || frozenDocId !== docId ||
+            !pinned?.prompt || !pinned.promptTrace || typeof model.resolvePromptSelection !== 'function' ||
+            Object.entries(modelAdmission).some(([key, value]) => !isDeepStrictEqual(pinned[key], value)))
+          throw new KernelError('PRECONDITION_FAILED', 'Frozen workflow prompt does not match this admission',
+            { reason: 'workflow-prompt-mismatch' })
+        // Revalidate the pinned template's content/version and model route
+        // without consulting the mutable document binding.
+        verifiedWorkflowPrompt = await model.resolvePromptSelection({ docId,
+          pinned: { ...pinned, ...modelAdmission } })
+        if (!isDeepStrictEqual(verifiedWorkflowPrompt, pinned))
+          throw new KernelError('PRECONDITION_FAILED', 'Frozen workflow prompt changed before admission',
+            { reason: 'workflow-prompt-mismatch' })
+      }
+      const task = await this.records.createTranslationTask(docId,
+        { ...options, modelAdmission, workflowPromptSelection: verifiedWorkflowPrompt })
       if (this.closing) {
         await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
       } else {

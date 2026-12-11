@@ -87,3 +87,71 @@ if using a separately installed copy of this trusted runner (absolute path).
 Neither variable is a WebUI/plugin-origin override and neither triggers any
 dependency download. Use a fresh acceptance data directory or stop the previous
 local owner before starting with a different optional runtime configuration.
+
+## Install a local review archive
+
+The private npm source package `@ivoraige/pdf-tools-runner` contains only this
+runner, its pinned bookmark requirements file, metadata, notice and this guide.
+It contains no executable installers, Node hooks, Python interpreter, wheels,
+OCR engine, model/language data or external release manifest. It is not part of
+the core ivoraige npm package and does not appear as a public download in the
+plugin catalogue.
+
+From the ivoraige source checkout, using a fresh prefix you control:
+
+```sh
+mkdir -p /path/to/review-pdf-tools/archives /path/to/review-pdf-tools/install
+npm pack --offline --ignore-scripts --pack-destination /path/to/review-pdf-tools/archives ./sidecars/pdf-tools
+npm install --offline --ignore-scripts --no-audit --no-fund --prefix /path/to/review-pdf-tools/install \
+  /path/to/review-pdf-tools/archives/ivoraige-pdf-tools-runner-0.1.0.tgz
+```
+
+Choose a dedicated Python environment and prepare its
+`requirements-bookmarks.txt` using your package manager or approved local
+wheelhouse (e.g. `python -m pip install --no-index --find-links <approved-wheelhouse> -r <installed-runner-directory>/requirements-bookmarks.txt`).
+For optional searchable PDF/TOC OCR, explicitly install OCRmyPDF, Ghostscript,
+Tesseract, and the recognition language data using trusted local packages. The
+runner probes these installed prerequisites; it does not fetch them.
+Observed review dependency versions: pypdf **6.21.4**, Debian OCRmyPDF
+**16.7.0**, Tesseract **5.5.0** with `eng`; this is not a list of validated
+versions on other platforms.
+
+The installed runner path is
+`<prefix>/node_modules/@ivoraige/pdf-tools-runner/runner.py`. Start or
+restart the owner with both trusted, absolute paths:
+
+```sh
+export IVORAIGE_PDF_TOOLS_PYTHON=/absolute/path/to/python
+export IVORAIGE_PDF_TOOLS_RUNNER=/absolute/install/prefix/node_modules/@ivoraige/pdf-tools-runner/runner.py
+npm start
+```
+
+In Windows PowerShell, assign the paths with
+`$env:IVORAIGE_PDF_TOOLS_PYTHON = (Resolve-Path <venv>\Scripts\python.exe).Path`
+and `$env:IVORAIGE_PDF_TOOLS_RUNNER = (Resolve-Path <prefix>\node_modules\@ivoraige\pdf-tools-runner\runner.py).Path`
+before starting the host or source desktop launcher in that environment. Those
+paths are operator configuration, never input from WebUI, a document or a remote
+API. To disable the component, unset both variables and restart the owner;
+existing projects and exports stay in place. Changing just the terminal
+environment does not change an already-running owner. Linux review smoke does
+not establish Windows native install, Tauri startup or dependency closure.
+
+### Local smoke and third-party notices
+
+`node scripts/smoke-pdf-tools-package.mjs /absolute/path/to/python` packs in two
+independent temporary directories, verifies identical archive bytes and exact
+file allowlists, and installs offline in a fresh prefix without lifecycle
+scripts. It requires working optional review test dependencies, runs the
+bookmark/OCR tests against the installed runner outside the checkout, and
+verifies a managed PDF copy across real DSH/SQLite restart. Use
+`--bookmarks-only` to exercise the no-OCR installation path; it does not claim
+OCR coverage. The full smoke uses PyMuPDF as an independent outline reader,
+Pillow/reportlab to generate synthetic scanned pages and Poppler to inspect
+text/geometry and compare page images. None are bundled.
+
+This archive's source is MIT; its independently installed local prerequisites
+retain their own notices. In the tested Debian distribution, pypdf declares
+BSD-3-Clause, OCRmyPDF's primary license is MPL-2.0, Ghostscript's is
+AGPL-3.0-or-later, and Tesseract/English data use Apache-2.0. The locally
+installed packages can contain further terms and notices; this source archive
+does not redistribute them or imply clearance to ship their binaries.

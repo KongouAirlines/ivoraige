@@ -135,10 +135,10 @@ export function createProjectWorkflows({
     run.updatedAt = clock()
     return typeof result === 'function' ? result() : result
   })
-  const freeze = async (projectId, step) => {
+  const freeze = async (projectId, step, execution) => {
     if (step.capability.effect === 'external' && !freezeCapability) inactive('External capability has no configuration freezer', { stepId: step.id })
     return plainWorkflowValue(
-      await freezeCapability?.(projectId, snapshot(step), step.capability) ?? { implementation: step.capability.version },
+      await freezeCapability?.(projectId, snapshot(step), step.capability, execution) ?? { implementation: step.capability.version },
       'Frozen workflow capability',
     )
   }
@@ -240,7 +240,7 @@ export function createProjectWorkflows({
         return detail(state, id)
       })
     },
-    async createRun(projectId, { workflowId, revisionId, targets, inputs, idempotencyKey } = {}) {
+    async createRun(projectId, { workflowId, revisionId, targets, inputs, idempotencyKey } = {}, { verifyAdmission } = {}) {
       if (idempotencyKey !== undefined && (!workflowKey('r.' + idempotencyKey) || typeof idempotencyKey !== 'string' || !idempotencyKey))
         throw invalidWorkflow('Invalid workflow request ID')
       const stateBefore = await read(projectId)
@@ -257,7 +257,7 @@ export function createProjectWorkflows({
       const frozenInputs = {}
       for (const [name, ref] of Object.entries(selectedInputs))
         frozenInputs[name] = workflowReference(await freezeInput(projectId, name, snapshot(ref)), planned.requiredInputs[name])
-      const steps = await Promise.all(planned.steps.map(async step => ({ ...step, frozen: await freeze(projectId, step) })))
+      const steps = await Promise.all(planned.steps.map(async step => ({ ...step, frozen: await freeze(projectId, step, { phase: 'admission', inputs: frozenInputs }) })))
       return write(projectId, state => {
         if (idempotencyKey !== undefined) {
           const existing = own(state.requests, 'r.' + idempotencyKey)
@@ -271,6 +271,7 @@ export function createProjectWorkflows({
         const id = makeId('flow-run'), at = clock()
         const run = { id, workflowId, projectId, revisionId: revision.id, definition: planned.definition, steps,
           targets: planned.targets, inputs: frozenInputs, attempts: {}, control: 'enabled', createdAt: at, updatedAt: at }
+        verifyAdmission?.(view(run))
         state.runs[id] = run
         if (idempotencyKey !== undefined) state.requests['r.' + idempotencyKey] = { request, runId: id }
         return view(run)
@@ -286,7 +287,7 @@ export function createProjectWorkflows({
       if (!live || live.available === false || live.version !== step.capability.version || live.effect !== step.capability.effect ||
           jsonKey(live.inputs ?? {}) !== jsonKey(step.capability.inputs) || jsonKey(live.outputs ?? {}) !== jsonKey(step.capability.outputs))
         inactive('Workflow capability changed after admission', { stepId })
-      if (jsonKey(await freeze(projectId, step)) !== jsonKey(step.frozen))
+      if (jsonKey(await freeze(projectId, step, { phase: 'dispatch', inputs: runBefore.inputs })) !== jsonKey(step.frozen))
         inactive('Workflow configuration changed after admission', { stepId })
       return editRun(projectId, runId, run => {
         const action = runnable(run).find(action => action.stepId === stepId && action.kind === 'step')

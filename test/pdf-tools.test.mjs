@@ -19,6 +19,11 @@ import { Tasks } from '../src/tasks.mjs'
 import { ProjectPdfTools } from '../src/project-pdf-tools.mjs'
 
 const python = process.env.IVORAIGE_PDF_TOOLS_TEST_PYTHON || 'python'
+const runner = process.env.IVORAIGE_PDF_TOOLS_TEST_RUNNER
+const runtime = runner ? { command: python, args: [runner] } : { command: python }
+const requiredMode = process.env.IVORAIGE_PDF_TOOLS_TEST_REQUIRE
+const requireBookmarks = requiredMode === 'bookmarks' || requiredMode === 'both'
+const requireOcr = requiredMode === 'both'
 function command(executable, args) {
   const child = spawnSync(executable, args, { encoding: 'utf8', windowsHide: true, timeout: 30_000 })
   assert.equal(child.status, 0, child.error?.message || child.stderr)
@@ -29,7 +34,7 @@ function available(executable, args) {
 }
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-p11-'))
-  const tools = createPdfTools({ command: python, timeoutMs: 90_000 })
+  const tools = createPdfTools({ ...runtime, timeoutMs: 90_000 })
   t.after(async () => {
     await tools.close()
     await rm(dir, { recursive: true, force: true })
@@ -73,8 +78,9 @@ test('PDF tools are optional and reject an invalid binary before spawning any su
   } finally { await tools.close() }
 })
 test('editor-ready TOC resolves explicit Roman labels and calibrated targets; writes a derived hierarchy and preserves originals', {
-  skip: !hasPypdf && 'Optional pypdf 6.x unavailable',
+  skip: !requireBookmarks && !hasPypdf && 'Optional pypdf 6.x unavailable',
 }, async t => {
+  assert.ok(hasPypdf, 'Packaged-runner bookmark acceptance requires pypdf 6.x')
   const { tools, file } = await fixture(t)
   const source = directoryPdf()
   const original = Buffer.from(source)
@@ -104,6 +110,7 @@ test('editor-ready TOC resolves explicit Roman labels and calibrated targets; wr
   await writeFile(file('replaced.pdf'), replaced.content)
   assert.deepEqual(source, original)
   const independent = available(python, ['-c', 'import fitz'])
+  if (requireBookmarks) assert.ok(independent, 'Packaged-runner acceptance requires an independent PyMuPDF reader')
   if (independent) {
     const list = path => JSON.parse(command(python, ['-c',
       'import fitz,json,sys; print(json.dumps(fitz.open(sys.argv[1]).get_toc()))', path]))
@@ -139,11 +146,15 @@ for label in ("Searchable orchard", "Second printed line", ""):
 out.save()
 `
 test('real local OCR adds searchable aligned text without replacing scanned imagery or duplicating the native page', {
-  skip: !hasOcrFixtures && 'Requires optional OCRmyPDF/Pillow/reportlab/poppler test tools',
+  skip: !requireOcr && !hasOcrFixtures && 'Requires optional OCRmyPDF/Pillow/reportlab/poppler test tools',
 }, async t => {
+  assert.ok(hasOcrFixtures, 'Packaged-runner OCR acceptance requires OCRmyPDF/Pillow/reportlab/Poppler')
   const { tools, file } = await fixture(t)
   const probe = await tools.probe()
-  if (!probe.searchable || !probe.languages.includes('eng')) return t.skip('Local OCR and English language pack not ready')
+  if (!probe.searchable || !probe.languages.includes('eng')) {
+    if (requireOcr) assert.fail('Local OCR and English language pack must be ready')
+    return t.skip('Local OCR and English language pack not ready')
+  }
   for (const kind of ['mixed', 'scanned']) {
     const sourceFile = file(kind + '.pdf')
     command(python, ['-c', makeScan, sourceFile, kind])
@@ -179,7 +190,7 @@ test('real local OCR adds searchable aligned text without replacing scanned imag
 })
 
 test('project PDF preflight is read-only and managed output resumes with the same frozen parameters after SQLite reopen', {
-  skip: !hasPypdf && 'Optional pypdf 6.x unavailable',
+  skip: !requireBookmarks && !hasPypdf && 'Optional pypdf 6.x unavailable',
 }, async t => {
   const dir = await mkdtemp(join(await realpath(tmpdir()), 'ivoraige-p11-durable-'))
   const store = join(dir, 'records.sqlite')
@@ -211,6 +222,7 @@ test('project PDF preflight is read-only and managed output resumes with the sam
       storageVersion: gate.version, activateRetention: gate.activateRetention,
       activatePromptTrace: gate.activatePromptTrace, activateProjects: gate.activateProjects,
       activateDirectTranslation: gate.activateDirectTranslation,
+      activateProjectTerms: gate.activateProjectTerms,
     })
     // Real BabelDOC source-output adapter performs original path/digest checks.
     // The fixture is a previously saved source binding; nothing starts BabelDOC.
@@ -219,7 +231,7 @@ test('project PDF preflight is read-only and managed output resumes with the sam
     await ctx.plugin(Tasks)
     const tasks = ctx.get('ivoraige.tasks')
     await tasks.ready
-    if (configured) await ctx.plugin(ProjectPdfTools, { command: python })
+    if (configured) await ctx.plugin(ProjectPdfTools, runtime)
     return { ctx, tasks, records: ctx.get('ivoraige.records'), pdf: ctx.get('ivoraige.projectPdfTools'),
       outputs: ctx.get('ivoraige.outputs') }
   }
@@ -253,10 +265,12 @@ test('project PDF preflight is read-only and managed output resumes with the sam
     contentMode: 'source', outputs: [{ format: 'pdf', adapterId: 'pdf-bookmarks', parameters: { entries: toc }, out: path }],
   }), { code: 'PRECONDITION_FAILED' })
   assert.deepEqual(first.records.listSnapshots(document.id), [])
+  assert.equal(inspectRetentionDomain(store).version, 4, 'read-only tools do not upgrade Records')
   first.tasks.scheduling = true
   const submitted = await first.pdf.submit(project, document.id, {
     tool: 'bookmarks', entries: toc, sourceDigest: preflight.sourceDigest,
   })
+  assert.equal(inspectRetentionDomain(store).version, 6, 'older owners must not strip pending P11 options')
   const paused = await first.tasks.pause(submitted.taskId)
   assert.equal(paused.state, 'paused')
   const originalParameters = paused.outputs[0].parameters
