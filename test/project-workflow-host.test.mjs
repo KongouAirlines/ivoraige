@@ -179,6 +179,114 @@ test('real workflow exposes the configured destination, rejects stale consent an
   }
 })
 
+async function pausedWorkflow(t, { attachTerms = true } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'ivoraige-flow-replay-'))
+  const secondRequested = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const requests = []
+  const server = createServer(async (request, response) => {
+    let body = ''
+    for await (const chunk of request) body += chunk
+    const { messages } = JSON.parse(body)
+    const payload = JSON.parse(messages.at(-1).content)
+    requests.push(payload)
+    if (requests.length === 2) { secondRequested.resolve(); await release.promise }
+    const choice = (delta, finish_reason = null) => ({ choices: [{ index: 0, delta, finish_reason }] })
+    const events = [choice({ role: 'assistant' }), choice({ content: payload.terminology?.[0]?.target ?? '无术语' }), choice({}, 'stop')]
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n')
+  })
+  let app
+  t.after(async () => {
+    release.resolve()
+    try { await app?.dispose() } finally {
+      server.closeAllConnections()
+      await new Promise(resolve => server.close(resolve))
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
+  const provider = { apiKeyEnv: 'IVORAIGE_WORKFLOW_TEST_KEY', api: 'openai-completions',
+    baseURL: 'http://127.0.0.1:' + server.address().port + '/v1',
+    models: [{ id: 'test-model', contextWindow: 8192, maxTokens: 512 }] }
+  app = await createApp({ store: join(dir, 'records.sqlite'), mcp: false, entries: { http: false },
+    translation: { provider: 'local', model: 'test-model', providers: { local: provider } } })
+  await app.ctx.get('credentials').set('IVORAIGE_WORKFLOW_TEST_KEY', 'workflow-fixture-only')
+  const projectId = (await app.records.createProject('Frozen glossary replay')).id
+  const invoke = (name, params = {}) => app.operations.invoke(name, { projectId, ...params })
+  const { taskId: importId } = await app.tasks.importDocument({
+    content: 'The lens is clean.\n\nAdjust the lens.\n\nTest the lens.', format: 'txt',
+  }, { projectId, language: 'en', origin: 'manual' })
+  const { docId } = await app.tasks.wait(importId)
+  const terms = app.ctx.get('ivoraige.projectTerms')
+  const entry = target => ({ source: 'lens', target, sourceLanguage: 'en', targetLanguage: 'zh-CN',
+    category: 'general', status: 'confirmed' })
+  const library = await terms.saveLibrary({ name: 'Fixture glossary', entries: [entry('旧透镜')] })
+  if (attachTerms) await terms.setProjectTerms({ projectId, libraryIds: [library.libraryId] })
+  const definition = { inputs: { document: 'document' }, steps: [
+    { id: 'translate', operation: 'directTranslate', bindings: { document: input }, params: { targetLang: 'zh-CN' } },
+  ], outputs: { output: { step: 'translate', output: 'translation' } } }
+  const { workflow } = await invoke('saveProjectWorkflow', { name: 'Translation replay fixture', definition })
+  const selection = { workflowId: workflow.id, revisionId: workflow.revision.id }
+  const { plan } = await invoke('planProjectWorkflow', selection)
+  const params = { ...selection, inputs: { document: { type: 'document', id: docId, version: 'current' } },
+    idempotencyKey: 'translation-replay-fixture', confirmedExternal: true, consentToken: plan.consentToken }
+  const { run } = await invoke('startProjectWorkflowRun', params)
+  const [{ taskId }] = run.attempts.translate
+  const get = () => invoke('getProjectWorkflowRun', { runId: run.id }).then(x => x.run)
+  await Promise.race([secondRequested.promise, app.tasks.wait(taskId).then(task => {
+    assert.fail(`Task completed before the second request could be paused: ${JSON.stringify(task.error)}`)
+  })])
+  assert.equal(app.records.getTask(taskId).checkpoints.length, 1)
+  const pausing = app.tasks.pause(taskId)
+  // The pause request should be observed before the in-flight unit finishes.
+  await Promise.resolve()
+  release.resolve()
+  const paused = await pausing
+  assert.equal(paused.state, 'paused')
+  assert.equal(paused.checkpoints.length, 2)
+  await until(get, value => value.state === 'paused')
+  await terms.saveLibrary({ libraryId: library.libraryId, expectedRevisionId: library.revisionId,
+    name: library.name, entries: [entry('新透镜')] })
+  if (!attachTerms) await terms.setProjectTerms({ projectId, libraryIds: [library.libraryId] })
+  return { app, requests, projectId, docId, invoke, selection, params, run, taskId, get, paused }
+}
+
+test('same start request recovers the admitted run after glossary revision without dispatch or fresh consent', { timeout: 15000 }, async t => {
+  const { app, requests, projectId, invoke, selection, params, run, taskId } = await pausedWorkflow(t)
+  const { plan: current } = await invoke('planProjectWorkflow', selection)
+  assert.notEqual(current.consentToken, params.consentToken)
+  for (const auth of [params, { ...params, consentToken: current.consentToken }]) {
+    const { run: replay } = await invoke('startProjectWorkflowRun', auth)
+    assert.equal(replay.id, run.id)
+    assert.equal(replay.state, 'paused')
+    assert.equal(replay.attempts.translate[0].taskId, taskId)
+  }
+  await assert.rejects(invoke('startProjectWorkflowRun', { ...params, inputs: {
+    document: { ...params.inputs.document, version: 'different' },
+  } }), { code: 'CONFLICT' })
+  await assert.rejects(invoke('startProjectWorkflowRun', { ...params, idempotencyKey: 'new-translation-request' }),
+    { code: 'PRECONDITION_FAILED' })
+  assert.equal((await invoke('listProjectWorkflows')).runs.length, 1)
+  assert.equal(app.records.listProjectTasks(projectId).filter(task => task.kind === 'translate').length, 1)
+  assert.equal(requests.length, 2)
+})
+
+for (const attachTerms of [true, false]) {
+  test(`resuming a checkpointed workflow preserves ${attachTerms ? 'its original' : 'no mounted'} terms`, { timeout: 15000 }, async t => {
+    const { app, requests, docId, invoke, run, taskId, get, paused } = await pausedWorkflow(t, { attachTerms })
+    await invoke('resumeProjectWorkflowRun', { runId: run.id, confirmedExternal: true })
+    const completed = await until(get, value => value.state === 'succeeded')
+    assert.equal(completed.attempts.translate[0].taskId, taskId)
+    const task = app.records.getTask(taskId)
+    assert.equal(task.checkpoints.length, 3)
+    assert.deepEqual(task.checkpoints.slice(0, 2), paused.checkpoints)
+    const expected = attachTerms ? '旧透镜' : undefined
+    assert.deepEqual(requests.map(row => row.terminology?.[0]?.target), [expected, expected, expected])
+    assert.ok(app.records.getDirectTranslation(docId, taskId).items.every(row => row.text === (expected ?? '无术语')))
+  })
+}
+
 test('owner-scoped HTTP can plan and run an actual source workflow without exposing it to anonymous callers', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-flow-http-'))
   let app, http

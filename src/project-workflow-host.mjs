@@ -95,23 +95,19 @@ export class ProjectWorkflowHost extends Service {
       ({ id, operation, params, destination: frozen.endpoint, model: frozen.model, terms: frozen.terms })) })
   }
   async start(projectId, input) {
-    if (input.confirmedExternal === true) {
-      const preview = await this.plan(projectId, input)
-      if (!preview.consentToken || preview.consentToken !== input.consentToken)
-        throw new KernelError('PRECONDITION_FAILED', 'The workflow service has changed; review and confirm it again')
-    }
-    const verifyAdmission = run => {
-      const steps = externalSteps(run.steps)
+    let admitted = false
+    const run = await this.flows.createRun(projectId, input, { verifyAdmission: candidate => {
+      const steps = externalSteps(candidate.steps)
       if (steps.length && (input.confirmedExternal !== true ||
-          input.consentToken !== this.consent(projectId, run.workflowId, run.revisionId, run.targets, steps)))
+          input.consentToken !== this.consent(projectId, candidate.workflowId, candidate.revisionId, candidate.targets, steps)))
         throw new KernelError('PRECONDITION_FAILED', 'Review the workflow plan and confirm the current service before sending text')
-    }
-    const run = await this.flows.createRun(projectId, input, { verifyAdmission })
-    // Existing idempotent records are also checked before further dispatch.
-    verifyAdmission(run)
-    // A repeated request is idempotent. It cannot turn an already attached
-    // or orphaned attempt into another dispatch.
-    await this.serialize(projectId, run.id, () => this.advance(projectId, run.id, input.confirmedExternal === true))
+      admitted = true
+    } })
+    // The journal checks the request key and fingerprint before freezing a new
+    // plan, and invokes verifyAdmission only for a new record. Replaying an
+    // admitted request reads status; it does not authorize or dispatch work.
+    if (admitted)
+      await this.serialize(projectId, run.id, () => this.advance(projectId, run.id, input.confirmedExternal === true))
     return this.get(projectId, run.id)
   }
   async resume(projectId, runId, input) {

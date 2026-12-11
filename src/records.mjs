@@ -421,8 +421,8 @@ export class Records {
       sourceBindingDigest: record.sourceBindingDigest }, unit, targetLang,
       this.termBasis(record, unit, targetLang, options.termsSnapshot, options))
   }
-  applicable(record, unit, revision) {
-    return sameBasis(revision.basis, this.basis(record, unit, revision.targetLang))
+  applicable(record, unit, revision, options) {
+    return sameBasis(revision.basis, this.basis(record, unit, revision.targetLang, options))
   }
   viewRevision(record, revision) {
     const accepted = record.accepted[keyFor(revision.unitId, revision.targetLang)]
@@ -788,7 +788,7 @@ export class Records {
       if (!unit || !revision || revision.unitId !== checkpoint.unitId ||
         revision.targetLang !== task.targetLang ||
         (task.mode === 'direct' ? revision.directTaskId !== task.id : revision.directTaskId !== undefined) ||
-        !this.applicable(record, unit, revision)) {
+        !this.applicable(record, unit, revision, { termsSnapshot: task.termsSnapshot ?? null, rejectConflicts: true })) {
         throw new KernelError('PRECONDITION_FAILED', 'Completed task unit is no longer applicable',
           { taskId, unitId: checkpoint.unitId, revisionId: checkpoint.revisionId })
       }
