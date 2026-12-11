@@ -551,7 +551,7 @@ test('switching an existing multi-segment draft to direct translation hides the 
   await until(() => f.button('翻译') && !f.button('翻译').disabled)
   f.button('翻译').click()
   await until(() => f.ui.querySelector('#ordinary-result').value === '译文 1\n\n译文 2')
-  assert.equal(f.ui.querySelector('.ordinary-history'), null)
+  assert.ok(!f.ui.querySelector('.ordinary-history'), 'old full text panel must be hidden')
   assert.equal(f.button('复制全文'), undefined)
   assert.equal(f.drafts.size, 2, 'the old saved draft is not deleted')
   assert.equal(f.messages[0].mode, 'direct')
