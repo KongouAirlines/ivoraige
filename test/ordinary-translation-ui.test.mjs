@@ -408,11 +408,16 @@ test('formal run override is capability-gated and explicit in the translate requ
   f.input('#ordinary-source', 'Input for translation')
   const settings = await until(() => f.ui.querySelector('[aria-label="翻译服务选项"]'))
   const select = settings.querySelector('select')
-  await until(() => [...select.options].some(option => option.textContent.includes('alternate-model')))
-  select.value = [...select.options].find(option => option.textContent.includes('alternate-model')).value
+  // Wait for the controlled default to be rendered, not just the list of choices.
+  await until(() => !select.disabled && select.title.includes('default-model'))
+  const alternate = [...select.options].find(option => option.textContent.includes('alternate-model'))
+  assert.ok(alternate)
+  select.value = alternate.value
   select.dispatchEvent(new f.window.Event('change', { bubbles: true }))
   assert.equal(f.ui.querySelector('input[type="number"]'), null)
-  await until(() => !f.button('翻译').disabled && select.title.includes('fixture.invalid'))
+  // The native select value was set above; the title changes only after the
+  // editor commits the new service. Both services use fixture.invalid.
+  await until(() => select.title.includes('alternate-model') && f.button('翻译')?.disabled === false)
   assert.deepEqual(f.messages, [])
   f.button('翻译').click()
   await until(() => f.messages.length)
