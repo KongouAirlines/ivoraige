@@ -8,7 +8,8 @@ import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { resourcePolicy } from '../src/resource-policy.mjs'
 import { defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
 import { Button, ErrorBox, Select, status, useRemote } from './ui.jsx'
-import { SettingRow, SettingSwitch } from './settings-row.jsx'
+import { PreviewSwitch, previewPolicyKey } from './translation-preview-settings.jsx'
+import { translationPreviewSettingsPath } from './settings-navigation.mjs'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import './ordinary-translation.css'
 
@@ -86,9 +87,12 @@ function errorText(error) {
 
 export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersion, projectCandidateVersion,
   settings, servicePreference, servicePreferenceLoading, servicePreferenceError,
-  updateServicePreference, previewSettingsTarget, interactive = true, onWorkspaceDirtyChange }) {
+  updateServicePreference, previewSettingsTarget, interactive = true, entryPreviewGrant, revokeEntryPreview, onWorkspaceDirtyChange }) {
   const { t, languageName, number } = useLocale()
   const [saved] = useState(() => readSession(dataDomainRef))
+  const [entryGrant, setEntryGrant] = useState(() => entryPreviewGrant)
+  const [entryPreviewPaused, setEntryPreviewPaused] = useState(false)
+  const [freshText, setFreshText] = useState(!saved)
   const [session, setSession] = useState(saved)
   const [source, setSource] = useState('')
   const [sourceLang, setSourceLang] = useState(saved?.sourceLang ?? defaultTranslationLanguages.source)
@@ -197,20 +201,31 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     : Promise.resolve(null), [showWhole, session?.docId, session?.targetLang, units, wholeTick])
 
   const preview = previewConfig.value?.request === previewRequest ? previewConfig.value?.preview : null
-  const previewPolicy = preview && !previewConfig.error && !preview.unavailableReason && preview.destination &&
-    previewModel && serviceKey(preview) === serviceKey(previewModel)
-    ? JSON.stringify([preview.revision, preview.connectionId, preview.model, preview.destination,
-      session?.docId ?? '', sourceLang, targetLang]) : null
+  const basePolicy = previewPolicyKey(preview, previewModel, sourceLang, targetLang)
+  const previewPolicy = basePolicy && JSON.stringify([basePolicy, session?.docId ?? ''])
+  const entryGrantCurrent = freshText && !session && entryGrant && entryGrant.id === entryPreviewGrant?.id
+  const entryGrantEnabled = Boolean(languageReady && entryGrantCurrent && entryGrant.policy === basePolicy)
   const previewStamp = JSON.stringify([previewPolicy, source])
   previewRef.current = interactive ? previewStamp : null
-  const previewEnabled = Boolean(previewPolicy && previewConsent === previewPolicy)
-  const previewAvailable = canPreview && !previewConfig.loading && Boolean(previewPolicy)
+  const previewEnabled = Boolean(previewPolicy && (previewConsent === previewPolicy || (entryGrantEnabled && !entryPreviewPaused)))
+  // A translated or restored document cannot inherit a grant for new text,
+  // but Settings must still show and allow revoking that live host grant.
+  const previewAuthorized = previewEnabled || Boolean(entryPreviewGrant)
+  const previewAvailable = canPreview && !previewConfig.loading && !previewConfig.error && Boolean(previewPolicy)
   const previewSourceOK = sourceLang !== targetLang && source.trim() && source.length <= 16000
 
   useEffect(() => {
-    if (!previewConsent || previewEnabled) return
+    if (!previewConsent || previewConsent === previewPolicy) return
     setPreviewConsent(null); setPreviewResult(null); setPreviewPhase('paused')
-  }, [previewConsent, previewEnabled])
+  }, [previewConsent, previewPolicy])
+
+  useEffect(() => {
+    if (!entryGrantCurrent || !languageReady || servicePreferenceLoading || (permitsOverrides && modelChoice === null) ||
+        settings.loading || settings.error ||
+        previewConfig.loading || previewConfig.error || (previewRequest && previewConfig.value?.request !== previewRequest)) return
+    if (entryGrant.policy !== basePolicy) revokeEntryPreview?.(entryGrant)
+  }, [entryGrantCurrent, entryGrant, basePolicy, languageReady, servicePreferenceLoading, permitsOverrides, modelChoice,
+    settings.loading, settings.error, previewConfig.loading, previewConfig.error, previewConfig.value, previewRequest, revokeEntryPreview])
 
   useEffect(() => {
     setPreviewResult(null)
@@ -230,13 +245,16 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         setPreviewResult({ stamp, text }); setPreviewPhase('ready')
       } catch (error) {
         if (controller.signal.aborted || previewRef.current !== stamp) return
-        setPreviewError(errorText(error)); setPreviewConsent(null); setPreviewPhase('paused'); setPreviewReload(value => value + 1)
+        setPreviewError(errorText(error)); pausePreview(); setPreviewReload(value => value + 1)
       }
     }, 650)
     return () => { clearTimeout(timer); controller.abort() }
   }, [interactive, previewEnabled, previewAvailable, previewSourceOK, previewStamp, composing, inProgress, loaded])
 
-  function suspendPreview() {
+  function pausePreview() {
+    // Consuming a suggestion or running a translation ends preview for this
+    // text; it does not withdraw permission for a later matching new text.
+    setEntryPreviewPaused(true)
     previewRef.current = null
     setPreviewConsent(null); setPreviewResult(null); setPreviewPhase('paused')
   }
@@ -420,7 +438,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function changeLanguages(nextSource, nextTarget) {
     if (manual && !globalThis.confirm(t('Changing the languages will discard the unsaved translation. Continue?'))) return
     guardChange(() => {
-      suspendPreview()
+      pausePreview()
       setManual('')
       setSourceLang(nextSource)
       setTargetLang(nextTarget)
@@ -430,7 +448,8 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function startFresh() {
     if (!dirty && (manual || (!session?.docId && source.trim()) || differs) && !globalThis.confirm(t('Discard the unsaved text and start a new one?'))) return
     guardChange(() => {
-      suspendPreview()
+      pausePreview()
+      setFreshText(true); setEntryGrant(entryPreviewGrant); setEntryPreviewPaused(false)
       original.current = null
       setSource(''); setManual(''); setDirectEdit(null); setUnitId(''); setUnits([]); setDocument(null)
       setPollError(''); setTask(null); remember(null); setLanguageReady(false)
@@ -440,7 +459,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   async function act(label, fn) {
     if (admitted.current) return
     admitted.current = true
-    if (label === 'translate' && previewEnabled) suspendPreview()
+    if (label === 'translate' && previewEnabled) pausePreview()
     setError(''); setBusy(label)
     try { await fn() }
     catch (error) { if (alive.current) setError(errorText(error)) }
@@ -575,7 +594,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function chooseService(key) {
     const next = runChoices.find(item => item.key === key)
     if (!next || key === modelChoice) return
-    suspendPreview()
+    pausePreview()
     setPreviewError('')
     setModelChoice(key)
     updateServicePreference?.({ last: modelReference(next) })
@@ -618,7 +637,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       {canGetSettings && !settings.loading && !settings.error && settings.value && !destination && !runChoices.length
         ? <p role="status" className="hint"><a data-ui="text-link" href="#/services">{t('Add a translation service')}</a></p>
         : canGetSettings && <a data-ui="text-link" href="#/services">{t('Manage services')}</a>}
-      {canPreview && <a data-ui="text-link" href="#/settings/translation">{t('Preview settings')}</a>}
+      {canPreview && <a data-ui="text-link" href={'#' + translationPreviewSettingsPath}>{t('Preview settings')}</a>}
     </div>
     {canGetSettings && settings.error && <p role="status">{t('Could not load translation services. Reopen text translation to try again.')}</p>}
     {permitsOverrides && servicePreferenceError && <p role="status">{t('Could not load or save the service preference: {error}', { error: servicePreferenceError })}</p>}
@@ -692,19 +711,18 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     </div>
     {previewSettingsTarget?.isConnected && createPortal(
       <section className="ordinary-preview-controls" aria-label={t('Live preview for this text')}>
-        <SettingRow label={t('Live preview')} note={previewConfig.loading && previewModel ? t('Loading service…') :
-          preview?.unavailableReason || (preview?.destination
-            ? t('After you pause typing, send the source and language pair to {model} ({destination}). Charges may apply.', { model: preview.model, destination: preview.destination })
-            : t('Select an available service on the text translation page first.'))}>
-          <SettingSwitch checked={previewEnabled}
-            disabled={!previewEnabled && (!languageReady || !previewAvailable || inProgress || sourceLang === targetLang)}
-            onChange={enabled => {
-              if (enabled) {
-                setPreviewConsent(previewPolicy); setPreviewError(''); setPreviewPhase('idle')
-              } else suspendPreview()
-            }} />
-        </SettingRow>
-        {previewConfig.error && <ErrorBox message={previewConfig.error} />}
+        <PreviewSwitch preview={preview} checked={previewAuthorized} loading={previewConfig.loading && Boolean(previewModel)}
+          disabled={!previewAuthorized && (!languageReady || !previewAvailable || inProgress || sourceLang === targetLang)}
+          error={previewConfig.error} unverifiedGrant={Boolean(entryPreviewGrant)} onChange={enabled => {
+            if (enabled) {
+              setPreviewConsent(previewPolicy); setPreviewError(''); setPreviewPhase('idle')
+            } else {
+              if (entryPreviewGrant) revokeEntryPreview?.(entryPreviewGrant)
+              pausePreview()
+            }
+          }} />
+        {entryPreviewGrant && !previewEnabled &&
+          <p className="hint">{t('Preview is paused for this text. Permission still applies to matching new texts.')}</p>}
       </section>, previewSettingsTarget)}
     {interactive && (previewEnabled || previewError) && <section className="ordinary-preview" aria-label={t('Live preview results')}>
       {previewError && <ErrorBox message={previewError} />}
@@ -718,7 +736,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
             if (direct) setDirectEdit(previewResult.text)
             else if (!session?.docId || differs || units.length !== 1 || !detail) setManual(previewResult.text)
             else { setUndo(edit); setEdit(previewResult.text) }
-            suspendPreview()
+            pausePreview()
           }}>{t('Accept preview')}</Button>{' '}
           <Button variant="secondary" onClick={() => copy(previewResult.text)}>{t('Copy preview')}</Button>
         </section>}

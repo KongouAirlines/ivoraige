@@ -20,9 +20,9 @@ const capabilities = {
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, deferModelSave = false,
+function fixture({ hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
-  translationPreference, ordinarySession } = {}) {
+  translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: `http://localhost/${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -30,11 +30,14 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
   const calls = []
   const streams = [], snapshots = []
   let failures = modelReadFails
+  let previewFailures = previewReadFails
   let mcpEnabled = false
   let settings = structuredClone(initialSettings)
   let entry = { mode: 'remember', fixed: null, last: null, ...translationPreference }
   let releaseSave
   window.structuredClone = structuredClone
+  window.AbortController = AbortController
+  window.AbortSignal = AbortSignal
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   window.confirm = () => true
   window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
@@ -97,7 +100,10 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
       settings.routes[connectionId].baseURL = baseURL
       data = { settings }
     }
+    else if (path === '/ordinary/preview' && options.method === 'POST') data = { text: '预览译文' }
     else if (path.startsWith('/ordinary/preview?') && options.method !== 'POST') {
+      if (previewFailures-- > 0) return { ok: false, status: 503,
+        json: async () => ({ error: { message: 'temporary preview read failure' } }) }
       const q = new URL(path, 'http://localhost').searchParams
       data = { preview: { connectionId: q.get('connectionId'), model: q.get('model'),
         destination: 'http://127.0.0.1:8042/v1', revision: String(settings.revisions.selected) } }
@@ -106,6 +112,11 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
       if (options.method === 'PATCH') entry = { ...entry, ...JSON.parse(options.body) }
       data = { preference: entry }
     }
+    else if (completeTranslation && path === '/documents/import') data = { document: { id: 'doc' } }
+    else if (completeTranslation && path === '/documents/doc/translate') data = { taskId: 'task.translation' }
+    else if (completeTranslation && path === '/tasks/task.translation') data = { task: {
+      id: 'task.translation', kind: 'translate', state: 'succeeded', result: { document: { id: 'doc' } },
+    } }
     else if (path === '/documents/doc') data = { document: {
       id: 'doc', projectId: 'fixture-project', title: 'Test document', language: 'en', format: 'txt', unitCount: 1,
       availableOutputs: ['md'],
@@ -128,8 +139,9 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
     else throw new Error(`Unexpected request ${path}`)
     return { ok: true, status: 200, json: async () => data }
   }
-  mockOwnerSession(window)
+  mockOwnerSession(window, { languages })
   if (ordinarySession) window.sessionStorage.setItem('ivoraige.u01.test-domain', JSON.stringify(ordinarySession))
+  if (entryPreviewGrant) window.localStorage.setItem('ivoraige.entry-preview.test-domain', JSON.stringify(entryPreviewGrant))
   window.eval(bundle)
   return { window, calls, streams, snapshots, releaseSave: () => releaseSave?.(), close: () => window.close() }
 }
@@ -631,17 +643,42 @@ const alternateService = { connectionId: independentConnection, model: 'same/mod
 const translationServiceFixtures = { ...twoConnections, selected: selectedService,
   savedModels: [...twoConnections.savedModels, selectedService] }
 
-test('legacy preview settings link opens translation preferences without a separate model chooser', async () => {
+test('legacy preview settings link opens the preview category without a separate model chooser', async () => {
   const app = fixture({ hash: '#/settings/models?tab=preview', operations: translationOps, features: translationFeatures,
     initialSettings: translationServiceFixtures })
   const { window, calls } = app
   const doc = window.document
   try {
-    const dialog = await until(() => doc.querySelector('dialog[open] .translation-service-preference'), 'new translation settings did not open')
-    assert.match(dialog.textContent, /进入文本翻译时/)
-    assert.equal(dialog.querySelectorAll('select').length, 1)
+    const dialog = await until(() => doc.querySelector('dialog[open] [aria-label="新文本即时预览"]'), 'preview settings did not open')
+    assert.equal(dialog.querySelectorAll('select').length, 0)
+    assert.ok(doc.querySelector('button.settings-subcategory[aria-current="page"]'))
+    assert.equal(dialog.querySelectorAll('[role="switch"]').length, 1)
     assert.equal(doc.querySelector('dialog[open] .model-settings'), null)
     assert.equal([...doc.querySelectorAll('dialog button')].some(button => button.textContent === '配置预览模型'), false)
+    assert.deepEqual(writes(calls), [])
+  } finally { app.close() }
+})
+
+test('English translation settings localize the preview and fixed-service controls', async () => {
+  const app = fixture({ hash: '#/settings/translation', languages: ['en-US'], operations: translationOps,
+    features: translationFeatures, initialSettings: translationServiceFixtures,
+    translationPreference: { mode: 'fixed', fixed: alternateService } })
+  const { window, calls } = app
+  const doc = window.document
+  try {
+    const panel = await until(() => {
+      const node = doc.querySelector('.translation-service-preference')
+      return node?.querySelectorAll('select').length === 2 && node
+    }, 'fixed-service settings did not open')
+    assert.equal(doc.documentElement.lang, 'en')
+    assert.deepEqual([...panel.querySelectorAll('label')].map(label => label.textContent),
+      ['When opening text translation', 'Fixed service'])
+    const preview = [...doc.querySelectorAll('.settings-category-navigation button')].find(button => button.textContent === 'Preview')
+    click(window, preview)
+    const section = await until(() => doc.querySelector('[aria-label="Live preview for new text"]')?.textContent.includes('Charges may apply')
+      && doc.querySelector('[aria-label="Live preview for new text"]'), 'English preview did not describe its destination')
+    assert.match(section.textContent, /Only for new text/)
+    assert.match(section.textContent, /same\/model/)
     assert.deepEqual(writes(calls), [])
   } finally { app.close() }
 })
@@ -663,20 +700,28 @@ test('fixed entry service saves exact connection, preserves current editor then 
     setInput(window, result, '未保存的译文')
     const service = await until(() => doc.querySelector('.ordinary-service select')?.value === key(selectedService) &&
       doc.querySelector('.ordinary-service select'), 'default service was not selected')
-    click(window, doc.querySelector('.ordinary-translation a[href="#/settings/translation"]'))
+    click(window, doc.querySelector('.ordinary-translation a[href="#/settings/translation/preview"]'))
     await until(() => doc.querySelector('dialog[open] [aria-label="当前文本即时预览"]')?.textContent.includes('same/model'),
       'preview did not read the active translation model')
-    const prefs = doc.querySelector('dialog[open] .translation-service-preference')
+    const textSettings = [...doc.querySelectorAll('.settings-category-navigation button')]
+      .find(button => button.textContent === '文本翻译')
+    click(window, textSettings)
+    const prefs = await until(() => doc.querySelector('dialog[open] .translation-service-preference'), 'entry preferences not mounted')
     const preference = await until(() => {
       const select = prefs.querySelector('select')
-      return !select.disabled && select.querySelector('optgroup') && select
+      return !select.disabled && select
     }, 'service preference selector did not load')
+    assert.equal(preference.value, 'remember')
     assert.equal(prefs.querySelectorAll('select').length, 1)
-    choose(preference, key(alternateService))
-    await until(() => writes(calls).length === 1, 'fixed service was not saved')
+    choose(preference, 'fixed')
+    const fixed = await until(() => [...prefs.querySelectorAll('select')][1] || null, 'fixed service row not revealed')
+    await until(() => !fixed.disabled, 'fixed service row is waiting on save')
+    choose(fixed, key(alternateService))
+    await until(() => writes(calls).length === 2, 'fixed service was not saved')
     assert.equal(service.value, key(selectedService))
     assert.deepEqual(writes(calls).map(call => [call.method, call.path, JSON.parse(call.body)]), [
-      ['PATCH', '/settings/translation-entry', { mode: 'fixed', fixed: alternateService }],
+      ['PATCH', '/settings/translation-entry', { mode: 'fixed' }],
+      ['PATCH', '/settings/translation-entry', { fixed: alternateService }],
     ])
     click(window, doc.querySelector('button[aria-label="关闭设置"]'))
     await until(() => window.location.hash === '#/translate' && !doc.querySelector('dialog[open]'), 'did not return to ordinary page')
@@ -706,7 +751,10 @@ test('default translation languages save as a pair without mutating an open edit
     await until(() => serializedPair() === 'ja,en', 'editor did not use the entered default languages')
     const input = doc.querySelector('#ordinary-source')
     setInput(window, input, '未保存的原文')
-    click(window, doc.querySelector('.ordinary-translation a[href="#/settings/translation"]'))
+    click(window, doc.querySelector('.sidebar a[href="#/settings"]'))
+    const category = await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
+      .find(node => node.textContent === '文本翻译'), 'text translation settings category missing')
+    click(window, category)
     const from = await until(() => pref('默认原文语言'), 'language settings did not mount')
     const to = pref('默认目标语言')
     assert.equal(from.closest('.setting-row').querySelectorAll('select').length, 1)
@@ -765,7 +813,7 @@ test('independent Settings can update language defaults without model override c
   } finally { app.close() }
 })
 
-test('independent desktop Settings can change entry service but cannot authorize an invisible editor', async () => {
+test('independent desktop Settings may arm preview for a fresh text without opening an editor', async () => {
   const app = fixture({ hash: '?view=desktop-settings#/settings/translation',
     operations: translationOps, features: translationFeatures, initialSettings: translationServiceFixtures,
     translationPreference: { mode: 'fixed', fixed: alternateService } })
@@ -773,16 +821,228 @@ test('independent desktop Settings can change entry service but cannot authorize
   try {
     const panel = await until(() => window.document.querySelector('.standalone-settings .translation-service-preference'), 'standalone translation preferences did not load')
     const fixed = await until(() => {
-      const select = panel.querySelector('select')
-      return !select.disabled && select.querySelector('optgroup') && select
+      const select = [...panel.querySelectorAll('select')][1]
+      return select && !select.disabled && select
     }, 'fixed preference was not loaded')
+    assert.equal(panel.querySelectorAll('select')[0].value, 'fixed')
     assert.equal(fixed.value, JSON.stringify([alternateService.connectionId, alternateService.model]))
-    assert.equal(panel.querySelectorAll('select').length, 1)
     assert.equal(window.document.querySelector('.ordinary-translation'), null)
-    const preview = window.document.querySelector('.standalone-settings [role="switch"]')
-    assert.ok(preview.disabled)
+    const previewLink = [...window.document.querySelectorAll('.settings-category-navigation button')]
+      .find(node => node.textContent === '预览')
+    click(window, previewLink)
+    const preview = await until(() => {
+      const button = window.document.querySelector('.standalone-settings [role="switch"]')
+      return button && !button.disabled && button
+    }, 'standalone default preview switch is unavailable')
     assert.equal(preview.getAttribute('aria-checked'), 'false')
+    click(window, preview)
+    await until(() => preview.getAttribute('aria-checked') === 'true', 'could not enable for a fresh text')
     assert.deepEqual(writes(calls), [])
+  } finally { app.close() }
+})
+
+test('main left Settings arms the exact service for new text but does not send while in settings', async () => {
+  const app = fixture({ hash: '#/', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures,
+    translationPreference: { mode: 'fixed', fixed: alternateService, languages: { source: 'ja', target: 'en' } } })
+  const { window, calls } = app
+  const doc = window.document
+  const postPreview = () => writes(calls).filter(call => call.path === '/ordinary/preview')
+  try {
+    click(window, await until(() => doc.querySelector('.sidebar a[href="#/settings"]'), 'left Settings entry missing'))
+    const item = await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
+      .find(node => node.textContent === '预览'), 'preview settings navigation missing')
+    click(window, item)
+    const control = await until(() => {
+      const button = doc.querySelector('[aria-label="新文本即时预览"] [role="switch"]')
+      return button && !button.disabled && button
+    }, 'preview settings switch not available')
+    const query = calls.find(call => call.path.startsWith('/ordinary/preview?'))
+    assert.equal(new URL(query.path, 'http://localhost').searchParams.get('connectionId'), alternateService.connectionId)
+    assert.match(doc.querySelector('[aria-label="新文本即时预览"]').textContent, /http:\/\/127\.0\.0\.1:8042/)
+    click(window, control)
+    await until(() => control.getAttribute('aria-checked') === 'true', 'preview should be enabled')
+    assert.deepEqual(postPreview(), [])
+    click(window, doc.querySelector('button[aria-label="关闭设置"]'))
+    await until(() => !doc.querySelector('dialog[open]'), 'could not return to home')
+    click(window, doc.querySelector('.workspace-nav a[href="#/translate"]'))
+    const source = await until(() => doc.querySelector('#ordinary-source'), 'new editor missing')
+    assert.deepEqual(postPreview(), [])
+    setInput(window, source, 'Only after explicit consent')
+    const call = await until(() => postPreview()[0], 'did not preview in the matching fresh text')
+    assert.deepEqual(JSON.parse(call.body), { revision: '1', confirmed: true, sourceText: 'Only after explicit consent',
+      sourceLang: 'ja', targetLang: 'en', modelRef: alternateService })
+    const [sourceLang] = doc.querySelectorAll('.ordinary-language-pair select')
+    sourceLang.value = 'ko'
+    sourceLang.dispatchEvent(new window.Event('change', { bubbles: true }))
+    setInput(window, source, 'Different language')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.equal(postPreview().length, 1)
+  } finally { app.close() }
+})
+
+test('accepting one fresh preview pauses that text without revoking the next text', async () => {
+  const languages = { source: 'ja', target: 'en' }
+  const policy = JSON.stringify([alternateService.connectionId, alternateService.model,
+    'http://127.0.0.1:8042/v1', '1', languages.source, languages.target])
+  const app = fixture({ hash: '#/translate', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures, languages: ['en'],
+    translationPreference: { mode: 'fixed', fixed: alternateService, languages },
+    entryPreviewGrant: { generation: 'test-generation', id: 'existing', policy } })
+  const { window, calls } = app
+  const doc = window.document
+  const posts = () => writes(calls).filter(call => call.path === '/ordinary/preview')
+  const nav = path => doc.querySelector(`.workspace-nav a[href="#${path}"]`)
+  const leave = async () => {
+    click(window, nav('/'))
+    await until(() => !doc.querySelector('#ordinary-source'), 'editor did not close')
+  }
+  const open = async () => {
+    click(window, nav('/translate'))
+    return until(() => doc.querySelector('#ordinary-source:not([disabled])'), 'fresh editor did not open')
+  }
+  const type = (editor, text) => setInput(window, editor, text)
+  const accept = async () => click(window, await until(() => [...doc.querySelectorAll('.ordinary-preview button')]
+    .find(button => button.textContent === 'Accept preview'), 'preview was not rendered'))
+  try {
+    const first = await until(() => doc.querySelector('#ordinary-source:not([disabled])'), 'editor did not open')
+    type(first, 'First draft')
+    await accept()
+    assert.equal(doc.querySelector('#ordinary-result').value, '预览译文')
+    type(first, 'More first draft')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.deepEqual(posts().map(call => JSON.parse(call.body).sourceText), ['First draft'])
+
+    await leave()
+    const second = await open()
+    type(second, 'Second draft')
+    await accept()
+    assert.deepEqual(posts().map(call => JSON.parse(call.body).sourceText), ['First draft', 'Second draft'])
+    assert.equal(doc.querySelector('#ordinary-result').value, '预览译文')
+
+    click(window, doc.querySelector('.sidebar a[href="#/settings"]'))
+    click(window, await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
+      .find(button => button.textContent === 'Preview'), 'preview settings missing'))
+    const control = await until(() => doc.querySelector('[aria-label="Live preview for this text"] [role="switch"]'),
+      'editor preview switch missing')
+    assert.equal(control.getAttribute('aria-checked'), 'true', 'session consent remains on while this text is paused')
+    click(window, control)
+    await until(() => control.getAttribute('aria-checked') === 'false', 'session permission was not revoked')
+    click(window, doc.querySelector('button[aria-label="Close settings"]'))
+    await until(() => !doc.querySelector('dialog[open]'), 'settings did not close')
+    await leave()
+    type(await open(), 'Third draft after revocation')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.equal(posts().length, 2)
+  } finally { app.close() }
+})
+
+test('after Translate the editor Settings can revoke new-text preview before New text', async () => {
+  const languages = { source: 'ja', target: 'en' }
+  const policy = JSON.stringify([alternateService.connectionId, alternateService.model,
+    'http://127.0.0.1:8042/v1', '1', languages.source, languages.target])
+  const app = fixture({ hash: '#/translate', operations: [...translationOps, { id: 'translate', available: true }],
+    features: translationFeatures, initialSettings: translationServiceFixtures, languages: ['en'],
+    translationPreference: { mode: 'fixed', fixed: alternateService, languages },
+    entryPreviewGrant: { generation: 'test-generation', id: 'existing', policy }, completeTranslation: true })
+  const { window, calls } = app
+  const doc = window.document
+  const posts = () => writes(calls).filter(call => call.path === '/ordinary/preview')
+  const btn = name => [...doc.querySelectorAll('.ordinary-translation button')]
+    .find(button => button.textContent === name && !button.disabled)
+  try {
+    const source = await until(() => doc.querySelector('#ordinary-source:not([disabled])'), 'editor did not open')
+    setInput(window, source, 'First draft before Translate')
+    await until(() => posts()[0], 'first preview did not send')
+    click(window, await until(() => btn('Translate'), 'Translate is not available'))
+    await until(() => btn('New text') && writes(calls).some(call => call.path === '/documents/doc/translate'),
+      'the translated text did not become a saved session')
+
+    click(window, doc.querySelector('.ordinary-service a[href="#/settings/translation/preview"]'))
+    const control = await until(() => doc.querySelector('[aria-label="Live preview for this text"] [role="switch"]'),
+      'editor preview settings did not open')
+    assert.equal(control.getAttribute('aria-checked'), 'true', 'permission survives Translate even though this text is paused')
+    assert.equal(control.disabled, false)
+    assert.match(doc.querySelector('[aria-label="Live preview for this text"]').textContent, /Permission still applies to matching new texts/)
+    click(window, control)
+    await until(() => control.getAttribute('aria-checked') === 'false', 'permission was not revoked')
+    assert.equal(window.localStorage.getItem('ivoraige.entry-preview.test-domain'), null)
+    click(window, doc.querySelector('button[aria-label="Close settings"]'))
+    await until(() => !doc.querySelector('dialog[open]'), 'settings did not close')
+    click(window, btn('New text'))
+    const fresh = await until(() => {
+      const input = doc.querySelector('#ordinary-source:not([disabled])')
+      return input?.value === '' && input
+    }, 'New text did not clear the previous session')
+    setInput(window, fresh, 'Do not send after turning it off')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.deepEqual(posts().map(call => JSON.parse(call.body).sourceText), ['First draft before Translate'])
+  } finally { app.close() }
+})
+
+test('armed default preview does not send restored text, and previous-owner consent does not arm new text', async () => {
+  const language = { source: 'ja', target: 'en' }
+  const template = { hash: '#/translate', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures,
+    translationPreference: { mode: 'fixed', fixed: alternateService, languages: language },
+  }
+  const policy = JSON.stringify([alternateService.connectionId, alternateService.model,
+    'http://127.0.0.1:8042/v1', '1', language.source, language.target])
+  const restored = fixture({ ...template,
+    ordinarySession: { docId: 'doc', sourceLang: language.source, targetLang: language.target },
+    entryPreviewGrant: { generation: 'test-generation', id: 'existing', policy } })
+  const restarted = fixture({ ...template,
+    entryPreviewGrant: { generation: 'previous-generation', id: 'previous', policy } })
+  try {
+    await until(() => restored.window.document.querySelector('#ordinary-source')?.value === 'Source text',
+      'source did not restore')
+    const input = await until(() => restarted.window.document.querySelector('#ordinary-source'), 'new text did not mount')
+    setInput(restarted.window, input, 'Fresh text')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    for (const { calls } of [restored, restarted]) {
+      assert.ok(calls.some(call => call.path.startsWith('/ordinary/preview?')))
+      assert.equal(writes(calls).filter(call => call.path === '/ordinary/preview').length, 0)
+    }
+    const doc = restored.window.document
+    click(restored.window, [...doc.querySelectorAll('.ordinary-translation button')]
+      .find(button => button.textContent === '新建文本'))
+    const freshInput = await until(() => doc.querySelector('#ordinary-source')?.value === '' &&
+      doc.querySelector('#ordinary-source'), 'new text did not clear the restored text')
+    setInput(restored.window, freshInput, 'New text after restore')
+    const call = await until(() => writes(restored.calls).find(call => call.path === '/ordinary/preview'),
+      'pre-armed preview did not resume for an explicitly new text')
+    assert.deepEqual(JSON.parse(call.body), { revision: '1', confirmed: true, sourceText: 'New text after restore',
+      sourceLang: 'ja', targetLang: 'en', modelRef: alternateService })
+  } finally { restored.close(); restarted.close() }
+})
+
+test('a temporary preview metadata error keeps an existing grant visible and revocable', async () => {
+  const languages = { source: 'ja', target: 'en' }
+  const policy = JSON.stringify([alternateService.connectionId, alternateService.model,
+    'http://127.0.0.1:8042/v1', '1', languages.source, languages.target])
+  const app = fixture({ hash: '#/settings/translation/preview', operations: translationOps,
+    features: translationFeatures, initialSettings: translationServiceFixtures, languages: ['en'],
+    translationPreference: { mode: 'fixed', fixed: alternateService, languages }, previewReadFails: 1,
+    entryPreviewGrant: { generation: 'test-generation', id: 'existing', policy } })
+  const { window, calls } = app
+  const doc = window.document
+  try {
+    await until(() => doc.body.textContent.includes('temporary preview read failure'), 'preview read did not fail')
+    const section = doc.querySelector('[aria-label="Live preview for new text"]')
+    const control = section.querySelector('[role="switch"]')
+    assert.match(section.textContent, /cannot verify/i)
+    assert.equal(control.getAttribute('aria-checked'), 'true')
+    assert.equal(control.disabled, false)
+    click(window, control)
+    await until(() => control.getAttribute('aria-checked') === 'false', 'preview grant was not revoked')
+    assert.equal(control.disabled, true, 'cannot grant consent without live route details')
+    click(window, doc.querySelector('button[aria-label="Close settings"]'))
+    await until(() => !doc.querySelector('dialog[open]'), 'could not return to home')
+    click(window, doc.querySelector('.workspace-nav a[href="#/translate"]'))
+    const input = await until(() => doc.querySelector('#ordinary-source'), 'new editor is missing')
+    setInput(window, input, 'No preview after revocation')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.equal(writes(calls).filter(call => call.path === '/ordinary/preview').length, 0)
   } finally { app.close() }
 })
 

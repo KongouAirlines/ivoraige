@@ -160,3 +160,7 @@
 @media (max-width: 460px) {
   .setting-row { grid-template-columns: minmax(0, 1fr) minmax(0, 53%); gap: 8px; }
 }
+
+.settings-category-navigation [data-ui="navigation"].settings-subcategory {
+  padding-inline-start: 1.75rem;
+}

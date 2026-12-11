@@ -12,17 +12,21 @@ export const isLegacyPdfSettingsPath = path => path.split('?')[0] === legacyPdfS
 export const canonicalPdfDetail = path => pdfPluginPath + path.slice(legacyPdfSettingsPath.length)
 export const isPdfDetailPath = path => isPdfPluginPath(path) || isLegacyPdfSettingsPath(path)
 export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path) || isPluginListPath(path)
+export const translationSettingsPath = '/settings/translation'
+export const translationPreviewSettingsPath = translationSettingsPath + '/preview'
+export const isTranslationSettings = path => [translationSettingsPath, translationPreviewSettingsPath].includes(path.split('?')[0])
 export const settingsPageId = path => isModelManagerPath(path) ? 'models'
-  : isPdfDetailPath(path) ? 'pdf' : path.split('?')[0].split('/')[2] || ''
+  : isPdfDetailPath(path) ? 'pdf' : path.split('?')[0] === translationPreviewSettingsPath
+    ? 'translation/preview' : path.split('?')[0].split('/')[2] || ''
 export const samePdfDetail = (current, next) =>
   /^\/plugins\/babeldoc(?:\?|$)/.test(canonicalPluginPath(current)) &&
   /^\/plugins\/babeldoc(?:\?|$)/.test(canonicalPluginPath(next))
 
 // Model/connection and PDF have their own workspace entries and remain deep
 // linkable, but they are not application preference categories.
-export function settingsNavigationItems(pages, { appearance = false, entries = false, translation = false } = {},
+export function settingsNavigationItems(pages, { appearance = false, entries = false, translation = false, preview = false } = {},
   t = message => zh[message] || message, localize = (_labels, fallback) => fallback) {
-  const supported = new Map(pages.filter(page => !['models', 'pdf', 'appearance', 'interfaces', 'translation'].includes(page.id))
+  const supported = new Map(pages.filter(page => !['models', 'pdf', 'appearance', 'interfaces', 'translation', 'translation/preview'].includes(page.id))
     .map(page => [page.id, page]))
   const items = []
   const take = (id, label) => {
@@ -31,6 +35,7 @@ export function settingsNavigationItems(pages, { appearance = false, entries = f
   take('general', 'General')
   if (appearance) items.push({ id: 'appearance', label: t('Appearance') })
   if (translation) items.push({ id: 'translation', label: t('Translation settings') })
+  if (preview) items.push({ id: 'translation/preview', label: t('Preview'), nested: true })
   if (entries) items.push({ id: 'interfaces', label: t('Interfaces') })
   take('runtime', 'Connection and runtime')
   take('data', 'Data and storage')
@@ -47,7 +52,7 @@ export function hashRoute(hash) {
   const params = new URLSearchParams(query)
   if (['/settings/models', '/models', '/services'].includes(base) && params.get('tab') === 'preview' &&
       !params.has('new') && !params.has('connection') && !params.has('provider') && !params.has('model'))
-    return '/settings/translation'
+    return translationPreviewSettingsPath
   return path
 }
 

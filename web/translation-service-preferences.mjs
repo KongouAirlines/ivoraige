@@ -21,6 +21,13 @@ export function translationServiceChoices(settings) {
   })
 }
 
+export function initialTranslationModel(settings, preference, allowOverride) {
+  if (!allowOverride) return modelReference(settings?.selected)
+  const preferred = preference.mode === 'fixed' ? preference.fixed : preference.last ?? settings?.selected
+  const key = serviceKey(preferred)
+  return modelReference(translationServiceChoices(settings).find(item => item.key === key))
+}
+
 export function translationServiceLabel(settings, item) {
   const ref = modelReference(item)
   if (!ref) return ''

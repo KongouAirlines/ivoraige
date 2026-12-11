@@ -330,7 +330,7 @@ test('preview consent lives in Settings, sends only on return to the editor, and
   const selector = '[aria-label="当前文本即时预览"] [role="switch"]'
   const previewSwitch = () => f.window.document.querySelector('dialog ' + selector)
   f.input('#ordinary-source', 'Original text')
-  const settingsLink = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
+  const settingsLink = await until(() => f.ui.querySelector('a[href="#/settings/translation/preview"]'))
   await delay(720)
   assert.equal(f.effects.length, 0)
   assert.equal(f.window.document.querySelector(selector), null)
@@ -446,7 +446,7 @@ test('changing service revokes preview and a new Start uses the exact new model'
   const picker = await until(() => f.ui.querySelector('.ordinary-service select'))
   const previewSwitch = () => doc.querySelector('dialog [aria-label="当前文本即时预览"] [role="switch"]')
   const open = async () => {
-    const link = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
+    const link = await until(() => f.ui.querySelector('a[href="#/settings/translation/preview"]'))
     link.click()
     return until(() => previewSwitch()?.getAttribute('aria-checked') === 'false' &&
       !previewSwitch().disabled && previewSwitch())
@@ -470,7 +470,7 @@ test('changing service revokes preview and a new Start uses the exact new model'
   const next = await until(() => f.effects[1])
   assert.deepEqual(next.input.modelRef, alternate)
   assert.deepEqual(f.previewReads.at(-1), alternate)
-  const link = await until(() => f.ui.querySelector('a[href="#/settings/translation"]'))
+  const link = await until(() => f.ui.querySelector('a[href="#/settings/translation/preview"]'))
   link.click()
   const stop = await until(() => previewSwitch()?.getAttribute('aria-checked') === 'true' && previewSwitch())
   stop.click()
