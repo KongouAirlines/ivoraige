@@ -8,6 +8,7 @@ import { TRANSLATION_FEATURE } from './prompt-library.mjs'
 import { reportFailure } from './diagnostics.mjs'
 import { waitForJob } from './job-wait.mjs'
 import { basename, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'abandoned'])
 const active = new Set(['queued', 'running'])
@@ -93,10 +94,13 @@ export class Tasks extends Service {
     const admission = (async () => {
       const model = this.ctx.get('ivoraige.translationModel')
       // Record a known absence; a mounted provider without freezing keeps its existing contract.
-      const { modelRef, timeoutMs } = options
+      const { modelRef, timeoutMs, expectedModelAdmission } = options
       if ((modelRef || timeoutMs !== undefined) && typeof model?.selectReference !== 'function')
         throw new KernelError('PRECONDITION_FAILED', 'This translation service does not support run overrides')
       const modelAdmission = model ? model.freezeAdmission?.({ modelRef, timeoutMs }) : null
+      if (expectedModelAdmission !== undefined && !isDeepStrictEqual(modelAdmission, expectedModelAdmission))
+        throw new KernelError('PRECONDITION_FAILED', 'Translation model configuration changed before admission',
+          { reason: 'model-admission-mismatch' })
       const task = await this.records.createTranslationTask(docId, { ...options, modelAdmission })
       if (this.closing) {
         await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
@@ -208,11 +212,11 @@ export class Tasks extends Service {
   async exportDocument(docId, options) {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
-    const { contentMode = 'accepted-translation', targetLang, outputs, snapshotId, onMissingAccepted } = structuredClone(options)
+    const { contentMode = 'accepted-translation', targetLang, outputs, snapshotId, onMissingAccepted, translationTaskId } = structuredClone(options)
     if (!Array.isArray(outputs) || !outputs.length || outputs.some(item => !item || typeof item.format !== 'string')) {
       throw new KernelError('INVALID_ARGUMENT', 'outputs must contain requested formats')
     }
-    if (snapshotId !== undefined && onMissingAccepted !== undefined) throw new KernelError('INVALID_ARGUMENT', 'Snapshot decisions are already frozen')
+    if (snapshotId !== undefined && (onMissingAccepted !== undefined || translationTaskId !== undefined)) throw new KernelError('INVALID_ARGUMENT', 'Snapshot decisions are already frozen')
     const source = snapshotId === undefined ? this.records.record(docId) : this.records.resolveSnapshot(docId, snapshotId)
     const binding = source.sourceBinding
     const outputRegistry = this.ctx.get('ivoraige.outputs')
@@ -232,7 +236,7 @@ export class Tasks extends Service {
       const created = !snapshotId
       const snapshot = snapshotId ? this.records.getSnapshot(docId, snapshotId) :
         await this.records.createSnapshot(docId, { contentMode, targetLang,
-          onMissingAccepted: onMissingAccepted ?? 'fail' })
+          translationTaskId, onMissingAccepted: onMissingAccepted ?? 'fail' })
       if ((snapshot.contentMode ?? 'accepted-translation') !== contentMode || snapshot.targetLang !== targetLang)
         throw new KernelError('PRECONDITION_FAILED', 'Export snapshot mode or target language mismatch')
       let release
@@ -443,10 +447,11 @@ export class Tasks extends Service {
           continue
         }
         const unitId = task.unitIds[index]
-        const view = this.records.getUnit(unitId, { targetLang: task.targetLang })
-        const basis = this.records.getBasis(unitId, { targetLang: task.targetLang })
-        const baseRevisionId = view.draft?.id ?? view.accepted?.id ?? null
-        const expectedAcceptedRevisionId = view.accepted?.id ?? null
+        const view = task.mode === 'direct' ? null : this.records.getUnit(unitId, { targetLang: task.targetLang })
+        const termsSnapshot = task.termsSnapshot ?? null
+        const basis = this.records.getBasis(unitId, { targetLang: task.targetLang, termsSnapshot, rejectConflicts: true })
+        const baseRevisionId = view?.draft?.id ?? view?.accepted?.id ?? null
+        const expectedAcceptedRevisionId = view?.accepted?.id ?? null
         const model = this.ctx.get('ivoraige.translationModel')
         const claimsPrompts = Boolean(model && this.ctx.get('ivoraige.prompts')?.hasFeature?.(TRANSLATION_FEATURE))
         const resolvesPrompts = typeof model?.resolvePromptSelection === 'function'
@@ -481,7 +486,8 @@ export class Tasks extends Service {
         }
         const pinned = selection?.prompt ? selection : task.modelAdmission
         const promptTrace = selection?.promptTrace
-        const reusable = this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace })
+        const reusable = task.mode === 'direct' ? null :
+          this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace, termsSnapshot })
         let outcome
         if (reusable) {
           outcome = await this.records.commitTaskUnit(taskId, { unitId, expectedBasis: basis,
@@ -491,6 +497,8 @@ export class Tasks extends Service {
           // and replacements take effect without restarting the task service.
           if (!model) throw new KernelError('COMPONENT_MISSING', 'Configure a translation model before translating')
           if (configurationMissing) throw new KernelError('COMPONENT_MISSING', missingMessage)
+          if (basis.effectiveTerms && model.supportsTerms !== true)
+            throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot apply project terminology')
           await model.preflight?.({ basis, signal: controller.signal, docId: task.docId,
             promptTemplateId: task.promptTemplateId, pinned })
           if (this.tearingDown) return

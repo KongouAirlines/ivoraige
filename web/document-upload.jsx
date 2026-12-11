@@ -13,7 +13,6 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
   const [uploadingFormat, setUploadingFormat] = useState(null)
   const [error, setError] = useState('')
   const [language, setLanguage] = useState('en')
-  const [background, setBackground] = useState(false)
   const [pendingFile, setPendingFile] = useState(null)
   const [chosenProject, setChosenProject] = useState('')
   const missingProject = !projectId && !!chosenProject && !projectOptions.some(project => project.id === chosenProject)
@@ -33,7 +32,7 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
   async function upload(file) {
     // Release the native picker even when validation returns before network work.
     if (input.current) input.current.value = ''
-    if (!file || submitting.current || missingProject) return
+    if (!file || submitting.current || !targetProject || missingProject) return
     const format = file.name.toLowerCase().endsWith('.md')
       ? 'md'
       : file.name.toLowerCase().endsWith('.txt')
@@ -73,7 +72,7 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
           language,
           title: file.name,
           sourceId: `upload:${file.name}`,
-          ...(targetProject ? { projectId: targetProject, background: true } : background ? { background: true } : {}),
+          projectId: targetProject, background: true,
         },
         timeout: 300000,
       })
@@ -152,18 +151,17 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
         </label>
         {confirmUpload && <label>{t('Import into')}{' '}
           <Select value={targetProject} onChange={event => setChosenProject(event.target.value)} disabled={busy}>
-            <option value="">{t('Standalone document')}</option>
+            <option value="" disabled>{t('Choose project')}</option>
             {missingProject && <option value={chosenProject} disabled>{t('Selected project unavailable')}</option>}
             {projectOptions.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
           </Select>
         </label>}
-        <label className="option"><input data-ui="checkbox" type="checkbox" checked={Boolean(targetProject) || background} disabled={Boolean(targetProject)}
-          onChange={e => setBackground(e.target.checked)} />后台导入</label>
+
       </div>
       {confirmUpload && <>
         {missingProject && <p role="status">{t('The selected project is unavailable. Choose another project.')}</p>}
         <div className="row upload-confirm">
-          <Button busy={busy} disabled={missingProject} onClick={() => upload(pendingFile)}>{t('Import')}</Button>
+          <Button busy={busy} disabled={!targetProject || missingProject} onClick={() => upload(pendingFile)}>{t('Import')}</Button>
           <Button variant="quiet" disabled={busy} onClick={() => { setPendingFile(null); setError('') }}>{t('Cancel')}</Button>
         </div>
       </>}

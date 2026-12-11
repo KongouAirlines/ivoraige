@@ -1,10 +1,12 @@
 import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { api, allPages } from './client.mjs'
-import { documentPath, navigate, projectPath, projectTaskPath } from './navigation.mjs'
+import { navigate, projectDocumentPath, projectPath, projectTaskPath } from './navigation.mjs'
 import { Upload } from './document-upload.jsx'
-import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Button, ErrorBox, Icon, useRemote } from './ui.jsx'
+import { ProjectWorkflows } from './project-workflows.jsx'
+import { workflowCopy } from './project-workflow-copy.mjs'
+import { hasWorkflowOperation, projectWorkflowLocation, projectWorkflowPath } from './project-workflow-state.mjs'
 import './projects.css'
 
 export function Projects({ epoch, captureRouteVisit, startCreating = false }) {
@@ -74,9 +76,14 @@ function ProjectTask({ projectId, taskId, epoch, TaskCard, refresh, canUseTasks,
   </section>
 }
 
-export function ProjectDetail({ id, taskId, epoch, candidateVersion, inputFormats, pdfStatus, mineruStatus,
-  canImport, canUseTasks, TaskCard, DocumentCard, captureRouteVisit }) {
-  const { t } = useLocale()
+export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mineruStatus,
+  canImport, canUseTasks, TaskCard, DocumentCard, captureRouteVisit, capabilities, path, interactive = true,
+  onWorkspaceDirtyChange }) {
+  const locale = useLocale()
+  const { t } = locale
+  const tw = workflowCopy(locale)
+  const showWorkflowView = hasWorkflowOperation(capabilities, 'list')
+  const workflowSelection = showWorkflowView && !taskId ? projectWorkflowLocation(path) : null
   const [tick, setTick] = useState(0)
   const taskHeading = useRef(null)
   const base = `/projects/${encodeURIComponent(id)}`
@@ -93,7 +100,7 @@ export function ProjectDetail({ id, taskId, epoch, candidateVersion, inputFormat
   }
   const imported = (result, isCurrent) => {
     const target = result.taskId ? projectTaskPath(id, result.taskId)
-      : result.document?.id ? documentPath(result.document.id) : null
+      : result.document?.id ? projectDocumentPath(id, result.document.id) : null
     if (!target) throw new Error('The import returned no task ID. Refresh the project to see its history.')
     if (isCurrent()) navigate(target)
     refresh()
@@ -115,19 +122,26 @@ export function ProjectDetail({ id, taskId, epoch, candidateVersion, inputFormat
         <Button variant="quiet" onClick={refresh}>{t('Refresh')}</Button>
       </div>
     </header>
+    {showWorkflowView && <nav className="project-view-nav" aria-label={tw('Project views')}>
+      <a data-ui="text-link" href={`#${projectPath(id)}`} aria-current={!workflowSelection ? 'page' : undefined}>
+        {tw('Project content')}
+      </a>
+      <a data-ui="text-link" href={`#${projectWorkflowPath(id)}`} aria-current={workflowSelection ? 'page' : undefined}>
+        {tw('Workflows')}
+      </a>
+    </nav>}
+    {workflowSelection ? <ProjectWorkflows projectId={id} selection={workflowSelection} capabilities={capabilities}
+      documents={documents} epoch={`${epoch}:${tick}`} interactive={interactive} captureRouteVisit={captureRouteVisit}
+      onWorkspaceDirtyChange={onWorkspaceDirtyChange} /> : <>
     <section className="project-section" aria-label={t('Project documents')}>
       <h2 className="project-section-title">{t('Documents')}</h2>
       {documents.length ? <div className="doc-grid">{documents.map(doc =>
-        <DocumentCard key={doc.id} doc={doc} />)}</div> : <p className="muted">{t('No documents yet.')}</p>}
+        <DocumentCard key={doc.id} doc={doc} projectId={id} />)}</div> : <p className="muted">{t('No documents yet.')}</p>}
       <div className="project-ingest">
         <section aria-label={t('Import document')}>
           <h3>{t('Import document')}</h3>
           {canImport ? <Upload compact projectId={id} inputFormats={inputFormats} pdfStatus={pdfStatus} mineruStatus={mineruStatus}
             captureRouteVisit={captureRouteVisit} onDone={imported} /> : <p className="muted">{t('Document import is unavailable in this configuration.')}</p>}
-        </section>
-        <section aria-label="加入已有文档">
-          <h3>加入已有文档</h3>
-          <ProjectDocumentJoin projectId={id} candidateVersion={candidateVersion} onJoined={refresh} onRefresh={refresh} />
         </section>
       </div>
     </section>
@@ -142,5 +156,6 @@ export function ProjectDetail({ id, taskId, epoch, candidateVersion, inputFormat
         <TaskCard key={task.id} task={task} projectId={id} refresh={refresh} readOnly={!canUseTasks} />)}</div>
         : !taskId && <p className="muted">{t('No tasks yet.')}</p>}
     </section>
+    </>}
   </main>
 }

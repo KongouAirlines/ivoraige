@@ -12,11 +12,10 @@ export function Brand() {
 export function WorkspaceNav({ pages, path, active }) {
   const { t } = useLocale()
   return <nav className="workspace-nav" aria-label={t('Main navigation')}>
-    {pages.filter(([href]) => href !== '/workbench').map(([href, label, icon]) => {
-      const inDocument = href === '/documents' && path.startsWith('/workbench/')
-      const current = (href === '/' ? path === href : path.startsWith(href)) || inDocument
+    {pages.map(([href, label, icon]) => {
+      const current = href === '/' ? path === href : path === href || path.startsWith(href + '/') || path.startsWith(href + '?')
       return <a key={href} data-ui="navigation" href={`#${href}`} title={label} aria-label={label}
-        aria-current={inDocument ? 'location' : current ? 'page' : undefined} className={current ? 'selected' : undefined}>
+        aria-current={current ? 'page' : undefined} className={current ? 'selected' : undefined}>
         <Icon name={icon} /><span className="nav-text">{label}</span>
         {href === '/tasks' && active > 0 && <b className="badge">{active}</b>}
       </a>

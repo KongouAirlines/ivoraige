@@ -13,6 +13,10 @@ import { KernelError } from './errors.mjs'
 import { TranslationModel } from './translation-model.mjs'
 import { PromptLibrary } from './prompt-library.mjs'
 import { Tasks } from './tasks.mjs'
+import { ProjectWorkflowHost } from './project-workflow-host.mjs'
+import { ProjectOperations } from './project-operations.mjs'
+import { ProjectTerms } from './project-terms.mjs'
+import { ProjectTermsOperations } from './project-terms-operations.mjs'
 import { Operations } from './operations.mjs'
 import { MarkdownSource } from './adapters/markdown-source.mjs'
 import { bootModelSettings } from './model-settings.mjs'
@@ -120,8 +124,11 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       await ctx.plugin(Records, { storageVersion: retentionDomain.version,
         activateRetention: retentionDomain.activateRetention,
         activatePromptTrace: retentionDomain.activatePromptTrace,
-        activateProjects: retentionDomain.activateProjects })
+        activateProjects: retentionDomain.activateProjects,
+        activateDirectTranslation: retentionDomain.activateDirectTranslation,
+        activateProjectTerms: retentionDomain.activateProjectTerms })
       await ctx.get('ivoraige.records').ready
+      await ctx.plugin(ProjectTerms)
       await ctx.plugin(ResourceAccess, { maxArtifactBytes })
       await ctx.plugin(Importer)
       await ctx.plugin(TextOutputs)
@@ -148,6 +155,11 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
     }
     await ctx.plugin(Operations, { dataDirectory: storeLock ? dirname(storeLock.path) : settingsDir })
     await ctx.plugin(CoreOperations)
+    if (store !== undefined) {
+      await ctx.plugin(ProjectWorkflowHost)
+      await ctx.plugin(ProjectOperations)
+      await ctx.plugin(ProjectTermsOperations)
+    }
     if (entries.cli !== false) await ctx.plugin(CliEntry)
     if (entries.http !== false) await ctx.plugin(HttpEntry)
     if (mcp && entries.mcp !== false) {

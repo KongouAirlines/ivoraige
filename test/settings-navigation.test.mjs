@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initialSettingsLocation, settingsLocation, settingsPageId, isSettingsPath,
+import { initialSettingsLocation, settingsLocation, settingsPageId, isSettingsPath, isTranslationSettings,
+  settingsNavigationItems, translationPreviewSettingsPath,
   readSettingsHistory, settingsHistoryState, nextSettingsHistory, reverseSettingsTraversal, hashRoute } from '../web/settings-navigation.mjs'
 
 test('hash routes reject malformed encoding without decoding model identifiers twice', () => {
@@ -10,11 +11,11 @@ test('hash routes reject malformed encoding without decoding model identifiers t
 })
 
 test('settings navigation preserves background through nested pages and direct entry has a fallback', () => {
-  let state = initialSettingsLocation('/workbench/doc?unit=one')
+  let state = initialSettingsLocation('/projects/fixture-project/documents/doc/review?unit=one')
   state = settingsLocation(state, '/settings/models')
   state = settingsLocation(state, '/settings/models?provider=openrouter&model=a%2Fb')
   state = settingsLocation(state, '/settings/pdf')
-  assert.equal(state.background, '/workbench/doc?unit=one')
+  assert.equal(state.background, '/projects/fixture-project/documents/doc/review?unit=one')
   assert.equal(settingsPageId(state.path), 'pdf')
   assert.equal(initialSettingsLocation('/settings/models').background, '/')
   assert.equal(isSettingsPath('/settings-elsewhere'), false)
@@ -23,7 +24,7 @@ test('settings navigation preserves background through nested pages and direct e
 })
 
 test('settings history tracks origin and reverses canceled traversal without rewriting entries', () => {
-  const background = initialSettingsLocation('/workbench/doc?unit=one')
+  const background = initialSettingsLocation('/projects/fixture-project/documents/doc/review?unit=one')
   const initial = { index: 4, origin: null, background: background.path }
   const opened = nextSettingsHistory(initial, background, '/settings/models')
   const models = settingsLocation(background, '/settings/models')
@@ -37,4 +38,16 @@ test('settings history tracks origin and reverses canceled traversal without rew
   assert.deepEqual(readSettingsHistory(preserved), detail)
   assert.equal(nextSettingsHistory(detail, settingsLocation(models, '/settings/pdf'), '/settings/models', true).index, 6)
   assert.equal(readSettingsHistory(null), null)
+})
+
+
+test('text translation and preview are separate settings routes; the preview child is capability-gated', () => {
+  assert.equal(hashRoute('#/settings/models?tab=preview'), translationPreviewSettingsPath)
+  assert.equal(settingsPageId(translationPreviewSettingsPath), 'translation/preview')
+  assert.equal(isTranslationSettings(translationPreviewSettingsPath + '?from=editor'), true)
+  assert.deepEqual(settingsNavigationItems([], { translation: true, preview: true }), [
+    { id: 'translation', label: '文本翻译' },
+    { id: 'translation/preview', label: '预览', nested: true },
+  ])
+  assert.deepEqual(settingsNavigationItems([], { translation: true }), [{ id: 'translation', label: '文本翻译' }])
 })

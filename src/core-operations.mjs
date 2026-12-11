@@ -58,6 +58,29 @@ function recordHandlers(ctx, ops) {
     listDocuments: async p => paginate(records().listDocuments().filter(item =>
       (!p.origin || item.origin === p.origin) && (!p.format || item.format === p.format)), p),
     getDocument: async p => ({ document: records().getDocument(p.docId) }),
+    listDirectTranslationUnits: async p => {
+      const { targetLang, ...page } = records().getDirectTranslation(p.docId, p.translationTaskId, p)
+      const { sourceBinding: binding, document: provenance } = records().record(p.docId)
+      const parser = ctx.get('ivoraige.parse')
+      const views = ['readable-text']
+      // The persisted task stores replayable tokens; the reader shows the
+      // active source adapter's text projection, without rebuilding anything.
+      if (parser && !parser.outputViewError(binding, { views, provenance })) {
+        const project = units => parser.projectOutputView({ sourceBinding: binding, document: provenance, units }, { views }).units
+        const original = project(page.items.map(item => ({ ...item, text: item.unit.sourceText })))
+        page.items = project(page.items).map((item, index) => ({ ...item, sourceText: original[index].readableText }))
+      }
+      const outputs = ctx.get('ivoraige.outputs')
+      const options = { contentMode: 'direct-translation', targetLang, binding, provenance }
+      const outputFormats = (outputs?.listFormats(options) ?? []).filter(format => {
+        try { outputs.get(format, options); return true }
+        catch (error) {
+          if (error instanceof KernelError && ['CONFLICT', 'COMPONENT_MISSING', 'PRECONDITION_FAILED'].includes(error.code)) return false
+          throw error
+        }
+      })
+      return { ...page, targetLang, outputFormats }
+    },
     listUnits: async p => paginate(records().listUnits(p.docId, p).filter(item => p.filter === 'all' ||
       (p.filter === 'accepted' && item.acceptedRevisionId) || (p.filter === 'draft' && item.draftRevisionId) ||
       (p.filter === 'untranslated' && item.translatable && !item.acceptedRevisionId && !item.draftRevisionId)), p),
@@ -152,7 +175,7 @@ function componentHandlers(ops) {
   }
 }
 
-const documentOps = new Set(['listDocuments', 'getDocument', 'listUnits', 'getUnit', 'listRevisions',
+const documentOps = new Set(['listDirectTranslationUnits', 'listDocuments', 'getDocument', 'listUnits', 'getUnit', 'listRevisions',
   'writeRevision', 'acceptRevision', 'unaccept', 'listArtifacts', 'listArtifactCleanup',
   'deleteArtifact', 'listSnapshots', 'getSnapshot',
   'deleteSnapshot', 'listTasks', 'createProject', 'listProjects', 'getProject', 'listProjectDocuments',
@@ -190,7 +213,7 @@ export function apply(ctx) {
         ...(id === 'ordinaryCandidate' ? { isAvailable: () =>
           typeof ctx.get('ivoraige.translationModel')?.rewrite === 'function' } : {}),
         ...(id === 'exportDocument' ? { isAvailable: () =>
-          ['source', 'accepted-translation'].some(contentMode =>
+          ['source', 'accepted-translation', 'direct-translation'].some(contentMode =>
             ctx.get('ivoraige.outputs').listFormats({ contentMode }).length > 0) } : {}),
         ...(['updateSettings', 'setCredential'].includes(id) ? { preflight: () => ops.assertNoActiveTranslations() } : {}),
         cancellable: requestWaits.has(id) ? 'request' : taskAdmissions.has(id) ? 'task' : 'none' }))

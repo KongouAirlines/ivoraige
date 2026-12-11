@@ -19,13 +19,16 @@ test('Chinese PDF selection uploads its declared language and can be selected ag
   window.structuredClone = structuredClone
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   window.EventSource = class { addEventListener() {} close() {} }
+  const project = { id: 'p-test', title: 'PDF project', updatedAt: '2026-12-01T00:00:00Z' }
   window.fetch = async (url, options = {}) => {
-    const path = String(url).replace(/^\/api/, '')
+    const path = String(url).replace(/^\/api/, '').split('?')[0]
     if (path === '/documents/import') {
       imports.push(JSON.parse(options.body))
       return { ok: false, status: 503, json: async () => ({ error: { message: 'Synthetic server stop after observing upload' } }) }
     }
-    const data = path === '/capabilities' ? { features: ['documents', 'tasks'], settingsPages: [], inputFormats: ['pdf'], components: {} } : { items: [], nextCursor: null }
+    const data = path === '/capabilities'
+      ? { features: ['documents', 'tasks', 'projects'], settingsPages: [], inputFormats: ['pdf'], components: {} }
+      : { items: path === '/projects' ? [project] : [], nextCursor: null }
     return { ok: true, status: 200, json: async () => data }
   }
   mockOwnerSession(window)
@@ -50,6 +53,12 @@ test('Chinese PDF selection uploads its declared language and can be selected ag
       language.dispatchEvent(new window.Event('change', { bubbles: true }))
       await new Promise(resolve => setTimeout(resolve, 0))
     }
+    const selectProject = [...window.document.querySelectorAll('.upload-options select')]
+      .find(select => select.querySelector('option[value="' + project.id + '"]'))
+    assert.equal(window.document.querySelector('.upload-confirm button').disabled, true, 'cannot submit without a project')
+    selectProject.value = project.id
+    selectProject.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => !window.document.querySelector('.upload-confirm button').disabled)
     window.document.querySelector('.upload-confirm button').click()
   }
   choose()
@@ -58,6 +67,7 @@ test('Chinese PDF selection uploads its declared language and can be selected ag
   await confirmUpload('zh')
   await until(() => imports.length === 1)
   assert.equal(imports[0].language, 'zh')
+  assert.equal(imports[0].projectId, project.id)
   await until(() => window.document.body.textContent.includes('Synthetic server stop'))
   assert.equal(input.value, '', 'failed selection must release native picker value')
   choose()

@@ -28,8 +28,8 @@ export class Exporter extends Service {
 
   // Kernel rendering primitive used by the durable export task queue.
   async exportDocument(docId, { contentMode = 'accepted-translation', targetLang, outputs, snapshotId,
-    onMissingAccepted, taskId, outputIndex, signal } = {}) {
-    if (!['source', 'accepted-translation'].includes(contentMode) ||
+    onMissingAccepted, translationTaskId, taskId, outputIndex, signal } = {}) {
+    if (!['source', 'accepted-translation', 'direct-translation'].includes(contentMode) ||
         (contentMode === 'source' ? targetLang !== undefined : typeof targetLang !== 'string' || !targetLang.trim()) ||
         !Array.isArray(outputs) || !outputs.length || outputs.some(output =>
           !output || typeof output.format !== 'string' || !/^[a-z][a-z0-9-]*$/.test(output.format) ||
@@ -39,7 +39,7 @@ export class Exporter extends Service {
     if (snapshotId !== undefined && (typeof snapshotId !== 'string' || !snapshotId)) {
       throw new KernelError('INVALID_ARGUMENT', 'snapshotId must be a nonempty string')
     }
-    if (snapshotId !== undefined && onMissingAccepted !== undefined) {
+    if (snapshotId !== undefined && (onMissingAccepted !== undefined || translationTaskId !== undefined)) {
       throw new KernelError('INVALID_ARGUMENT', 'An existing snapshot fixes its missing-translation decisions')
     }
     // Reject unavailable or changed implementations before creating a snapshot.
@@ -50,7 +50,7 @@ export class Exporter extends Service {
       { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding, provenance: source.document, contentMode, targetLang })
     const snapshot = snapshotId === undefined
       ? await this.records.createSnapshot(docId, { contentMode, targetLang,
-        onMissingAccepted: onMissingAccepted ?? 'fail' })
+        translationTaskId, onMissingAccepted: onMissingAccepted ?? 'fail' })
       : this.records.getSnapshot(docId, snapshotId)
     let release, failure
     const artifacts = []

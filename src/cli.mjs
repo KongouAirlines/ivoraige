@@ -20,7 +20,9 @@ MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is
 Host: host state|drain|exit|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
 Components: status, catalog, install, local --path MANIFEST, task ID, cancel ID
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
-Export: --format md,json --content-mode source|accepted-translation [--target-lang LANG]
+Translate entire document without review: translate DOC --target-lang LANG --mode direct
+Export: --format md,json --content-mode source|accepted-translation|direct-translation [--target-lang LANG]
+Direct export: --translation-task ID or --snapshot ID
 Import/export: --adapter ID selects a registered source/output adapter
 --url verifies the HTTP origin of the resident owner selected by --store; it is not a standalone remote connection.
 CLI file paths (--path, --out) are resolved against this process's working directory before owner invocation.
@@ -33,7 +35,7 @@ function parse(argv) {
   const known = new Set([...boolean, 'url', 'store', 'export-dir', 'settings-dir', 'pdf-config', 'host', 'port', 'static-dir',
     'path', 'format', 'adapter', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
     'limit', 'origin', 'filter', 'text', 'base-revision', 'expected-accepted', 'mode',
-    'units', 'out', 'snapshot', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
+    'units', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
     'prompt', 'file-action', 'content-mode', 'registry-root', 'budget-ms', 'expected-generation', 'expected-diagnostic'])
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
@@ -111,7 +113,7 @@ function route(command, args, o) {
       targetLang: o['content-mode'] === 'source' ? targetLang : required(targetLang, '--target-lang'),
       outputs: formats.map(format => ({ format, ...(o.adapter ? { adapterId: o.adapter } : {}),
         ...(o.out ? { out: resolve(o.out) } : {}) })),
-      snapshotId: o.snapshot, onMissingAccepted: o['on-missing-accepted'] }, 'POST', `/api/documents/${segment(docId)}/export`]
+      snapshotId: o.snapshot, translationTaskId: o['translation-task'], onMissingAccepted: o['on-missing-accepted'] }, 'POST', `/api/documents/${segment(docId)}/export`]
     }
     case 'snapshots': return args[1] === 'delete' ? ['deleteSnapshot',
       { docId: required(docId, 'document ID'), snapshotId: required(args[2], 'snapshot ID') },
