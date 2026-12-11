@@ -49,7 +49,7 @@ export const parameters = {
   ordinaryCandidate: shape({ ...document, ...unit, baseRevisionId: lock,
     mode: z.enum(['word', 'sentence']), draftText: z.string().min(1).max(32000),
     start: z.number().int().nonnegative(), end: z.number().int().positive(),
-    instruction: z.string().max(500).optional() }),
+    instruction: z.string().max(500).optional(), modelRef: modelReference.optional() }),
   getOrdinaryPreview: shape({ connectionId: id.optional(), model: id.optional() })
     .refine(value => (value.connectionId === undefined) === (value.model === undefined),
       { message: 'connectionId and model must be provided together' }),

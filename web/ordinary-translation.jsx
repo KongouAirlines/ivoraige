@@ -172,7 +172,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     setModelChoice(serviceKey(preferred))
   }, [permitsOverrides, modelChoice, settings.loading, settings.value, servicePreferenceLoading, servicePreferenceError, servicePreference, defaultModel])
   const editIdentity = JSON.stringify([session?.docId, unitId, source, sourceLang, targetLang, edit,
-    detail?.draft?.id ?? detail?.accepted?.id ?? null, settingsVersion,
+    detail?.draft?.id ?? detail?.accepted?.id ?? null, modelChoice, settingsVersion,
     settings.value?.revisions?.routes, settings.value?.revisions?.selected])
   formalRef.current = editIdentity
   const wholeData = useRemote(() => whole && units.length > 1 && session?.docId && !differs
@@ -266,7 +266,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   async function propose(mode) {
-    if (!range || !detail || !session?.docId || rewriteRequest.current || differs) return
+    if (!canRewrite || !session?.docId || rewriteRequest.current) return
     const { start, end } = range
     if (end - start > (mode === 'word' ? 256 : 2048) || /[\r\n]/.test(edit.slice(start, end))) {
       setError('Select a word, phrase or sentence on a single line.'); return
@@ -280,6 +280,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         mode, docId: session.docId, unitId, targetLang,
         baseRevisionId: detail.draft?.id ?? detail.accepted?.id ?? null,
         draftText: before, start, end,
+        ...(permitsOverrides && runModel ? { modelRef: modelReference(runModel) } : {}),
         ...(instruction.trim() ? { instruction: instruction.trim() } : {}),
       }, ref.signal)
       if (alive.current && !ref.signal.aborted && formalRef.current === stamp && rewriteRequest.current === ref)
@@ -555,7 +556,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     updateServicePreference?.({ last: modelReference(next) })
   }
   const canRewrite = has('ordinaryCandidate') && detail && range && !differs && !inProgress &&
-    !(settings.value && !defaultModel)
+    !invalidRun && !(settings.value && !destination)
   const wholeRows = !wholeData.loading && !wholeData.error && !differs && wholeData.value || []
   const wholeRowText = row => row.unit.id === unitId && detail ? edit : row.visibleText
   const wholeText = wholeRows.map(wholeRowText).filter(text => text.trim()).join('\n\n')
@@ -644,7 +645,11 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
           {undo !== null && <Button variant="secondary" disabled={inProgress} onClick={() => { setEdit(undo); setUndo(null); setCandidateId('') }}>{t('Undo acceptance')}</Button>}
         </div>
         {has('ordinaryCandidate') && detail && !differs && <div className="ordinary-selection">
-          <p className="hint">{t('Select a word or sentence on one line to request a replacement. The default translation model receives the source segment, the selection, its surrounding translation and any instructions.')}</p>
+          <p className="hint">{t('Select a word or sentence on one line to request a replacement. The service receives the source segment, the selection, surrounding translation and any instructions.')}</p>
+          <p className="hint">{destination
+            ? t('Rewrite service: {service}', { service: translationServiceLabel(settings.value, destination) })
+            : permitsOverrides ? t('Select an available service on the text translation page first.')
+              : t('Rewrite uses the host’s default translation model.')}</p>
           {range && <label>{t('Instructions (optional)')}<input value={instruction} maxLength={500}
             onChange={event => { cancelRewrite(); setRewrite(null); setInstruction(event.target.value) }} /></label>}
           <div className="ordinary-controls">
