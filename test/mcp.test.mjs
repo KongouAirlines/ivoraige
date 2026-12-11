@@ -372,7 +372,7 @@ test('SDK HTTP clients share documents, frozen outputs, and durable tasks', asyn
   await failure(reopened, 'snapshot_delete', { docId, snapshotId: exported.snapshotId }, 'CONFLICT')
 })
 
-test('MCP component credential clear uses the shared operation', async t => {
+test('MCP advertises component status but no retired credential tools', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-mcp-components-'))
   let f
   try {
@@ -387,10 +387,8 @@ test('MCP component credential clear uses the shared operation', async t => {
   t.after(() => rm(directory, { recursive: true, force: true }))
   const connection = await f.connect()
   const names = (await connection.listTools()).tools.map(tool => tool.name)
-  assert.ok(names.includes('ivoraige_component_credential_clear'))
-  await call(connection, 'component_credential', { token: 'test-component-token' })
-  assert.equal((await call(connection, 'component_status')).credentialConfigured, true)
-  assert.equal((await call(connection, 'component_credential_clear')).configured, false)
+  assert.ok(names.includes('ivoraige_component_status'))
+  assert.ok(!names.some(name => name.includes('component_credential')))
   assert.equal((await call(connection, 'component_status')).credentialConfigured, false)
 })
 
@@ -579,6 +577,33 @@ test('HTTP MCP obeys Host and Origin gates and can be disabled', async t => {
   } finally { await app.dispose(); await rm(directory, { recursive: true, force: true }) }
 })
 
+test('owner toggles HTTP MCP independently of the WebUI and continues with a fresh MCP transport', async t => {
+  const f = await fixture(t)
+  const listener = await serve(f.app, { port: 0, mcp: false })
+  t.after(() => listener.close())
+  const read = async () => (await (await fetch(listener.url + '/api/entries')).json()).mcp
+  const change = async enabled => {
+    const response = await fetch(listener.url + '/api/entries/mcp', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }) })
+    assert.equal(response.status, 200)
+    return (await response.json()).mcp
+  }
+  assert.deepEqual(await read(), { available: true, enabled: false, busy: false, address: null })
+  for (const value of [true, false, true]) {
+    const current = await change(value)
+    assert.equal(current.enabled, value)
+    assert.equal(current.address, value ? listener.url + '/mcp' : null)
+    assert.equal((await fetch(listener.url + '/api/capabilities')).status, 200)
+    if (value) {
+      const client = new Client({ name: 'entry-toggle', version: '1.0' })
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(current.address)))
+        assert.ok((await client.listTools()).tools.length)
+      } finally { await client.close() }
+    } else assert.equal((await fetch(listener.url + '/mcp', { method: 'POST' })).status, 404)
+  }
+})
+
 test('CLI stdio requires a resident owner and leaves an absent store untouched', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-mcp-stdio-'))
   const store = join(directory, 'store.sqlite')
@@ -712,7 +737,7 @@ test('connection impact and removal retain recorded references and shared creden
   assert.deepEqual(impact.models.toSorted(), ['another', 'common'])
   assert.deepEqual(impact.tasks, [{ id: history.id, model: 'common', state: 'paused' }])
   assert.equal(impact.taskReferencesAvailable, true)
-  assert.deepEqual(impact.blockers, ['formal-default', 'preview-default'])
+  assert.deepEqual(impact.blockers, ['formal-default'])
   assert.doesNotMatch(JSON.stringify(impact), /local-test-key|Evidence/)
   const remove = (target, view = impact) => ({ ...target, routesRevision: view.revisions.routes,
     selectedRevision: view.revisions.selected })
@@ -736,13 +761,13 @@ test('connection impact and removal retain recorded references and shared creden
   assert.equal(clear.settings.selected, null)
   assert.equal(clear.settings.previewDefault.connectionId, 'local')
   await failure(connection, 'settings_model_remove', remove(reference), 'CONFLICT')
-  settings = await f.app.settings.updatePreview({ reference: null,
-    selectedRevision: clear.settings.revisions.selected })
-
+  // The retained legacy metadata doesn't have to be cleared to remove the
+  // model. It is no longer a source of live preview routing or a deletion pin.
   const { impact: afterClear } = await call(connection, 'settings_model_impact', reference)
   assert.deepEqual(afterClear.blockers, [])
   const { settings: oneRemoved } = await call(connection, 'settings_model_remove', remove(reference, afterClear))
   assert.deepEqual(oneRemoved.routes.local.models.map(item => item.id), ['another'])
+  assert.deepEqual(oneRemoved.previewDefault, { ...reference, unavailableReason: 'model-missing' })
   assert.ok(oneRemoved.savedModels.some(row => row.provider === 'other' && row.model === 'common'))
   assert.equal(oneRemoved.credentials.local.configured, true)
   assert.deepEqual(f.app.records.getTask(history.id), history)

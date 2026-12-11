@@ -9,13 +9,16 @@ export class SettingsPages extends Service {
     this.pages = new Map()
   }
 
-  register({ id, label, order }) {
+  register({ id, label, labels, order }) {
     if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id) ||
         typeof label !== 'string' || !label.trim() || !Number.isFinite(order)) {
       throw new KernelError('INVALID_ARGUMENT', 'Settings page requires id, label and order')
     }
     if (this.pages.has(id)) throw new KernelError('INVALID_ARGUMENT', `Settings page already registered: ${id}`)
-    const page = Object.freeze({ id, label, order })
+    if (labels !== undefined && (!labels || typeof labels !== 'object' || Array.isArray(labels) ||
+      !Object.entries(labels).every(([lang, text]) => /^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(lang) && typeof text === 'string')))
+      throw new KernelError('INVALID_ARGUMENT', 'Invalid localized settings page labels')
+    const page = Object.freeze({ id, label, order, ...(labels && { labels: Object.freeze({ ...labels }) }) })
     this.pages.set(id, page)
     this.changed()
     return () => {

@@ -20,15 +20,19 @@ ivoraige 将分散的翻译和文档工具组合成可以按需选择的工作�
 
 ![v1.4 淡彩审校工作台，左侧目录以短竖笔标出当前段，中央对照中文物候札记和英文草稿](docs/assets/0.1.0/workbench.jpg)
 
-*0.1.0 源码工作台采用 v1.4 淡彩界面。图中正在审校一份物候札记的第二段，英文草稿由人工录入。当前界面以中文为主。*
+*0.1.0 源码工作台采用 v1.4 淡彩界面。图中正在审校一份物候札记的第二段，英文草稿由人工录入。*
 
-WebUI 中通过「PDF 组件」查看资源状态或使用已启用的安装方式。旧 PDF 设置书签仍打开同一个组件详情。
+打开 **设置 → 通用 → 界面语言**，可选择跟随系统、简体中文或英语。主页、文档库、项目导入和文本翻译使用这项偏好。主工作台与独立设置窗共用选择。文档的原文和目标语言在翻译编辑器中设置。在 macOS 上，英文正文使用 Georgia，中文正文使用宋体。工作台随包提供界面用的 Inter 和段号用的 IBM Plex Mono。
+
+在**服务**中添加 OpenAI 模型时，可选择 GPT-6.2 Sol、Astra 和 GPT-6.1 Sol、Terra。新建 OpenAI 预设会先选中 GPT-6.2 Sol。选中模型后可以查看目录默认容量和可用推理强度。
+
+WebUI 的「插件」统一管理可选组件。BabelDOC 和 MinerU 是普通插件条目，可以都不安装；旧 PDF 设置书签仍可定位 BabelDOC。
 
 浏览器和 Windows 桌面预览中的首页、文档、任务、审校与设置共用日夜主题。审校时，左栏用衬线字显示原文摘要，用等宽数字显示段号，短竖笔标出当前段落。圆角搜索框可按原文或 `#3` 这样的段号筛选。[界面设计规范](docs/requirements/0.1.x/ui-style.md) · [图解规范（PDF）](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 
 ## 组合适合自己的流程
 
-W02 项目基础为 WebUI 增加持久项目和项目内后台导入。项目可显式加入未归属的已有文档及其文本译稿，文本工作台也提供同一操作；加入保留文档身份、来源、修订和任务，不重复导入或翻译。创建或导入完成前若已经切页，迟到的响应不会打断当前页面。重开项目或任务书签可继续处理；无归属旧任务和 `#/tasks` 继续可用。独立普通翻译页仍由 U01 接入。见[项目指南](docs/plan/0.1.x/project-foundation-guide.md)与[验证记录](docs/plan/0.1.x/evidence/project-foundation-0.1.x.md)。
+W02 项目基础为 WebUI 增加持久项目和项目内后台导入。项目可显式加入未归属的已有文档及其文本译稿，文本工作台也提供同一操作；加入保留文档身份、来源、修订和任务，不重复导入或翻译。创建或导入完成前若已经切页，迟到的响应不会打断当前页面。重开项目或任务书签可继续处理；无归属旧任务和 `#/tasks` 继续可用。独立普通翻译页无需建项目，支持手动编辑、显式生成、词句候选和可选即时预览。离开文本翻译页时会提示确认是否放弃未保存的文字，打开设置或服务不会清空文本。翻译服务和模型在编辑页选择；设置中可选下次打开时「记住上次」或「固定服务」。设置也可选新开文本的默认原文和目标语言，恢复已保存的文本时保留原有语言方向。即时预览随编辑器当前服务，不另选模型，只从设置开启或关闭。预览连接的支持范围见[第 2 阶段验收指南](docs/plan/0.1.x/phase2-local-acceptance.md)。见[项目指南](docs/plan/0.1.x/project-foundation-guide.md)与[验证记录](docs/plan/0.1.x/evidence/project-foundation-0.1.x.md)。
 
 - **按需增加能力。** 从文本和 Markdown 开始，需要处理 PDF 时再安装可选组件。
 - **需要时指定实现。** `--format` 表示文档或输出格式，`--adapter ID` 显式指定已安装的适配器。未指定时按兼容输入视图的最高匹配分选择，同分需要显式选择。排队任务固定所选实现及版本，期间变化则报错并提示重试。只接收文本的实现不会替代处理 PDF 文件或二进制上传所需的可选组件。
@@ -60,7 +64,7 @@ Windows owner IPC 还需要内置 Windows PowerShell 5.1 与 .NET Framework，�
 
 启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。HTTP MCP 默认关闭，须显式使用 `serve --mcp-enabled`。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。大响应分块发送在业务处理完成后限时 30 秒；发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。
 
-Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。勾选**后台导入**后可关闭窗口，宿主继续处理。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
+Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。在首页选择文件后，确认导入到已有项目或作为独立文档；独立导入可勾选**后台导入**，关窗后宿主继续处理。主题和水纹在**设置 → 外观**。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
 桌面浏览器打开程序失败时，启动器会提示警告，但保留本地 owner 供 CLI/MCP 使用。请在有浏览器的会话中重新运行启动器进行配对。Linux 沙箱浏览器可能无法读取私有配对页，该桌面路径仍待实测，详见[主机控制指南](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits)。
 

@@ -22,14 +22,26 @@ function mount(t, hash, state, saved = {}) {
   for (const [key, value] of Object.entries(saved)) window.localStorage.setItem(key, value)
   window.fetch = async (url, options = {}) => {
     const path = String(url).split('?')[0]
+    if (state.projectReads && (options.method ?? 'GET') === 'GET' &&
+        [`/api/projects/${project.id}`, `/api/projects/${project.id}/tasks`, `/api/projects/${project.id}/documents`].includes(path))
+      state.projectReads.push(path)
     let value = { items: [], nextCursor: null }
     let code = 200
-    if (path === '/api/capabilities') value = { features: ['projects', 'documents', 'tasks', 'workbench'], inputFormats: ['txt'], settingsPages: [] }
+    if (path === '/api/capabilities') value = {
+      features: ['projects', 'documents', 'workbench', ...(!state.recordsOnly ? ['tasks'] : [])],
+      inputFormats: ['txt'], settingsPages: [],
+      operations: [{ id: 'importDocument', available: !state.recordsOnly && !state.importUnavailable }],
+    }
     else if (path === '/api/projects' && options.method === 'POST') {
       state.creates.push(JSON.parse(options.body))
       await state.createGate?.promise
       value = { project }
-    } else if (path === '/api/projects') value.items = [project]
+    } else if (path === '/api/projects') {
+      if (state.projectListUnavailable) {
+        code = 503
+        value = { error: { message: 'Project list temporarily unavailable' } }
+      } else value.items = [project]
+    }
     else if (path === '/api/projects/' + project.id) value = { project }
     else if (path === '/api/documents/import') {
       state.imports.push(JSON.parse(options.body))
@@ -43,8 +55,14 @@ function mount(t, hash, state, saved = {}) {
       state.candidateReads++
       value.items = state.candidates
     } else if (path === '/api/projects/' + project.id + '/tasks/' + state.task.id) {
-      value = state.foreign ? { error: { message: 'Task not found' } } : { task: state.task }
-      if (state.foreign) code = 404
+      state.detailReads = (state.detailReads ?? 0) + 1
+      if (state.recordsOnly) {
+        code = 503
+        value = { error: { message: 'Task runtime is not available' } }
+      } else {
+        value = state.foreign ? { error: { message: 'Task not found' } } : { task: state.task }
+        if (state.foreign) code = 404
+      }
     } else if (path === '/api/tasks/' + state.task.id) value = { task: state.task }
     else if (path.endsWith('/tasks')) value.items = state.foreign ? [] : [state.task]
     else if (path.endsWith('/documents')) value.items = state.documents ?? []
@@ -70,6 +88,8 @@ test('offline project UI creates through the operation and imports once with exp
   await until(() => !doc.querySelector('.project-create button').disabled)
   doc.querySelector('.project-create').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
   const input = await until(() => doc.querySelector('.project-detail input[type=file]'))
+  assert.equal(doc.querySelector('nav[aria-label="主导航"] a[href="#/tasks"]'), null)
+  assert.equal(doc.querySelector('a.task-indicator[href="#/tasks"]'), null)
   assert.deepEqual(state.creates, [{ title: 'Reading' }])
   assert.equal(doc.querySelector('.project-detail h1').textContent, project.title)
   Object.defineProperty(input, 'files', { value: [new window.File(['Notes.'], 'notes.txt')] })
@@ -94,6 +114,69 @@ test('offline project UI creates through the operation and imports once with exp
   const finished = mount(t, '#/projects/project.a/tasks/import.one', state)
   await until(() => finished.doc.querySelector('.task-detail a[href="#/workbench/actual-document"]'))
   assert.equal(state.imports.length, 1)
+})
+
+test('a project list read failure stops the loading message and offers read-only retry', async t => {
+  const state = { ...initial(), projectListUnavailable: true }
+  const { doc } = mount(t, '#/projects', state)
+  const alert = await until(() => doc.querySelector('.projects-page [role=alert]'))
+  assert.match(alert.textContent, /Project list temporarily unavailable/)
+  assert.doesNotMatch(doc.querySelector('.projects-page').textContent, /正在读取项目/)
+  state.projectListUnavailable = false
+  alert.querySelector('button').click()
+  await until(() => doc.querySelector('.project-list a[href="#/projects/project.a"]'))
+  assert.deepEqual(state.creates, [])
+})
+
+test('project pages keep the shared rail and opening a task does not reread project collections', async t => {
+  const state = { ...initial(), projectReads: [], detailReads: 0 }
+  const { window, doc } = mount(t, '#/projects', state)
+  const list = await until(() => doc.querySelector('.project-list a[href="#/projects/project.a"]'))
+  const rail = doc.querySelector('.sidebar nav[aria-label="主导航"]')
+  assert.ok(rail)
+  assert.equal(doc.querySelector('.projects-page .page-head'), null)
+  assert.equal(rail.querySelector('a[href="#/projects"]').getAttribute('aria-current'), 'page')
+  list.click()
+  const task = await until(() => doc.querySelector('[aria-label="项目任务"] a[href="#/projects/project.a/tasks/import.one"]'))
+  assert.equal(doc.querySelector('.sidebar nav[aria-label="主导航"]'), rail)
+  const files = doc.querySelector('[aria-label="项目文档"]')
+  assert.ok(files.querySelector('input[type=file]'))
+  assert.ok(files.querySelector('.project-document-join'))
+  assert.equal(state.projectReads.length, 3)
+
+  task.click()
+  await until(() => doc.querySelector('.task-detail .task-card'))
+  assert.equal(window.location.hash, '#/projects/project.a/tasks/import.one')
+  assert.equal(doc.activeElement, doc.querySelector('.task-detail h3'))
+  assert.equal(state.detailReads, 1)
+  assert.equal(state.projectReads.length, 3, 'selecting a task only reads that task')
+  assert.equal(doc.querySelectorAll('.project-detail .task-card').length, 1)
+  const back = doc.querySelector('.task-detail a[href="#/projects/project.a"]')
+  assert.ok(back)
+  back.click()
+  await until(() => !doc.querySelector('.task-detail') && doc.querySelector('[aria-label="项目任务"] .task-card'))
+  assert.equal(doc.activeElement, doc.querySelector('[aria-label="项目任务"] h2'))
+  assert.equal(state.projectReads.length, 3)
+})
+
+test('projects without Tasks keep scoped task bookmarks readable without unavailable controls', async t => {
+  const state = { ...initial(), recordsOnly: true }
+  const { doc } = mount(t, '#/projects/project.a/tasks/import.one', state)
+  const detail = await until(() => doc.querySelector('.task-detail .task-card'))
+  assert.match(detail.textContent, /notes\.txt/)
+  assert.equal(detail.querySelector('button'), null)
+  assert.equal(doc.querySelector('.project-detail input[type=file]'), null)
+  assert.match(doc.querySelector('.project-detail').textContent, /导入不可用/)
+  assert.equal(state.detailReads ?? 0, 0)
+})
+
+test('absence of the import operation does not hide task status in a Tasks-capable project', async t => {
+  const state = { ...initial(), importUnavailable: true }
+  const { doc } = mount(t, '#/projects/project.a/tasks/import.one', state)
+  const detail = await until(() => doc.querySelector('.task-detail .task-card'))
+  assert.equal(detail.querySelector('button')?.textContent, '取消')
+  assert.equal(doc.querySelector('.project-detail input[type=file]'), null)
+  assert.equal(state.detailReads, 1)
 })
 
 test('offline project UI reports a foreign task and shows no document or import resume for failure', async t => {

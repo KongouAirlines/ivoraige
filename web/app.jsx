@@ -1,16 +1,22 @@
+import { GeneralSettings } from './general-settings.jsx'
+import { LocaleContext, useInterfaceLocale, useLocale } from './interface-locale.jsx'
+import { workbenchLocale } from './locale.mjs'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Settings } from './model-settings.jsx'
 import { RuntimeSettings } from './runtime-settings.jsx'
 import { sameModelManagerView } from './model-settings-state.mjs'
 import { PdfSettings } from './pdf-settings.jsx'
+import { PluginCatalog } from './plugin-catalog.jsx'
 import { SettingsWindow } from './settings-window.jsx'
+import { AppearanceSettings } from './appearance-settings.jsx'
+import { EntrySettings } from './entry-settings.jsx'
 import { createSettingsRuntime } from './settings-runtime.mjs'
 import {
   isSettingsPath,
   isSettingsOverlayPath,
-  isModelManagerPath,
-  isPdfDetailPath, pdfPluginPath, samePdfDetail, settingsNavigationGroups,
+  isModelManagerPath, isServicePath, isPluginListPath, canonicalPluginPath,
+  isPdfDetailPath, pdfPluginPath, samePdfDetail,
   initialSettingsLocation,
   settingsLocation,
   readSettingsHistory,
@@ -21,13 +27,15 @@ import {
 } from './settings-navigation.mjs'
 import { api, allPages, query, observeOwnerState } from './client.mjs'
 import { navigate, openImported, taskPath, projectPath, projectTaskPath, projectLocationFromPath, taskIdFromPath, rememberTask, restoreTaskLocation } from './navigation.mjs'
-import { Button, Empty, ErrorBox, fmt, Icon, kindNames, SearchInput, Select, status, Toast, useMediaQuery, useRemote } from './ui.jsx'
+import { Button, Empty, ErrorBox, Icon, kindNames, SearchInput, Select, status, Toast, useMediaQuery, useRemote } from './ui.jsx'
 import { Upload } from './document-upload.jsx'
 import { Welcome } from './welcome.jsx'
+import { OrdinaryTranslation } from './ordinary-translation.jsx'
 import { Projects, ProjectDetail } from './projects.jsx'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Brand, WorkspaceNav } from './workspace-nav.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
+import { defaultTranslationEntry } from './translation-service-preferences.mjs'
 import { refreshDisposition, savedEditIsCurrent } from './editor-state.mjs'
 import {
   computeWordDiff,
@@ -44,9 +52,13 @@ const revisionStatus = s => (
   </span>
 )
 
-const usage = n => (n == null ? '未知' : n.toLocaleString())
 
-const route = () => hashRoute(location.hash)
+const desktopView = new URLSearchParams(location.search).get('view')
+const settingsOnly = desktopView === 'desktop-settings'
+const route = () => {
+  const path = hashRoute(location.hash)
+  return settingsOnly && !isSettingsPath(path) ? '/settings' : path
+}
 
 const targetFor = language => (language?.toLowerCase().startsWith('zh') ? 'en' : 'zh')
 
@@ -82,7 +94,9 @@ function PdfCoverage({ coverage, warnings = [] }) {
   )
 }
 
-function TaskCard({ task, refresh, projectId = task.projectId }) {
+function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false }) {
+  const { t, date: fmt, number } = useLocale()
+  const usage = n => n == null ? t('Unknown') : number(n)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -109,37 +123,37 @@ function TaskCard({ task, refresh, projectId = task.projectId }) {
     <article className="task-card">
       <div className="row spread">
         <div>
-          <span className="eyebrow">{kindNames[task.kind] || task.kind}</span>
-          <h3><a data-ui="document" href={`#${projectId ? projectTaskPath(projectId, task.id) : taskPath(task.id)}`}>{task.label || task.id}</a></h3>
+          <span className="eyebrow">{kindNames[task.kind] ? t(kindNames[task.kind]) : task.kind}</span>
+          <h3><a data-ui="document" href={`#${projectId ? projectTaskPath(projectId, task.id) : taskPath(task.id)}`}>{task.label || <code>{task.id}</code>}</a></h3>
         </div>
         {status(task.state)}
       </div>
       <p className="muted">
         {documentId ? (
-          <a data-ui="text-link" href={`#/workbench/${encodeURIComponent(documentId)}`}>打开文档 →</a>
+          <a data-ui="text-link" href={`#/workbench/${encodeURIComponent(documentId)}`}>{t('Open document →')}</a>
         ) : task.kind === 'import' ? (
-          ['queued', 'running'].includes(task.state) ? '等待导入结果' : '没有结果文档'
+          ['queued', 'running'].includes(task.state) ? t('Waiting for import') : t('No resulting document')
         ) : (
-          '等待文档'
+          t('Waiting for document')
         )}{' '}
         · {fmt(task.createdAt)}
       </p>
-      <div data-ui="progress" className="track" role="progressbar" aria-label="任务进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      <div data-ui="progress" className="track" role="progressbar" aria-label={t('Task progress')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
         <i style={{ width: `${pct}%` }} />
       </div>
       <div className="row spread small">
         <span>
-          {{ complete: '完成', translate: '翻译', export: '导出', import: '导入' }[p.stage] ||
+          {{ complete: t('Complete'), translate: t('Translate'), export: t('Export'), import: t('Import') }[p.stage] ||
             p.stage ||
-            '准备中'}{' '}
-          · {p.done ?? 0}/{p.total ?? 0}
+            t('Preparing')}{' '}
+          · {number(p.done ?? 0)}/{number(p.total ?? 0)}
         </span>
         <span>{pct}%</span>
       </div>
       {task.error && <ErrorBox message={`${task.error.stage}: ${task.error.message}`} />}
       {task.warnings?.length > 0 && (
         <div className="notice" role="status">
-          <strong>导出提示</strong>
+          <strong>{t('Export notes')}</strong>
           {task.warnings.map((warning, i) => (
             <p key={i}>{warning}</p>
           ))}
@@ -147,41 +161,41 @@ function TaskCard({ task, refresh, projectId = task.projectId }) {
       )}
       <div className="metrics">
         <span>
-          模型调用 <b>{usage(task.stats?.llmCalls)}</b>
+          {t('Model calls')} <b>{usage(task.stats?.llmCalls)}</b>
         </span>
         <span>
-          复用单位 <b>{usage(task.stats?.reusedUnits)}</b>
+          {t('Reused units')} <b>{usage(task.stats?.reusedUnits)}</b>
         </span>
         <span>
-          输入 token <b>{usage(task.stats?.tokens?.translation?.input)}</b>
+          {t('Input tokens')} <b>{usage(task.stats?.tokens?.translation?.input)}</b>
         </span>
         <span>
-          输出 token <b>{usage(task.stats?.tokens?.translation?.output)}</b>
+          {t('Output tokens')} <b>{usage(task.stats?.tokens?.translation?.output)}</b>
         </span>
       </div>
       <div className="row action-row">
-        {task.state === 'running' && task.kind !== 'import' && (
+        {!readOnly && task.state === 'running' && task.kind !== 'import' && (
           <Button variant="secondary" busy={busy} onClick={() => action('pause')}>
-            暂停
+            {t('Pause')}
           </Button>
         )}
-        {['paused', 'failed'].includes(task.state) && task.kind !== 'import' && (
+        {!readOnly && ['paused', 'failed'].includes(task.state) && task.kind !== 'import' && (
           <Button variant="secondary" busy={busy} onClick={() => action('resume')}>
-            恢复
+            {t('Resume')}
           </Button>
         )}
-        {task.state === 'failed' && (
+        {!readOnly && task.state === 'failed' && (
           <Button variant="quiet" busy={busy} onClick={() => action('abandon')}>
-            放弃任务
+            {t('Abandon task')}
           </Button>
         )}
-        {['queued', 'running', 'paused'].includes(task.state) && (
+        {!readOnly && ['queued', 'running', 'paused'].includes(task.state) && (
           <Button variant="quiet" busy={busy} onClick={() => action('cancel')}>
-            取消
+            {t('Cancel')}
           </Button>
         )}
         {task.error?.unitId && task.docId && (
-          <a data-ui="text-link" href={`#/workbench/${task.docId}?unit=${task.error.unitId}`}>查看出错段落 →</a>
+          <a data-ui="text-link" href={`#/workbench/${task.docId}?unit=${task.error.unitId}`}>{t('View failed segment →')}</a>
         )}
       </div>
       <ErrorBox message={error} />
@@ -190,20 +204,22 @@ function TaskCard({ task, refresh, projectId = task.projectId }) {
 }
 
 function TaskDetail({ id, epoch }) {
+  const { t } = useLocale()
   const [refresh, setRefresh] = useState(0)
   const data = useRemote(() => api(`/tasks/${encodeURIComponent(id)}`), [id, epoch, refresh])
   const retry = () => setRefresh(n => n + 1)
   return <main className="page task-detail">
-    <a data-ui="quiet" href="#/tasks" className="back-to-tasks"><Icon name="back" />所有任务</a>
-    <h1>任务详情</h1>
-    <p className="task-reference">任务编号 <code>{id}</code></p>
-    {data.value?.task?.projectId && <a data-ui="text-link" href={`#${projectPath(data.value.task.projectId)}`}>所属项目</a>}
+    <a data-ui="quiet" href="#/tasks" className="back-to-tasks"><Icon name="back" />{t('View all tasks')}</a>
+    <h1>{t('Task details')}</h1>
+    <p className="task-reference">{t('Task ID')} <code>{id}</code></p>
+    {data.value?.task?.projectId && <a data-ui="text-link" href={`#${projectPath(data.value.task.projectId)}`}>{t('Parent project')}</a>}
     {data.error ? <ErrorBox message={data.error} onRetry={retry} /> :
-      data.value?.task ? <TaskCard task={data.value.task} refresh={retry} /> : <p role="status">正在读取任务…</p>}
+      data.value?.task ? <TaskCard task={data.value.task} refresh={retry} /> : <p role="status">{t('Loading tasks…')}</p>}
   </main>
 }
 
 function ArtifactItem({ artifact }) {
+  const { date: fmt } = useLocale()
   return (
     <div>
       <a data-ui="text-link" className="artifact" href={`/api/artifacts/${artifact.id}/download`}>
@@ -221,21 +237,23 @@ function ArtifactItem({ artifact }) {
 }
 
 function DocumentCard({ doc }) {
+  const { t, date: fmt, number } = useLocale()
   return (
     <a data-ui="document" className="doc-card" href={`#/workbench/${doc.id}`}>
       <div className="doc-mark">{doc.format?.toUpperCase()}</div>
       <strong>{doc.title}</strong>
       <span className="muted">
-        {doc.language?.toUpperCase()} · {doc.unitCount} 个单位
+        {doc.language?.toUpperCase()} · {t(doc.unitCount === 1 ? '{count} unit' : '{count} units', { count: number(doc.unitCount) })}
       </span>
       <span className="doc-bottom">
-        {fmt(doc.importedAt)} <b>打开工作台 →</b>
+        {fmt(doc.importedAt)} <b>{t('Open workbench →')}</b>
       </span>
     </a>
   )
 }
 
 function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
+  const { t, number } = useLocale()
   const docs = useRemote(() => allPages('/documents'), [epoch])
   const [search, setSearch] = useState('')
   const visible = (docs.value || []).filter(d =>
@@ -246,11 +264,11 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
     <div className="page">
       <div className="page-head">
         <div>
-          <span className="eyebrow">LIBRARY</span>
-          <h1>文档</h1>
-          <p>所有导入材料及其翻译记录。</p>
+          <span className="eyebrow">{t('Library')}</span>
+          <h1>{t('Documents')}</h1>
+          <p>{t('Imported documents and their translation records.')}</p>
         </div>
-        <span className="count"><span className="numeric">{docs.value?.length ?? '—'}</span> 份文档</span>
+        <span className="count">{t(docs.value?.length === 1 ? '{count} document' : '{count} documents', { count: docs.value ? number(docs.value.length) : '—' })}</span>
       </div>
       <Upload
         compact
@@ -263,13 +281,13 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
         <SearchInput
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="搜索标题或来源…"
-          aria-label="搜索文档"
+          placeholder={t('Search titles or sources…')}
+          aria-label={t('Search documents')}
         />
       </div>
       <ErrorBox message={docs.error} />
       {!docs.value ? (
-        <div className="skeleton">正在读取文档…</div>
+        <div className="skeleton">{t('Loading documents…')}</div>
       ) : visible.length ? (
         <div className="doc-grid">
           {visible.map(d => (
@@ -278,8 +296,8 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
         </div>
       ) : (
         <Empty
-          title={search ? '没有匹配的文档' : '还没有文档'}
-          detail={search ? '试试其他关键词。' : '在上方导入支持的文档。'}
+          title={search ? t('No matching documents') : t('No documents yet')}
+          detail={search ? t('Try a different search.') : t('Import a supported document above.')}
         />
       )}
     </div>
@@ -287,6 +305,7 @@ function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
 }
 
 function Tasks({ data, refresh }) {
+  const { t } = useLocale()
   const [filter, setFilter] = useState('all')
   const visible = (data.value || [])
     .filter(t => filter === 'all' || t.state === filter)
@@ -297,18 +316,18 @@ function Tasks({ data, refresh }) {
       <div className="page-head">
         <div>
           <span className="eyebrow">ACTIVITY</span>
-          <h1>任务</h1>
-          <p>翻译进度、导出产物与模型用量。</p>
+          <h1>{t('Tasks')}</h1>
+          <p>{t('Translation progress, exported files and model usage.')}</p>
         </div>
       </div>
       <div className="tabs">
         {[
-          ['all', '全部'],
-          ['abandoned', '已放弃'],
-          ['running', '进行中'],
-          ['paused', '已暂停'],
-          ['failed', '失败'],
-          ['succeeded', '已完成'],
+          ['all', t('All')],
+          ['abandoned', t('Abandoned')],
+          ['running', t('Running')],
+          ['paused', t('Paused')],
+          ['failed', t('Failed')],
+          ['succeeded', t('Completed')],
         ].map(([v, n]) => (
           <button
             key={v}
@@ -329,8 +348,8 @@ function Tasks({ data, refresh }) {
         </div>
       ) : (
         <Empty
-          title="这里暂无任务"
-          detail="导入文档或发起翻译后，任务会出现在这里。"
+          title={t('No tasks here yet')}
+          detail={t('Tasks appear here after you import a document or start a translation.')}
         />
       )}
     </div>
@@ -338,6 +357,7 @@ function Tasks({ data, refresh }) {
 }
 
 function Workbench({ docId, epoch, candidateVersion, interactive = true, projectsEnabled = false }) {
+  const { date: fmt } = useLocale()
   const [documentTick, setDocumentTick] = useState(0)
   const document = useRemote(
     () => api(`/documents/${docId}`).then(r => r.document),
@@ -899,7 +919,7 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
                 <button data-ui="paragraph" className={current === u.id ? 'selected' : undefined}
                   aria-current={current === u.id ? 'location' : undefined} title={u.sourceText} onClick={() => choose(u.id)}>
                   <span className="unit-number">{String(u.order + 1).padStart(2, '0')}</span>
-                  <span className="unit-snippet">{u.sourceText.slice(0, 110)}</span>
+                  <span className="unit-snippet" lang={document.value?.language || ''}>{u.sourceText.slice(0, 110)}</span>
                   <span className="unit-state">
                     <Icon name={u.draftRevisionId ? 'edit' : u.acceptedRevisionId ? 'check' : u.translatable ? 'circle' : 'doc'} />
                     <span className="sr">{u.draftRevisionId ? '草稿待接受' : u.acceptedRevisionId ? '已接受' : u.translatable ? '未译' : '原文保留'}</span>
@@ -930,7 +950,7 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
                   <div className="section-label">
                     原文 <span>SOURCE</span>
                   </div>
-                  <div className="source-text">{currentUnit.sourceText}</div>
+                  <div className="source-text" lang={document.value?.language || ''}>{currentUnit.sourceText}</div>
                 </div>
 
                 <div className="editor-section">
@@ -988,6 +1008,7 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
                       setDirty(true)
                     }}
                     placeholder="译文将在这里显示。您也可以直接输入译文…"
+                    lang={targetLang}
                     aria-label="译文编辑"
                     disabled={!currentUnit.translatable || !!busy}
                   />
@@ -1176,12 +1197,12 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
                 </details>
               )}
             </div>
-            <div className="context-block">
+            <div className="context-block context-neighbors">
               <span className="eyebrow">NEIGHBORS</span>
               <h4>前后文</h4>
-              <p>{visible[index - 1]?.sourceText?.slice(0, 120) || '—'}</p>
+              <p lang={document.value?.language || ''}>{visible[index - 1]?.sourceText?.slice(0, 120) || '—'}</p>
               <div className="hairline" />
-              <p>{visible[index + 1]?.sourceText?.slice(0, 120) || '—'}</p>
+              <p lang={document.value?.language || ''}>{visible[index + 1]?.sourceText?.slice(0, 120) || '—'}</p>
             </div>
             <div className="context-block">
               <span className="eyebrow">EXPORT</span>
@@ -1269,16 +1290,32 @@ function App({ dataDomainRef }) {
   const [snapshot, setSnapshot] = useState(null)
   const [taskTick, setTaskTick] = useState(0)
   const [capabilityTick, setCapabilityTick] = useState(0)
+  const [settingsTick, setSettingsTick] = useState(0)
+  const [previewSettingsTarget, setPreviewSettingsTarget] = useState(null)
+  const [entryWrites, setEntryWrites] = useState(0)
+  const [entryWriteError, setEntryWriteError] = useState('')
+  const entryWriteQueue = useRef(Promise.resolve())
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
+  const [water, setWater] = useState(() => readPreference('ivoraige.bridge-water') || 'little')
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)')
   const [collapsed, setCollapsed] = useState(
     () => readPreference('ivoraige.sidebar') === 'collapsed'
   )
 
   const capabilities = useRemote(() => api('/capabilities'), [capabilityTick])
+  const locale = useInterfaceLocale({
+    available: capabilities.value?.operations?.some(op => op.id === 'getInterfaceLocale' && op.available),
+    generation: snapshot?.generation,
+    revision: snapshot?.state?.settings?.find(row => row.namespace === 'locale')?.revision,
+    settingsOnly,
+  })
+  const { t } = locale
   const features = capabilities.value?.features || []
-  const hasTasks = features.includes('tasks')
+  const hasTasks = !settingsOnly && features.includes('tasks')
+  const ordinarySettingsVersion = JSON.stringify([settingsTick, snapshot?.generation,
+    snapshot?.state?.settings?.filter(({ namespace }) => ['llm-pi-ai', 'ivoraige-model'].includes(namespace))
+      .map(({ namespace, revision }) => [namespace, revision]).sort() ?? []])
   const projectedTasks = snapshot?.state?.tasks
   const taskVersion = useMemo(() => projectedTasks
     ? JSON.stringify([snapshot.generation, projectedTasks]) : epoch, [snapshot, epoch])
@@ -1289,8 +1326,51 @@ function App({ dataDomainRef }) {
   ).length
 
   const path = locationState.background
+  const ordinaryEditor = !settingsOnly && path === '/translate'
+  const hasOrdinarySettings = capabilities.value?.operations?.some(op => op.id === 'getSettings' && op.available)
+  const hasPreviewSettings = capabilities.value?.operations?.some(op => op.id === 'getOrdinaryPreview' && op.available)
+  const canChooseService = hasOrdinarySettings && features.includes('translation-run-overrides')
+  const supportsEntryPreference = ['getTranslationEntry', 'updateTranslationEntry']
+    .every(id => capabilities.value?.operations?.some(op => op.id === id && op.available))
+  const translationSettingsPage = locationState.path.split('?')[0] === '/settings/translation'
+  const readOrdinarySettings = hasOrdinarySettings && (ordinaryEditor || translationSettingsPage)
+  const translationModels = useRemote(() => readOrdinarySettings ?
+    api('/settings/modelconfig').then(value => ({ settings: value.settings, version: ordinarySettingsVersion })) :
+    Promise.resolve(null), [readOrdinarySettings, ordinarySettingsVersion])
+  const modelReadCurrent = translationModels.value?.version === ordinarySettingsVersion
+  const translationSettings = { value: modelReadCurrent ? translationModels.value.settings : null,
+    error: translationModels.error, loading: !!readOrdinarySettings &&
+      (translationModels.loading || !modelReadCurrent && !translationModels.error) }
+  const readEntryPreference = supportsEntryPreference && (ordinaryEditor || translationSettingsPage)
+  const entrySettingsVersion = JSON.stringify([snapshot?.generation,
+    snapshot?.state?.settings?.find(({ namespace }) => namespace === 'ivoraige-translation-entry')?.revision])
+  const entryRequest = useMemo(() => readEntryPreference ? {} : null,
+    [readEntryPreference, ordinaryEditor, entrySettingsVersion])
+  const latestEntryRequest = useRef(entryRequest)
+  latestEntryRequest.current = entryRequest
+  const entryPreference = useRemote(() => entryRequest ?
+    entryWriteQueue.current.then(() => api('/settings/translation-entry'))
+      .then(value => ({ request: entryRequest, preference: value.preference }),
+        error => ({ request: entryRequest, error: error.message })) : Promise.resolve(null), [entryRequest])
+  const entryCurrent = entryPreference.value?.request === entryRequest ? entryPreference.value : null
+  const translationPreference = entryCurrent?.preference ?? defaultTranslationEntry
+  const entryLoading = Boolean(entryRequest && !entryCurrent)
+  const entryPending = entryLoading || (!capabilities.value && !capabilities.error)
+  const entryReadError = entryCurrent?.error
+  function updateTranslationPreference(patch) {
+    if (!supportsEntryPreference) return
+    setEntryWrites(count => count + 1)
+    setEntryWriteError('')
+    // Keep rapid editor selections ordered, including a read on re-entry.
+    const write = entryWriteQueue.current.then(() => api('/settings/translation-entry', { method: 'PATCH', body: patch }))
+    entryWriteQueue.current = write.catch(() => {})
+    void write.then(result => {
+      if (latestEntryRequest.current === entryRequest)
+        entryPreference.setValue({ request: entryRequest, preference: result.preference })
+    }, error => setEntryWriteError(error.message)).finally(() => setEntryWrites(count => count - 1))
+  }
   const projectLocation = projectLocationFromPath(path)
-  const candidateCollection = projectLocation ? 'documents' : path.startsWith('/workbench/') ? 'projects' : null
+  const candidateCollection = projectLocation ? 'documents' : (path === '/translate' || path.startsWith('/workbench/')) ? 'projects' : null
   const candidateVersion = useMemo(() => joinCandidateVersion(snapshot, candidateCollection), [snapshot, candidateCollection])
   const taskId = taskIdFromPath(path)
   const detailVersion = projectedTasks && taskId
@@ -1302,8 +1382,14 @@ function App({ dataDomainRef }) {
     lastTask.current = taskId
   }, [dataDomainRef, taskId, projectLocation?.projectId])
   const settingsOpen = isSettingsOverlayPath(locationState.path)
-  const resourceEntry = isModelManagerPath(locationState.path) ? '/models'
-    : isPdfDetailPath(locationState.path) ? pdfPluginPath : path
+  const servicePage = isServicePath(locationState.path)
+  const pluginPage = isPluginListPath(locationState.path) &&
+    (!isPdfDetailPath(locationState.path) || Array.isArray(capabilities.value?.plugins))
+  const catalogExists = useRef(false)
+  catalogExists.current = Array.isArray(capabilities.value?.plugins)
+  const hideWorkspace = servicePage || pluginPage
+  const resourceEntry = isModelManagerPath(locationState.path) ? '/services'
+    : pluginPage ? '/plugins' : isPdfDetailPath(locationState.path) ? pdfPluginPath : path
   const locationRef = useRef(locationState)
   const captureRouteVisit = useCallback(() => {
     const visit = locationRef.current
@@ -1319,11 +1405,12 @@ function App({ dataDomainRef }) {
   const restoringRef = useRef(null)
   const handlingRef = useRef(false)
   const guardRef = useRef({ dirty: false, busy: false })
+  const workspaceDirty = useRef(false)
+  const onWorkspaceDirtyChange = useCallback(dirty => { workspaceDirty.current = dirty }, [])
   const [settingsRuntime] = useState(() =>
-    createSettingsRuntime({ models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
+    createSettingsRuntime({ general: GeneralSettings, models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
   )
   const settingsPages = useSyncExternalStore(settingsRuntime.subscribe, settingsRuntime.getSnapshot)
-  const hasAppSettings = settingsNavigationGroups(settingsPages).length > 0
   const [settingsError, setSettingsError] = useState('')
   const [confirmation, setConfirmation] = useState(null)
   const confirmationRef = useRef(null)
@@ -1356,18 +1443,25 @@ function App({ dataDomainRef }) {
     if (confirmationRef.current || guardRef.current.busy) return false
     return (
       !guardRef.current.dirty ||
-      (await confirmDiscard('设置修改尚未保存。放弃修改并离开吗？'))
+      (await confirmDiscard(t('Discard unsaved settings and leave?')))
     )
   }, [confirmDiscard])
+
+  const allowWorkspaceExit = useCallback((current, next) =>
+    current.background === next.background || !workspaceDirty.current ||
+    window.confirm(t('Discard unsaved text and leave?')), [t])
 
   const moveSettings = useCallback(
     async (next, { replace = false, confirmed = false } = {}) => {
       next = hashRoute(next)
+      if (catalogExists.current) next = canonicalPluginPath(next)
+      if (settingsOnly && !isSettingsPath(next)) return
       const current = locationRef.current
-      if (next === current.path) return
+      if (next === current.path || restoringRef.current !== null) return
       if (isSettingsOverlayPath(current.path) && !confirmed &&
         !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) && !(await allowSettingsExit())) return
       const state = settingsLocation(current, next)
+      if (locationRef.current !== current || !allowWorkspaceExit(current, state)) return
       const meta = nextSettingsHistory(historyRef.current, current, next, replace)
       history[replace ? 'replaceState' : 'pushState'](
         settingsHistoryState(history.state, meta),
@@ -1378,8 +1472,14 @@ function App({ dataDomainRef }) {
       locationRef.current = state
       setLocationState(state)
     },
-    [allowSettingsExit]
+    [allowSettingsExit, allowWorkspaceExit]
   )
+
+  useEffect(() => {
+    const next = canonicalPluginPath(locationState.path)
+    if (catalogExists.current && next !== locationState.path)
+      void moveSettings(next, { replace: true, confirmed: true })
+  }, [locationState.path, capabilities.value, moveSettings])
 
   // Every in-app link and programmatic navigation uses the same history writer.
   useEffect(() => {
@@ -1439,7 +1539,10 @@ function App({ dataDomainRef }) {
     }
   }, [allowSettingsExit, moveSettings])
 
-  const refreshCapabilities = useCallback(() => setCapabilityTick(x => x + 1), [])
+  const refreshCapabilities = useCallback(() => {
+    setCapabilityTick(x => x + 1)
+    setSettingsTick(x => x + 1)
+  }, [])
 
   useEffect(() => {
     if (!readSettingsHistory(history.state)) {
@@ -1457,6 +1560,9 @@ function App({ dataDomainRef }) {
           target = nextSettingsHistory(previous, current, next)
           history.replaceState(settingsHistoryState(history.state, target), '')
         }
+        // A single hash traversal can emit both popstate and hashchange.
+        // Until canceled navigation has been reversed, ignore its duplicate event.
+        if (restoringRef.current !== null && restoringRef.current !== target.index) return
         const confirmedTraversal = restoringRef.current === target.index
         if (confirmedTraversal) {
           restoringRef.current = null
@@ -1466,18 +1572,20 @@ function App({ dataDomainRef }) {
           historyRef.current = target
           return
         }
-        if (
-          isSettingsOverlayPath(current.path) &&
-          !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) &&
-          !confirmedTraversal &&
-          !(await allowSettingsExit())
-        ) {
+        const state = settingsLocation(current, next)
+        const exitsSettings = isSettingsOverlayPath(current.path) &&
+          !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next)
+        if (!confirmedTraversal &&
+          ((exitsSettings && !(await allowSettingsExit())) || !allowWorkspaceExit(current, state))) {
           const delta = reverseSettingsTraversal(previous, target)
-          restoringRef.current = previous.index
-          if (delta) history.go(delta)
+          if (delta) {
+            restoringRef.current = previous.index
+            history.go(delta)
+          } else {
+            history.replaceState(settingsHistoryState(history.state, previous), '', `#${current.path}`)
+          }
           return
         }
-        const state = settingsLocation(current, next)
         historyRef.current = target
         locationRef.current = state
         setLocationState(state)
@@ -1491,7 +1599,7 @@ function App({ dataDomainRef }) {
       window.removeEventListener('popstate', sync)
       window.removeEventListener('hashchange', sync)
     }
-  }, [allowSettingsExit])
+  }, [allowSettingsExit, allowWorkspaceExit])
 
   useEffect(() => {
     let alive = true
@@ -1526,6 +1634,30 @@ function App({ dataDomainRef }) {
   }, [theme, systemDark])
 
   useEffect(() => {
+    writePreference('ivoraige.bridge-water', water)
+  }, [water])
+
+  useEffect(() => {
+    const readChange = event => {
+      if (event.key === 'ivoraige.theme' && ['system', 'dark', 'light'].includes(event.newValue)) setTheme(event.newValue)
+      if (event.key === 'ivoraige.bridge-water' && ['off', 'little', 'many'].includes(event.newValue)) setWater(event.newValue)
+    }
+    window.addEventListener('storage', readChange)
+    return () => window.removeEventListener('storage', readChange)
+  }, [])
+
+  useEffect(() => {
+    if (!settingsOnly) return
+    const guardClose = event => {
+      if (!guardRef.current.dirty && !guardRef.current.busy) return
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', guardClose)
+    return () => window.removeEventListener('beforeunload', guardClose)
+  }, [])
+
+  useEffect(() => {
     writePreference('ivoraige.sidebar', collapsed ? 'collapsed' : 'expanded')
   }, [collapsed])
 
@@ -1542,17 +1674,15 @@ function App({ dataDomainRef }) {
   }, [])
 
   const pages = [
-    ['/', '主页', 'home'],
-    ...(features.includes('projects') ? [['/projects', '项目', 'book']] : []),
-    ...(features.includes('documents') ? [['/documents', '文档', 'book']] : []),
+    ['/', t('Home'), 'home'],
+    ...(capabilities.value ? [['/translate', t('Text translation'), 'doc']] : []),
+    ...(features.includes('projects') ? [['/projects', t('Projects'), 'book']] : []),
+    ...(features.includes('documents') ? [['/documents', t('Documents'), 'book']] : []),
     ...(capabilities.value?.features?.includes('workbench')
-      ? [['/workbench', '工作台', '◫']]
+      ? [['/workbench', t('Workbench'), '◫']]
       : []),
-    ...(capabilities.value?.features?.includes('tasks')
-      ? [['/tasks', '任务', 'tasks']]
-      : []),
-    ...(settingsPages.some(page => page.id === 'models') ? [['/models', '模型', 'model']] : []),
-    ...(settingsPages.some(page => page.id === 'pdf') ? [[pdfPluginPath, 'PDF 组件', 'book']] : []),
+    ...(settingsPages.some(page => page.id === 'models') ? [['/services', t('Services'), 'model']] : []),
+    ...(capabilities.value?.plugins?.length ? [['/plugins', t('Plugins'), 'book']] : []),
   ]
 
   useEffect(() => {
@@ -1569,95 +1699,112 @@ function App({ dataDomainRef }) {
     return () => window.removeEventListener('keydown', key)
   }, [pages.map(p => p[0]).join(','), settingsOpen])
 
-  const title = path.startsWith('/workbench/')
-    ? '精翻工作台'
-    : path.startsWith('/projects')
-      ? '项目'
-    : path.startsWith('/documents')
-      ? '文档'
-      : path.startsWith('/tasks')
-        ? '任务'
-        : path.startsWith('/settings')
-          ? '设置'
-          : '主页'
-
-  const home = path === '/'
-  const systemTheme = systemDark ? 'dark' : 'light'
-  const themeOrder = ['system', systemDark ? 'light' : 'dark', systemTheme]
-  const nextTheme = themeOrder[(themeOrder.indexOf(theme) + 1) % themeOrder.length]
-  const themeAction = { light: '切换到日间模式', dark: '切换到夜间模式', system: '跟随系统主题' }[nextTheme]
-  const themeButton = (
-    <button data-ui="theme" onClick={() => setTheme(nextTheme)} title={themeAction} aria-label={themeAction}>
-      <Icon name={{ light: 'sun', dark: 'moon', system: 'palette' }[nextTheme]} />
-    </button>
-  )
   const connection = <span className={`connection ${connected ? 'online' : 'offline'}`} role="status">
-    {connected ? '已连接' : '正在连接'}
+    {connected ? t('Connected') : t('Connecting')}
   </span>
 
+  const redirectingLegacyPlugin = catalogExists.current && canonicalPluginPath(locationState.path) !== locationState.path
+  const settingsSurface = settingsOpen && !pluginPage && !redirectingLegacyPlugin ? (
+        <SettingsWindow
+          runtime={settingsRuntime}
+          path={locationState.path}
+          appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
+          entries={<EntrySettings />}
+          translation={supportsEntryPreference || hasPreviewSettings ? {
+            preview: hasPreviewSettings,
+            mount: ordinaryEditor ? setPreviewSettingsTarget : undefined,
+            entry: supportsEntryPreference ? { preference: translationPreference, settings: translationSettings,
+              allowServiceChoice: canChooseService,
+              updatePreference: updateTranslationPreference, saving: entryWrites > 0, loading: entryLoading,
+              preferenceError: entryWriteError || entryReadError } : undefined,
+          } : undefined}
+          navigate={moveSettings}
+          standalone={settingsOnly || servicePage}
+          resourceLinks={!settingsOnly && !servicePage ? [
+            ...(settingsPages.some(page => page.id === 'models') ? [{ href: '/services', label: t('Services') }] : []),
+            ...(capabilities.value?.plugins?.length ? [{ href: '/plugins', label: t('Plugins') }] : []),
+          ] : []}
+          close={settingsOnly || servicePage ? undefined : closeSettings}
+          confirmDiscard={confirmDiscard}
+          confirmation={confirmation}
+          answerConfirmation={answerConfirmation}
+          onGuardChange={onGuardChange}
+          refreshKey={capabilityTick}
+          capabilities={{
+            ...capabilities,
+            error: capabilities.error || settingsError,
+          }}
+          refreshCapabilities={refreshCapabilities}
+          api={api}
+          useRemote={useRemote}
+          Button={Button}
+          ErrorBox={ErrorBox}
+        />
+  ) : null
+
   return (
-    <>
-      <div className={`app-shell ${home ? 'welcome-shell' : ''} ${collapsed ? 'collapsed' : ''}`}>
-        {home ? <header className="welcome-masthead">
-          <Brand />
-          <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
-          <div className="masthead-tools">
-            {connection}{themeButton}
-            {hasAppSettings && <a data-ui="icon" href="#/settings" aria-label="设置" title="设置"><Icon name="settings" /></a>}
-          </div>
-        </header> : <aside className="sidebar">
+    <LocaleContext.Provider value={locale}>
+      {!settingsOnly && <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
+        <aside className="sidebar">
           <Brand />
           <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
           <div className="sidebar-bottom">
             <button
-              data-ui="quiet" className="collapse-button" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
+              data-ui="quiet" className="collapse-button" aria-label={collapsed ? t('Expand sidebar') : t('Collapse sidebar')}
               onClick={() => setCollapsed(!collapsed)}
-              title={collapsed ? '展开侧栏' : '折叠侧栏'}
+              title={collapsed ? t('Expand sidebar') : t('Collapse sidebar')}
             >
-              <Icon name={collapsed ? 'next' : 'back'} /><span>折叠侧栏</span>
+              <Icon name={collapsed ? 'next' : 'back'} /><span>{t('Collapse sidebar')}</span>
             </button>
-            {hasAppSettings && (
+            {capabilities.value && (
               <a
                 data-ui="navigation" aria-current={isSettingsPath(locationState.path) ? 'page' : undefined} className={isSettingsPath(locationState.path) ? 'selected' : undefined}
-                href="#/settings"
+                href={desktopView === 'desktop' ? '/?view=desktop-settings' : '#/settings'}
+                target={desktopView === 'desktop' ? '_blank' : undefined}
                 onClick={event => {
+                  if (desktopView === 'desktop') return
                   event.preventDefault()
                   void moveSettings('/settings')
                 }}
-                title="设置"
+                title={t('Settings')}
               >
                 <Icon name="settings" />
-                <span className="nav-text">设置</span>
+                <span className="nav-text">{t('Settings')}</span>
               </a>
             )}
-            <div className="sidebar-footer">v0.1 · LOCAL</div>
+            <div className="sidebar-footer">{connection}</div>
           </div>
-        </aside>}
+        </aside>
 
         <div className="content">
-          {!home && <header className="topbar">
-            <div className="breadcrumbs">
-              工作空间 <span>/</span> <strong>{title}</strong>
-            </div>
-            <div className="top-actions">
-              {themeButton}
-              {hasTasks && <a data-ui="quiet" className="task-indicator" href="#/tasks">
-                {active > 0 && <span className="pulse" />} {active} 项进行中
-              </a>}
-              {connection}
-            </div>
-          </header>}
-
           <div className="content-scroll">
             {capabilities.error && <ErrorBox message={capabilities.error} />}
-            {projectLocation && features.includes('projects') ? (
+            {servicePage && settingsSurface}
+            {pluginPage && <PluginCatalog key={canonicalPluginPath(locationState.path).split('?')[0]}
+              path={canonicalPluginPath(locationState.path)} capabilities={capabilities.value}
+              api={api} Button={Button} ErrorBox={ErrorBox} refreshCapabilities={refreshCapabilities}
+              refreshKey={capabilityTick} onGuardChange={onGuardChange}
+              confirmation={confirmation} answerConfirmation={answerConfirmation} />}
+            <div className="workspace-view" hidden={hideWorkspace}>
+            {path === '/translate' ? (
+              <OrdinaryTranslation capabilities={capabilities.value} dataDomainRef={dataDomainRef}
+                settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion}
+                settings={translationSettings} servicePreference={translationPreference}
+                servicePreferenceLoading={entryPending} servicePreferenceError={entryWriteError || entryReadError}
+                updateServicePreference={updateTranslationPreference}
+                previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen}
+                onWorkspaceDirtyChange={onWorkspaceDirtyChange} />
+            ) : projectLocation && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
                 captureRouteVisit={captureRouteVisit} epoch={epoch} candidateVersion={candidateVersion}
+                canImport={capabilities.value?.operations?.find(op => op.id === 'importDocument')?.available ?? hasTasks}
+                canUseTasks={hasTasks}
                 inputFormats={capabilities.value?.inputFormats}
                 pdfStatus={capabilities.value?.components?.babeldoc} mineruStatus={capabilities.value?.components?.mineru}
                 TaskCard={TaskCard} DocumentCard={DocumentCard} />
-            ) : path === '/projects' && features.includes('projects') ? (
-              <Projects epoch={epoch} captureRouteVisit={captureRouteVisit} />
+            ) : path.split('?')[0] === '/projects' && features.includes('projects') ? (
+              <Projects epoch={epoch} captureRouteVisit={captureRouteVisit}
+                startCreating={new URLSearchParams(path.split('?')[1]).get('new') === '1'} />
             ) : path.startsWith('/workbench/') && features.includes('workbench') ? (
               <Workbench
                 docId={path.split('/')[2]?.split('?')[0]}
@@ -1678,45 +1825,34 @@ function App({ dataDomainRef }) {
             ) : path.startsWith('/tasks') && features.includes('tasks') ? (
               <Tasks data={taskData} refresh={() => setTaskTick(n => n + 1)} />
             ) : (
-              <Welcome epoch={epoch} capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents} />
+              <Welcome epoch={epoch} capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents}
+                water={water} projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />
             )}
+            </div>
           </div>
         </div>
-      </div>
+      </div>}
 
-      {settingsOpen && (
-        <SettingsWindow
-          runtime={settingsRuntime}
-          path={locationState.path}
-          navigate={moveSettings}
-          close={closeSettings}
-          confirmDiscard={confirmDiscard}
-          confirmation={confirmation}
-          answerConfirmation={answerConfirmation}
-          onGuardChange={onGuardChange}
-          refreshKey={capabilityTick}
-          capabilities={{
-            ...capabilities,
-            error: capabilities.error || settingsError,
-          }}
-          refreshCapabilities={refreshCapabilities}
-          api={api}
-          useRemote={useRemote}
-          Button={Button}
-          ErrorBox={ErrorBox}
-        />
-      )}
-    </>
+      {!servicePage && settingsSurface}
+    </LocaleContext.Provider>
   )
 }
 
 const root = createRoot(document.getElementById('root'))
-const pairing = <main style={{ maxWidth: 560, margin: '12vh auto', padding: 24 }} role="status">
-  <h1>需要本机授权</h1>
-  <p>请从 ivoraige 启动器重新打开管理页面。普通链接不会显示文档、任务或设置。</p>
-</main>
+function Pairing() {
+  const { t, lang } = workbenchLocale(null)
+  useLayoutEffect(() => {
+    document.documentElement.lang = lang
+    document.title = t('ivoraige · Translation workbench')
+  }, [lang])
+  return <main style={{ maxWidth: 560, margin: '12vh auto', padding: 24 }} role="status">
+    <h1>{t('Local authorization required')}</h1>
+    <p>{t('Open the workbench from the ivoraige launcher to access documents, tasks and settings.')}</p>
+  </main>
+}
+const pairing = <Pairing />
 window.addEventListener('ivoraige:owner-lost', () => { clearOwnerSession(); root.render(pairing) })
 bootstrapOwnerSession().then(result => {
-  if (result.authorized) restoreTaskLocation(result.dataDomainRef)
+  if (result.authorized && !settingsOnly) restoreTaskLocation(result.dataDomainRef)
   root.render(result.authorized ? <App dataDomainRef={result.dataDomainRef} /> : pairing)
 })

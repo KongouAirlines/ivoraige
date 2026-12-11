@@ -1,0 +1,49 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { api } from './client.mjs'
+import { workbenchLocale } from './locale.mjs'
+
+const browserLanguages = () => [...(navigator.languages || []), navigator.language].filter(Boolean)
+export const LocaleContext = createContext(workbenchLocale(null))
+export const useLocale = () => useContext(LocaleContext)
+
+export function useInterfaceLocale({ available, generation, revision, settingsOnly }) {
+  const [languages, setLanguages] = useState(browserLanguages)
+  const [preference, setPreference] = useState(null)
+  const [loaded, setLoaded] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [attempt, retry] = useState(0)
+  const queue = useRef(Promise.resolve())
+  const locale = useMemo(() => workbenchLocale(preference, languages), [preference, languages])
+  useEffect(() => {
+    const changed = () => setLanguages(browserLanguages())
+    window.addEventListener('languagechange', changed)
+    return () => window.removeEventListener('languagechange', changed)
+  }, [])
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale.lang
+    document.title = settingsOnly ? locale.t('ivoraige Settings') : locale.t('ivoraige · Translation workbench')
+  }, [locale, settingsOnly])
+  useEffect(() => {
+    if (!available) return
+    let active = true
+    // Serialize reads with this window's writes. An SSE invalidation during
+    // a save reads the committed selection, including changes from other windows.
+    const read = queue.current.then(() => api('/settings/locale'))
+    queue.current = read.catch(() => {})
+    read.then(result => {
+      if (active) { setPreference(result.preference); setError(''); setLoaded(true) }
+    }, cause => { if (active) setError(cause.message) })
+    return () => { active = false }
+  }, [available, generation, revision, attempt])
+  async function choose(value) {
+    setSaving(true)
+    setError('')
+    const write = queue.current.then(() => api('/settings/locale', { method: 'PATCH', body: { preference: value } }))
+    queue.current = write.catch(() => {})
+    try { setPreference((await write).preference) }
+    catch (cause) { setError(cause.message) }
+    finally { setSaving(false) }
+  }
+  return { ...locale, preference, loaded, saving, error, choose, retry: () => retry(value => value + 1) }
+}

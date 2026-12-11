@@ -1,6 +1,8 @@
 import { KernelError } from './errors.mjs'
 import { parameters, results, paginate, taskView, canonicalInputFormats } from './protocol.mjs'
+import { pluginCatalog } from './plugin-catalog.mjs'
 import { resourcePolicy } from './resource-policy.mjs'
+import { ordinaryCandidate, describeOrdinaryPreview, runOrdinaryPreview } from './ordinary-tools.mjs'
 
 function capabilityHandlers(ctx, ops) {
   return {
@@ -14,9 +16,11 @@ function capabilityHandlers(ctx, ops) {
         ...(hasRecords ? ['documents', 'workbench'] : []),
         ...(hasRecords ? ['projects'] : []),
         ...(hasTasks ? ['tasks'] : []),
+        ...(hasTasks && typeof ctx.get('ivoraige.translationModel')?.selectReference === 'function'
+          ? ['translation-run-overrides'] : []),
         ...(ctx.get('ivoraige.components') ? ['component-installation'] : []),
         ...(settingsPages.length ? ['settings'] : []),
-      ], settingsPages,
+      ], settingsPages, plugins: await pluginCatalog(components, ctx.get('ivoraige.components')),
       inputFormats: canonicalInputFormats(parser?.listFormats() ?? []),
       outputFormats: ctx.get('ivoraige.outputs').listFormats(), components,
       capabilities: ctx.get('ivoraige.capabilities')?.list() ?? [],
@@ -63,6 +67,9 @@ function recordHandlers(ctx, ops) {
     acceptRevision: async p => ({ accepted: await records().acceptRevision(p.revisionId, p) }),
     unaccept: async p => records().unaccept(p.unitId, p),
     translate: async p => ops.withModelAdmission(() => tasks().submit(p.docId, p)),
+    ordinaryCandidate: async (p, { signal }) => ordinaryCandidate(records(), ctx.get('ivoraige.translationModel'), p, signal),
+    getOrdinaryPreview: async p => describeOrdinaryPreview(ops.settings(), p.connectionId === undefined ? undefined : p),
+    ordinaryPreview: async (p, { signal }) => runOrdinaryPreview(ops.settings(), ctx.get('credentials'), p, signal),
     exportDocument: async p => tasks().exportDocument(p.docId, p),
     listArtifacts: async p => paginate(records().listArtifacts(p.docId), p),
     listArtifactCleanup: async p => paginate(records().listArtifactCleanup(p.docId), p),
@@ -93,11 +100,16 @@ function recordHandlers(ctx, ops) {
 
 function settingsHandlers(ctx, ops) {
   const runtime = () => ctx.get('ivoraige.runtimeSettings')
+  const translationEntry = () => ctx.get('ivoraige.translationEntrySettings')
   return {
+    getInterfaceLocale: async () => ctx.get('ivoraige.interfaceLocale').get(),
+    updateInterfaceLocale: async p => ctx.get('ivoraige.interfaceLocale').update(p),
     getRuntimeSettings: async () => ({ settings: runtime().get() }),
     // Translation admission and default edits share ordering, but editing a
     // default does not mutate the pinned settings of an active task.
     updateRuntimeSettings: async p => ({ settings: await ops.withModelAdmission(() => runtime().update(p)) }),
+    getTranslationEntry: async () => ({ preference: translationEntry().get() }),
+    updateTranslationEntry: async p => ({ preference: await translationEntry().update(p) }),
     getSettings: async () => ({ settings: await ops.settings().get() }),
     updateSettings: async p => ({ settings: await ops.changeModel(() => ops.settings().update(p)) }),
     updatePreviewSettings: async p => ({ settings: await ops.withModelAdmission(() => ops.settings().updatePreview(p)) }),
@@ -133,8 +145,6 @@ function componentHandlers(ops) {
   return {
     componentStatus: async () => ops.components().status(),
     componentCatalog: async () => ({ catalog: await ops.components().catalog() }),
-    componentCredential: async p => ops.components().setToken(p.token),
-    componentCredentialClear: async () => ops.components().clearToken(),
     componentInstall: async p => ops.components().install(p),
     componentLocal: async p => ops.components().installLocal({ manifestPath: p.path }),
     componentTask: async p => ({ task: await ops.components().getTask(p.taskId) }),
@@ -151,7 +161,7 @@ const taskOps = new Set(['importDocument', 'translate', 'exportDocument', 'getTa
   'resumeTask', 'cancelTask', 'abandonTask'])
 const taskAdmissions = new Set(['importDocument', 'translate', 'exportDocument', 'resumeTask',
   'componentInstall', 'componentLocal'])
-const requestWaits = new Set(['getTask', 'getProjectTask'])
+const requestWaits = new Set(['getTask', 'getProjectTask', 'ordinaryCandidate', 'ordinaryPreview'])
 
 export const inject = ['ivoraige.operationCatalog', 'ivoraige.operations']
 export function apply(ctx) {
@@ -161,9 +171,13 @@ export function apply(ctx) {
       ...settingsHandlers(ctx, ops), ...promptHandlers(ctx), ...componentHandlers(ops) }
     for (const [id, handler] of Object.entries(handlers)) {
       const requires = id === 'capabilities' ? ['ivoraige.outputs'] :
+        id === 'ordinaryCandidate' ? ['ivoraige.records', 'ivoraige.translationModel'] :
+        ['getOrdinaryPreview', 'ordinaryPreview'].includes(id) ? ['ivoraige.modelSettings'] :
         ['getPromptLibrary', 'copyPrompt', 'updatePrompt', 'bindPrompt', 'restorePrompt', 'resolvePrompt'].includes(id) ? ['ivoraige.prompts'] :
         id.startsWith('component') ? ['ivoraige.components'] :
           ['getRuntimeSettings', 'updateRuntimeSettings'].includes(id) ? ['ivoraige.runtimeSettings'] :
+          ['getTranslationEntry', 'updateTranslationEntry'].includes(id) ? ['ivoraige.translationEntrySettings'] :
+          ['getInterfaceLocale', 'updateInterfaceLocale'].includes(id) ? ['ivoraige.interfaceLocale'] :
           ['getSettings', 'updateSettings', 'updatePreviewSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
             'clearTranslationModel', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
             id === 'importDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.parse', 'ivoraige.import'] :
@@ -173,6 +187,8 @@ export function apply(ctx) {
               documentOps.has(id) ? ['ivoraige.records'] : []
       ctx.effect(() => catalog.register({ id, inputSchema: parameters[id], resultSchema: results[id],
         requires, handler, longRunning: taskAdmissions.has(id),
+        ...(id === 'ordinaryCandidate' ? { isAvailable: () =>
+          typeof ctx.get('ivoraige.translationModel')?.rewrite === 'function' } : {}),
         ...(id === 'exportDocument' ? { isAvailable: () =>
           ['source', 'accepted-translation'].some(contentMode =>
             ctx.get('ivoraige.outputs').listFormats({ contentMode }).length > 0) } : {}),

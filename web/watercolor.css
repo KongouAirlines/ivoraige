@@ -19,6 +19,7 @@
   font: 400 var(--ui-label)/1.35 var(--ui);
 }
 input[data-ui="search"] { border-radius: var(--ui-search-radius); }
+input[data-ui="input"], select[data-ui="select"] { line-height: 1.35; }
 .unit-list-head .select-wrap { min-width: 0; }
 .sidebar .badge, .numeric {
   font-family: var(--mono);

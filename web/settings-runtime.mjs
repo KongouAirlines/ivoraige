@@ -5,6 +5,9 @@ import { Context } from '@deepseek-ai/cordis'
  * Browser boundary for DSH's `settings.section` slot. The host sends only
  * descriptors; executable page components come from the installed web build.
  */
+const sameLabels = (a, b) => Object.keys(a ?? {}).length === Object.keys(b ?? {}).length &&
+  Object.entries(a ?? {}).every(([key, value]) => b?.[key] === value)
+
 export function createSettingsRuntime(components) {
   const slots = new SlotCore()
   const cordis = new Context()
@@ -25,6 +28,7 @@ export function createSettingsRuntime(components) {
       id: entry.options.id,
       label: entry.options.label,
       order: entry.options.order ?? 0,
+      ...(entry.options.labels && { labels: entry.options.labels }),
       component: entry.component,
     }))
     snapshot = Object.freeze(next)
@@ -35,7 +39,7 @@ export function createSettingsRuntime(components) {
     const entries = slots.entriesOfSlot('settings.section')
     if (entries.length === snapshot.length && entries.every((entry, index) => {
       const page = snapshot[index]
-      return page.id === entry.options.id && page.label === entry.options.label &&
+      return page.id === entry.options.id && page.label === entry.options.label && sameLabels(page.labels, entry.options.labels) &&
         page.order === (entry.options.order ?? 0) && page.component === entry.component
     })) return
     publish()
@@ -46,7 +50,7 @@ export function createSettingsRuntime(components) {
     const desired = new Map()
     const seen = new Set()
     for (const descriptor of descriptors) {
-      const { id, label, order = 0 } = descriptor
+      const { id, label, labels, order = 0 } = descriptor
       if (typeof id !== 'string' || !id || typeof label !== 'string' || !Number.isFinite(order)) {
         throw new Error('Invalid settings page descriptor')
       }
@@ -55,7 +59,7 @@ export function createSettingsRuntime(components) {
       const component = components[id]
       // A host can know a plugin whose UI is absent from this static build.
       if (typeof component !== 'function') continue
-      desired.set(id, { id, label, order, component })
+      desired.set(id, { id, label, labels, order, component })
     }
 
     const request = ++generation
@@ -63,7 +67,7 @@ export function createSettingsRuntime(components) {
       if (request !== generation || disposed) return snapshot
       for (const [id, current] of mounted) {
         const wanted = desired.get(id)
-        if (!wanted || wanted.label !== current.label || wanted.order !== current.order || wanted.component !== current.component) {
+        if (!wanted || wanted.label !== current.label || !sameLabels(wanted.labels, current.labels) || wanted.order !== current.order || wanted.component !== current.component) {
           await current.fiber.dispose()
           mounted.delete(id)
         }
@@ -77,7 +81,7 @@ export function createSettingsRuntime(components) {
             name: `settings:${id}`,
             apply(ctx) {
               ctx.effect(() => slots.register({
-                name: 'settings.section', id, order: page.order, label: page.label,
+                name: 'settings.section', id, order: page.order, label: page.label, labels: page.labels,
               }, page.component), `settings.section:${id}`)
             },
           })

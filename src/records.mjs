@@ -21,7 +21,8 @@ const sourceIdentity = (format, language, units, chapters, resources) =>
 const activeTask = state => ['queued', 'running', 'paused'].includes(state)
 const modelAdmissionSchema = z.object({
   provider: z.string().min(1), model: z.string().min(1), configurationId: z.string().min(1),
-  timeoutMs: z.number().int().positive(), timeoutSource: z.enum(['built-in', 'global', 'model', 'startup']),
+  timeoutMs: z.number().int().positive(), timeoutSource: z.enum(['built-in', 'global', 'model', 'startup', 'run']),
+  explicitModel: z.literal(true).optional(),
 }).strict()
 const taskSchema = z.object({
   id: z.string(), kind: z.literal('translate'), docId: z.string(), targetLang: z.string(),

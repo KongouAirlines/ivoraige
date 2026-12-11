@@ -1,10 +1,13 @@
+import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isTranslationTimeout } from '../src/request-timeout.mjs'
+import { SettingRow } from './settings-row.jsx'
 
 const PATH = '/settings/runtime'
 const savedDraft = settings => settings.translationTimeout.overrideMs === null ? '' : String(settings.translationTimeout.overrideMs)
 
 export function RuntimeSettings({ api, ErrorBox, onGuardChange, available = true, refreshKey = 0 }) {
+  const { t, number } = useLocale()
   const [settings, setSettings] = useState(null)
   const [draft, setDraft] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -62,10 +65,10 @@ export function RuntimeSettings({ api, ErrorBox, onGuardChange, available = true
       if (!active.current) return
       setSettings(result.settings)
       setDraft(null)
-      setNotice('已保存，对新受理的翻译任务生效。')
+      setNotice('Saved. Applies to new translation tasks.')
     } catch (failure) {
       if (active.current) setError(failure.code === 'CONFLICT'
-        ? '全局设置已在别处修改。请重新读取后再决定是否覆盖。' : failure.message)
+        ? t('Runtime settings changed in another window. Reload before saving.') : failure.message)
     } finally {
       writing.current = false
       if (active.current) setBusy(false)
@@ -74,30 +77,25 @@ export function RuntimeSettings({ api, ErrorBox, onGuardChange, available = true
   const reload = () => {
     setDraft(null); setError(''); setNotice(''); setReadTick(tick => tick + 1)
   }
-  return <section className="page">
-    <h2>全局运行</h2>
-    <p className="muted">只影响之后受理且继承全局默认的正式翻译。已提交的任务、模型的显式超时和即时预览配置不随此处改变。</p>
+  return <section className="settings-preference-page" aria-label={t('Runtime settings')}>
     {error && <ErrorBox message={error}/>}
-    {notice && <p role="status">{notice}</p>}
-    {!settings ? <button type="button" data-ui="secondary" onClick={reload} disabled={!available}>重新读取</button>
+    {notice && <p role="status">{t(notice)}</p>}
+    {!settings ? <button type="button" data-ui="secondary" onClick={reload} disabled={!available}>{t('Reload')}</button>
       : <form className="form" onSubmit={save}>
-        <p>当前默认：{settings.translationTimeout.effectiveMs} ms
-          （{settings.translationTimeout.source === 'global' ? '全局设置' : '内置默认'}）</p>
-        <div className="form-grid"><label>正式翻译请求超时 (ms)
+        <SettingRow label={t('Default translation timeout (ms)')} note={t('Currently {ms} ms. Leave blank to use the built-in default.', { ms: number(settings.translationTimeout.effectiveMs) })}>
           <input data-ui="input" type="number" min="1" step="1" max={settings.translationTimeout.maximumMs}
             placeholder={String(settings.translationTimeout.builtInMs)} value={value}
-            onChange={event => edit(event.target.value)} disabled={!available || busy}/>
-        </label></div>
-        <p className="muted">留空恢复内置默认。该值按一次模型请求计，不是整个文档的处理时限。</p>
-        {stale && <p role="status">全局设置在别处已修改，需重新读取后再保存。</p>}
+            onChange={event => edit(event.target.value)} disabled={!available || busy} />
+        </SettingRow>
+        {stale && <p role="status">{t('Runtime settings changed elsewhere. Reload before saving.')}</p>}
         <div className="row">
           <button data-ui="primary" type="submit" disabled={!available || busy || !dirty || !valid || stale}>
-            {busy ? '正在保存…' : '保存'}
+            {busy ? t('Saving…') : t('Save')}
           </button>
           <button data-ui="quiet" type="button" onClick={() => edit('')}
-            disabled={!available || busy || value === ''}>恢复内置默认</button>
+            disabled={!available || busy || value === ''}>{t('Restore built-in default')}</button>
           {(stale || error) && <button data-ui="secondary" type="button" onClick={reload}
-            disabled={!available || busy}>重新读取并舍弃草稿</button>}
+            disabled={!available || busy}>{t('Reload and discard draft')}</button>}
         </div>
       </form>}
   </section>

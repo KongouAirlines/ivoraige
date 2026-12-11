@@ -1,4 +1,23 @@
+@font-face {
+  font-family: Inter;
+  src: url("./assets/fonts/InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./assets/fonts/IBMPlexMono-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 :root {
+  --document-title: 500 clamp(2rem, 3vw, 3.125rem)/1.14 var(--serif);
+  --passage: 400 1.3125rem/1.63 var(--serif);
+  --context-passage: 400 1.125rem/1.65 var(--serif);
+  --workspace-gutter: clamp(16px, 3.5vw, 44px);
   --bg-base: var(--bg);
   --bg-raised: var(--paper);
   --bg-sunken: var(--soft);
@@ -96,7 +115,7 @@ p {
 }
 
 .small {
-  font-size: 12px;
+  font-size: var(--ui-small-label);
 }
 
 .muted,
@@ -105,7 +124,7 @@ p {
 }
 
 .eyebrow {
-  font-size: 10px;
+  font-size: var(--ui-small-label);
   letter-spacing: 0.18em;
   font-weight: 800;
   color: var(--accent);
@@ -168,7 +187,7 @@ p {
   color: var(--bg-base);
   border-radius: 99px;
   padding: 1px 6px;
-  font-size: 11px;
+  font-size: var(--ui-small-label);
 }
 
 .sidebar-bottom {
@@ -253,54 +272,6 @@ p {
   flex-direction: column;
 }
 
-.topbar {
-  height: 64px;
-  flex: none;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid var(--border);
-  padding: 0 30px;
-  background: var(--bg-base);
-}
-
-.breadcrumbs {
-  color: var(--fg-secondary);
-  font-size: 12px;
-}
-
-.breadcrumbs span {
-  margin: 0 8px;
-  color: var(--border);
-}
-
-.breadcrumbs strong {
-  color: var(--fg-primary);
-}
-
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  font-size: 12px;
-  color: var(--fg-secondary);
-}
-
-.task-indicator {
-  color: var(--fg-secondary);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.pulse {
-  height: 7px;
-  width: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
-}
-
 .connection.online {
   color: var(--ok);
 }
@@ -314,10 +285,12 @@ p {
   flex: 1;
 }
 
+.workspace-view:not([hidden]) { display: contents; }
+
 .page {
   max-width: 1240px;
   margin: auto;
-  padding: 36px 44px 80px;
+  padding: 36px var(--workspace-gutter) 80px;
 }
 
 .page.narrow {
@@ -408,7 +381,7 @@ p {
 .doc-mark {
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--ui-small-label);
   font-weight: 800;
   padding: 5px 8px;
   border-radius: 5px;
@@ -427,7 +400,7 @@ p {
 }
 
 .doc-bottom {
-  font-size: 11px;
+  font-size: var(--ui-small-label);
   color: var(--fg-secondary);
   display: flex;
   justify-content: space-between;
@@ -532,10 +505,8 @@ p {
   min-width: 0;
 }
 
-.task-card h3 {
-  margin: 4px 0 0;
-  font-family: ui-monospace, monospace;
-}
+.task-card h3 { margin: 4px 0 0; }
+code, pre, kbd, samp { font-family: var(--mono); }
 
 .task-card p {
   font-size: 12px;
@@ -543,7 +514,7 @@ p {
 }
 
 .status {
-  font-size: 11px;
+  font-size: var(--ui-small-label);
   font-weight: 700;
   border-radius: 99px;
   padding: 3px 8px;
@@ -574,13 +545,14 @@ p {
   grid-template-columns: 1fr 1fr;
   gap: 9px;
   margin: 16px 0;
-  font-size: 11px;
+  font-size: var(--ui-small-label);
   color: var(--fg-secondary);
 }
 
 .metrics b {
   color: var(--fg-primary);
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .action-row {
@@ -609,14 +581,14 @@ p {
 .mode-options { align-items: center; gap: 4px; }
 .mode-options .option, .inline-label { white-space: nowrap; }
 
-.workbench-head h1 {
+.workbench-head h1, .direct-document-identity h1 {
   overflow-wrap: anywhere;
-  font: 500 clamp(28px, 2.5vw, 40px)/1.14 var(--serif);
+  font: var(--document-title);
   margin: 2px 0;
 }
 
 .workbench-head .muted {
-  font-size: 11px;
+  font-size: var(--ui-small-label);
 }
 
 .inline-label {
@@ -624,7 +596,7 @@ p {
   align-items: center;
   gap: 7px;
   color: var(--fg-secondary);
-  font-size: 11px;
+  font-size: var(--ui-small-label);
 }
 
 .workbench-toolbar {
@@ -753,7 +725,7 @@ p {
 }
 .bilingual-row { display: grid; gap: 24px; margin: 20px 0; }
 .editor-section { min-width: 0; }
-.editor-section :is(.source-text, [data-ui="editor"]) { font: 400 21px/1.63 var(--serif); }
+.editor-section :is(.source-text, [data-ui="editor"]) { font: var(--passage); }
 @media (min-width: 761px) {
   @container (min-width: 460px) {
     .bilingual-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -767,7 +739,7 @@ p {
 }
 
 .section-label span {
-  font-size: 10px;
+  font-size: var(--ui-small-label);
   letter-spacing: 0.15em;
   color: var(--fg-secondary);
   margin-left: 6px;
@@ -840,7 +812,7 @@ p {
   gap: 8px;
   flex-wrap: wrap;
   margin-top: 8px;
-  font-size: 11px;
+  font-size: var(--ui-small-label);
   color: var(--fg-secondary);
 }
 
@@ -866,20 +838,21 @@ p {
 }
 
 .revision .row {
-  font-size: 11px;
+  font-size: var(--ui-small-label);
 }
 
 .revision p {
+  font: var(--context-passage);
   white-space: pre-wrap;
   color: var(--fg-primary);
   margin: 10px 0;
 }
 
 .diff-view {
+  font: var(--context-passage);
   white-space: pre-wrap;
   color: var(--fg-primary);
   margin: 10px 0;
-  line-height: 1.65;
 }
 
 .diff-add {
@@ -918,13 +891,19 @@ p {
 }
 
 .context-block p {
-  font-size: 11px;
+  font-size: var(--ui-small-label);
   line-height: 1.6;
+}
+
+.context-neighbors p {
+  font: var(--context-passage);
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .context-block pre {
   white-space: pre-wrap;
-  font-size: 10px;
+  font-size: var(--ui-small-label);
   color: var(--fg-secondary);
 }
 
@@ -942,7 +921,7 @@ p {
 }
 
 .hint {
-  font-size: 10px;
+  font: 400 var(--ui-small-label)/1.45 var(--ui);
   margin: 8px 0 0;
 }
 
@@ -973,7 +952,7 @@ p {
 .pdf-coverage pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 11px;
+  font-size: var(--ui-small-label);
 }
 
 .pdf-coverage p {
@@ -1119,7 +1098,7 @@ p {
   .context-panel {
     display: block;
     position: fixed;
-    top: 64px;
+    top: 0;
     bottom: 0;
     right: 0;
     width: min(340px, calc(100vw - 60px));
@@ -1142,20 +1121,8 @@ p {
   .sidebar .sidebar-bottom::before { display: none; }
   .sidebar [data-ui="navigation"] { justify-content: center; padding: 0; }
 
-  .topbar {
-    padding: 0 15px;
-  }
-
-  .top-actions {
-    gap: 9px;
-  }
-
-  .task-indicator {
-    display: none;
-  }
-
   .page {
-    padding: 24px 19px;
+    padding: 24px var(--workspace-gutter);
   }
 
   .upload {
@@ -1393,4 +1360,48 @@ p {
 
 .status-abandoned {
   color: var(--fg-secondary);
+}
+
+/* Windows draws the controls inside the app; no separate row or background. */
+.desktop-window-controls {
+  position: fixed;
+  inset: 6px 8px auto auto;
+  z-index: 30;
+  display: flex;
+  color: var(--text);
+}
+.desktop-window-controls > button {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 26px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: default;
+}
+.desktop-window-controls > button:hover { background: var(--soft); }
+.desktop-window-controls > [data-window-action="close"]:hover {
+  background: #a72431;
+  color: white;
+}
+.desktop-window-controls > button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.desktop-window-controls svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.25; }
+.desktop-window-drag {
+  position: fixed;
+  z-index: 29;
+  inset: 6px 132px auto 8px;
+  height: 12px;
+  user-select: none;
+}
+[data-desktop-chrome="integrated"] .workbench-head,
+[data-desktop-chrome="integrated"] :is(.standalone-settings, .full-page-settings) > .settings-main > .settings-window-header {
+  padding-right: max(134px, var(--workspace-gutter));
+}
+@media (forced-colors: active) {
+  .desktop-window-controls > button { color: ButtonText; }
+  .desktop-window-controls > button:hover { background: Highlight; color: HighlightText; }
 }

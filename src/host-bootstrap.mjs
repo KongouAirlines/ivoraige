@@ -49,8 +49,8 @@ export async function hostConfigBinding(options) {
   return {
     settingsDir: await canonicalDirectory(options.settingsDir),
     componentDir: await canonicalDirectory(options.components?.directory),
-    componentRepository: options.components?.repository ?? process.env.IVORAIGE_COMPONENTS_REPOSITORY ?? null,
-    componentRelease: options.components?.releaseTag ?? process.env.IVORAIGE_RELEASE_TAG ?? null,
+    componentRepository: options.components?.repository ?? null,
+    componentRelease: options.components?.releaseTag ?? null,
     exportDir: await canonicalDirectory(options.exportDir),
     pdf: options.pdf ? fingerprint(options.pdf) : null,
     translation: options.translation ? fingerprint(options.translation) : null,

@@ -13,6 +13,63 @@ import { modelForm, presetForm, modelSettingsRequest, modelSettingsPath,
   shouldReplaceModelDraft, mayApplyModelRead, savedModelPathAfterSave,
   formForProviderChange, formForModelChange, formForPresetChoice } from '../web/model-settings-state.mjs'
 
+test('OpenAI catalog presets reach the DSH resolver and Responses transport', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-openai-models-'))
+  const app = await bootModelSettings({ directory })
+  t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url: String(url), body: JSON.parse(init.body) })
+    const item = { id: 'msg_1', type: 'message', role: 'assistant', content: [] }
+    const events = [
+      { type: 'response.output_item.added', output_index: 0, item },
+      { type: 'response.content_part.added', output_index: 0, content_index: 0, part: { type: 'output_text', text: '' } },
+      { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: 'ok' },
+      { type: 'response.output_item.done', output_index: 0, item: { ...item, content: [{ type: 'output_text', text: 'ok' }] } },
+      { type: 'response.completed', response: { id: 'fixture', status: 'completed',
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
+    ]
+    return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''),
+      { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  const preset = (await app.settings.get()).presets.find(item => item.id === 'openai')
+  assert.equal(preset.defaults.model, 'gpt-6.2-sol')
+  const provider = 'openai'
+  const credentialRef = 'IVORAIGE_OPENAI_CATALOG_TEST'
+  const earlier = 'gpt-4.1-mini'
+  let settings = await app.settings.update({ provider, model: earlier, credentialRef, contextWindow: 8192, maxTokens: 2048 })
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max']
+  for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra']) {
+    const expected = model === 'gpt-6.1-terra' ? ['off', ...levels] : levels
+    const entry = preset.models.find(item => item.id === model)
+    assert.partialDeepStrictEqual(entry, { api: 'openai-responses', baseURL: 'https://api.openai.com/v1',
+      contextWindow: 272_000, maxTokens: 128_000, reasoningLevels: expected })
+    const form = formForModelChange(settings, formForPresetChoice(settings, preset), model)
+    settings = await app.settings.update(modelSettingsRequest(form, settings.revisions))
+    assert.equal(settings.selected.model, earlier)
+    assert.equal(settings.routes.openai.apiKeyEnv, credentialRef)
+    assert.equal(settings.routes.openai.modelOverrides[earlier].maxTokens, 2048)
+    const info = await app.ctx.llm.resolveModelInfo(provider, model)
+    assert.equal(info.context.contextWindow, entry.contextWindow)
+    assert.deepEqual(info.reasoning.efforts.map(effort => effort.id), expected)
+    assert.equal(info.defaultMaxTokens, undefined)
+  }
+  assert.equal(requests.length, 0)
+  await app.settings.setCredential({ ref: credentialRef, value: 'fixture-key' })
+  for (const [model, effort] of [['gpt-6.2-sol', 'medium'], ['gpt-6.2-astra', 'max']]) {
+    const chunks = await Array.fromAsync(app.ctx.llm.stream({ provider, model, reasoningEffort: effort,
+      maxTokens: 64, messages: [{ role: 'user', content: [{ type: 'text', text: 'test' }] }] }))
+    assert.ok(chunks.some(chunk => chunk.type === 'finish' && chunk.reason?.kind === 'stop'), JSON.stringify(chunks))
+    assert.equal(requests.at(-1).url, 'https://api.openai.com/v1/responses')
+    assert.partialDeepStrictEqual(requests.at(-1).body, { model, reasoning: { effort }, max_output_tokens: 64 })
+  }
+  assert.equal(requests.length, 2)
+  await app.settings.update({ provider, model: 'gpt-6.2-sol', contextWindow: 1_050_000, maxTokens: 128_000, select: false })
+  const expanded = await app.ctx.llm.resolveModelInfo(provider, 'gpt-6.2-sol')
+  assert.equal(expanded.context.contextWindow, 1_050_000)
+  assert.equal((await app.ctx.llm.resolveModelInfo(provider, 'gpt-6.2-astra')).context.contextWindow, 272_000)
+})
+
 test('provider presets produce valid DSH routes without network calls or credentials', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-presets-'))
   const app = await bootModelSettings({ directory })

@@ -18,7 +18,7 @@ Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
 Host: host state|drain|exit|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
-Components: status, catalog, credential --token-env NAME, install, local --path MANIFEST, task ID, cancel ID
+Components: status, catalog, install, local --path MANIFEST, task ID, cancel ID
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
 Export: --format md,json --content-mode source|accepted-translation [--target-lang LANG]
 Import/export: --adapter ID selects a registered source/output adapter
@@ -68,10 +68,6 @@ function route(command, args, o) {
       switch (args[0] ?? 'status') {
         case 'status': return ['componentStatus', {}, 'GET', '/api/components']
         case 'catalog': return ['componentCatalog', {}, 'POST', '/api/components/catalog']
-        case 'credential': return ['componentCredential', {
-          token: required(process.env[required(o['token-env'], '--token-env')], 'token environment variable') },
-          'POST', '/api/components/credential']
-        case 'credential-clear': return ['componentCredentialClear', {}, 'DELETE', '/api/components/credential']
         case 'install': return ['componentInstall', { id: 'babeldoc' }, 'POST', '/api/components/install']
         case 'local': return ['componentLocal', { path: resolve(required(o.path, '--path manifest')) }, 'POST', '/api/components/local']
         case 'task': return ['componentTask', { taskId: required(args[1], 'component task ID') }, 'GET', `/api/components/tasks/${segment(args[1])}`]

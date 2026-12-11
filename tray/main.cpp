@@ -1,0 +1,329 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#include <strsafe.h>
+
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+
+namespace {
+constexpr UINT trayMessage = WM_APP + 1;
+constexpr UINT actionDone = WM_APP + 2;
+constexpr UINT_PTR iconRetry = 1;
+enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit };
+
+struct Completion {
+  Menu action;
+  std::string output;
+};
+
+struct Mailbox {
+  std::mutex mutex;
+  std::optional<Completion> result;
+};
+
+struct Handle {
+  HANDLE value = nullptr;
+  Handle() = default;
+  explicit Handle(HANDLE handle) : value(handle) {}
+  Handle(const Handle&) = delete;
+  Handle& operator=(const Handle&) = delete;
+  ~Handle() { close(); }
+  void close() {
+    if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value);
+    value = nullptr;
+  }
+};
+
+struct Tray {
+  std::wstring node, bridge, dataDir, desktop;
+  std::wstring generation;
+  const wchar_t* status = L"尚未查询";
+  std::shared_ptr<Mailbox> mailbox = std::make_shared<Mailbox>();
+  UINT taskbarCreated = 0;
+  unsigned retries = 0;
+  bool icon = false;
+  bool busy = false;
+  bool inMenu = false;
+  bool canStop = false;
+  bool smoke = false;
+};
+
+// Invert the Windows CRT's argv quoting rules; arguments are never sent to cmd.exe.
+std::wstring quote(const std::wstring& input) {
+  std::wstring out = L"\"";
+  size_t backslashes = 0;
+  for (const wchar_t ch : input) {
+    if (ch == L'\\') { ++backslashes; continue; }
+    out.append(ch == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
+    out.push_back(ch);
+    backslashes = 0;
+  }
+  out.append(backslashes * 2, L'\\');
+  return out + L"\"";
+}
+
+std::string callBridge(const Tray& config, const wchar_t* action) {
+  // Only these two child handles are inheritable. Other handles (including the
+  // tray mutex and read end) are never inherited.
+  SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+  Handle reader, writer;
+  if (!CreatePipe(&reader.value, &writer.value, &inheritable, 0) ||
+      !SetHandleInformation(reader.value, HANDLE_FLAG_INHERIT, 0)) return {};
+  Handle nul(CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (nul.value == INVALID_HANDLE_VALUE) return {};
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdInput = startup.hStdError = nul.value;
+  startup.hStdOutput = writer.value;
+  PROCESS_INFORMATION process{};
+  std::wstring command = quote(config.node) + L" " + quote(config.bridge) + L" " + quote(action) +
+    L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(config.generation);
+  if (!CreateProcessW(config.node.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                      nullptr, nullptr, &startup, &process)) return {};
+  Handle child(process.hProcess), thread(process.hThread);
+  writer.close();
+  // Bridge writes one small line at exit; wait first, then peek to avoid blocking
+  // if a broken/mismatched bridge left another writer open. Never kill an Owner.
+  if (WaitForSingleObject(child.value, 40'000) != WAIT_OBJECT_0) return {};
+  DWORD code = 0, available = 0, read = 0;
+  char output[128];
+  if (!GetExitCodeProcess(child.value, &code) || code != 0 ||
+      !PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr) ||
+      !available || available >= sizeof(output) ||
+      !ReadFile(reader.value, output, available, &read, nullptr) || read != available ||
+      output[read - 1] != '\n') return {};
+  if (read >= 2 && output[read - 2] == '\r') --read;
+  return std::string(output, read - 1);
+}
+
+NOTIFYICONDATAW iconData(HWND window, const Tray& tray) {
+  NOTIFYICONDATAW icon{};
+  icon.cbSize = sizeof(icon);
+  icon.hWnd = window;
+  icon.uID = 1;
+  icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+  icon.uCallbackMessage = trayMessage;
+  icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+  StringCchPrintfW(icon.szTip, ARRAYSIZE(icon.szTip), L"ivoraige: %s", tray.busy ? L"处理中" : tray.status);
+  return icon;
+}
+
+void updateIcon(HWND window, const Tray& tray) {
+  if (!tray.icon) return;
+  auto icon = iconData(window, tray);
+  Shell_NotifyIconW(NIM_MODIFY, &icon);
+}
+
+void installIcon(HWND window, Tray& tray) {
+  auto icon = iconData(window, tray);
+  tray.icon = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
+  if (tray.icon) {
+    icon.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &icon);
+    KillTimer(window, iconRetry);
+    if (tray.smoke) DestroyWindow(window);
+  } else {
+    if (tray.retries++ < 10 && SetTimer(window, iconRetry, 1000, nullptr)) return;
+    KillTimer(window, iconRetry);
+    if (!tray.smoke)
+      MessageBoxW(window, L"Windows 通知区域不可用，未启动托盘。", L"ivoraige", MB_OK | MB_ICONERROR);
+    DestroyWindow(window);
+  }
+}
+
+bool hasDesktop(const Tray& tray) {
+  if (tray.desktop.empty()) return false;
+  const auto attrs = GetFileAttributesW(tray.desktop.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+void begin(HWND window, Tray& tray, Menu action) {
+  if (tray.busy) return;
+  const wchar_t* command = nullptr;
+  switch (action) {
+    case refresh: command = L"status"; break;
+    case start: command = L"start"; break;
+    case settings: command = L"settings"; break;
+    case workbench: command = L"workbench"; break;
+    case stop:
+      if (!tray.canStop || tray.generation.empty()) return;
+      if (MessageBoxW(window, (L"停止本机宿主会暂停接收新任务，并可能影响正在进行的任务及其他入口。\n"
+                               L"只退出托盘不影响宿主。仍要停止吗？\n\n" + tray.dataDir).c_str(),
+                      L"停止 ivoraige 宿主", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
+      command = L"stop";
+      break;
+    case quit: return;
+  }
+  if (!command) return;
+  tray.busy = true;
+  updateIcon(window, tray);
+  try {
+    std::thread([window, config = tray, command, action] {
+      Completion result{action, {}};
+      try { result.output = callBridge(config, command); } catch (...) {}
+      {
+        const std::lock_guard guard(config.mailbox->mutex);
+        config.mailbox->result.emplace(std::move(result));
+      }
+      // Never accept data or process pointers from a posted window message.
+      PostMessageW(window, actionDone, 0, 0);
+    }).detach();
+  } catch (...) {
+    tray.busy = false;
+    tray.status = L"无法提交操作";
+    updateIcon(window, tray);
+  }
+}
+
+void complete(HWND window, Tray& tray, const Completion& result) {
+  tray.busy = false;
+  const auto split = result.output.find(' ');
+  const auto state = result.output.substr(0, split);
+  const auto gen = split == std::string::npos ? std::string() : result.output.substr(split + 1);
+  tray.generation.assign(gen.begin(), gen.end()); // Bridge emits an ASCII UUID or no generation.
+  tray.canStop = !tray.generation.empty() && (state == "ready" || state == "failed" || state == "draining" || state == "stopping");
+  if (state == "ready") tray.status = L"宿主可用";
+  else if (state == "absent") tray.status = L"没有已登记的宿主";
+  else if (state == "starting" || state == "pending-start") tray.status = L"启动中或尚未确认";
+  else if (state == "start-failed") tray.status = L"宿主启动失败；可从终端查看错误";
+  else if (state == "draining" || state == "stopping" || state == "pending-stop") tray.status = L"停止中或尚未确认";
+  else if (state == "blocked") tray.status = L"停止受阻；请检查本机宿主";
+  else if (state == "failed") tray.status = L"宿主报告故障";
+  else if (state == "released") tray.status = L"宿主登记已释放";
+  else if (state == "changed") tray.status = L"宿主已变更，请刷新状态";
+  else if (state == "no-desktop") tray.status = L"桌面端不可用";
+  else if (state == "opening") tray.status = L"已请求打开桌面窗口";
+  else tray.status = L"无法确认宿主状态";
+  updateIcon(window, tray);
+  if (result.action == stop && state != "released")
+    MessageBoxW(window, tray.status, L"ivoraige 宿主", MB_OK | MB_ICONINFORMATION);
+}
+
+void showMenu(HWND window, Tray& tray) {
+  if (tray.inMenu) return;
+  auto menu = CreatePopupMenu();
+  if (!menu) return;
+  tray.inMenu = true;
+  const UINT enabled = tray.busy ? MF_GRAYED : MF_ENABLED;
+  const UINT desktop = hasDesktop(tray) ? enabled : MF_GRAYED;
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.busy ? L"正在处理…" : tray.status);
+  AppendMenuW(menu, MF_STRING | enabled, refresh, L"刷新宿主状态");
+  AppendMenuW(menu, MF_STRING | enabled, start, L"启动宿主");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING | desktop, workbench, L"打开工作台");
+  AppendMenuW(menu, MF_STRING | desktop, settings, L"打开设置");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING | (tray.canStop ? enabled : MF_GRAYED), stop, L"停止宿主…");
+  AppendMenuW(menu, MF_STRING | enabled, quit, L"退出托盘（宿主继续运行）");
+  POINT cursor{};
+  GetCursorPos(&cursor);
+  SetForegroundWindow(window);
+  const auto selected = static_cast<UINT>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                                       cursor.x, cursor.y, 0, window, nullptr));
+  PostMessageW(window, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+  auto icon = iconData(window, tray);
+  Shell_NotifyIconW(NIM_SETFOCUS, &icon);
+  if (selected == quit && !tray.busy) DestroyWindow(window);
+  else if (selected >= refresh && selected <= stop) begin(window, tray, static_cast<Menu>(selected));
+  tray.inMenu = false;
+}
+
+LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+  if (message == WM_NCCREATE) {
+    const auto create = reinterpret_cast<const CREATESTRUCTW*>(lp);
+    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+  }
+  auto tray = reinterpret_cast<Tray*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+  if (!tray) return DefWindowProcW(window, message, wp, lp);
+  if (tray->taskbarCreated && message == tray->taskbarCreated) {
+    tray->icon = false;
+    tray->retries = 0;
+    installIcon(window, *tray);
+    return 0;
+  }
+  switch (message) {
+    case WM_TIMER:
+      if (wp == iconRetry) { installIcon(window, *tray); return 0; }
+      break;
+    case trayMessage:
+      if (LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == NIN_SELECT || LOWORD(lp) == NIN_KEYSELECT ||
+          LOWORD(lp) == WM_RBUTTONUP) showMenu(window, *tray);
+      return 0;
+    case actionDone: {
+      std::optional<Completion> result;
+      {
+        const std::lock_guard guard(tray->mailbox->mutex);
+        result.swap(tray->mailbox->result);
+      }
+      if (result) complete(window, *tray, *result);
+      return 0;
+    }
+    case WM_CLOSE:
+      if (!tray->busy && !tray->inMenu) DestroyWindow(window);
+      return 0;
+    case WM_DESTROY: {
+      KillTimer(window, iconRetry);
+      auto icon = iconData(window, *tray);
+      if (tray->icon) Shell_NotifyIconW(NIM_DELETE, &icon);
+      PostQuitMessage(tray->icon ? 0 : 1);
+      return 0;
+    }
+  }
+  return DefWindowProcW(window, message, wp, lp);
+}
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+  int count = 0;
+  auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
+  if (!argv) return 1;
+  if (count != 7) {
+    LocalFree(argv);
+    MessageBoxW(nullptr, L"请通过 ivoraige 托盘启动器运行。", L"ivoraige", MB_OK | MB_ICONERROR);
+    return 2;
+  }
+  Tray tray;
+  tray.node = argv[1];
+  tray.bridge = argv[2];
+  tray.dataDir = argv[3];
+  tray.desktop = argv[4];
+  const std::wstring key = argv[5];
+  const std::wstring mode = argv[6];
+  LocalFree(argv);
+  if (key.size() != 64 || key.find_first_not_of(L"0123456789abcdef") != key.npos ||
+      (mode != L"run" && mode != L"smoke")) return 2;
+  tray.smoke = mode == L"smoke";
+  const auto lockName = L"Local\\ivoraige-tray-" + key;
+  Handle lock(CreateMutexW(nullptr, FALSE, lockName.c_str()));
+  if (!lock.value) return 1;
+  if (GetLastError() == ERROR_ALREADY_EXISTS) return tray.smoke ? 3 : 0;
+  tray.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+  const auto className = L"ivoraige.Tray";
+  WNDCLASSW windowClass{};
+  windowClass.lpfnWndProc = windowProc;
+  windowClass.hInstance = instance;
+  windowClass.lpszClassName = className;
+  if (!RegisterClassW(&windowClass)) return 1;
+  // Invisible top-level window receives Explorer's restart broadcast; no renderer.
+  const auto window = CreateWindowExW(WS_EX_TOOLWINDOW, className, L"ivoraige", WS_POPUP,
+                                     0, 0, 0, 0, nullptr, nullptr, instance, &tray);
+  if (!window) return 1;
+  installIcon(window, tray);
+  if (IsWindow(window) && !tray.smoke) begin(window, tray, refresh);
+  MSG message{};
+  BOOL result;
+  while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+  }
+  return result == -1 ? 1 : static_cast<int>(message.wParam);
+}

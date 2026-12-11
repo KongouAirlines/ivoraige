@@ -18,7 +18,7 @@ Interrupting an attached CLI request or cancelling an MCP request stops its owne
 
 Build the source checkout with Node 26.13.0, `npm ci`, `npm run setup:dsh` and `npm run build`. Install a Rust MSVC toolchain with Cargo on PATH, the Visual Studio C++ build tools, a Windows SDK and the WebView2 runtime. The first `npm run desktop` compiles the pinned Tauri 3 alpha and Wry dependencies. The source launcher uses this checkout's Node executable and built web assets. The browser launcher remains `npm start`. [Tauri runtime documentation](https://v3.tauri.app/develop/webview-runtime/)
 
-Use `npm run desktop -- --data-dir "C:/path/to/data"` to select a data directory. The window attaches to the resident owner of that store and adopts its running configuration, or starts an owner with the launcher defaults. A single-use credential reaches the native process through its private child pipe. The window then pairs with the owner's loopback HTTP origin. It uses the same cookie, CSRF checks, API and event stream as the browser. Closing the window leaves the owner and its work running. Use the host exit command below to stop it.
+Use `npm run desktop -- --data-dir "C:/path/to/data"` to select a data directory. Use `npm run desktop -- --settings --data-dir "C:/path/to/data"` for the settings window alone, or select Settings from the desktop sidebar. The browser uses its own same-owner settings view. The settings-only command does not install a tray or open a workbench. The window attaches to the resident owner of that store and adopts its running configuration, or starts an owner with the launcher defaults. A single-use credential reaches the native process through its private child pipe. The window then pairs with the owner's loopback HTTP origin. It uses the same cookie, CSRF checks, API and event stream as the browser. Closing the window leaves the owner and its work running. Use the host exit command below to stop it.
 
 The resident owner serves the shared pages. After updating a source checkout, rebuild the web assets and restart an older owner to pick up the new import API.
 
@@ -26,7 +26,7 @@ The theme button cycles through light, dark and system preferences. Keyboard foc
 
 The Windows preview also opens model settings, accepts manual revisions in the shared workbench, and downloads frozen Markdown output. It keeps the main view on the paired origin. Use the browser entry for links that open a second window.
 
-Choose **后台导入** on the welcome or documents page to queue a file. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The tray, installers and native testing on additional platforms are later desktop milestones.
+Choose **后台导入** for an independent file, or use a project import to queue a file. On Home, first confirm the destination and upload. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The Windows tray preview is a separate executable; installers, menu interaction checks and native testing on additional platforms are later acceptance steps.
 
 ## Inspect and stop
 
@@ -42,6 +42,10 @@ On Windows, owner IPC requires built-in Windows PowerShell 5.1 and .NET Framewor
 
 An updated Windows client refuses an older owner whose pipe does not meet these native security checks. Stop that owner through its existing entry before starting the updated build; do not remove its lock or discovery files to force a second owner.
 
+### HTTP 接口设置
+
+在浏览器或桌面设置的「接口」里，可以查看并独立启停当前 owner 的本机 HTTP MCP。地址只在接口启用后显示；开关需要同一 owner 的授权会话和写入保护。停止这一路接口不停止 WebUI、stdio、宿主或其他已受理任务。这里的运行状态不承诺跨重启保存，也不把本地授权接口广播给其他网络客户端。
+
 ### Browser opener limits
 
 If the browser opener fails, the launcher reports a warning and removes the pairing page while keeping the owner running for CLI/MCP clients. Run the launcher again in a desktop session with a browser to pair. An attached launcher does not wait 30 seconds just to clean up its page; expired files in the private directory are removed on a subsequent launch.
@@ -49,3 +53,9 @@ If the browser opener fails, the launcher reports a warning and removes the pair
 Ubuntu snap/flatpak browsers may not be able to read pairing pages in a hidden data directory. This has not been tested on the target desktop. A non-sandboxed browser or a data directory permitted by the browser's confinement may provide an alternative. Do not weaken directory permissions or copy pairing credentials into command lines or public links.
 
 CLI relative file paths are read relative to the caller's working directory. The default document sourceId retains the original path argument; an explicit sourceId takes precedence. Attached CLI commands also respect the owner's CLI entry availability and shutdown state.
+
+### Windows 独立托盘预览
+
+托盘是单独的 Win32 可执行文件，不链接 Tauri，也不创建 WebView。匹配版本的托盘预览可执行文件放入源码项目的 `dist/tray` 后，运行 `node scripts/tray.mjs --data-dir <数据目录>`。只有需要由托盘开窗时，才额外传 `--desktop-binary dist/native/ivoraige-desktop.exe`。该可执行文件仍由同一源码项目的桌面启动器调用。未安装桌面时，托盘仍可查看状态、启停同一数据域的宿主和退出自身；不安静回退到未知安装位置的桌面进程。设置直接以独立窗启动。
+
+托盘的「退出托盘」不停止宿主；「停止宿主」会先提示影响，核对当前 generation 并等待安全退出结果。Windows 的系统最小化仍按系统行为；此切片不把主窗隐藏到托盘，也不声称已实现跨进程聚焦或其他平台托盘。原生图标注册/注销与人工菜单、Explorer 重启及资源测量分别验收。

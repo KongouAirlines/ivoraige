@@ -6,6 +6,11 @@ kernel. The retired MVP service remains on `codex/archive-mvp-0.0.0`
 (tag `v0.0.0`); `0.1.0-dev.0` identifies historical Windows/PDF artifacts,
 not the current source package version.
 
+The workbench bundles the original Inter 4.1 variable and IBM Plex Mono 2.5.0 regular
+fonts in WOFF2 format. Their SIL Open Font License 1.1 texts and copyright notices
+ship in `dist/web/assets/fonts/` and the WebUI's `THIRD_PARTY_LICENSES.txt`.
+[Source copies and notices](web/assets/fonts/) · [Inter upstream](https://github.com/rsms/inter/blob/v4.1/docs/font-files/InterVariable.woff2) · [IBM Plex Mono upstream](https://github.com/IBM/plex/blob/ba3013d72a8419a22c758cc51c44e04ac7ea565b/packages/plex-mono/fonts/complete/woff2/IBMPlexMono-Regular.woff2)
+
 The optional PDF sidecar is separate from the Node bundle. Its pinned Python
 runtime installs the derived BabelDOC 0.7.1+ivoraige.1 and PyMuPDF 1.26.7 from
 `sidecars/babeldoc/requirements.lock`. The main npm package excludes the Python
@@ -86,6 +91,8 @@ the fixed checkout with `npm run setup:dsh`; an existing clean checkout at the
 fixed commit is reused. Run `npm ci` in a clean project, then `npm run build`.
 The current build requires dependencies in the repository-root `node_modules`;
 historical experiment dependency directories are not a supported substitute.
+
+The build backports four OpenAI chat model entries into the bundled pi-ai catalog. Their capacity defaults, reasoning support and pricing come from the [pinned upstream catalog](https://github.com/earendil-works/pi/blob/e6282244219b72d79cc7ece74463a68d982d868c/packages/ai/catalog/families/openai.ts).
 
 The dependency lockfile fixes `@earendil-works/pi-ai` 0.87.1,
 `@standard-schema/spec` 1.1.0, `@eslint-community/regexpp` 4.12.2,

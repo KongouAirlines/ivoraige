@@ -12,8 +12,6 @@ const id = '([^/]+)'
 const routes = [
   ['GET', /^\/api\/components$/, 'componentStatus'],
   ['POST', /^\/api\/components\/catalog$/, 'componentCatalog'],
-  ['POST', /^\/api\/components\/credential$/, 'componentCredential'],
-  ['DELETE', /^\/api\/components\/credential$/, 'componentCredentialClear'],
   ['POST', /^\/api\/components\/install$/, 'componentInstall'],
   ['POST', /^\/api\/components\/local$/, 'componentLocal'],
   ['GET', new RegExp(`^/api/components/tasks/${id}$`), 'componentTask', ['taskId']],
@@ -50,6 +48,10 @@ const routes = [
   ['POST', new RegExp(`^/api/tasks/${id}/abandon$`), 'abandonTask', ['taskId']],
   ['GET', /^\/api\/settings\/runtime$/, 'getRuntimeSettings'],
   ['PATCH', /^\/api\/settings\/runtime$/, 'updateRuntimeSettings'],
+  ['GET', /^\/api\/settings\/translation-entry$/, 'getTranslationEntry'],
+  ['PATCH', /^\/api\/settings\/translation-entry$/, 'updateTranslationEntry'],
+  ['GET', /^\/api\/settings\/locale$/, 'getInterfaceLocale'],
+  ['PATCH', /^\/api\/settings\/locale$/, 'updateInterfaceLocale'],
   ['GET', /^\/api\/settings\/modelconfig$/, 'getSettings'],
   ['PATCH', /^\/api\/settings\/modelconfig$/, 'updateSettings'],
   ['PATCH', /^\/api\/settings\/modelconfig\/preview$/, 'updatePreviewSettings'],
@@ -58,12 +60,15 @@ const routes = [
   ['POST', /^\/api\/settings\/modelconfig\/remove$/, 'removeModelReference'],
   ['POST', /^\/api\/settings\/modelconfig\/clear-selection$/, 'clearTranslationModel'],
   ['PUT', /^\/api\/settings\/credentials$/, 'setCredential'],
+  ['POST', /^\/api\/ordinary\/candidate$/, 'ordinaryCandidate'],
+  ['GET', /^\/api\/ordinary\/preview$/, 'getOrdinaryPreview'],
+  ['POST', /^\/api\/ordinary\/preview$/, 'ordinaryPreview'],
   ['GET', /^\/api\/capabilities$/, 'capabilities'],
 ]
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' }
+  '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' }
 
 function loopback(host) { return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host.toLowerCase()) }
 function hostname(header) {
@@ -190,7 +195,30 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     'Temporary owners cannot expose HTTP', { reason: 'temporary-owner' })
   if (!app.host && typeof authorizeOwner !== 'function') throw new KernelError('UNAUTHORIZED',
     'HTTP requires an explicit owner authorization callback', { reason: 'owner-authentication-required' })
-  const mcpEndpoint = mcp && app.mcp ? (await import('./mcp.mjs')).createMcpHttp(app) : undefined
+  let mcpEndpoint = mcp && app.mcp ? (await import('./mcp.mjs')).createMcpHttp(app) : undefined
+  let mcpChanging = false
+  const entryStatus = () => ({ mcp: {
+    available: Boolean(app.mcp), enabled: Boolean(mcpEndpoint), busy: mcpChanging,
+    address: mcpEndpoint ? actualOrigin + '/mcp' : null,
+  } })
+  async function setMcpEnabled(enabled) {
+    if (!app.mcp) throw new KernelError('COMPONENT_MISSING', 'This owner has no MCP plugin')
+    if (mcpChanging) throw new KernelError('CONFLICT', 'MCP is already changing state')
+    if (enabled === Boolean(mcpEndpoint)) return
+    mcpChanging = true
+    try {
+      if (enabled) {
+        const { createMcpHttp } = await import('./mcp.mjs')
+        if (closing) throw new KernelError('PRECONDITION_FAILED', 'HTTP entry is closing')
+        mcpEndpoint = createMcpHttp(app)
+      } else {
+        // Refuse new MCP requests while the old transport closes; WebUI stays online.
+        const previous = mcpEndpoint
+        mcpEndpoint = undefined
+        await previous.close()
+      }
+    } finally { mcpChanging = false }
+  }
   const activeEvents = new Set()
   const controllers = new Set()
   let closing = false
@@ -270,7 +298,20 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
           requestId: request.requestId, ...(key ? { [key]: result } : result) })
         return
       }
-      if (pathname === '/mcp' && mcpEndpoint) { await mcpEndpoint.handle(req, res); return }
+      if (req.method === 'GET' && pathname === '/api/entries') {
+        send(res, 200, entryStatus()); return
+      }
+      if (req.method === 'POST' && pathname === '/api/entries/mcp') {
+        const body = await readBody(req)
+        if (Object.keys(body).length !== 1 || typeof body.enabled !== 'boolean')
+          throw new KernelError('INVALID_ARGUMENT', 'MCP entry requires a Boolean enabled value')
+        await setMcpEnabled(body.enabled)
+        send(res, 200, entryStatus()); return
+      }
+      if (pathname === '/mcp') {
+        if (!mcpEndpoint) throw new KernelError('NOT_FOUND', 'The HTTP MCP endpoint is disabled')
+        await mcpEndpoint.handle(req, res); return
+      }
       if (req.method === 'GET' && pathname === '/api/events/state') {
         stateEvents(req, res, app, Object.fromEntries(url.searchParams), activeEvents); return
       }

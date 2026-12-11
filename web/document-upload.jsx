@@ -1,9 +1,11 @@
+import { useLocale } from './interface-locale.jsx'
 import React, { useRef, useState } from 'react'
 import { resourcePolicy } from '../src/resource-policy.mjs'
 import { api } from './client.mjs'
 import { Button, ErrorBox, Icon, Select } from './ui.jsx'
 
-export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus, projectId, captureRouteVisit }) {
+export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus, projectId, captureRouteVisit, confirmUpload = false, projectOptions = [] }) {
+  const { t } = useLocale()
   const input = useRef()
   const submitting = useRef(false)
   const [drag, setDrag] = useState(false)
@@ -12,14 +14,26 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
   const [error, setError] = useState('')
   const [language, setLanguage] = useState('en')
   const [background, setBackground] = useState(false)
+  const [pendingFile, setPendingFile] = useState(null)
+  const [chosenProject, setChosenProject] = useState('')
+  const missingProject = !projectId && !!chosenProject && !projectOptions.some(project => project.id === chosenProject)
+  const targetProject = projectId || chosenProject
+  function offer(file) {
+    if (!file || submitting.current) return
+    if (!confirmUpload) return upload(file)
+    if (input.current) input.current.value = ''
+    setError('')
+    setChosenProject('')
+    setPendingFile(file)
+  }
 
   const pdfEnabled = inputFormats.includes('pdf')
-  const supported = pdfEnabled ? 'TXT、Markdown 或 PDF' : 'TXT 或 Markdown'
+  const supported = pdfEnabled ? t('TXT, Markdown or PDF') : t('TXT or Markdown')
 
   async function upload(file) {
     // Release the native picker even when validation returns before network work.
     if (input.current) input.current.value = ''
-    if (!file || submitting.current) return
+    if (!file || submitting.current || missingProject) return
     const format = file.name.toLowerCase().endsWith('.md')
       ? 'md'
       : file.name.toLowerCase().endsWith('.txt')
@@ -28,15 +42,15 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
           ? 'pdf'
           : null
     if (!format) {
-      setError(`目前支持 ${supported} 文件。`)
+      setError(t('Supported files: {formats}.', { formats: supported }))
       return
     }
     if (format === 'pdf' && !['en', 'zh', 'zh-CN', 'zh-Hans'].includes(language)) {
-      setError('PDF 来源仅支持英文或简体中文。')
+      setError('PDF sources must be in English or Simplified Chinese.')
       return
     }
     if (file.size > resourcePolicy.uploadFileBytes) {
-      setError('文件超过当前接口的 7 MB 上传限额。')
+      setError('This file exceeds the 7 MB upload limit.')
       return
     }
     const isCurrent = captureRouteVisit?.()
@@ -48,7 +62,7 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
       const contentBase64 = await new Promise((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => resolve(String(reader.result).split(',')[1])
-        reader.onerror = () => reject(new Error('文件读取失败'))
+        reader.onerror = () => reject(new Error('Could not read the file'))
         reader.readAsDataURL(file)
       })
       const result = await api('/documents/import', {
@@ -59,13 +73,14 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
           language,
           title: file.name,
           sourceId: `upload:${file.name}`,
-          ...(projectId ? { projectId, background: true } : background ? { background: true } : {}),
+          ...(targetProject ? { projectId: targetProject, background: true } : background ? { background: true } : {}),
         },
         timeout: 300000,
       })
-      onDone?.(result, isCurrent)
+      setPendingFile(null)
+      onDone?.(result, isCurrent, targetProject)
     } catch (e) {
-      setError(e.message)
+      setError(e)
     } finally {
       submitting.current = false
       setBusy(false)
@@ -91,27 +106,27 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
         onDrop={e => {
           e.preventDefault()
           setDrag(false)
-          upload(e.dataTransfer.files[0])
+          offer(e.dataTransfer.files[0])
         }}
       >
         <div className="upload-icon"><Icon name="import" /></div>
         <div>
-          <strong>将文档拖到这里</strong>
+          <strong>{t('Drop a document here')}</strong>
           <p>
             {busy
               ? uploadingFormat === 'pdf'
-                ? '正在导入并解析 PDF…'
-                : '正在导入文档…'
-              : `${supported} · 最大 7 MB${pdfEnabled ? '' : ' · 文本须为 UTF-8'}`}
+                ? t('Importing and parsing PDF…')
+                : t('Importing document…')
+              : t(pdfEnabled ? '{formats} · Up to 7 MB' : '{formats} · Up to 7 MB · UTF-8 text', { formats: supported })}
           </p>
           {pdfEnabled && (
             <p className="hint">
-              PDF 提供英文→中文、简体中文→英文路由（中文→英文版面待实机核验）；请选择实际原文语言。
+              {t('Choose the PDF source language. English to Chinese and Simplified Chinese to English are available. Layout for the latter is awaiting device verification.')}
             </p>
           )}
         </div>
         <Button variant={welcome ? 'primary' : 'secondary'} busy={busy} onClick={() => input.current?.click()}>
-          选择文件
+          {t('Choose file')}
         </Button>
         <input
           ref={input}
@@ -122,27 +137,44 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
               : '.txt,.md,text/plain,text/markdown'
           }
           hidden
-          onChange={e => upload(e.target.files[0])}
+          onChange={e => offer(e.target.files[0])}
         />
       </div>
-      <div className={`upload-options ${compact ? 'upload-compact' : ''}`} role="group" aria-label="导入选项">
+      {confirmUpload && pendingFile && <div className="upload-pending-file" role="status">{pendingFile.name}</div>}
+      {(!confirmUpload || pendingFile) && <>
+      <div className={`upload-options ${compact ? 'upload-compact' : ''}`} role="group" aria-label={t('Import options')}>
         <label className="upload-language">
-          原文{' '}
+          {t('Source')}{' '}
           <Select value={language} onChange={e => setLanguage(e.target.value)}>
             <option value="en">English</option>
-            <option value="zh">中文</option>
+            <option value="zh">{t('Chinese')}</option>
           </Select>
         </label>
-        <label className="option"><input data-ui="checkbox" type="checkbox" checked={Boolean(projectId) || background} disabled={Boolean(projectId)}
+        {confirmUpload && <label>{t('Import into')}{' '}
+          <Select value={targetProject} onChange={event => setChosenProject(event.target.value)} disabled={busy}>
+            <option value="">{t('Standalone document')}</option>
+            {missingProject && <option value={chosenProject} disabled>{t('Selected project unavailable')}</option>}
+            {projectOptions.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
+          </Select>
+        </label>}
+        <label className="option"><input data-ui="checkbox" type="checkbox" checked={Boolean(targetProject) || background} disabled={Boolean(targetProject)}
           onChange={e => setBackground(e.target.checked)} />后台导入</label>
       </div>
+      {confirmUpload && <>
+        {missingProject && <p role="status">{t('The selected project is unavailable. Choose another project.')}</p>}
+        <div className="row upload-confirm">
+          <Button busy={busy} disabled={missingProject} onClick={() => upload(pendingFile)}>{t('Import')}</Button>
+          <Button variant="quiet" disabled={busy} onClick={() => { setPendingFile(null); setError('') }}>{t('Cancel')}</Button>
+        </div>
+      </>}
+      </>}
       {pdfStatus && (
         <p className={`pdf-component-status ${pdfStatus.state}`} role="status">
           {pdfStatus.state === 'ready'
-            ? 'PDF 组件已验证'
+            ? t('PDF component verified')
             : pdfStatus.state === 'unavailable'
-              ? 'PDF 组件不可用'
-              : 'PDF 组件已配置，首次处理时验证'}
+              ? t('PDF component unavailable')
+              : t('PDF component configured. It will be verified on first use.')}
           {pdfStatus.state === 'unavailable' && pdfStatus.message
             ? `：${pdfStatus.message}`
             : ''}
@@ -151,10 +183,10 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
       {mineruStatus && (
         <p className={`pdf-component-status ${mineruStatus.state}`} role="status">
           {mineruStatus.state === 'ready'
-            ? 'MinerU 解析组件已验证'
+            ? t('MinerU parser verified')
             : mineruStatus.state === 'unavailable'
-              ? 'MinerU 解析组件不可用'
-              : 'MinerU 解析组件已配置，首次处理时验证'}
+              ? t('MinerU parser unavailable')
+              : t('MinerU parser configured. It will be verified on first use.')}
           {mineruStatus.state === 'unavailable' && mineruStatus.message
             ? `：${mineruStatus.message}`
             : ''}

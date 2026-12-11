@@ -117,3 +117,9 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-concurrency=1 --te
 新增 3 项回归在原提交 `d1e4c67` 均复现（两项迟到跳转、一项注入更新时间写入失败）。Linux / Node 26.13.0 构建通过，项目 API/域、浏览器夹具、欢迎页和上传、设置及编辑、Records、存储门禁及 PDF 导入共 10 组 **82/82 通过**。其中 SQLite 故障注入覆盖入队、文档写入、显式加入及重开后的持久状态。另尝试 5 项真实 owner WebUI 集成测试，云环境拒绝 Unix socket 监听（EPERM），未进入应用验证；不替代实际浏览器或 Edge/WebView2 验收。
 
 加入候选列表按 Owner 快照中实际影响候选的字段刷新，任务进度不触发候选分页重读。Windows 下实际 Owner HTTP/SSE 与构建后 WebUI 的双入口回归确认：任务进度更新后两个候选读取计数不变；另一客户端创建项目或改变文档归属仍会刷新。手动重试和冲突后的刷新保留。
+
+## 阶段 2a 组合复核
+
+2026-12-08 的阶段 2a 组合在项目列表读取失败时提供只读重试，并区分导入操作是否可用与任务运行时是否启用。仅启用 Records 的项目仍通过项目范围的任务列表读取历史任务详情，不调用需要 Tasks 的等待接口，也不显示不可用的任务操作。任务兼容入口仍可达，侧栏不设独立任务页。未改变 API、存储或归属规则。
+
+云 Linux / Node 24.22.3（兼容版本）重新构建 WebUI，`project-pages-ui.test.mjs` 和 `projects-domain.test.mjs` 合计 **15/15** 通过：前者使用构建后 WebUI 和模拟 owner API，后者使用真实 DSH、SQLite 与 operation catalog。旧首页和文档入口的排队导入与恢复、PDF 上传选择另以 `welcome-import-recovery.test.mjs` 和 `upload-ui.test.mjs` 验证 **5/5** 通过，导入响应由测试夹具提供。这些测试不覆盖套接字或实际浏览器。本组合未据此宣称通过 Windows、真实 owner HTTP/SSE 或 Edge/WebView2 验收；以上历史分支结果不替代组合验收。

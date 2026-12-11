@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { resolve, join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { root, upstream, DSH_COMMIT, verifySource } from './setup-dsh.mjs'
+import { extendOpenAiCatalog } from './openai-catalog-0.1.x.mjs'
 
 if (!existsSync(upstream)) throw new Error('DSH source missing. Run npm run setup:dsh first.')
 verifySource()
@@ -35,6 +36,10 @@ const result = await build({
   nodePaths: [dependencies],
   banner: { js: `import { createRequire as __ivoraigeCreateRequire } from "node:module"; const require = __ivoraigeCreateRequire(import.meta.url); export const IVORAIGE_DSH_COMMIT = ${JSON.stringify(DSH_COMMIT)};` },
   plugins: [{ name: 'pinned-dsh-source', setup(builder) {
+    builder.onLoad({ filter: /[\\/]pi-ai[\\/]dist[\\/]providers[\\/]data[\\/]openai\.json$/ }, async ({ path }) => ({
+      contents: JSON.stringify(extendOpenAiCatalog(JSON.parse(await readFile(path, 'utf8')))),
+      loader: 'json',
+    }))
     builder.onLoad({ filter: /[\\/]llm[\\/]src[\\/]attribution\.ts$/ }, async args => {
       // Embed its package version so the generated bundle does not depend on
       // the original source path or read this project's package manifest.

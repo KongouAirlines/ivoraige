@@ -1,6 +1,7 @@
 import { reportFailure } from './diagnostics.mjs'
 import { z } from '../dist/dsh.mjs'
 import { MAX_TRANSLATION_TIMEOUT_MS } from './request-timeout.mjs'
+import { translationLanguages } from './translation-languages.mjs'
 import { ERROR_STATUSES, KernelError } from './errors.mjs'
 
 export const API_VERSION = '2.0'
@@ -12,10 +13,15 @@ const unit = { unitId: id, targetLang: lang }
 const page = { cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }
 const lock = id.nullable()
 const shape = fields => z.object(fields).strict()
+const modelReference = shape({ connectionId: id, model: id })
+const translationEntryMode = z.enum(['remember', 'fixed'])
+const translationEntryReference = modelReference.nullable()
+const translationEntryLanguage = z.enum(translationLanguages.map(([code]) => code))
+const translationEntryLanguages = shape({ source: translationEntryLanguage, target: translationEntryLanguage })
+  .refine(({ source, target }) => source !== target, { path: ['target'], message: 'Source and target must be different' })
 export const parameters = {
   capabilities: shape({}),
   componentStatus: shape({}), componentCatalog: shape({}),
-  componentCredential: shape({ token: id }), componentCredentialClear: shape({}),
   componentInstall: shape({ id: z.literal('babeldoc') }),
   componentLocal: shape({ path: id }),
   componentTask: shape({ taskId: id }), componentCancel: shape({ taskId: id }),
@@ -37,7 +43,18 @@ export const parameters = {
   acceptRevision: shape({ revisionId: id, expectedAcceptedRevisionId: lock }),
   unaccept: shape({ ...unit, expectedAcceptedRevisionId: lock }),
   translate: shape({ ...document, targetLang: lang, mode: z.enum(['fast', 'careful']).default('fast'),
-    unitIds: z.array(id).optional(), promptTemplateId: id.optional() }),
+    unitIds: z.array(id).optional(), promptTemplateId: id.optional(),
+    modelRef: modelReference.optional(),
+    timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() }),
+  ordinaryCandidate: shape({ ...document, ...unit, baseRevisionId: lock,
+    mode: z.enum(['word', 'sentence']), draftText: z.string().min(1).max(32000),
+    start: z.number().int().nonnegative(), end: z.number().int().positive(),
+    instruction: z.string().max(500).optional(), modelRef: modelReference.optional() }),
+  getOrdinaryPreview: shape({ connectionId: id.optional(), model: id.optional() })
+    .refine(value => (value.connectionId === undefined) === (value.model === undefined),
+      { message: 'connectionId and model must be provided together' }),
+  ordinaryPreview: shape({ confirmed: z.literal(true), revision: z.string().regex(/^[a-f0-9]{64}$/),
+    sourceText: z.string().min(1).max(16000), sourceLang: lang, targetLang: lang, modelRef: modelReference.optional() }),
   getPromptLibrary: shape({}),
   copyPrompt: shape({ sourceId: id.optional(), sourceVersion: id.optional(), name: id.optional() }),
   updatePrompt: shape({ id, expectedVersion: id, name: id.optional(), style: z.string().max(12000).optional() }),
@@ -59,6 +76,11 @@ export const parameters = {
   getTask: shape({ taskId: id, waitSeconds: z.coerce.number().min(0).max(60).optional() }),
   pauseTask: shape({ taskId: id }), resumeTask: shape({ taskId: id }), cancelTask: shape({ taskId: id }),
   abandonTask: shape({ taskId: id }),
+  getTranslationEntry: shape({}),
+  getInterfaceLocale: shape({}),
+  updateInterfaceLocale: shape({ preference: z.enum(['en', 'zh']).nullable() }),
+  updateTranslationEntry: shape({ mode: translationEntryMode.optional(),
+    fixed: translationEntryReference.optional(), last: translationEntryReference.optional(), languages: translationEntryLanguages.optional() }),
   getRuntimeSettings: shape({}),
   updateRuntimeSettings: shape({
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).nullable(),
@@ -102,13 +124,14 @@ const result = fields => z.object(fields).passthrough()
 const anyObject = result({})
 const pageResult = result({ items: z.array(z.unknown()), nextCursor: z.string().optional() })
 const taskResult = result({ task: z.object({ id: id, state: z.string() }).passthrough() })
+const translationEntryResult = result({ preference: shape({ mode: translationEntryMode,
+  fixed: translationEntryReference, last: translationEntryReference, languages: translationEntryLanguages }) })
 const componentTaskResult = result({ task: z.object({ taskId: id, state: z.string() }).passthrough() })
 export const results = {
   capabilities: result({ features: z.array(z.string()), settingsPages: z.array(z.unknown()),
     inputFormats: z.array(z.string()), outputFormats: z.array(z.string()) }),
   componentStatus: result({ installed: anyObject.nullable(), credentialConfigured: z.boolean() }),
   componentCatalog: result({ catalog: result({ components: z.array(z.unknown()) }) }),
-  componentCredential: result({ configured: z.boolean() }), componentCredentialClear: result({ configured: z.boolean() }),
   componentInstall: result({ taskId: id }), componentLocal: result({ taskId: id }),
   componentTask: componentTaskResult, componentCancel: componentTaskResult,
   importDocument: result({ taskId: id }),
@@ -120,6 +143,9 @@ export const results = {
   listUnits: pageResult, getUnit: result({ unit: z.object({ id }).passthrough() }), listRevisions: pageResult,
   writeRevision: result({ revision: result({ id }) }), acceptRevision: result({ accepted: result({ id }) }),
   unaccept: result({ accepted: z.null() }), translate: result({ taskId: id }),
+  ordinaryCandidate: result({ text: id }),
+  getOrdinaryPreview: result({ preview: anyObject.nullable() }),
+  ordinaryPreview: result({ text: id }),
   getPromptLibrary: result({ library: anyObject }), copyPrompt: result({ template: anyObject }),
   updatePrompt: result({ template: anyObject }), bindPrompt: result({ binding: anyObject }),
   restorePrompt: result({ restored: z.literal(true) }), resolvePrompt: result({ selection: anyObject }),
@@ -132,6 +158,10 @@ export const results = {
   resumeTask: taskResult, cancelTask: taskResult, abandonTask: taskResult,
   getSettings: result({ settings: anyObject }), updateSettings: result({ settings: anyObject }),
   updatePreviewSettings: result({ settings: anyObject }),
+  getTranslationEntry: translationEntryResult,
+  getInterfaceLocale: result({ preference: z.string().min(1).nullable() }),
+  updateInterfaceLocale: result({ preference: z.string().min(1).nullable() }),
+  updateTranslationEntry: translationEntryResult,
   getRuntimeSettings: result({ settings: anyObject }),
   updateRuntimeSettings: result({ settings: anyObject }),
   getModelReferenceImpact: result({ impact: anyObject }),

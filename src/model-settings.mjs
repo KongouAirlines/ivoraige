@@ -2,15 +2,16 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { builtinProviders, getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
-import { AppBoot, ConfigEditor, Context, DshSchema as z, LlmPiAi, LlmRuntime,
+import { AppBoot, builtinProviders, ConfigEditor, Context, DshSchema as z, getBuiltinModels, LlmPiAi, LlmRuntime,
   PiAiCatalogError, resolvePiAiProfiles,
   LocalCredentialProvider, Service, SettingsForms } from '../dist/dsh.mjs'
 import { isPublicErrorCode, KernelError } from './errors.mjs'
 import { modelPresets } from './model-presets.mjs'
 import { SettingsPages } from './settings-pages.mjs'
+import { InterfaceLocale, LOCALE_NS } from './interface-locale.mjs'
 import { ComponentsSettings } from './component-settings.mjs'
 import { RuntimeSettings, RUNTIME_SETTINGS_NS } from './runtime-settings.mjs'
+import { TranslationEntrySettings, TRANSLATION_ENTRY_SETTINGS_NS } from './translation-entry-settings.mjs'
 import { DEFAULT_TRANSLATION_TIMEOUT_MS as DEFAULT_TIMEOUT_MS, isTranslationTimeout } from './request-timeout.mjs'
 import { Outputs } from './outputs.mjs'
 import { Parse } from './parse.mjs'
@@ -165,6 +166,15 @@ export class ModelSettings extends Service {
       : { timeoutMs: this.config.timeoutMs.get() }) }
   }
 
+  resolveReference({ connectionId, model }) {
+    const { providers } = this.referenceForms()
+    if (!Object.hasOwn(providers, connectionId)) return null
+    const entry = this.savedModels(providers).find(row => row.provider === connectionId && row.model === model)
+    if (!entry) return null
+    return { provider: entry.provider, model: entry.model, ...(entry.inheritTimeout ? this.runtimeTimeout()
+      : { timeoutMs: entry.timeoutMs, timeoutSource: 'model' }) }
+  }
+
   runtimeTimeout() {
     return this.ctx.get('ivoraige.runtimeSettings')?.resolveTimeout() ??
       { timeoutMs: DEFAULT_TIMEOUT_MS, timeoutSource: 'built-in' }
@@ -293,7 +303,8 @@ export class ModelSettings extends Service {
     const blockers = []
     if (model === undefined ? !route : !models.length) blockers.push('not-configured')
     if (usesSelected) blockers.push('formal-default')
-    if (usesPreview) blockers.push('preview-default')
+    // Older clients may still store this metadata. Current previews follow the
+    // editor's formal model, so the retired reference does not pin a model/route.
     const inheritedRoute = routeForm.base?.providers?.[connectionId]
     const destination = candidateBaseURL === undefined ? null : destinationImpact(route,
       { ...route, baseURL: candidateBaseURL === null ? inheritedRoute?.baseURL : nonempty(candidateBaseURL, 'baseURL') },
@@ -394,8 +405,8 @@ export class ModelSettings extends Service {
       (model !== undefined && row.model !== model))
     const changedSaved = kept.length !== oldSaved.length
     const settings = this.ctx.settings
-    // The current formal and preview references have already been checked and
-    // remain intact. If the second write fails, the route still owns its
+    // The current formal reference has already been checked. A retired preview
+    // reference can become unavailable. If the second write fails, the route still owns its
     // declarations, so those models remain discoverable rather than dangling.
     if (changedSaved) await mutateSettings(settings, MODEL_NS,
       [{ op: 'set', path: ['savedModels'], value: kept }], selectedRevision)
@@ -664,6 +675,14 @@ export async function ensureProfile(directory) {
     componentPatch.push({ insert: [{ id: RUNTIME_SETTINGS_NS, name: 'cordis:runtimeSettings' }] })
     await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
   }
+  if (!componentPatch.some(step => step.insert?.some(item => item.id === TRANSLATION_ENTRY_SETTINGS_NS))) {
+    componentPatch.push({ insert: [{ id: TRANSLATION_ENTRY_SETTINGS_NS, name: 'cordis:translationEntrySettings' }] })
+    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
+  }
+  if (!componentPatch.some(step => step.insert?.some(item => item.id === LOCALE_NS))) {
+    componentPatch.push({ insert: [{ id: LOCALE_NS, name: 'cordis:interfaceLocale' }] })
+    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
+  }
   if (!existsSync(configPath)) await writeFile(configPath, '[]\n')
   return { profileDir, configPath, patchPath: join(profileDir, 'cordis.patch.yml') }
 }
@@ -699,7 +718,8 @@ export async function bootProfile({ directory, storePath, prepared = false } = {
     Object.assign(root.loader.builtins, {
       credentials: LocalCredentialProvider, llm: LlmRuntime, piAi: LlmPiAi,
       editor: ConfigEditor, settings: SettingsForms, settingsPages: SettingsPages, modelSettings: ModelSettings,
-      componentsSettings: ComponentsSettings, runtimeSettings: RuntimeSettings,
+      componentsSettings: ComponentsSettings, runtimeSettings: RuntimeSettings, translationEntrySettings: TranslationEntrySettings,
+      interfaceLocale: InterfaceLocale,
     })
     // User-selected source packages in the DSH profile may inject the source
     // catalog. Provide it before AppBoot audits the profile entry tree.

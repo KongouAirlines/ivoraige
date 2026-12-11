@@ -93,7 +93,10 @@ export class Tasks extends Service {
     const admission = (async () => {
       const model = this.ctx.get('ivoraige.translationModel')
       // Record a known absence; a mounted provider without freezing keeps its existing contract.
-      const modelAdmission = model ? model.freezeAdmission?.() : null
+      const { modelRef, timeoutMs } = options
+      if ((modelRef || timeoutMs !== undefined) && typeof model?.selectReference !== 'function')
+        throw new KernelError('PRECONDITION_FAILED', 'This translation service does not support run overrides')
+      const modelAdmission = model ? model.freezeAdmission?.({ modelRef, timeoutMs }) : null
       const task = await this.records.createTranslationTask(docId, { ...options, modelAdmission })
       if (this.closing) {
         await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
@@ -454,7 +457,8 @@ export class Tasks extends Service {
           throw new KernelError('COMPONENT_MISSING', 'Translation model prompt contract requires selection and preflight')
         let selection = task.promptSelection
         const frozenWithoutModel = task.modelAdmission === null
-        const liveConfigurationMissing = (claimsPrompts || resolvesPrompts) && model?.configuration?.() === null
+        const liveConfigurationMissing = !task.modelAdmission?.explicitModel &&
+          (claimsPrompts || resolvesPrompts) && model?.configuration?.() === null
         const configurationMissing = frozenWithoutModel || liveConfigurationMissing
         const noConfiguredModel = !task.promptTemplateId && !task.promptSelection && !task.modelAdmission &&
           configurationMissing

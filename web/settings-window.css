@@ -1,43 +1,162 @@
-.settings-window .settings-navigation-group + .settings-navigation-group {
-  margin-top: 24px;
+/* Browser preferences fill the page, but keep the existing modal/history
+   adapter so the underlying workspace and its draft remain mounted. */
+.settings-window.full-page-settings,
+.settings-window.standalone-settings {
+  width: 100%;
+  height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
-.settings-window .settings-navigation-group h2 {
-  margin: 0 10px 8px;
-  color: var(--fg-primary);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.5;
+.settings-window.full-page-settings {
+  position: fixed;
+  inset: 0;
 }
 
-.settings-window .settings-navigation-description {
-  margin: 0 10px 8px;
-  color: var(--fg-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+.settings-window.standalone-settings {
+  position: relative;
+  display: flex;
+  flex-direction: column;
 }
 
-.settings-window .settings-navigation-group [data-ui="navigation"] {
+.settings-window.full-page-settings::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.settings-window .settings-window-header h1 {
+  margin: 0;
+}
+
+.settings-category-navigation,
+.settings-resource-links {
+  display: grid;
+  gap: 4px;
+}
+
+.settings-category-navigation [data-ui="navigation"] {
   width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
+.settings-resource-links {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  justify-items: start;
+}
+
+.settings-preference-page {
+  width: min(100%, 46rem);
+  padding: 26px;
+}
+
 @media (max-width: 760px) {
   .settings-window .settings-navigation {
-    flex-wrap: wrap;
-    gap: 16px;
+    display: block;
     max-height: 35dvh;
     overflow-y: auto;
   }
 
-  .settings-window .settings-navigation-group {
-    flex: 1 1 160px;
-    min-width: 0;
+  .settings-category-navigation,
+  .settings-resource-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
   }
 
-  .settings-window .settings-navigation-group + .settings-navigation-group {
-    margin-top: 0;
+  .settings-category-navigation [data-ui="navigation"] {
+    width: auto;
   }
+
+  .settings-resource-links {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  .settings-preference-page {
+    padding: 18px;
+  }
+}
+
+
+.service-page {
+  position: relative;
+  width: 100%;
+  max-width: none;
+  min-height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.service-page > .settings-main > .settings-window-header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.service-page .settings-window-body { display: block; }
+.service-page .settings-content {
+  width: 100%;
+  max-width: none;
+  padding: 32px var(--workspace-gutter);
+}
+
+/* One setting per row: label and optional short context, then its control. */
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(48%, 22rem));
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.setting-row-copy label { display: block; font: 500 var(--ui-label)/1.35 var(--ui); }
+.setting-row-copy small { display: block; font: 400 var(--ui-small-label)/1.45 var(--ui); color: var(--muted); overflow-wrap: anywhere; }
+.setting-row-control { display: flex; justify-content: flex-end; min-width: 0; }
+.setting-row-control :is(.select-wrap, select, input) { min-width: 0; max-width: 100%; }
+.setting-row-control select { text-overflow: ellipsis; }
+.setting-row-control input[type="number"] { width: 10rem; }
+.setting-row-control input[readonly] { width: 100%; }
+
+.setting-switch {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--strong-line);
+  border-radius: 99px;
+  background: var(--soft);
+  color: var(--muted);
+  cursor: pointer;
+}
+.setting-switch > span {
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  aspect-ratio: 1;
+  border-radius: 100%;
+  background: currentColor;
+}
+.setting-switch[aria-checked="true"] {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--bg);
+}
+.setting-switch[aria-checked="true"] > span { inset-inline: auto 4px; }
+.setting-switch:disabled { opacity: .5; cursor: default; }
+.setting-switch:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+@media (forced-colors: active) {
+  .setting-switch { color: ButtonText; border-color: ButtonText; }
+  .setting-switch[aria-checked="true"] { color: Highlight; border-color: Highlight; }
+}
+@media (max-width: 460px) {
+  .setting-row { grid-template-columns: minmax(0, 1fr) minmax(0, 53%); gap: 8px; }
 }

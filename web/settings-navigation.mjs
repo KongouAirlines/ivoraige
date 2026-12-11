@@ -1,24 +1,41 @@
+import { zh } from './locales/zh.mjs'
+
 export const isSettingsPath = path => /^\/settings(?:\/|\?|$)/.test(path)
-export const isModelManagerPath = path => path.split('?')[0] === '/models'
+export const isServicePath = path => path.split('?')[0] === '/services'
+export const isModelManagerPath = path => isServicePath(path) || path.split('?')[0] === '/models'
 export const pdfPluginPath = '/plugins/pdf'
+export const isPluginListPath = path => /^\/plugins(?:\/[^/?]+)?(?:\?|$)/.test(path)
+export const canonicalPluginPath = path => path.replace(/^\/(?:settings|plugins)\/pdf(?=\?|$)/, '/plugins/babeldoc')
 const isPdfPluginPath = path => path.split('?')[0] === pdfPluginPath
 const legacyPdfSettingsPath = '/settings/pdf'
 export const isLegacyPdfSettingsPath = path => path.split('?')[0] === legacyPdfSettingsPath
 export const canonicalPdfDetail = path => pdfPluginPath + path.slice(legacyPdfSettingsPath.length)
 export const isPdfDetailPath = path => isPdfPluginPath(path) || isLegacyPdfSettingsPath(path)
-export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path) || isPdfPluginPath(path)
+export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path) || isPluginListPath(path)
 export const settingsPageId = path => isModelManagerPath(path) ? 'models'
   : isPdfDetailPath(path) ? 'pdf' : path.split('?')[0].split('/')[2] || ''
-export const samePdfDetail = (current, next) => isPdfDetailPath(current) && isPdfDetailPath(next)
+export const samePdfDetail = (current, next) =>
+  /^\/plugins\/babeldoc(?:\?|$)/.test(canonicalPluginPath(current)) &&
+  /^\/plugins\/babeldoc(?:\?|$)/.test(canonicalPluginPath(next))
 
-// Application settings keep the same registration order and omit resource-only pages.
-// Unclassified contributions share one fallback instead of creating plugin tabs.
-export function settingsNavigationGroups(pages) {
-  return [
-    { id: 'connections', label: '连接与运行',
-      pages: pages.filter(page => page.id === 'models' || page.id === 'runtime') },
-    { id: 'other', label: '其他设置', pages: pages.filter(page => !['models', 'runtime', 'pdf'].includes(page.id)) },
-  ].filter(group => group.pages.length)
+// Model/connection and PDF have their own workspace entries and remain deep
+// linkable, but they are not application preference categories.
+export function settingsNavigationItems(pages, { appearance = false, entries = false, translation = false } = {},
+  t = message => zh[message] || message, localize = (_labels, fallback) => fallback) {
+  const supported = new Map(pages.filter(page => !['models', 'pdf', 'appearance', 'interfaces', 'translation'].includes(page.id))
+    .map(page => [page.id, page]))
+  const items = []
+  const take = (id, label) => {
+    if (supported.delete(id)) items.push({ id, label: t(label) })
+  }
+  take('general', 'General')
+  if (appearance) items.push({ id: 'appearance', label: t('Appearance') })
+  if (translation) items.push({ id: 'translation', label: t('Translation settings') })
+  if (entries) items.push({ id: 'interfaces', label: t('Interfaces') })
+  take('runtime', 'Connection and runtime')
+  take('data', 'Data and storage')
+  take('about', 'About and diagnostics')
+  return [...items, ...[...supported.values()].map(page => ({ ...page, label: localize(page.labels, page.label) }))]
 }
 
 export function hashRoute(hash) {
@@ -26,6 +43,11 @@ export function hashRoute(hash) {
   if (!path.startsWith('/')) return '/'
   try { decodeURI(path) } catch { return '/' }
   // URLSearchParams owns query decoding. Decoding here too corrupts literal %.
+  const [base, query] = path.split('?')
+  const params = new URLSearchParams(query)
+  if (['/settings/models', '/models', '/services'].includes(base) && params.get('tab') === 'preview' &&
+      !params.has('new') && !params.has('connection') && !params.has('provider') && !params.has('model'))
+    return '/settings/translation'
   return path
 }
 
