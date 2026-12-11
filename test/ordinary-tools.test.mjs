@@ -176,3 +176,55 @@ test('the explicit formal service drives real HTTP preview and redirects cannot 
   assert.deepEqual(urls, [])
   assert.deepEqual(app.records.listDocuments(), [])
 })
+
+test('real replacement HTTP operation calls only the chosen provider route', async t => {
+  const { createApp } = await import('../src/app.mjs')
+  const { serve } = await import('./fixtures/owner-http.mjs')
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { createServer } = await import('node:http')
+  const dir = await mkdtemp(join(tmpdir(), 'ivoraige-rewrite-operation-'))
+  const cleanup = []
+  t.after(async () => {
+    try { for (const close of cleanup.reverse()) await close() }
+    finally { await rm(dir, { recursive: true, force: true }) }
+  })
+  const calls = []
+  const mock = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    calls.push([req.url, JSON.parse(Buffer.concat(chunks)).model])
+    res.setHeader('Content-Type', 'text/event-stream')
+    res.end([
+      { choices: [{ delta: { role: 'assistant', content: '鲜红的' }, index: 0, finish_reason: null }] },
+      { choices: [{ delta: {}, index: 0, finish_reason: 'stop' }] },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n')
+  })
+  await new Promise((resolve, reject) => { mock.once('error', reject); mock.listen(0, '127.0.0.1', resolve) })
+  cleanup.push(() => new Promise(resolve => { mock.close(resolve); mock.closeAllConnections() }))
+  const app = await createApp({ store: join(dir, 'records.sqlite'), settingsDir: join(dir, 'settings') })
+  cleanup.push(() => app.dispose())
+  const provider = (connectionId, model, select) => ({ provider: connectionId, model, select,
+    api: 'openai-completions', baseURL: `http://127.0.0.1:${mock.address().port}/${connectionId}/v1`,
+    contextWindow: 8192, maxTokens: 512, credentialRef: 'LOCAL_ORDINARY_REWRITE_KEY' })
+  await app.operations.invoke('updateSettings', provider('default-local', 'default-model', true))
+  await app.operations.invoke('updateSettings', provider('editor-local', 'editor-model', false))
+  await app.operations.invoke('setCredential', { ref: 'LOCAL_ORDINARY_REWRITE_KEY', value: 'fixture-secret' })
+  const { document } = await app.records.importDocument({ format: 'txt', content: 'A red apple.' }, { language: 'en' })
+  const [unit] = app.records.listUnits(document.id, { targetLang: 'zh' })
+  const endpoint = await serve(app, { port: 0, mcp: false })
+  cleanup.push(() => endpoint.close())
+  const request = { ...input, docId: document.id, unitId: unit.id, baseRevisionId: null }
+  const post = body => fetch(endpoint.url + '/api/ordinary/candidate', { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const selected = await post({ ...request, modelRef: { connectionId: 'editor-local', model: 'editor-model' } })
+  assert.equal(selected.status, 200)
+  assert.equal((await selected.json()).text, '鲜红的')
+  const invalid = await post({ ...request, modelRef: { connectionId: 'missing', model: 'editor-model' } })
+  assert.equal((await invalid.json()).error.code, 'PRECONDITION_FAILED')
+  assert.deepEqual(calls, [['/editor-local/v1/chat/completions', 'editor-model']])
+  assert.equal((await (await post(request)).json()).text, '鲜红的')
+  assert.deepEqual(calls, [['/editor-local/v1/chat/completions', 'editor-model'],
+    ['/default-local/v1/chat/completions', 'default-model']])
+})

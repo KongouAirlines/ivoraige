@@ -81,6 +81,36 @@ test('embedding a version-1 Records service requires an activation callback', ()
   assert.throws(() => new Records({}, { storageVersion: 99 }), { code: 'INVALID_ARGUMENT' })
 })
 
+test('the first direct task gates the Records domain, without rewriting existing rows', async t => {
+  const f = await fixture(t)
+  const project = await f.app.records.createProject('A project')
+  const unrelated = await document(f.app)
+  const { document: direct } = await f.app.records.importDocument({ format: 'txt', content: 'Translate this.' },
+    { language: 'en', projectId: project.id })
+  const before = structuredClone(f.app.records.record(unrelated.id))
+  assert.equal(version(f.store), 4)
+  await assert.rejects(f.app.records.createTranslationTask(direct.id,
+    { mode: 'direct', targetLang: 'zh', unitIds: [] }), { code: 'INVALID_ARGUMENT' })
+  assert.equal(version(f.store), 4, 'invalid submissions must not activate the new domain')
+  const task = await f.app.records.createTranslationTask(direct.id, { mode: 'direct', targetLang: 'zh' })
+  assert.equal(version(f.store), 5)
+  await f.close()
+  const ctx = new Context()
+  try {
+    await ctx.plugin(Storage)
+    await ctx.plugin(StorageSqlite, { path: f.store })
+    await ctx.plugin(StorageDomain, { backend: 'sqlite' })
+    const oldSpec = StorageDomain.defineDomain({ name: 'ivoraige_records', version: 4,
+      layout: 'per-record', tables: { documents: StorageDomain.domainTable(z.unknown()),
+        imports: StorageDomain.domainTable(z.unknown()), projects: StorageDomain.domainTable(z.unknown()) } })
+    await assert.rejects(ctx.get('storageDomain').open(oldSpec), error =>
+      error.code === 'version-mismatch' && /stamped version 5/.test(error.message))
+  } finally { await ctx.fiber.dispose() }
+  const app = await f.reopen()
+  assert.equal(app.records.getTask(task.id).mode, 'direct')
+  assert.deepEqual(app.records.record(unrelated.id), before)
+})
+
 test('a busy SQLite store is not mislabeled as an incompatible layout', async t => {
   const f = await fixture(t)
   await f.close()

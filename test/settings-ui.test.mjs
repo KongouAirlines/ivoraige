@@ -13,14 +13,14 @@ import { modelPresets } from '../src/model-presets.mjs'
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
 const capabilities = {
-  features: ['settings', 'workbench', 'documents', 'tasks'],
+  features: ['settings', 'workbench', 'documents', 'tasks', 'projects'],
   settingsPages: [{ id: 'models', label: '模型', order: 10 }, { id: 'pdf', label: 'PDF', order: 20 }],
   inputFormats: ['txt', 'md'], components: {},
 }
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/workbench/doc', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
+function fixture({ hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -113,7 +113,7 @@ function fixture({ hash = '#/workbench/doc', modelReadFails = 0, previewReadFail
       data = { preference: entry }
     }
     else if (path === '/documents/doc') data = { document: {
-      id: 'doc', title: 'Test document', language: 'en', format: 'txt', unitCount: 1,
+      id: 'doc', projectId: 'fixture-project', title: 'Test document', language: 'en', format: 'txt', unitCount: 1,
       availableOutputs: ['md'],
     } }
     else if (path.startsWith('/documents/doc/units')) data = { items: [{
@@ -224,15 +224,15 @@ test('nested settings Back cancellation preserves history and Forward returns to
   } finally { app.close() }
 })
 
-test('PDF component detail uses the same overlay history and returns to documents', async () => {
+test('PDF component detail uses the same overlay history and returns to projects', async () => {
   const app = fixture()
   const { window } = app
   try {
     await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench did not load')
-    click(window, window.document.querySelector('a[href="#/documents"]'))
-    await until(() => window.location.hash === '#/documents', 'ordinary document link did not navigate')
+    click(window, window.document.querySelector('a[href="#/projects"]'))
+    await until(() => window.location.hash === '#/projects', 'project link did not navigate')
     click(window, window.document.querySelector('a[title="设置"]'))
-    await until(() => window.location.hash === '#/settings/appearance', 'settings did not open from documents')
+    await until(() => window.location.hash === '#/settings/appearance', 'settings did not open from projects')
     const dialog = window.document.querySelector('dialog[open].full-page-settings')
     assert.ok(dialog)
     assert.equal(dialog.querySelector('.eyebrow'), null)
@@ -246,8 +246,8 @@ test('PDF component detail uses the same overlay history and returns to document
     assert.equal(window.document.querySelector('#settings-title').textContent, 'PDF 组件')
     assert.equal(window.document.querySelector('.settings-navigation'), null)
     click(window, window.document.querySelector('button[aria-label="关闭 PDF 组件"]'))
-    await until(() => window.location.hash === '#/documents' && !window.document.querySelector('dialog[open]'), 'close did not return to document history entry')
-    assert.ok(window.document.querySelector('.page-head h1')?.textContent.includes('文档'))
+    await until(() => window.location.hash === '#/projects' && !window.document.querySelector('dialog[open]'), 'close did not return to project history entry')
+    assert.ok(window.document.querySelector('.projects-page'))
   } finally { app.close() }
 })
 
@@ -592,7 +592,7 @@ test('model sidebar and settings alias share one draft and preserve the unsaved 
     click(window, document.querySelector('[aria-label="关闭模型管理"]'))
     const discard = await until(() => [...document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '放弃修改'), 'closing manager did not protect model draft')
     click(window, discard)
-    await until(() => !document.querySelector('dialog[open]') && window.location.hash === '#/workbench/doc', 'origin not restored')
+    await until(() => !document.querySelector('dialog[open]') && window.location.hash === '#/projects/fixture-project/documents/doc/review', 'origin not restored')
     assert.equal(document.querySelector('textarea[aria-label="译文编辑"]'), editor)
     assert.equal(editor.value, 'Unsaved translation from this unit')
     assert.deepEqual(writes(calls), [])
@@ -873,6 +873,62 @@ test('main left Settings arms the exact service for new text but does not send w
     setInput(window, source, 'Different language')
     await new Promise(resolve => setTimeout(resolve, 725))
     assert.equal(postPreview().length, 1)
+  } finally { app.close() }
+})
+
+test('accepting one fresh preview pauses that text without revoking the next text', async () => {
+  const languages = { source: 'ja', target: 'en' }
+  const policy = JSON.stringify([alternateService.connectionId, alternateService.model,
+    'http://127.0.0.1:8042/v1', '1', languages.source, languages.target])
+  const app = fixture({ hash: '#/translate', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures, languages: ['en'],
+    translationPreference: { mode: 'fixed', fixed: alternateService, languages },
+    entryPreviewGrant: { generation: 'test-generation', id: 'existing', policy } })
+  const { window, calls } = app
+  const doc = window.document
+  const posts = () => writes(calls).filter(call => call.path === '/ordinary/preview')
+  const nav = path => doc.querySelector(`.workspace-nav a[href="#${path}"]`)
+  const leave = async () => {
+    click(window, nav('/'))
+    await until(() => !doc.querySelector('#ordinary-source'), 'editor did not close')
+  }
+  const open = async () => {
+    click(window, nav('/translate'))
+    return until(() => doc.querySelector('#ordinary-source:not([disabled])'), 'fresh editor did not open')
+  }
+  const type = (editor, text) => setInput(window, editor, text)
+  const accept = async () => click(window, await until(() => [...doc.querySelectorAll('.ordinary-preview button')]
+    .find(button => button.textContent === 'Accept preview'), 'preview was not rendered'))
+  try {
+    const first = await until(() => doc.querySelector('#ordinary-source:not([disabled])'), 'editor did not open')
+    type(first, 'First draft')
+    await accept()
+    assert.equal(doc.querySelector('#ordinary-result').value, '预览译文')
+    type(first, 'More first draft')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.deepEqual(posts().map(call => JSON.parse(call.body).sourceText), ['First draft'])
+
+    await leave()
+    const second = await open()
+    type(second, 'Second draft')
+    await accept()
+    assert.deepEqual(posts().map(call => JSON.parse(call.body).sourceText), ['First draft', 'Second draft'])
+    assert.equal(doc.querySelector('#ordinary-result').value, '预览译文')
+
+    click(window, doc.querySelector('.sidebar a[href="#/settings"]'))
+    click(window, await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
+      .find(button => button.textContent === 'Preview'), 'preview settings missing'))
+    const control = await until(() => doc.querySelector('[aria-label="Live preview for this text"] [role="switch"]'),
+      'editor preview switch missing')
+    assert.equal(control.getAttribute('aria-checked'), 'true', 'session consent remains on while this text is paused')
+    click(window, control)
+    await until(() => control.getAttribute('aria-checked') === 'false', 'session permission was not revoked')
+    click(window, doc.querySelector('button[aria-label="Close settings"]'))
+    await until(() => !doc.querySelector('dialog[open]'), 'settings did not close')
+    await leave()
+    type(await open(), 'Third draft after revocation')
+    await new Promise(resolve => setTimeout(resolve, 725))
+    assert.equal(posts().length, 2)
   } finally { app.close() }
 })
 

@@ -39,7 +39,7 @@ export async function ordinaryCandidate(records, model, input, signal) {
   const { doc, state } = currentSelection(records, input)
   if (state.unit.sourceText.length > 32000) throw invalid('Source paragraph exceeds ordinary replacement size')
   if (typeof model?.rewrite !== 'function') throw unavailable('The selected model does not support ordinary replacements')
-  const response = await model.rewrite({ signal, payload: {
+  const response = await model.rewrite({ signal, ...(input.modelRef ? { modelRef: input.modelRef } : {}), payload: {
     mode, sourceLang: doc.language, targetLang, sourceText: state.unit.sourceText,
     before: draftText.slice(Math.max(0, start - 1000), start),
     selection, after: draftText.slice(end, end + 1000), ...(instruction?.trim() ? { instruction: instruction.trim() } : {}),

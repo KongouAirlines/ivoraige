@@ -208,11 +208,11 @@ export class Tasks extends Service {
   async exportDocument(docId, options) {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
-    const { contentMode = 'accepted-translation', targetLang, outputs, snapshotId, onMissingAccepted } = structuredClone(options)
+    const { contentMode = 'accepted-translation', targetLang, outputs, snapshotId, onMissingAccepted, translationTaskId } = structuredClone(options)
     if (!Array.isArray(outputs) || !outputs.length || outputs.some(item => !item || typeof item.format !== 'string')) {
       throw new KernelError('INVALID_ARGUMENT', 'outputs must contain requested formats')
     }
-    if (snapshotId !== undefined && onMissingAccepted !== undefined) throw new KernelError('INVALID_ARGUMENT', 'Snapshot decisions are already frozen')
+    if (snapshotId !== undefined && (onMissingAccepted !== undefined || translationTaskId !== undefined)) throw new KernelError('INVALID_ARGUMENT', 'Snapshot decisions are already frozen')
     const source = snapshotId === undefined ? this.records.record(docId) : this.records.resolveSnapshot(docId, snapshotId)
     const binding = source.sourceBinding
     const outputRegistry = this.ctx.get('ivoraige.outputs')
@@ -232,7 +232,7 @@ export class Tasks extends Service {
       const created = !snapshotId
       const snapshot = snapshotId ? this.records.getSnapshot(docId, snapshotId) :
         await this.records.createSnapshot(docId, { contentMode, targetLang,
-          onMissingAccepted: onMissingAccepted ?? 'fail' })
+          translationTaskId, onMissingAccepted: onMissingAccepted ?? 'fail' })
       if ((snapshot.contentMode ?? 'accepted-translation') !== contentMode || snapshot.targetLang !== targetLang)
         throw new KernelError('PRECONDITION_FAILED', 'Export snapshot mode or target language mismatch')
       let release
@@ -443,10 +443,10 @@ export class Tasks extends Service {
           continue
         }
         const unitId = task.unitIds[index]
-        const view = this.records.getUnit(unitId, { targetLang: task.targetLang })
+        const view = task.mode === 'direct' ? null : this.records.getUnit(unitId, { targetLang: task.targetLang })
         const basis = this.records.getBasis(unitId, { targetLang: task.targetLang })
-        const baseRevisionId = view.draft?.id ?? view.accepted?.id ?? null
-        const expectedAcceptedRevisionId = view.accepted?.id ?? null
+        const baseRevisionId = view?.draft?.id ?? view?.accepted?.id ?? null
+        const expectedAcceptedRevisionId = view?.accepted?.id ?? null
         const model = this.ctx.get('ivoraige.translationModel')
         const claimsPrompts = Boolean(model && this.ctx.get('ivoraige.prompts')?.hasFeature?.(TRANSLATION_FEATURE))
         const resolvesPrompts = typeof model?.resolvePromptSelection === 'function'
@@ -481,7 +481,7 @@ export class Tasks extends Service {
         }
         const pinned = selection?.prompt ? selection : task.modelAdmission
         const promptTrace = selection?.promptTrace
-        const reusable = this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace })
+        const reusable = task.mode === 'direct' ? null : this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace })
         let outcome
         if (reusable) {
           outcome = await this.records.commitTaskUnit(taskId, { unitId, expectedBasis: basis,

@@ -37,19 +37,20 @@ export const parameters = {
   addProjectDocument: shape({ projectId: id, docId: id }),
   listDocuments: shape({ ...page, origin: z.string().optional(), format: z.string().optional() }),
   getDocument: shape(document),
+  listDirectTranslationUnits: shape({ ...document, translationTaskId: id, ...page }),
   listUnits: shape({ ...document, targetLang: lang, ...page, filter: z.enum(['all', 'untranslated', 'draft', 'accepted']).default('all') }),
   getUnit: shape({ ...unit, docId: id.optional() }), listRevisions: shape({ ...unit, ...page }),
   writeRevision: shape({ ...unit, baseRevisionId: lock, text: z.string().min(1) }),
   acceptRevision: shape({ revisionId: id, expectedAcceptedRevisionId: lock }),
   unaccept: shape({ ...unit, expectedAcceptedRevisionId: lock }),
-  translate: shape({ ...document, targetLang: lang, mode: z.enum(['fast', 'careful']).default('fast'),
+  translate: shape({ ...document, targetLang: lang, mode: z.enum(['fast', 'careful', 'direct']).default('fast'),
     unitIds: z.array(id).optional(), promptTemplateId: id.optional(),
     modelRef: modelReference.optional(),
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() }),
   ordinaryCandidate: shape({ ...document, ...unit, baseRevisionId: lock,
     mode: z.enum(['word', 'sentence']), draftText: z.string().min(1).max(32000),
     start: z.number().int().nonnegative(), end: z.number().int().positive(),
-    instruction: z.string().max(500).optional() }),
+    instruction: z.string().max(500).optional(), modelRef: modelReference.optional() }),
   getOrdinaryPreview: shape({ connectionId: id.optional(), model: id.optional() })
     .refine(value => (value.connectionId === undefined) === (value.model === undefined),
       { message: 'connectionId and model must be provided together' }),
@@ -61,12 +62,16 @@ export const parameters = {
   bindPrompt: shape({ pluginId: id, featureId: id, configurationId: id, docId: id.optional(), templateId: id }),
   restorePrompt: shape({ pluginId: id, featureId: id, configurationId: id, docId: id.optional() }),
   resolvePrompt: shape({ pluginId: id, featureId: id, configurationId: id, docId: id.optional(), templateId: id.optional() }),
-  exportDocument: shape({ ...document, contentMode: z.enum(['source', 'accepted-translation']).optional(),
+  exportDocument: shape({ ...document, contentMode: z.enum(['source', 'accepted-translation', 'direct-translation']).optional(),
     targetLang: lang.optional(), outputs: z.array(shape({ format: z.string().regex(/^[a-z][a-z0-9-]*$/),
       adapterId: id.optional(), out: id.optional() })).min(1),
-    snapshotId: id.optional(), onMissingAccepted: z.enum(['fail', 'skip']).optional() })
+    snapshotId: id.optional(), translationTaskId: id.optional(), onMissingAccepted: z.enum(['fail', 'skip']).optional() })
     .refine(value => value.contentMode === 'source' ? value.targetLang === undefined : value.targetLang !== undefined,
-      { path: ['targetLang'], message: 'targetLang is required for accepted translation and forbidden for source' }),
+      { path: ['targetLang'], message: 'targetLang is required for translation and forbidden for source' })
+    .refine(value => value.contentMode === 'direct-translation'
+      ? (value.snapshotId ? !value.translationTaskId : !!value.translationTaskId) && value.onMissingAccepted === undefined
+      : value.translationTaskId === undefined,
+      { path: ['translationTaskId'], message: 'Direct translation export requires its finished task or an existing snapshot' }),
   listArtifacts: shape({ ...document, ...page }), listSnapshots: shape({ ...document, ...page, targetLang: lang.optional() }),
   listArtifactCleanup: shape({ ...document, ...page }),
   deleteArtifact: shape({ ...document, artifactId: id, fileAction: z.enum(['retain', 'delete-owned']).default('retain') }),
@@ -139,6 +144,7 @@ export const results = {
   listProjects: pageResult, getProject: result({ project: result({ id, title: id }) }),
   listProjectDocuments: pageResult, listProjectTasks: pageResult, getProjectTask: taskResult,
   addProjectDocument: result({ document: result({ id }) }),
+  listDirectTranslationUnits: pageResult.extend({ targetLang: lang, outputFormats: z.array(z.string()) }),
   listDocuments: pageResult, getDocument: result({ document: result({ id }) }),
   listUnits: pageResult, getUnit: result({ unit: z.object({ id }).passthrough() }), listRevisions: pageResult,
   writeRevision: result({ revision: result({ id }) }), acceptRevision: result({ accepted: result({ id }) }),
@@ -207,5 +213,5 @@ export function paginate(items, { cursor, limit = 100 }) {
 
 export function taskView(task) {
   const { mode, unitIds, checkpoints, profileId, outputs, preparedDocId, ...view } = task
-  return view
+  return mode === 'direct' ? { ...view, mode } : view
 }

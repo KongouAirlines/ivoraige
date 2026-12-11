@@ -3,7 +3,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, allPages, query } from './client.mjs'
 import { ownerFetch } from './host-session.mjs'
-import { documentPath, taskPath } from './navigation.mjs'
+import { projectDocumentPath, taskPath } from './navigation.mjs'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { resourcePolicy } from '../src/resource-policy.mjs'
 import { defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
@@ -38,7 +38,8 @@ function readSession(domain) {
   try {
     const data = JSON.parse(sessionStorage.getItem('ivoraige.u01.' + domain))
     return data && typeof data.docId === 'string' && typeof data.sourceLang === 'string' &&
-      typeof data.targetLang === 'string' && (!data.taskId || typeof data.taskId === 'string') ? data : null
+      typeof data.targetLang === 'string' && (!data.taskId || typeof data.taskId === 'string') &&
+      (!data.directTaskId || typeof data.directTaskId === 'string') ? data : null
   } catch { return null }
 }
 
@@ -90,6 +91,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const { t, languageName, number } = useLocale()
   const [saved] = useState(() => readSession(dataDomainRef))
   const [entryGrant, setEntryGrant] = useState(() => entryPreviewGrant)
+  const [entryPreviewPaused, setEntryPreviewPaused] = useState(false)
   const [freshText, setFreshText] = useState(!saved)
   const [session, setSession] = useState(saved)
   const [source, setSource] = useState('')
@@ -112,6 +114,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const [history, setHistory] = useState([])
   const [edit, setEdit] = useState('')
   const [manual, setManual] = useState('')
+  const [directEdit, setDirectEdit] = useState(null)
   const [undo, setUndo] = useState(null)
   const [copied, setCopied] = useState('')
   const [modelChoice, setModelChoice] = useState(null)
@@ -143,17 +146,26 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const has = id => capabilities?.operations?.some(op => op.id === id && op.available)
   const canGetSettings = has('getSettings')
   const canPreview = has('getOrdinaryPreview') && has('ordinaryPreview')
+  const canDirect = has('listDirectTranslationUnits')
+  const differs = Boolean(original.current && (source !== original.current.source || sourceLang !== original.current.sourceLang || targetLang !== original.current.targetLang))
+  const directId = session?.docId && session?.directTaskId ? session.directTaskId : ''
+  // Direct capability determines new runs; only an actual direct result changes the editor.
+  const direct = Boolean(directId && !differs)
+  const directData = useRemote(() => canDirect && directId
+    ? allPages('/documents/' + enc(session.docId) + '/direct-translations/' + enc(directId) + '/units')
+      .then(rows => ({ id: directId, text: rows.map(row => row.readableText ?? row.text).join('\n\n') }))
+    : Promise.resolve(null), [canDirect, directId, session?.docId, retry])
+  const directText = directData.value?.id === directId ? directData.value.text : ''
   const taskId = session?.taskId
   const pending = !!taskId && (!task || active.has(task.state) || (task.state === 'succeeded' && !pollError))
   const running = pending && task?.state !== 'paused'
   const inProgress = !!busy || running
-  const differs = Boolean(original.current && (source !== original.current.source || sourceLang !== original.current.sourceLang || targetLang !== original.current.targetLang))
   const unit = units.find(item => item.id === unitId)
   const draft = savedDraft(detail, history)
   const candidate = detail?.draft && detail.draft.origin !== 'human' && detail.draft.id !== candidateId ? detail.draft : null
   const initial = visibleText(detail, history)
-  const dirty = Boolean(detail && edit !== initial)
-  const output = session?.docId && !differs ? edit : manual
+  const dirty = direct ? directEdit !== null && directEdit !== directText : Boolean(detail && edit !== initial)
+  const output = direct ? directEdit ?? (!differs ? directText : '') : session?.docId && !differs ? edit : manual
   const permitsOverrides = canGetSettings && capabilities?.features?.includes('translation-run-overrides')
   const runChoices = permitsOverrides ? translationServiceChoices(settings.value) : []
   const defaultModel = settings.value?.selected
@@ -175,7 +187,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     setModelChoice(serviceKey(preferred))
   }, [permitsOverrides, modelChoice, settings.loading, settings.value, servicePreferenceLoading, servicePreferenceError, servicePreference, defaultModel])
   const editIdentity = JSON.stringify([session?.docId, unitId, source, sourceLang, targetLang, edit,
-    detail?.draft?.id ?? detail?.accepted?.id ?? null, settingsVersion,
+    detail?.draft?.id ?? detail?.accepted?.id ?? null, modelChoice, settingsVersion,
     settings.value?.revisions?.routes, settings.value?.revisions?.selected])
   formalRef.current = editIdentity
   const wholeData = useRemote(() => whole && units.length > 1 && session?.docId && !differs
@@ -194,7 +206,8 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const entryGrantEnabled = Boolean(languageReady && entryGrantCurrent && entryGrant.policy === basePolicy)
   const previewStamp = JSON.stringify([previewPolicy, source])
   previewRef.current = interactive ? previewStamp : null
-  const previewEnabled = Boolean(previewPolicy && (previewConsent === previewPolicy || entryGrantEnabled))
+  const previewEnabled = Boolean(previewPolicy && (previewConsent === previewPolicy || (entryGrantEnabled && !entryPreviewPaused)))
+  const previewAuthorized = previewEnabled || entryGrantEnabled
   const previewAvailable = canPreview && !previewConfig.loading && !previewConfig.error && Boolean(previewPolicy)
   const previewSourceOK = sourceLang !== targetLang && source.trim() && source.length <= 16000
 
@@ -229,14 +242,16 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         setPreviewResult({ stamp, text }); setPreviewPhase('ready')
       } catch (error) {
         if (controller.signal.aborted || previewRef.current !== stamp) return
-        setPreviewError(errorText(error)); suspendPreview(); setPreviewReload(value => value + 1)
+        setPreviewError(errorText(error)); pausePreview(); setPreviewReload(value => value + 1)
       }
     }, 650)
     return () => { clearTimeout(timer); controller.abort() }
   }, [interactive, previewEnabled, previewAvailable, previewSourceOK, previewStamp, composing, inProgress, loaded])
 
-  function suspendPreview() {
-    if (entryGrantCurrent) revokeEntryPreview?.(entryGrant)
+  function pausePreview() {
+    // Consuming a suggestion or running a translation ends preview for this
+    // text; it does not withdraw permission for a later matching new text.
+    setEntryPreviewPaused(true)
     previewRef.current = null
     setPreviewConsent(null); setPreviewResult(null); setPreviewPhase('paused')
   }
@@ -278,7 +293,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   async function propose(mode) {
-    if (!range || !detail || !session?.docId || rewriteRequest.current || differs) return
+    if (!canRewrite || !session?.docId || rewriteRequest.current) return
     const { start, end } = range
     if (end - start > (mode === 'word' ? 256 : 2048) || /[\r\n]/.test(edit.slice(start, end))) {
       setError('Select a word, phrase or sentence on a single line.'); return
@@ -292,6 +307,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         mode, docId: session.docId, unitId, targetLang,
         baseRevisionId: detail.draft?.id ?? detail.accepted?.id ?? null,
         draftText: before, start, end,
+        ...(permitsOverrides && runModel ? { modelRef: modelReference(runModel) } : {}),
         ...(instruction.trim() ? { instruction: instruction.trim() } : {}),
       }, ref.signal)
       if (alive.current && !ref.signal.aborted && formalRef.current === stamp && rewriteRequest.current === ref)
@@ -372,7 +388,9 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
         if (latest.state === 'succeeded') {
           const docId = session.docId || latest.result?.document?.id
           if (!docId) throw new Error('The task finished without a document to open.')
-          const next = { ...session, docId, taskId: '' }
+          const next = { ...session, docId, taskId: '',
+            ...(latest.mode === 'direct' ? { directTaskId: latest.id } : {}) }
+          if (latest.mode === 'direct') { setDirectEdit(null); setManual('') }
           await hydrate(next, session.unitId, { restore: !original.current, valid: () => !stopped })
           if (stopped) return
           remember(next)
@@ -392,7 +410,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     setHistory([])
     setUndo(null)
     setCandidateId('')
-    if (!session?.docId || !unitId) return
+    if (direct || !session?.docId || !unitId) return
     let valid = true
     const target = session.targetLang
     Promise.all([detailFor(session.docId, unitId, target),
@@ -403,13 +421,13 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       setHistory(list)
     }).catch(error => { if (valid) setError(errorText(error)) })
     return () => { valid = false }
-  }, [session?.docId, session?.targetLang, unitId, retry])
+  }, [direct, session?.docId, session?.targetLang, unitId, retry])
 
   function guardChange(apply) {
     if (inProgress || !loaded || !languageReady) return
     // Never let an unresolved paragraph edit disappear on selection/input changes.
     if (dirty && !globalThis.confirm(t('Discard the unsaved translation edits?'))) return
-    if (dirty) { setEdit(initial); setUndo(null) }
+    if (dirty) { setEdit(initial); setDirectEdit(null); setUndo(null) }
     setError('')
     apply()
   }
@@ -417,7 +435,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function changeLanguages(nextSource, nextTarget) {
     if (manual && !globalThis.confirm(t('Changing the languages will discard the unsaved translation. Continue?'))) return
     guardChange(() => {
-      suspendPreview()
+      pausePreview()
       setManual('')
       setSourceLang(nextSource)
       setTargetLang(nextTarget)
@@ -427,10 +445,10 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function startFresh() {
     if (!dirty && (manual || (!session?.docId && source.trim()) || differs) && !globalThis.confirm(t('Discard the unsaved text and start a new one?'))) return
     guardChange(() => {
-      suspendPreview()
-      setFreshText(true); setEntryGrant(entryPreviewGrant)
+      pausePreview()
+      setFreshText(true); setEntryGrant(entryPreviewGrant); setEntryPreviewPaused(false)
       original.current = null
-      setSource(''); setManual(''); setUnitId(''); setUnits([]); setDocument(null)
+      setSource(''); setManual(''); setDirectEdit(null); setUnitId(''); setUnits([]); setDocument(null)
       setPollError(''); setTask(null); remember(null); setLanguageReady(false)
     })
   }
@@ -438,7 +456,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   async function act(label, fn) {
     if (admitted.current) return
     admitted.current = true
-    if (label === 'translate' && previewEnabled) suspendPreview()
+    if (label === 'translate' && previewEnabled) pausePreview()
     setError(''); setBusy(label)
     try { await fn() }
     catch (error) { if (alive.current) setError(errorText(error)) }
@@ -475,12 +493,13 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   }
 
   function translate(scope = 'all') {
+    if (canDirect && (dirty || manual.trim()) && !globalThis.confirm(t('The translation has manual edits. Translating again replaces them. Continue?'))) return
     return act('translate', async () => {
       const current = await ensureDocument()
       if (!current) return
       const { taskId } = await post('/documents/' + enc(current.docId) + '/translate', {
-        targetLang: current.targetLang, mode: 'careful',
-        ...(scope === 'unit' && unitId ? { unitIds: [unitId] } : {}),
+        targetLang: current.targetLang, mode: canDirect ? 'direct' : 'careful',
+        ...(!canDirect && scope === 'unit' && unitId ? { unitIds: [unitId] } : {}),
         ...(permitsOverrides && runModel ? { modelRef: { connectionId: runModel.connectionId, model: runModel.model } } : {}),
       })
       if (!taskId) throw new Error('No translation task ID was returned. Check the task history.')
@@ -498,7 +517,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   function saveSource() {
     return act('save', async () => {
       const next = await ensureDocument({ requireUnits: true })
-      if (!next || !manual.trim()) return
+      if (!next || direct || !manual.trim()) return
       const parts = await allPages('/documents/' + enc(next.docId) + '/units', { targetLang: next.targetLang })
       const texts = parts.length === 1 ? [manual] : paragraphs(manual)
       if (texts.length !== parts.length) {
@@ -558,17 +577,26 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
 
   const canImport = Boolean(has('importDocument') && capabilities?.inputFormats?.includes('txt') &&
     source.trim() && sourceLang !== targetLang && loaded && languageReady && !inProgress)
-  const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun && !dirty
+  function downloadText() {
+    const url = URL.createObjectURL(new Blob([output], { type: 'text/plain;charset=utf-8' }))
+    const link = globalThis.document.createElement('a')
+    link.href = url; link.download = 'ivoraige-translation.txt'; link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  function guardProjectLink(event) {
+    if (dirty && !globalThis.confirm(t('Manual translation edits stay in this page. You can download them first. Leave anyway?'))) event.preventDefault()
+  }
+  const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun && (canDirect || !dirty)
   function chooseService(key) {
     const next = runChoices.find(item => item.key === key)
     if (!next || key === modelChoice) return
-    suspendPreview()
+    pausePreview()
     setPreviewError('')
     setModelChoice(key)
     updateServicePreference?.({ last: modelReference(next) })
   }
   const canRewrite = has('ordinaryCandidate') && detail && range && !differs && !inProgress &&
-    !(settings.value && !defaultModel)
+    !invalidRun && !(settings.value && !destination)
   const wholeRows = !wholeData.loading && !wholeData.error && !differs && wholeData.value || []
   const wholeRowText = row => row.unit.id === unitId && detail ? edit : row.visibleText
   const wholeText = wholeRows.map(wholeRowText).filter(text => text.trim()).join('\n\n')
@@ -619,6 +647,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     </div>}
     {pollError && <ErrorBox message={pollError} onRetry={() => setRetry(value => value + 1)} />}
     {error && <ErrorBox message={error} />}
+    {direct && directData.error && <ErrorBox message={directData.error} onRetry={() => setRetry(value => value + 1)} />}
     {differs && <p role="status">{t('The input or language has changed. Your next action uses the new text and preserves the saved source and revisions.')}</p>}
     <div className="ordinary-panels ordinary-editor">
       <section className="ordinary-pane">
@@ -630,34 +659,42 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
           setSource(value)
         }} placeholder={t('Enter or paste source text')} />
         <div className="ordinary-controls ordinary-pane-actions">
-          {!session?.docId || differs ? <Button variant="secondary" disabled={!canImport} onClick={saveSource}>{t('Save text')}</Button> : null}
+          {!session?.docId || differs ? <Button variant="secondary" disabled={!canImport} onClick={saveSource}>{t(direct ? 'Save source' : 'Save text')}</Button> : null}
           {session && <Button variant="secondary" disabled={inProgress} onClick={startFresh}>{t('New text')}</Button>}
         </div>
       </section>
       <section className="ordinary-pane">
         <div className="ordinary-pane-head">
-          <label htmlFor="ordinary-result">{t('Translation')}{units.length > 1 && !differs ? t(' (current segment)') : ''}</label>
-          {!differs && units.length > 1 && <label className="ordinary-segment"><span>{t('Segment')}</span><Select value={unitId} disabled={inProgress}
+          <label htmlFor="ordinary-result">{t('Translation')}{!direct && units.length > 1 && !differs ? t(' (current segment)') : ''}</label>
+          {!direct && !differs && units.length > 1 && <label className="ordinary-segment"><span>{t('Segment')}</span><Select value={unitId} disabled={inProgress}
             onChange={event => guardChange(() => setUnitId(event.target.value))}>
             {units.map((item, i) => <option key={item.id} value={item.id}>{number(i + 1)} · {item.sourceText.slice(0, 44)}</option>)}
           </Select></label>}
         </div>
-        <textarea id="ordinary-result" lang={targetLang} data-ui="editor" disabled={inProgress || !loaded || Boolean(session?.docId && !differs && !detail)} value={output}
-          onChange={event => session?.docId && !differs ? setEdit(event.target.value) : setManual(event.target.value)}
+        <textarea id="ordinary-result" lang={targetLang} data-ui="editor" disabled={inProgress || !loaded || (direct ? !!directId && directData.loading && !directText :
+            Boolean(session?.docId && !differs && !detail))} value={output}
+          onChange={event => direct ? setDirectEdit(event.target.value) :
+            session?.docId && !differs ? setEdit(event.target.value) : setManual(event.target.value)}
           placeholder={t('Edit the translation here')} onSelect={selectRange} onPointerUp={selectRange} onKeyUp={selectRange} />
         <div className="ordinary-controls ordinary-pane-actions">
           <Button variant="secondary" disabled={!output} onClick={() => copy(output)}>{t('Copy translation')}</Button>
-          {units.length > 1 && !differs &&
-            <Button variant="secondary" onClick={() => setWhole(value => !value)}>{whole ? t('Hide full text') : t('View full text')}</Button>}
+          {canDirect && <Button variant="secondary" disabled={!output} onClick={downloadText}>{t('Download translation')}</Button>}
+          {!direct && units.length > 1 && !differs &&
+            <Button variant="secondary" onClick={() => setWhole(value => !value)}>{t(whole ? 'Hide full text' : 'View full text')}</Button>}
           {detail && !differs && <Button variant="secondary" disabled={!dirty || !edit.trim() || inProgress}
             onClick={saveResult}>{t('Save translation draft')}</Button>}
           {draft && !dirty && !differs && <Button variant="secondary" disabled={inProgress}
             onClick={acceptDraft}>{t('Accept this draft')}</Button>}
-          {unit && units.length > 1 && !differs && <Button variant="secondary" disabled={!canTranslate} onClick={() => translate('unit')}>{t('Translate this segment')}</Button>}
+          {!canDirect && unit && units.length > 1 && !differs && <Button variant="secondary" disabled={!canTranslate} onClick={() => translate('unit')}>{t('Translate this segment')}</Button>}
           {undo !== null && <Button variant="secondary" disabled={inProgress} onClick={() => { setEdit(undo); setUndo(null); setCandidateId('') }}>{t('Undo acceptance')}</Button>}
         </div>
-        {has('ordinaryCandidate') && detail && !differs && <div className="ordinary-selection">
-          <p className="hint">{t('Select a word or sentence on one line to request a replacement. The default translation model receives the source segment, the selection, its surrounding translation and any instructions.')}</p>
+        {direct && dirty && <p className="hint">{t('Manual edits stay in this page. You can copy or download them.')}</p>}
+        {!direct && has('ordinaryCandidate') && detail && !differs && <div className="ordinary-selection">
+          <p className="hint">{t('Select a word or sentence on one line to request a replacement. The service receives the source segment, the selection, surrounding translation and any instructions.')}</p>
+          <p className="hint">{destination
+            ? t('Rewrite service: {service}', { service: translationServiceLabel(settings.value, destination) })
+            : permitsOverrides ? t('Select an available service on the text translation page first.')
+              : t('Rewrite uses the host’s default translation model.')}</p>
           {range && <label>{t('Instructions (optional)')}<input value={instruction} maxLength={500}
             onChange={event => { cancelRewrite(); setRewrite(null); setInstruction(event.target.value) }} /></label>}
           <div className="ordinary-controls">
@@ -670,13 +707,18 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     </div>
     {previewSettingsTarget?.isConnected && createPortal(
       <section className="ordinary-preview-controls" aria-label={t('Live preview for this text')}>
-        <PreviewSwitch preview={preview} checked={previewEnabled} loading={previewConfig.loading && Boolean(previewModel)}
-          disabled={!previewEnabled && (!languageReady || !previewAvailable || inProgress || sourceLang === targetLang)}
+        <PreviewSwitch preview={preview} checked={previewAuthorized} loading={previewConfig.loading && Boolean(previewModel)}
+          disabled={!previewAuthorized && (!languageReady || !previewAvailable || inProgress || sourceLang === targetLang)}
           error={previewConfig.error} onChange={enabled => {
             if (enabled) {
               setPreviewConsent(previewPolicy); setPreviewError(''); setPreviewPhase('idle')
-            } else suspendPreview()
+            } else {
+              if (entryGrantCurrent) revokeEntryPreview?.(entryGrant)
+              pausePreview()
+            }
           }} />
+        {entryGrantEnabled && entryPreviewPaused && !previewEnabled &&
+          <p className="hint">{t('Preview is paused for this text. Permission still applies to matching new texts.')}</p>}
       </section>, previewSettingsTarget)}
     {interactive && (previewEnabled || previewError) && <section className="ordinary-preview" aria-label={t('Live preview results')}>
       {previewError && <ErrorBox message={previewError} />}
@@ -687,9 +729,10 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
           <p>{t('Preview suggestion. Accept it to update the translation.')}</p><pre>{previewResult.text}</pre>
           <Button variant="secondary" onClick={() => {
             if (previewRef.current !== previewResult.stamp) return
-            if (!session?.docId || differs || units.length !== 1 || !detail) setManual(previewResult.text)
+            if (direct) setDirectEdit(previewResult.text)
+            else if (!session?.docId || differs || units.length !== 1 || !detail) setManual(previewResult.text)
             else { setUndo(edit); setEdit(previewResult.text) }
-            suspendPreview()
+            pausePreview()
           }}>{t('Accept preview')}</Button>{' '}
           <Button variant="secondary" onClick={() => copy(previewResult.text)}>{t('Copy preview')}</Button>
         </section>}
@@ -736,9 +779,11 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       </li>)}</ol>
     </details>}
     {document && !differs && <footer className="ordinary-links">
-      <a data-ui="text-link" href={'#' + documentPath(document.id)}>{t('Open document and all segments')}</a>
+      {document.projectId && <a data-ui="text-link" onClick={guardProjectLink}
+        href={'#' + projectDocumentPath(document.projectId, document.id, directId ? { taskId: directId } : {})}>{t('Open document in project')}</a>}
       {has('addProjectDocument') && <ProjectDocumentJoin sourceDocument={document}
-        candidateVersion={projectCandidateVersion} disabled={inProgress || dirty} onJoined={setDocument} />}
+        candidateVersion={projectCandidateVersion} disabled={inProgress || !direct && dirty}
+        onJoined={setDocument} onOpenProject={guardProjectLink} />}
     </footer>}
   </main>
 }

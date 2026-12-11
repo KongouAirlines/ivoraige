@@ -17,7 +17,7 @@ async function until(read) {
   assert.fail('Ordinary translation UI did not reach expected state')
 }
 
-test('ordinary translation is reachable, does not auto-send and saves manual text without a model', async t => {
+for (const withDirect of [false, true]) test(`manual text saves and restores without a model (direct capability: ${withDirect})`, async t => {
   const { window } = new JSDOM(html, { url: 'http://localhost/#/translate', runScripts: 'outside-only', pretendToBeVisual: true })
   t.after(() => window.close())
   window.structuredClone = structuredClone
@@ -33,7 +33,7 @@ test('ordinary translation is reachable, does not auto-send and saves manual tex
     if (method !== 'GET') writes.push([method, path, data])
     let payload = { items: [], nextCursor: null }
     if (path === '/api/capabilities') payload = { features: ['documents', 'tasks'], inputFormats: ['txt'],
-      operations: ['importDocument', 'getSettings'].map(id => ({ id, available: true })), settingsPages: [] }
+      operations: ['importDocument', 'getSettings', ...(withDirect ? ['listDirectTranslationUnits'] : [])].map(id => ({ id, available: true })), settingsPages: [] }
     else if (path === '/api/settings/modelconfig') payload = { settings: { selected: null, previewDefault: null } }
     else if (path === '/api/documents/import') payload = { document }
     else if (path === '/api/documents/doc.1') payload = { document }
@@ -68,7 +68,14 @@ test('ordinary translation is reachable, does not auto-send and saves manual tex
     ['POST', '/api/documents/import'], ['PATCH', '/api/units/unit.1'],
   ])
   assert.equal(writes[1][2].text, '手写译文。')
-  const accept = await until(() => [...page.querySelectorAll('button')].find(el => el.textContent === '接受此草稿' && !el.disabled))
+  await until(() => window.document.querySelector('#ordinary-result:not(:disabled)')?.value === revision.text)
+  window.document.querySelector('nav a[href="#/"]').click()
+  await until(() => !window.document.querySelector('#ordinary-result'))
+  window.document.querySelector('nav a[href="#/translate"]').click()
+  const restored = await until(() => window.document.querySelector('#ordinary-result:not(:disabled)'))
+  assert.equal(restored.value, revision.text)
+  assert.equal(writes.length, 2, 'restoring the draft must not submit a model job or accept it')
+  const accept = await until(() => [...window.document.querySelectorAll('button')].find(el => el.textContent === '接受此草稿' && !el.disabled))
   accept.click()
   await until(() => accepted)
   assert.deepEqual(writes[2].slice(0, 2), ['POST', '/api/revisions/rev.1/accept'])

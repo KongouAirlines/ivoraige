@@ -66,7 +66,7 @@ function verifyLayout(db) {
   }
   const row = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)
   if (!row && present.slice(2).some(Boolean) || row && (!present[2] || !present[3])) throw layoutError()
-  if (row?.version === 4 && !present[4]) throw layoutError()
+  if (row?.version >= 4 && !present[4]) throw layoutError()
   return row ? row.version : 'new-unit'
 }
 
@@ -122,9 +122,9 @@ function promote(storePath, target = 2) {
     db.exec('BEGIN IMMEDIATE')
     try {
       const layoutVersion = verifyLayout(db)
-      if (![1, 2, 3, 4].includes(layoutVersion)) throw versionError(layoutVersion)
+      if (![1, 2, 3, 4, 5].includes(layoutVersion)) throw versionError(layoutVersion)
       const current = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)?.version
-      if (![1, 2, 3, 4].includes(current)) throw versionError(current)
+      if (![1, 2, 3, 4, 5].includes(current)) throw versionError(current)
       if (current < target) {
         const result = db.prepare('UPDATE units SET version = ? WHERE name = ? AND version = ?')
           .run(target, unitName, current)
@@ -139,7 +139,8 @@ function promote(storePath, target = 2) {
 export function inspectRetentionDomain(storePath) {
   verifyPin()
   if (!existsSync(storePath)) return { version: 2, activateRetention() {},
-    activatePromptTrace() { promote(storePath, 3) }, activateProjects() { promote(storePath, 4) } }
+    activatePromptTrace() { promote(storePath, 3) }, activateProjects() { promote(storePath, 4) },
+    activateDirectTranslation() { promote(storePath, 5) } }
   let db
   let version, preexistingRetention, preexistingPrompt
   try {
@@ -148,8 +149,9 @@ export function inspectRetentionDomain(storePath) {
     if (version === 'new' || version === 'new-unit') return {
       version: 2, activateRetention() {}, activatePromptTrace() { promote(storePath, 3) },
       activateProjects() { promote(storePath, 4) },
+      activateDirectTranslation() { promote(storePath, 5) },
     }
-    if (![1, 2, 3, 4].includes(version)) throw versionError(version)
+    if (![1, 2, 3, 4, 5].includes(version)) throw versionError(version)
     preexistingRetention = version === 1 && hasRetentionRows(db)
     preexistingPrompt = version < 3 && hasPromptRows(db)
   } catch (error) { throw inspectError(error) }
@@ -172,6 +174,11 @@ export function inspectRetentionDomain(storePath) {
       if (version >= 4) return
       promote(storePath, 4)
       version = 4
+    },
+    activateDirectTranslation() {
+      if (version >= 5) return
+      promote(storePath, 5)
+      version = 5
     },
   }
 }

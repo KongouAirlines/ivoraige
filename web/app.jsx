@@ -26,11 +26,11 @@ import {
   hashRoute,
 } from './settings-navigation.mjs'
 import { api, allPages, query, observeOwnerState } from './client.mjs'
-import { navigate, openImported, taskPath, projectPath, projectTaskPath, projectLocationFromPath, taskIdFromPath, rememberTask, restoreTaskLocation } from './navigation.mjs'
+import { navigate, taskPath, projectPath, projectTaskPath, projectDocumentPath, projectLocationFromPath, taskIdFromPath, rememberTask, restoreTaskLocation } from './navigation.mjs'
 import { Button, Empty, ErrorBox, Icon, kindNames, SearchInput, Select, status, Toast, useMediaQuery, useRemote } from './ui.jsx'
-import { Upload } from './document-upload.jsx'
 import { Welcome } from './welcome.jsx'
 import { OrdinaryTranslation } from './ordinary-translation.jsx'
+import { DirectDocumentTranslation } from './direct-document-translation.jsx'
 import { Projects, ProjectDetail } from './projects.jsx'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Brand, WorkspaceNav } from './workspace-nav.jsx'
@@ -96,6 +96,12 @@ function PdfCoverage({ coverage, warnings = [] }) {
   )
 }
 
+function taskDocumentId(task) {
+  if (task?.kind === 'import')
+    return task.state === 'succeeded' ? (task.result?.document?.id ?? task.docId) : undefined
+  return task?.docId
+}
+
 function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false }) {
   const { t, date: fmt, number } = useLocale()
   const usage = n => n == null ? t('Unknown') : number(n)
@@ -118,9 +124,7 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
   const p = task.progress || {}
   const pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0
 
-  const documentId = task.kind === 'import'
-    ? task.state === 'succeeded' && (task.result?.document?.id ?? task.docId)
-    : task.docId
+  const documentId = taskDocumentId(task)
   return (
     <article className="task-card">
       <div className="row spread">
@@ -131,8 +135,10 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
         {status(task.state)}
       </div>
       <p className="muted">
-        {documentId ? (
-          <a data-ui="text-link" href={`#/workbench/${encodeURIComponent(documentId)}`}>{t('Open document →')}</a>
+        {documentId && projectId ? (
+          <a data-ui="text-link" href={`#${projectDocumentPath(projectId, documentId, { taskId: task.mode === 'direct' ? task.id : undefined })}`}>{t('Open document →')}</a>
+        ) : documentId ? (
+          <span>{t('Unassigned document')}</span>
         ) : task.kind === 'import' ? (
           ['queued', 'running'].includes(task.state) ? t('Waiting for import') : t('No resulting document')
         ) : (
@@ -196,8 +202,8 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
             {t('Cancel')}
           </Button>
         )}
-        {task.error?.unitId && task.docId && (
-          <a data-ui="text-link" href={`#/workbench/${task.docId}?unit=${task.error.unitId}`}>{t('View failed segment →')}</a>
+        {projectId && task.error?.unitId && task.docId && task.mode !== 'direct' && (
+          <a data-ui="text-link" href={`#${projectDocumentPath(projectId, task.docId, { review: true, unit: task.error.unitId })}`}>{t('View failed segment →')}</a>
         )}
       </div>
       <ErrorBox message={error} />
@@ -205,18 +211,28 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
   )
 }
 
-function TaskDetail({ id, epoch }) {
+function TaskDetail({ id, epoch, canJoinDocument, candidateVersion }) {
   const { t } = useLocale()
   const [refresh, setRefresh] = useState(0)
   const data = useRemote(() => api(`/tasks/${encodeURIComponent(id)}`), [id, epoch, refresh])
+  const task = data.value?.task
+  const docId = canJoinDocument && !task?.projectId ? taskDocumentId(task) : undefined
+  const document = useRemote(() => docId
+    ? api(`/documents/${encodeURIComponent(docId)}`).then(data => data.document)
+    : Promise.resolve(null), [docId, epoch, refresh])
+  const source = docId && document.value?.id === docId ? document.value : null
+  const projectId = task?.projectId ?? source?.projectId
   const retry = () => setRefresh(n => n + 1)
   return <main className="page task-detail">
     <a data-ui="quiet" href="#/tasks" className="back-to-tasks"><Icon name="back" />{t('View all tasks')}</a>
     <h1>{t('Task details')}</h1>
     <p className="task-reference">{t('Task ID')} <code>{id}</code></p>
-    {data.value?.task?.projectId && <a data-ui="text-link" href={`#${projectPath(data.value.task.projectId)}`}>{t('Parent project')}</a>}
+    {projectId && <a data-ui="text-link" href={`#${projectPath(projectId)}`}>{t('Parent project')}</a>}
     {data.error ? <ErrorBox message={data.error} onRetry={retry} /> :
-      data.value?.task ? <TaskCard task={data.value.task} refresh={retry} /> : <p role="status">{t('Loading tasks…')}</p>}
+      task ? <TaskCard task={task} projectId={projectId} refresh={retry} /> : <p role="status">{t('Loading tasks…')}</p>}
+    {source && !projectId && <ProjectDocumentJoin sourceDocument={source} candidateVersion={candidateVersion}
+      onJoined={document.setValue} onRefresh={retry} />}
+    {docId && document.error && <ErrorBox message={document.error} onRetry={retry} />}
   </main>
 }
 
@@ -238,71 +254,19 @@ function ArtifactItem({ artifact }) {
   )
 }
 
-function DocumentCard({ doc }) {
+function DocumentCard({ doc, projectId }) {
   const { t, date: fmt, number } = useLocale()
   return (
-    <a data-ui="document" className="doc-card" href={`#/workbench/${doc.id}`}>
+    <a data-ui="document" className="doc-card" href={`#${projectDocumentPath(projectId, doc.id)}`}>
       <div className="doc-mark">{doc.format?.toUpperCase()}</div>
       <strong>{doc.title}</strong>
       <span className="muted">
         {doc.language?.toUpperCase()} · {t(doc.unitCount === 1 ? '{count} unit' : '{count} units', { count: number(doc.unitCount) })}
       </span>
       <span className="doc-bottom">
-        {fmt(doc.importedAt)} <b>{t('Open workbench →')}</b>
+        {fmt(doc.importedAt)} <b>{t('Open document →')}</b>
       </span>
     </a>
-  )
-}
-
-function Documents({ epoch, inputFormats, pdfStatus, mineruStatus }) {
-  const { t, number } = useLocale()
-  const docs = useRemote(() => allPages('/documents'), [epoch])
-  const [search, setSearch] = useState('')
-  const visible = (docs.value || []).filter(d =>
-    `${d.title} ${d.sourceId}`.toLowerCase().includes(search.toLowerCase())
-  )
-
-  return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <span className="eyebrow">{t('Library')}</span>
-          <h1>{t('Documents')}</h1>
-          <p>{t('Imported documents and their translation records.')}</p>
-        </div>
-        <span className="count">{t(docs.value?.length === 1 ? '{count} document' : '{count} documents', { count: docs.value ? number(docs.value.length) : '—' })}</span>
-      </div>
-      <Upload
-        compact
-        inputFormats={inputFormats}
-        pdfStatus={pdfStatus}
-        mineruStatus={mineruStatus}
-        onDone={openImported}
-      />
-      <div className="toolbar">
-        <SearchInput
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder={t('Search titles or sources…')}
-          aria-label={t('Search documents')}
-        />
-      </div>
-      <ErrorBox message={docs.error} />
-      {!docs.value ? (
-        <div className="skeleton">{t('Loading documents…')}</div>
-      ) : visible.length ? (
-        <div className="doc-grid">
-          {visible.map(d => (
-            <DocumentCard key={d.id} doc={d} />
-          ))}
-        </div>
-      ) : (
-        <Empty
-          title={search ? t('No matching documents') : t('No documents yet')}
-          detail={search ? t('Try a different search.') : t('Import a supported document above.')}
-        />
-      )}
-    </div>
   )
 }
 
@@ -358,13 +322,26 @@ function Tasks({ data, refresh }) {
   )
 }
 
-function Workbench({ docId, epoch, candidateVersion, interactive = true, projectsEnabled = false }) {
-  const { date: fmt } = useLocale()
-  const [documentTick, setDocumentTick] = useState(0)
-  const document = useRemote(
-    () => api(`/documents/${docId}`).then(r => r.document),
-    [docId, epoch, documentTick]
-  )
+// Open content only after the owner has supplied the document's current project.
+function ProjectDocument({ location, epoch, interactive }) {
+  const { t } = useLocale()
+  const { documentId, projectId } = location
+  const data = useRemote(async () => {
+    const { document } = await api('/documents/' + encodeURIComponent(documentId))
+    return { projectId, documentId, document: document?.projectId === projectId ? document : null }
+  }, [projectId, documentId, epoch])
+  const owned = data.value?.projectId === projectId && data.value.documentId === documentId ? data.value : null
+  if (owned?.document) return <Workbench docId={documentId} projectId={projectId}
+    document={owned.document} epoch={epoch} interactive={interactive} />
+  return <main className="page" aria-label={t('Project documents')}>
+    <a data-ui="text-link" href={`#${projectPath(projectId)}`}>{t('Back to project')}</a>
+    {data.error || owned ? <ErrorBox message={t('This document is not in this project.')} /> : <p role="status">{t('Loading document…')}</p>}
+  </main>
+}
+
+function Workbench({ docId, projectId, document: record, epoch, interactive = true }) {
+  const { t, date: fmt } = useLocale()
+  const document = { value: record }
   const [targetLang, setTargetLang] = useState('zh')
   const [filter, setFilter] = useState('all')
   const [unitSearch, setUnitSearch] = useState('')
@@ -374,7 +351,6 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
   const [history, setHistory] = useState([])
   const [text, setText] = useState('')
   const [dirty, setDirty] = useState(false)
-  const [mode, setMode] = useState('careful')
   const [busy, setBusy] = useState('')
   const actionPending = useRef(false)
   const [error, setError] = useState('')
@@ -592,7 +568,7 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
           method: 'POST',
           body: {
             targetLang,
-            mode,
+            mode: 'careful',
             ...(scope === 'one'
               ? { unitIds: [current] }
               : scope === 'selected'
@@ -755,21 +731,18 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
     return () => window.removeEventListener('beforeunload', before)
   }, [dirty])
 
-  if (document.error) {
-    return (
-      <div className="page">
-        <ErrorBox message={document.error} />
-      </div>
-    )
-  }
-
   return (
     <div className="workbench">
       <div className="workbench-head">
         <div>
-          <a data-ui="quiet" href="#/documents">
-            <Icon name="back" />文档
+          <a data-ui="quiet" href={`#${projectPath(projectId)}`} onClick={event => {
+            if (dirtyRef.current && !window.confirm(t('Your changes are unsaved. Return to the project anyway?'))) event.preventDefault()
+          }}>
+            <Icon name="back" />返回项目
           </a>
+          <a data-ui="text-link" href={`#${projectDocumentPath(projectId, docId)}`} onClick={event => {
+            if (dirtyRef.current && !window.confirm(t('Your changes are unsaved. Return to direct translation anyway?'))) event.preventDefault()
+          }}>{t('Direct translation')}</a>
           <h1>{document.value?.title || '工作台'}</h1>
           <span className="muted">
             {document.value?.format?.toUpperCase()} · {document.value?.unitCount ?? '—'} 个单位
@@ -809,24 +782,11 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
               )}
             </Select>
           </label>
-          <div className="mode-options" role="radiogroup" aria-label="翻译模式">
-            {[['careful', '精细 · 保留草稿'], ['fast', '快速 · 自动接受']].map(([value, label]) =>
-              <label className="option" key={value}><input data-ui="radio" type="radio" name="translation-mode"
-                value={value} checked={mode === value} onChange={() => setMode(value)} />{label}</label>)}
-          </div>
           <Button variant="secondary" busy={!!busy} onClick={() => translate('all')}>
-            翻译全文
+            生成全文草稿
           </Button>
         </div>
       </div>
-
-      {projectsEnabled && document.value?.id === docId && <ProjectDocumentJoin key={docId}
-        sourceDocument={document.value} candidateVersion={candidateVersion} disabled={!interactive || Boolean(busy)}
-        onJoined={joined => document.setValue(current => current?.id === joined.id ? joined : current)}
-        onRefresh={() => setDocumentTick(value => value + 1)}
-        onOpenProject={event => {
-          if (dirtyRef.current && !window.confirm('当前修改尚未保存。仍要打开项目吗？')) event.preventDefault()
-        }} />}
 
       {document.value?.format === 'pdf' && (
         <PdfCoverage
@@ -1271,11 +1231,10 @@ function Workbench({ docId, epoch, candidateVersion, interactive = true, project
 
 // Use only the fields shown by the picker. Task progress and project recency
 // change the owner snapshot, but do not change either set of choices.
-function joinCandidateVersion(snapshot, collection) {
-  if (!snapshot || !collection) return null
-  const rows = snapshot.state?.[collection] ?? []
-  const items = rows.filter(item => collection !== 'documents' || !item.projectId)
-    .map(({ id, title }) => [id, title]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+function joinCandidateVersion(snapshot) {
+  if (!snapshot) return null
+  const rows = snapshot.state?.projects ?? []
+  const items = rows.map(({ id, title }) => [id, title]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   return JSON.stringify([snapshot.generation, snapshot.subscriptionId, items])
 }
 
@@ -1345,6 +1304,8 @@ function App({ dataDomainRef, ownerGeneration }) {
   ).length
 
   const path = locationState.background
+  const projectLocation = projectLocationFromPath(path)
+  const directDocument = !settingsOnly && Boolean(projectLocation?.documentId && !projectLocation.review)
   const ordinaryEditor = !settingsOnly && path === '/translate'
   const hasOrdinarySettings = capabilities.value?.operations?.some(op => op.id === 'getSettings' && op.available)
   const hasPreviewSettings = ['getOrdinaryPreview', 'ordinaryPreview']
@@ -1353,7 +1314,7 @@ function App({ dataDomainRef, ownerGeneration }) {
   const supportsEntryPreference = ['getTranslationEntry', 'updateTranslationEntry']
     .every(id => capabilities.value?.operations?.some(op => op.id === id && op.available))
   const translationSettingsPage = isTranslationSettings(locationState.path)
-  const readOrdinarySettings = hasOrdinarySettings && (ordinaryEditor || translationSettingsPage)
+  const readOrdinarySettings = hasOrdinarySettings && (ordinaryEditor || directDocument || translationSettingsPage)
   const translationModels = useRemote(() => readOrdinarySettings ?
     api('/settings/modelconfig').then(value => ({ settings: value.settings, version: ordinarySettingsVersion })) :
     Promise.resolve(null), [readOrdinarySettings, ordinarySettingsVersion])
@@ -1361,11 +1322,11 @@ function App({ dataDomainRef, ownerGeneration }) {
   const translationSettings = { value: modelReadCurrent ? translationModels.value.settings : null,
     error: translationModels.error, loading: !!readOrdinarySettings &&
       (translationModels.loading || !modelReadCurrent && !translationModels.error) }
-  const readEntryPreference = supportsEntryPreference && (ordinaryEditor || translationSettingsPage)
+  const readEntryPreference = supportsEntryPreference && (ordinaryEditor || directDocument || translationSettingsPage)
   const entrySettingsVersion = JSON.stringify([snapshot?.generation,
     snapshot?.state?.settings?.find(({ namespace }) => namespace === 'ivoraige-translation-entry')?.revision])
   const entryRequest = useMemo(() => readEntryPreference ? {} : null,
-    [readEntryPreference, ordinaryEditor, entrySettingsVersion])
+    [readEntryPreference, ordinaryEditor, projectLocation?.documentId, entrySettingsVersion])
   const latestEntryRequest = useRef(entryRequest)
   latestEntryRequest.current = entryRequest
   const entryPreference = useRemote(() => entryRequest ?
@@ -1390,10 +1351,11 @@ function App({ dataDomainRef, ownerGeneration }) {
         entryPreference.setValue({ request: entryRequest, preference: result.preference })
     }, error => setEntryWriteError(error.message)).finally(() => setEntryWrites(count => count - 1))
   }
-  const projectLocation = projectLocationFromPath(path)
-  const candidateCollection = projectLocation ? 'documents' : (path === '/translate' || path.startsWith('/workbench/')) ? 'projects' : null
-  const candidateVersion = useMemo(() => joinCandidateVersion(snapshot, candidateCollection), [snapshot, candidateCollection])
   const taskId = taskIdFromPath(path)
+  const canJoinTaskDocument = Boolean(taskId && !projectLocation &&
+    capabilities.value?.operations?.some(op => op.id === 'addProjectDocument' && op.available))
+  const needsJoinCandidates = ordinaryEditor || canJoinTaskDocument
+  const candidateVersion = useMemo(() => needsJoinCandidates ? joinCandidateVersion(snapshot) : null, [snapshot, needsJoinCandidates])
   const detailVersion = projectedTasks && taskId
     ? JSON.stringify([snapshot.generation, projectedTasks.find(item => item.id === taskId)])
     : epoch
@@ -1689,7 +1651,10 @@ function App({ dataDomainRef, ownerGeneration }) {
         setEpoch(x => x + 1)
         setCapabilityTick(x => x + 1)
       },
-      onStatus: status => setConnected(status === 'synchronized'),
+      onStatus(status) {
+        // Reading the next snapshot does not disconnect an established stream.
+        if (status !== 'synchronizing') setConnected(status === 'synchronized')
+      },
     })
     return () => sync.stop()
   }, [])
@@ -1698,10 +1663,6 @@ function App({ dataDomainRef, ownerGeneration }) {
     ['/', t('Home'), 'home'],
     ...(capabilities.value ? [['/translate', t('Text translation'), 'doc']] : []),
     ...(features.includes('projects') ? [['/projects', t('Projects'), 'book']] : []),
-    ...(features.includes('documents') ? [['/documents', t('Documents'), 'book']] : []),
-    ...(capabilities.value?.features?.includes('workbench')
-      ? [['/workbench', t('Workbench'), '◫']]
-      : []),
     ...(settingsPages.some(page => page.id === 'models') ? [['/services', t('Services'), 'model']] : []),
     ...(capabilities.value?.plugins?.length ? [['/plugins', t('Plugins'), 'book']] : []),
   ]
@@ -1713,7 +1674,7 @@ function App({ dataDomainRef, ownerGeneration }) {
       const item = pages[Number(e.key) - 1]
       if (item) {
         e.preventDefault()
-        navigate(item[0] === '/workbench' ? '/documents' : item[0])
+        navigate(item[0])
       }
     }
     window.addEventListener('keydown', key)
@@ -1821,9 +1782,27 @@ function App({ dataDomainRef, ownerGeneration }) {
                 previewSettingsTarget={previewSettingsTarget} interactive={!settingsOpen}
                 entryPreviewGrant={previewEntryGrant} revokeEntryPreview={revokeEntryPreview}
                 onWorkspaceDirtyChange={onWorkspaceDirtyChange} />
-            ) : projectLocation && features.includes('projects') ? (
+            ) : projectLocation?.documentId && features.includes('projects') && features.includes('workbench') ? (
+              projectLocation.review ? <ProjectDocument key={JSON.stringify([projectLocation.projectId, projectLocation.documentId])}
+                location={projectLocation} epoch={epoch} interactive={!settingsOpen} /> :
+              <div className="project-document-surface">
+                <div className="project-document-links">
+                  <a data-ui="text-link" href={`#${projectPath(projectLocation.projectId)}`}><Icon name="back" />{t('Back to project')}</a>
+                  <a data-ui="text-link" href={`#${projectDocumentPath(projectLocation.projectId, projectLocation.documentId, { review: true })}`}>{t('Segment review')}</a>
+                </div>
+                <DirectDocumentTranslation key={JSON.stringify([projectLocation.projectId, projectLocation.documentId])}
+                  projectId={projectLocation.projectId} docId={projectLocation.documentId} taskId={projectLocation.directTaskId}
+                  capabilities={capabilities.value} captureRouteVisit={captureRouteVisit}
+                  taskState={projectedTasks && { generation: snapshot.generation, tasks: projectedTasks }}
+                  taskStateSynchronized={connected}
+                  settings={translationSettings} servicePreference={translationPreference}
+                  servicePreferenceLoading={entryPending} servicePreferenceError={entryWriteError || entryReadError}
+                  updateTranslationPreference={updateTranslationPreference}
+                  onTask={id => navigate(projectDocumentPath(projectLocation.projectId, projectLocation.documentId, { taskId: id }))} />
+              </div>
+            ) : projectLocation && !projectLocation.documentId && features.includes('projects') ? (
               <ProjectDetail key={projectLocation.projectId} id={projectLocation.projectId} taskId={projectLocation.taskId}
-                captureRouteVisit={captureRouteVisit} epoch={epoch} candidateVersion={candidateVersion}
+                captureRouteVisit={captureRouteVisit} epoch={epoch}
                 canImport={capabilities.value?.operations?.find(op => op.id === 'importDocument')?.available ?? hasTasks}
                 canUseTasks={hasTasks}
                 inputFormats={capabilities.value?.inputFormats}
@@ -1832,27 +1811,13 @@ function App({ dataDomainRef, ownerGeneration }) {
             ) : path.split('?')[0] === '/projects' && features.includes('projects') ? (
               <Projects epoch={epoch} captureRouteVisit={captureRouteVisit}
                 startCreating={new URLSearchParams(path.split('?')[1]).get('new') === '1'} />
-            ) : path.startsWith('/workbench/') && features.includes('workbench') ? (
-              <Workbench
-                docId={path.split('/')[2]?.split('?')[0]}
-                epoch={epoch}
-                candidateVersion={candidateVersion}
-                interactive={!settingsOpen}
-                projectsEnabled={features.includes('projects')}
-              />
-            ) : path.startsWith('/documents') && features.includes('documents') ? (
-              <Documents
-                epoch={epoch}
-                inputFormats={capabilities.value?.inputFormats}
-                pdfStatus={capabilities.value?.components?.babeldoc}
-                mineruStatus={capabilities.value?.components?.mineru}
-              />
             ) : taskId && features.includes('tasks') ? (
-              <TaskDetail key={taskId} id={taskId} epoch={detailVersion} />
+              <TaskDetail key={taskId} id={taskId} epoch={detailVersion}
+                canJoinDocument={canJoinTaskDocument} candidateVersion={candidateVersion} />
             ) : path.startsWith('/tasks') && features.includes('tasks') ? (
               <Tasks data={taskData} refresh={() => setTaskTick(n => n + 1)} />
             ) : (
-              <Welcome epoch={epoch} capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents}
+              <Welcome capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents}
                 water={water} projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />
             )}
             </div>

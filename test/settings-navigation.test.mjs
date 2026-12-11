@@ -11,11 +11,11 @@ test('hash routes reject malformed encoding without decoding model identifiers t
 })
 
 test('settings navigation preserves background through nested pages and direct entry has a fallback', () => {
-  let state = initialSettingsLocation('/workbench/doc?unit=one')
+  let state = initialSettingsLocation('/projects/fixture-project/documents/doc/review?unit=one')
   state = settingsLocation(state, '/settings/models')
   state = settingsLocation(state, '/settings/models?provider=openrouter&model=a%2Fb')
   state = settingsLocation(state, '/settings/pdf')
-  assert.equal(state.background, '/workbench/doc?unit=one')
+  assert.equal(state.background, '/projects/fixture-project/documents/doc/review?unit=one')
   assert.equal(settingsPageId(state.path), 'pdf')
   assert.equal(initialSettingsLocation('/settings/models').background, '/')
   assert.equal(isSettingsPath('/settings-elsewhere'), false)
@@ -24,7 +24,7 @@ test('settings navigation preserves background through nested pages and direct e
 })
 
 test('settings history tracks origin and reverses canceled traversal without rewriting entries', () => {
-  const background = initialSettingsLocation('/workbench/doc?unit=one')
+  const background = initialSettingsLocation('/projects/fixture-project/documents/doc/review?unit=one')
   const initial = { index: 4, origin: null, background: background.path }
   const opened = nextSettingsHistory(initial, background, '/settings/models')
   const models = settingsLocation(background, '/settings/models')
