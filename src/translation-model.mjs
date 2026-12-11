@@ -184,17 +184,27 @@ export class TranslationModel extends Service {
     return text
   }
 
-  async generateText({ provider, model, timeoutMs, signal, system, payload, maxTokens }) {
+  async generateText({ provider, model, timeoutMs, signal, system, payload, maxTokens, verifyConfiguration }) {
     const timeout = AbortSignal.timeout(timeoutMs)
     const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
     const assembler = new BlockAssembler()
+    const options = { provider, model, system, ...(maxTokens === undefined ? {} : { maxTokens }),
+      messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(payload) }] }],
+      signal: requestSignal }
+    let prepared
+    if (verifyConfiguration && typeof this.ctx.llm.prepareCall === 'function') {
+      verifyConfiguration()
+      // The pinned DSH handle captures a pi-ai adapter snapshot; never route a
+      // verified formal request through the generic selector again.
+      prepared = await this.ctx.llm.prepareCall({ provider, model,
+        ...(maxTokens === undefined ? {} : { maxTokens }) }, requestSignal)
+      verifyConfiguration()
+      requestSignal.throwIfAborted()
+    }
     let finished = false
     try {
-      for await (const chunk of this.ctx.llm.stream({
-        provider, model, system, ...(maxTokens === undefined ? {} : { maxTokens }),
-        messages: [{ role: 'user', content: [{ type: 'text', text: JSON.stringify(payload) }] }],
-        signal: requestSignal,
-      })) {
+      const stream = prepared ? prepared.stream({ ...options, ...prepared.config }) : this.ctx.llm.stream(options)
+      for await (const chunk of stream) {
         assembler.push(chunk)
         if (chunk.type === 'finish') finished = true
       }
@@ -219,9 +229,14 @@ export class TranslationModel extends Service {
   }
 
   async translate({ basis, signal, docId, promptTemplateId, pinned } = {}) {
-    const { provider, model, timeoutMs, prompt, promptTrace } = await this.preflight({ basis, signal, docId, promptTemplateId, pinned })
+    const { provider, model, configurationId, timeoutMs, prompt, promptTrace } = await this.preflight({ basis, signal, docId, promptTemplateId, pinned })
     const { sourceText, sourceLang, targetLang, effectiveContext, effectiveTarget, effectiveTerms } = basis
-    const { text, tokens } = await this.generateText({ provider, model, timeoutMs, signal,
+    const reference = pinned?.explicitModel ? { connectionId: provider, model } : undefined
+    const verifyConfiguration = () => {
+      if (this.configuration(reference)?.configurationId !== configurationId)
+        throw new KernelError('PRECONDITION_FAILED', 'Model configuration changed before dispatch')
+    }
+    const { text, tokens } = await this.generateText({ provider, model, timeoutMs, signal, verifyConfiguration,
       system: effectiveTerms ? SYSTEM_PROMPT + ' ' + TERMS_RULE : SYSTEM_PROMPT, payload: { sourceLang, targetLang, effectiveContext,
         effectiveTarget: prompt?.template.style ? { ...effectiveTarget, stylePreference: prompt.template.style } : effectiveTarget,
         sourceText, ...(effectiveTerms ? { terminology: effectiveTerms } : {}) },

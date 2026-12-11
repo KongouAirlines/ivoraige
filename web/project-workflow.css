@@ -52,3 +52,6 @@
   .workflow-library { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .65rem; }
   .workflow-library section + section { margin-top: 0; }
 }
+.workflow-template { margin-block: .7rem; }
+.workflow-template > summary { margin-bottom: .45rem; }
+.workflow-template .workflow-field + .workflow-field, .workflow-template .workflow-field + button { margin-top: .65rem; }

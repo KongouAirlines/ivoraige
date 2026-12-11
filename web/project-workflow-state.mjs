@@ -5,6 +5,10 @@ export const workflowOps = Object.freeze({
   read: 'getProjectWorkflow',
   save: 'saveProjectWorkflow',
   capabilities: 'listProjectWorkflowCapabilities',
+  templates: 'listProjectWorkflowTemplates',
+  template: 'getProjectWorkflowTemplate',
+  saveTemplate: 'saveProjectWorkflowTemplate',
+  instantiate: 'instantiateProjectWorkflowTemplate',
   plan: 'planProjectWorkflow',
   start: 'startProjectWorkflowRun',
   run: 'getProjectWorkflowRun',
@@ -104,8 +108,14 @@ export function runInputs(definition, selected, documents) {
   const byId = new Map(documents.map(document => [document.id, document]))
   return Object.fromEntries(Object.entries(definition.inputs).flatMap(([name, input]) => {
     const type = typeof input === 'string' ? input : input.type
-    const document = byId.get(selected[name])
-    return !document ? [] : [[name, { type, id: document.id, version: 'current' }]]
+    const asRef = id => byId.has(id) ? { type: 'document', id, version: 'current' } : null
+    if (type === 'document[]') {
+      if (!Array.isArray(selected[name])) return []
+      const documents = selected[name].map(asRef).filter(Boolean)
+      return documents.length ? [[name, documents]] : []
+    }
+    const ref = type === 'document' ? asRef(selected[name]) : null
+    return ref ? [[name, ref]] : []
   }))
 }
 

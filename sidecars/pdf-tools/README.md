@@ -52,3 +52,38 @@ synthetic scans, and Poppler checks text boxes and image preservation. These
 are test dependencies, not production bookmark/OCR dependencies. The
 production runtime/dependency licensing, package construction and three-OS
 activation are not established by these source tests.
+
+## Project owner task integration
+
+A trusted installation can mount `ProjectPdfTools` (after Records, Tasks and
+Outputs) with its Python command and optional fixed runner arguments. The
+service has no automatic startup registration. `inspect(projectId, docId)`
+and `suggest(projectId, docId, options)` read the owned PDF's original bytes via
+its existing source-mode output adapter, verify their stored digest, and do
+not create a snapshot, Tasks record or derivative. Querying another project's
+document reports not found.
+
+`submit(projectId, docId, request)` accepts either
+`{tool:'bookmarks', entries, replace?, sourceDigest?}` or
+`{tool:'searchable', pages?, languages?, sourceDigest?}`. For bookmarks,
+`entries` contains edited title, level and confirmed one-based page. For OCR,
+`pages` uses physical PDF page numbers; absent means all pages. The optional
+`sourceDigest` comes from preflight and prevents applying edits to a different
+original. File paths and subprocess options are not operation inputs.
+
+The host queues one existing export task with a source-mode snapshot and the
+explicit output adapter ID `pdf-bookmarks` or `pdf-searchable`. Parameters
+are persisted in the task so restart/resume uses them unchanged; output
+uses the existing managed PDF artifact path, digest, snapshot, checkpoint and
+file ownership. An incomplete OCR artifact carries page warnings. Explicit
+adapters do not join the default PDF output selection. This adds optional
+parameters to the internal durable output descriptor; existing ordinary export
+requests do not get arbitrary parameters or change behavior.
+
+For source-checkout preview, set `IVORAIGE_PDF_TOOLS_PYTHON` to the absolute
+path of a trusted local Python interpreter before starting the resident owner.
+The source checkout supplies the runner; set `IVORAIGE_PDF_TOOLS_RUNNER` only
+if using a separately installed copy of this trusted runner (absolute path).
+Neither variable is a WebUI/plugin-origin override and neither triggers any
+dependency download. Use a fresh acceptance data directory or stop the previous
+local owner before starting with a different optional runtime configuration.

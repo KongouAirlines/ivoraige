@@ -1,4 +1,5 @@
 import { Service } from '../dist/dsh.mjs'
+import { digest } from './basis.mjs'
 import { KernelError } from './errors.mjs'
 import { openProjectWorkflowRepository } from './project-workflow-repository.mjs'
 import { createProjectWorkflows } from './project-workflows.mjs'
@@ -7,6 +8,10 @@ import { workflowAdapters } from './project-workflow-capabilities.mjs'
 const settled = new Set(['succeeded', 'failed', 'unknown', 'canceled'])
 const terminalTask = new Set(['succeeded', 'failed', 'canceled', 'abandoned'])
 const safeIssue = (code, message) => ({ code, message })
+const externalSteps = steps => steps.filter(step => step.capability.effect === 'external')
+const publicDestinations = steps => externalSteps(steps).map(({ id, frozen }) => ({
+  stepId: id, model: frozen.model.model, endpoint: frozen.endpoint,
+}))
 
 export function presentWorkflowRun(run, active = false) {
   const latest = id => run.attempts[id]?.at(-1)
@@ -22,7 +27,7 @@ export function presentWorkflowRun(run, active = false) {
     decisions: run.actions.filter(action => action.kind === 'decision')
       .map(action => ({ stepId: action.stepId, choices: action.inputs })),
   }
-  return { ...run, availableActions: controls }
+  return { ...run, availableActions: controls, externalDestinations: publicDestinations(run.steps) }
 }
 
 // This driver only correlates a frozen run with authoritative ivoraige Tasks.
@@ -35,6 +40,7 @@ export class ProjectWorkflowHost extends Service {
     this.tasks = ctx.get('ivoraige.tasks')
     this.adapters = workflowAdapters(ctx)
     this.live = new Map()
+    this.unlinked = new Map()
     this.commands = new Map()
     this.closing = false
     this.ready = this.load(ctx.get('storageDomain'))
@@ -64,8 +70,34 @@ export class ProjectWorkflowHost extends Service {
   async get(projectId, runId) {
     return presentWorkflowRun(await this.flows.getRun(projectId, runId), this.live.has(this.key(projectId, runId)))
   }
+  async plan(projectId, { workflowId, revisionId, definition, targets }) {
+    if (definition === undefined) {
+      const workflow = await this.flows.getWorkflow(projectId, workflowId, revisionId)
+      revisionId = workflow.revision.id
+      definition = workflow.revision.definition
+    }
+    const plan = await this.flows.plan(projectId, { definition, targets })
+    const steps = await Promise.all(externalSteps(plan.steps).map(async step => ({
+      ...step, frozen: await this.adapters.freezeCapability(projectId, step),
+    })))
+    return { ...plan, externalDestinations: publicDestinations(steps),
+      ...(steps.length ? { consentToken: this.consent(projectId, workflowId, revisionId, plan.targets, steps) } : {}) }
+  }
+  consent(projectId, workflowId, revisionId, targets, steps) {
+    return digest({ projectId, workflowId, revisionId, targets, steps: steps.map(({ id, operation, params, frozen }) =>
+      ({ id, operation, params, frozen })) })
+  }
   async start(projectId, input) {
+    if (input.confirmedExternal === true) {
+      const preview = await this.plan(projectId, input)
+      if (!preview.consentToken || preview.consentToken !== input.consentToken)
+        throw new KernelError('PRECONDITION_FAILED', 'The workflow service has changed; review and confirm it again')
+    }
     const run = await this.flows.createRun(projectId, input)
+    const steps = externalSteps(run.steps)
+    if (steps.length && (input.confirmedExternal !== true ||
+        input.consentToken !== this.consent(projectId, run.workflowId, run.revisionId, run.targets, steps)))
+      throw new KernelError('PRECONDITION_FAILED', 'Review the workflow plan and confirm the current service before sending text')
     // A repeated request is idempotent. It cannot turn an already attached
     // or orphaned attempt into another dispatch.
     await this.serialize(projectId, run.id, () => this.advance(projectId, run.id, input.confirmedExternal === true))
@@ -73,6 +105,7 @@ export class ProjectWorkflowHost extends Service {
   }
   async resume(projectId, runId, input) {
     await this.serialize(projectId, runId, async () => {
+      await this.reconcileLink(projectId, runId, true)
       const resumed = await this.flows.resumeRun(projectId, runId)
       const key = this.key(projectId, runId)
       if (this.live.has(key)) return
@@ -91,7 +124,7 @@ export class ProjectWorkflowHost extends Service {
             // this additional confirmation acknowledges the retry boundary.
             if (step.capability.effect === 'external' && input.confirmedExternal !== true)
               throw new KernelError('PRECONDITION_FAILED', 'Confirm resuming a paused external task')
-            await this.ctx.get('ivoraige.operations').withModelAdmission(() => this.tasks.resume(task.id))
+            await this.ctx.get('ivoraige.operations').withModelAdmission(() => this.tasks.resume(task.id, { workflowAttempt: task.workflowAttempt }))
             task = this.records.getProjectTask(projectId, task.id)
           }
           this.watch(projectId, runId, step, attempt.id, task.id, input.confirmedExternal === true)
@@ -105,6 +138,7 @@ export class ProjectWorkflowHost extends Service {
   }
   async cancel(projectId, runId) {
     await this.serialize(projectId, runId, async () => {
+      await this.reconcileLink(projectId, runId, true)
       const { activeTasks } = await this.flows.cancelRun(projectId, runId)
       for (const { taskId } of activeTasks) {
         const task = this.records.getProjectTask(projectId, taskId)
@@ -127,7 +161,7 @@ export class ProjectWorkflowHost extends Service {
   }
   async advance(projectId, runId, confirmedExternal) {
     const key = this.key(projectId, runId)
-    if (this.closing || this.live.has(key)) return
+    if (this.closing || this.live.has(key) || this.unlinked.has(key)) return
     const run = await this.flows.getRun(projectId, runId)
     if (run.state === 'running') return
     const next = run.actions.find(action => action.kind === 'step' && (!action.explicitConfirmation || confirmedExternal))
@@ -135,10 +169,11 @@ export class ProjectWorkflowHost extends Service {
     const { action, attempt } = await this.flows.beginStep(projectId, runId, { stepId: next.stepId, confirmedExternal })
     let taskId
     try {
-      const admission = await this.adapters.dispatch(projectId, action)
+      const admission = await this.adapters.dispatch(projectId, action, { runId, stepId: action.stepId, attemptId: attempt.id })
       taskId = admission.taskId
       if (!taskId) throw new Error('Missing durable task ID')
-      await this.flows.attachTask(projectId, runId, { stepId: action.stepId, attemptId: attempt.id, taskId })
+      this.unlinked.set(key, { stepId: action.stepId, attemptId: attempt.id, taskId })
+      await this.reconcileLink(projectId, runId)
     } catch (error) {
       if (taskId) {
         // The Tasks admission is already durable. A link write failure is
@@ -153,6 +188,33 @@ export class ProjectWorkflowHost extends Service {
     }
     this.watch(projectId, runId, { id: action.stepId, operation: action.operation, params: action.params,
       capability: action.capability }, attempt.id, taskId, confirmedExternal)
+  }
+  async reconcileLink(projectId, runId, recoverStored = false) {
+    const key = this.key(projectId, runId)
+    const pending = this.unlinked.get(key)
+    if (pending) {
+      this.records.getProjectTask(projectId, pending.taskId)
+      await this.flows.attachTask(projectId, runId, pending)
+      this.unlinked.delete(key)
+    } else if (recoverStored) {
+      const run = await this.flows.getRun(projectId, runId)
+      const missing = run.steps.flatMap(step => {
+        const attempt = run.attempts[step.id]?.at(-1)
+        return attempt?.state === 'running' && !attempt.taskId ? [[step.id, attempt.id]] : []
+      })
+      if (!missing.length) return
+      const tasks = this.records.listProjectTasks(projectId)
+      for (const [stepId, attemptId] of missing) {
+        const candidates = tasks.filter(task => {
+          const link = task.workflowAttempt
+          return link?.runId === runId && link.stepId === stepId && link.attemptId === attemptId
+        })
+        if (candidates.length > 1)
+          throw new KernelError('CONFLICT', 'More than one task claims this workflow attempt; inspect tasks before resuming')
+        if (candidates.length === 1)
+          await this.flows.attachTask(projectId, runId, { stepId, attemptId, taskId: candidates[0].id })
+      }
+    }
   }
   watch(projectId, runId, step, attemptId, taskId, confirmedExternal) {
     const key = this.key(projectId, runId)

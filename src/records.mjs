@@ -22,6 +22,21 @@ const keyFor = (unitId, targetLang) => `${unitId}\u0000${targetLang}`
 const sourceIdentity = (format, language, units, chapters, resources) =>
   digest({ format, language, units, chapters, resources })
 const activeTask = state => ['queued', 'running', 'paused'].includes(state)
+const workflowAttemptId = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/)
+const workflowAttemptSchema = z.object({
+  runId: workflowAttemptId, stepId: workflowAttemptId, attemptId: workflowAttemptId,
+}).strict()
+function workflowAttemptFor(value) {
+  if (value === undefined) return undefined
+  const reference = workflowAttemptSchema.safeParse(value)
+  if (!reference.success) throw new KernelError('INVALID_ARGUMENT', 'Invalid workflow attempt correlation')
+  return reference.data
+}
+function requireUnusedWorkflowAttempt(tasks, attempt) {
+  if (!attempt) return
+  const matched = tasks.find(task => task.workflowAttempt?.attemptId === attempt.attemptId)
+  if (matched) throw new KernelError('CONFLICT', 'Workflow attempt already admitted', { taskId: matched.id })
+}
 const modelAdmissionSchema = z.object({
   provider: z.string().min(1), model: z.string().min(1), configurationId: z.string().min(1),
   timeoutMs: z.number().int().positive(), timeoutSource: z.enum(['built-in', 'global', 'model', 'startup', 'run']),
@@ -42,6 +57,7 @@ const taskSchema = z.object({
   promptTemplateId: z.string().optional(), promptSelection: z.record(z.string(), z.unknown()).optional(),
   modelAdmission: modelAdmissionSchema.nullable().optional(),
   termsSnapshot: projectTermsSnapshotSchema.optional(),
+  workflowAttempt: workflowAttemptSchema.optional(),
   profileId: z.string().optional(), error: z.object({ stage: z.string(), unitId: z.string().optional(), message: z.string(), traceId: z.string().optional() }).optional(),
 })
 const operationTaskSchema = taskSchema.omit({ mode: true, unitIds: true, checkpoints: true, profileId: true, modelAdmission: true, termsSnapshot: true })
@@ -49,7 +65,7 @@ const operationTaskSchema = taskSchema.omit({ mode: true, unitIds: true, checkpo
     adapterId: z.string().optional(), adapterVersion: z.string().optional(),
     snapshotId: z.string().optional(), outputs: z.array(z.object({ format: z.string(), adapterId: z.string().optional(),
       adapterVersion: z.string().optional(),
-      out: z.string().optional() })).optional() })
+      out: z.string().optional(), parameters: z.record(z.string(), z.unknown()).optional() })).optional() })
 const defaultConstraints = (units, index) => ({
   effectiveContext: { before: units[index - 1]?.sourceText ?? null, after: units[index + 1]?.sourceText ?? null },
   effectiveTarget: { purpose: 'scientific translation', style: 'faithful' },
@@ -111,7 +127,7 @@ const recordSchema = z.object({
   tasks: z.array(taskSchema).optional(),
   operationTasks: z.array(operationTaskSchema).optional(),
 })
-const importTaskSchema = operationTaskSchema.omit({ docId: true }).extend({ kind: z.literal('import'),
+const importTaskSchema = operationTaskSchema.omit({ docId: true, workflowAttempt: true }).extend({ kind: z.literal('import'),
   docId: z.string().optional(), preparedDocId: z.string().optional(), label: z.string(), result: generic.optional(),
   projectId: z.string().optional(),
   schemaVersion: z.number().int().optional() })
@@ -283,7 +299,10 @@ export class Records {
       assertJson(next)
       recordSchema.parse(next)
       if (directTranslation) this.activateDirectTranslation()
-      if (next.tasks?.some(task => task.termsSnapshot) ||
+      // The v6 gate also fences workflow task markers from older builds
+      // that would otherwise strip the marker and allow a generic resume.
+      if (next.tasks?.some(task => task.termsSnapshot || task.workflowAttempt) ||
+          next.operationTasks?.some(task => task.workflowAttempt) ||
           next.revisions.some(revision => revision.basis.termConstraintSetId?.startsWith('termset.')))
         this.activateProjectTerms()
       if (documentRequiresRetention(next)) this.activateRetention()
@@ -611,7 +630,7 @@ export class Records {
     return null
   }
 
-  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot } = {}) {
+  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot, workflowAttempt } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
     required(['fast', 'careful', 'direct'].includes(mode), 'Invalid translation mode')
@@ -622,8 +641,13 @@ export class Records {
     required(unitIds === undefined || (Array.isArray(unitIds) &&
       unitIds.every(unitId => typeof unitId === 'string') && new Set(unitIds).size === unitIds.length),
     'unitIds must be a unique string array')
+    const workflow = workflowAttemptFor(workflowAttempt)
     let created
     await this.update(docId, current => {
+      if (workflow) {
+        required(Boolean(current.document.projectId), 'Workflow tasks require a project document')
+        requireUnusedWorkflowAttempt([...(current.tasks ?? []), ...(current.operationTasks ?? [])], workflow)
+      }
       const existing = (current.tasks ?? []).find(task => task.kind === 'translate' && activeTask(task.state))
       if (existing) throw new KernelError('CONFLICT', 'Translation task already active', { taskId: existing.id })
       const selected = new Set(unitIds ?? current.units.filter(unit => unit.translatable).map(unit => unit.id))
@@ -650,6 +674,7 @@ export class Records {
         ...(promptTemplateId ? { promptTemplateId } : {}),
         ...(modelAdmission !== undefined ? { modelAdmission: modelAdmissionSchema.nullable().parse(modelAdmission) } : {}),
         ...(termsSnapshot?.libraries.length ? { termsSnapshot } : {}),
+        ...(workflow ? { workflowAttempt: workflow } : {}),
         unitIds: ordered, state: 'queued',
         progress: { stage: 'translate', done: 0, total: ordered.length }, cursor: 0,
         checkpoints: [], stats: { stageDurationsMs: {}, llmCalls: 0, reusedUnits: 0,
@@ -702,11 +727,17 @@ export class Records {
     })
   }
   async createOperationTask(docId, { kind, targetLang, snapshotId, outputs, durationMs = 0,
-    sourceAdapter } = {}) {
+    sourceAdapter, workflowAttempt } = {}) {
     required(['import', 'export'].includes(kind), 'Unsupported operation task')
+    const workflow = workflowAttemptFor(workflowAttempt)
+    required(!workflow || kind === 'export', 'Only export operation tasks support workflow correlation')
     let task
     await this.update(docId, current => {
       const tasks = current.operationTasks ?? []
+      if (workflow) {
+        required(Boolean(current.document.projectId), 'Workflow tasks require a project document')
+        requireUnusedWorkflowAttempt([...(current.tasks ?? []), ...tasks], workflow)
+      }
       const conflict = tasks.find(task => task.kind === kind && activeTask(task.state))
       if (conflict) throw new KernelError('CONFLICT', 'Operation already active', { taskId: conflict.id })
       if (kind === 'export') {
@@ -725,6 +756,7 @@ export class Records {
           { adapterId: sourceAdapter?.id ?? current.document.sourceAdapterId,
             adapterVersion: sourceAdapter?.version ?? current.document.sourceAdapterVersion ?? 'unversioned' } : {}),
         ...(targetLang ? { targetLang } : {}), ...(snapshotId ? { snapshotId, outputs: clone(outputs) } : {}),
+        ...(workflow ? { workflowAttempt: workflow } : {}),
         progress: { stage: kind === 'import' ? 'complete' : 'export', done: kind === 'import' ? 1 : 0,
           total: kind === 'import' ? 1 : outputs.length }, cursor: kind === 'import' ? 1 : 0,
         stats: { stageDurationsMs: kind === 'import' ? { import: durationMs } : {}, llmCalls: 0,
@@ -779,6 +811,7 @@ export class Records {
         for (const key of ['id', 'docId', 'kind', 'targetLang', 'snapshotId', 'outputs', 'cursor', 'artifacts']) {
           required(JSON.stringify(updated[key]) === JSON.stringify(operation[key]), 'Operation identity and checkpoints are immutable')
         }
+        required(isDeepStrictEqual(updated.workflowAttempt, operation.workflowAttempt), 'Workflow task identity is immutable')
         updated.updatedAt = now()
         const conflict = (current.operationTasks ?? []).find(task => task.id !== taskId &&
           task.kind === operation.kind && activeTask(task.state))
@@ -798,6 +831,7 @@ export class Records {
         updated.unitIds.every((value, i) => value === tasks[index].unitIds[i]) &&
         JSON.stringify(updated.checkpoints) === JSON.stringify(tasks[index].checkpoints) &&
         isDeepStrictEqual(updated.termsSnapshot, tasks[index].termsSnapshot) &&
+        isDeepStrictEqual(updated.workflowAttempt, tasks[index].workflowAttempt) &&
         updated.progress.done === tasks[index].cursor,
       'Task identity and cursor are immutable outside commitTaskUnit')
       if (activeTask(updated.state) && tasks.some((task, i) => i !== index && activeTask(task.state))) {

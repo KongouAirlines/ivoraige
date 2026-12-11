@@ -31,15 +31,14 @@ const spec = {
     wrapped('workflow'), async (host, { projectId, ...x }) => ({ workflow: await host.flows.save(projectId, x) })],
   planProjectWorkflow: [input({ ...p, workflowId: id.optional(), revisionId: id.optional(), definition: object.optional(), targets }),
     wrapped('plan'), async (host, { projectId, workflowId, revisionId, definition, targets }) =>
-      ({ plan: await host.flows.plan(projectId, { targets, definition: definition ??
-        (await host.flows.getWorkflow(projectId, workflowId, revisionId)).revision.definition }) })],
+      ({ plan: await host.plan(projectId, { targets, definition, workflowId, revisionId }) })],
   startProjectWorkflowRun: [input({ ...w, revisionId: id.optional(), idempotencyKey: id.optional(), inputs: object,
-    targets, ...confirmation }), wrapped('run'), async (host, { projectId, ...x }) => ({ run: await host.start(projectId, x) })],
+    targets, consentToken: z.string().regex(/^[a-f0-9]{64}$/).optional(), ...confirmation }), wrapped('run'), async (host, { projectId, ...x }) => ({ run: await host.start(projectId, x) })],
   getProjectWorkflowRun: [input(r), wrapped('run'), async (host, x) => ({ run: await host.get(x.projectId, x.runId) })],
   resumeProjectWorkflowRun: [input({ ...r, ...confirmation }), wrapped('run'), async (host, { projectId, runId, ...x }) =>
     ({ run: await host.resume(projectId, runId, x) })],
   cancelProjectWorkflowRun: [input(r), wrapped('run'), async (host, x) => ({ run: await host.cancel(x.projectId, x.runId) })],
-  retryProjectWorkflowStep: [input({ ...r, stepId: id, ...confirmation }), wrapped('run'), async (host, { projectId, runId, ...x }) =>
+  retryProjectWorkflowStep: [input({ ...r, stepId: id, idempotencyKey: id, ...confirmation }), wrapped('run'), async (host, { projectId, runId, ...x }) =>
     ({ run: await host.retry(projectId, runId, x) })],
   decideProjectWorkflowStep: [input({ ...r, stepId: id, choice: id, ...confirmation }), wrapped('run'),
     async (host, { projectId, runId, ...x }) => ({ run: await host.decide(projectId, runId, x) })],

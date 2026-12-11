@@ -212,7 +212,8 @@ export class Tasks extends Service {
   async exportDocument(docId, options) {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
-    const { contentMode = 'accepted-translation', targetLang, outputs, snapshotId, onMissingAccepted, translationTaskId } = structuredClone(options)
+    const { contentMode = 'accepted-translation', targetLang, outputs, snapshotId, onMissingAccepted, translationTaskId,
+      workflowAttempt } = structuredClone(options)
     if (!Array.isArray(outputs) || !outputs.length || outputs.some(item => !item || typeof item.format !== 'string')) {
       throw new KernelError('INVALID_ARGUMENT', 'outputs must contain requested formats')
     }
@@ -223,7 +224,7 @@ export class Tasks extends Service {
     if (!outputRegistry) throw new KernelError('COMPONENT_MISSING', 'Output adapter registry is unavailable')
     const selectedOutputs = outputs.map(output => {
       const adapter = outputRegistry.get(output.format,
-        { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding, provenance: source.document, contentMode, targetLang })
+        { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding, provenance: source.document, contentMode, targetLang, parameters: output.parameters, outputPath: output.out })
       return { ...output, adapterId: adapter.id, adapterVersion: adapter.version ?? 'unversioned' }
     })
     const paths = outputs.filter(item => item.out !== undefined).map(item => {
@@ -245,7 +246,7 @@ export class Tasks extends Service {
       try {
         release = this.records.retainSnapshot(docId, snapshot.id)
         const task = await this.records.createOperationTask(docId,
-          { kind: 'export', targetLang, snapshotId: snapshot.id, outputs: selectedOutputs })
+          { kind: 'export', targetLang, snapshotId: snapshot.id, outputs: selectedOutputs, workflowAttempt })
         admitted = true
         if (this.closing) await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
         else { this.queue.push(task.id); this.emit('task.queued', { taskId: task.id, kind: 'export' }); this.schedule() }
@@ -640,10 +641,13 @@ export class Tasks extends Service {
     return task
   }
 
-  async resume(taskId) {
+  async resume(taskId, { workflowAttempt } = {}) {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
     const task = this.records.getTask(taskId)
+    if (!isDeepStrictEqual(task.workflowAttempt, workflowAttempt))
+      throw new KernelError('PRECONDITION_FAILED', 'Resume this task from its project workflow',
+        { reason: 'workflow-resume-required' })
     if (task.profileId !== undefined) throw new KernelError('INVALID_ARGUMENT',
       'Translation profiles are not implemented')
     if (!['paused', 'failed'].includes(task.state)) throw new KernelError('PRECONDITION_FAILED', 'Task cannot be resumed')
@@ -660,7 +664,7 @@ export class Tasks extends Service {
             for (const output of pendingOutputs) outputRegistry.get(output.format,
               { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding: frozen.sourceBinding,
                 provenance: frozen.document, contentMode: frozen.snapshot.contentMode ?? 'accepted-translation',
-                targetLang: frozen.snapshot.targetLang })
+                targetLang: frozen.snapshot.targetLang, parameters: output.parameters, outputPath: output.out })
           }
         }
         else throw new KernelError('PRECONDITION_FAILED', 'Import tasks cannot be resumed')

@@ -8,17 +8,50 @@ import { workflowLabel } from './project-workflow-editor.jsx'
 import { hasWorkflowOperation, projectWorkflowPath, runInputs } from './project-workflow-state.mjs'
 
 const enc = encodeURIComponent
-const LIVE = new Set(['queued', 'running', 'cancelling', 'canceling', 'waiting', 'waiting-for-decision', 'waitingForDecision'])
+const LIVE = new Set(['queued', 'running', 'cancelling', 'canceling', 'paused', 'ready', 'waiting-decision'])
+const availableDestinations = value => Array.isArray(value) ? value.filter(row => {
+  if (!row || typeof row.stepId !== 'string' || typeof row.model !== 'string' || !row.model.trim() ||
+      typeof row.endpoint !== 'string' || !row.endpoint.trim()) return false
+  try {
+    const url = new URL(row.endpoint)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash
+  } catch { return false }
+}) : []
+const destinationLabel = ({ stepId, model, endpoint }) => `${stepId} · ${model} · ${endpoint}`
+const externalStepIds = steps => steps.filter(step => step.capability?.effect === 'external').map(step => step.id)
+const hasDestinations = (rows, expected) => expected.length > 0 && expected.every(id => rows.some(row => row.stepId === id))
+const planInputs = value => value && typeof value === 'object' && !Array.isArray(value)
 const makeIdempotencyKey = () => {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
   return 'web-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 const signatureOf = request => JSON.stringify(request)
+const retryIntentStorageKey = (projectId, runId, stepId) =>
+  'ivoraige.workflow-retry.' + JSON.stringify([projectId, runId, stepId])
+
+function retryIntent(projectId, runId, stepId, fallback) {
+  const key = retryIntentStorageKey(projectId, runId, stepId)
+  let id = fallback.get(key)
+  if (!id) {
+    try { id = globalThis.sessionStorage?.getItem(key) } catch { /* An embedded browser can deny session storage. */ }
+  }
+  id ||= makeIdempotencyKey()
+  fallback.set(key, id)
+  try { globalThis.sessionStorage?.setItem(key, id) } catch { /* Keep the token for the current mounted view. */ }
+  return { key, id }
+}
+
+function forgetRetryIntent(key, fallback) {
+  fallback.delete(key)
+  try { globalThis.sessionStorage?.removeItem(key) } catch { /* Storage may be unavailable. */ }
+}
 const emptyObject = Object.freeze({})
 
 function RunStatus({ state }) {
   const t = workflowCopy(useLocale())
-  if (['waiting', 'waiting-for-decision', 'waitingForDecision'].includes(state)) return <span className="status">{t('Waiting for your decision')}</span>
+  if (state === 'ready') return <span className="status">{t('Ready')}</span>
+  if (state === 'blocked') return <span className="status">{t('Blocked')}</span>
+  if (state === 'waiting-decision') return <span className="status">{t('Waiting for your decision')}</span>
   if (['unknown', 'outcome-unknown'].includes(state)) return <span className="status">{t('Unknown outcome')}</span>
   return status(state)
 }
@@ -26,12 +59,16 @@ function RunStatus({ state }) {
 function Reference({ value, projectId, documents }) {
   const locale = useLocale()
   if (!value) return null
+  if (Array.isArray(value)) return <ul>{value.map((item, index) =>
+    <li key={index}><Reference value={item} projectId={projectId} documents={documents} /></li>)}</ul>
   if (typeof value !== 'object') return <code>{String(value)}</code>
   const document = documents.find(item => item.id === value.id || item.id === value.documentId)
   if ((value.type === 'document' || value.type === 'translation') && document)
     return <><a data-ui="text-link" href={`#${projectDocumentPath(projectId, document.id, {
       taskId: value.type === 'translation' ? value.taskId ?? value.id : undefined,
     })}`}>{document.title}</a>{value.version != null && value.version !== 'current' && <small> · {String(value.version)}</small>}</>
+  if (value.type === 'translation' && value.id)
+    return <a data-ui="text-link" href={`#${projectTaskPath(projectId, value.id)}`}>{workflowLabel(locale, 'translation')}</a>
   if (value.type === 'artifact' && value.id)
     return <a data-ui="text-link" href={`/api/artifacts/${enc(value.id)}/download`}>{value.name ?? value.id}</a>
   const title = workflowLabel(locale, value.type ?? '')
@@ -63,8 +100,13 @@ export function WorkflowRunForm({ projectId, workflow, documents, capabilities, 
   const request = { revisionId, targets, inputs: runInputs(definition, selection, documents) }
   const signature = signatureOf(request)
   const planned = plan?.signature === signature ? plan.value : null
-  const external = planned?.steps.some(step => step.capability?.effect === 'external') ?? false
-  const requiredInputs = planned?.requiredInputs ?? []
+  const externalSteps = externalStepIds(planned?.steps ?? [])
+  const external = externalSteps.length > 0
+  const destinations = availableDestinations(planned?.externalDestinations)
+  const externalReady = external && hasDestinations(destinations, externalSteps) &&
+    typeof planned.consentToken === 'string' && Boolean(planned.consentToken)
+  const requiredInputs = Object.keys(planned?.requiredInputs ?? {})
+  const dispatchInputs = Object.fromEntries(requiredInputs.filter(name => request.inputs[name]).map(name => [name, request.inputs[name]]))
   const missingInput = requiredInputs.some(name => !request.inputs[name])
   const blocked = dirty || Boolean(busy)
   const reset = () => { setPlan(null); setAuthorized(false); setError(null); setRequestFailed(false) }
@@ -80,7 +122,7 @@ export function WorkflowRunForm({ projectId, workflow, documents, capabilities, 
     try {
       const response = await api(path + '/plan', { method: 'POST', body: { revisionId, targets } })
       const value = response.plan ?? response
-      if (!Array.isArray(value.steps) || !Array.isArray(value.requiredInputs)) throw new Error(t('Workflow definition is not available.'))
+      if (!Array.isArray(value.steps) || !planInputs(value.requiredInputs)) throw new Error(t('Workflow definition is not available.'))
       if (alive.current) setPlan({ signature, value })
     } catch (failure) {
       if (alive.current) setError(failure)
@@ -90,7 +132,7 @@ export function WorkflowRunForm({ projectId, workflow, documents, capabilities, 
     }
   }
   async function start() {
-    if (blocked || !planned || busyRef.current || missingInput || (external && !authorized)) return
+    if (blocked || !planned || busyRef.current || missingInput || (external && (!externalReady || !authorized))) return
     const isCurrent = captureRouteVisit()
     busyRef.current = true
     setBusy('run')
@@ -99,7 +141,7 @@ export function WorkflowRunForm({ projectId, workflow, documents, capabilities, 
     if (uncertain.current?.signature !== signature) uncertain.current = { signature, id: makeIdempotencyKey() }
     try {
       const { run } = await api(path + '/runs', { method: 'POST', body: {
-        ...request, idempotencyKey: uncertain.current.id, ...(external && authorized ? { confirmedExternal: true } : {}),
+        ...request, inputs: dispatchInputs, idempotencyKey: uncertain.current.id, ...(external && externalReady && authorized ? { confirmedExternal: true, consentToken: planned.consentToken } : {}),
       } })
       if (!run?.id) throw new Error(t('Workflow run is not available.'))
       uncertain.current = null
@@ -125,9 +167,14 @@ export function WorkflowRunForm({ projectId, workflow, documents, capabilities, 
         {Object.entries(definition.inputs).map(([name, input]) => {
           const type = typeof input === 'string' ? input : input.type
           const label = `${name} · ${workflowLabel(locale, type)}`
-          return type === 'document' ? <label className="workflow-field" key={name}><span>{label}</span>
-            <Select value={selection[name] ?? ''} onChange={event => { reset(); setSelection({ ...selection, [name]: event.target.value }) }}>
-              <option value="">{t('Choose a document')}</option>
+          const collection = type === 'document[]'
+          return type === 'document' || collection ? <label className="workflow-field" key={name}><span>{label}</span>
+            <Select value={selection[name] ?? (collection ? [] : '')} multiple={collection} onChange={event => {
+              const value = collection ? [...event.target.selectedOptions].map(option => option.value) : event.target.value
+              reset()
+              setSelection({ ...selection, [name]: value })
+            }}>
+              {!collection && <option value="">{t('Choose a document')}</option>}
               {documents.map(document => <option key={document.id} value={document.id}>{document.title}</option>)}
             </Select>
           </label> : <p role="status" key={name}>{label} · {t('This input type has no picker in this version.')}</p>
@@ -155,12 +202,15 @@ export function WorkflowRunForm({ projectId, workflow, documents, capabilities, 
       </React.Fragment>)}</dl>}
       <ol>{planned.steps.map(step => <li key={step.id}>{workflowLabel(locale, step.operation)} <code>{step.id}</code></li>)}</ol>
       {external && <div className="workflow-external">
-        <p>{t('This run can send selected content to an external service and may incur charges.')}</p>
-        <label className="workflow-checkbox"><input type="checkbox" checked={authorized} disabled={Boolean(busy)}
-          onChange={event => setAuthorized(event.target.checked)} /> {t('Confirm external calls for this run')}</label>
+        {externalReady ? <>
+          <p>{t('This run can send selected content to an external service and may incur charges.')}</p>
+          <ul>{destinations.map(row => <li key={row.stepId}>{destinationLabel(row)}</li>)}</ul>
+          <label className="workflow-checkbox"><input type="checkbox" checked={authorized} disabled={Boolean(busy)}
+            onChange={event => setAuthorized(event.target.checked)} /> {t('Confirm external calls for this run')}</label>
+        </> : <ErrorBox message={t('Cannot verify the external destination. Refresh before sending anything.')} />}
       </div>}
       {hasWorkflowOperation(capabilities, 'start') &&
-        <Button type="button" busy={busy === 'run'} disabled={blocked || missingInput || (external && !authorized)}
+        <Button type="button" busy={busy === 'run'} disabled={blocked || missingInput || (external && (!externalReady || !authorized))}
           onClick={() => void start()}>{t('Start run')}</Button>}
     </section>}
   </section>
@@ -187,13 +237,14 @@ function Decision({ action, onDecide, disabled, projectId, documents }) {
   </section>
 }
 
-export function WorkflowRunDetails({ projectId, runId, documents, capabilities, epoch, onUpdate, visible }) {
+export function WorkflowRunDetails({ projectId, runId, documents, capabilities, epoch, onUpdate, visible, captureRouteVisit }) {
   const locale = useLocale()
   const t = workflowCopy(locale)
   const [tick, setTick] = useState(0)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const updating = useRef(false)
+  const retriesInFlight = useRef(new Map())
   const alive = useRef(false)
   const endpoint = `/projects/${enc(projectId)}/runs/${enc(runId)}`
   const data = useRemote(() => api(endpoint).then(response => response.run), [endpoint, epoch, tick])
@@ -208,7 +259,8 @@ export function WorkflowRunDetails({ projectId, runId, documents, capabilities, 
     let timer
     const schedule = () => {
       clearTimeout(timer)
-      if (!document.hidden) timer = setTimeout(() => setTick(value => value + 1), 1600)
+      if (!document.hidden) timer = setTimeout(() => setTick(value => value + 1),
+        ['paused', 'ready', 'waiting-decision'].includes(run.state) ? 4000 : 1600)
     }
     document.addEventListener('visibilitychange', schedule)
     schedule()
@@ -226,16 +278,37 @@ export function WorkflowRunDetails({ projectId, runId, documents, capabilities, 
   const runDefinition = run.definition?.definition ?? run.definition
   const rawSteps = run.steps ?? {}
   const steps = Array.isArray(rawSteps) ? rawSteps : Object.entries(rawSteps).map(([id, state]) => ({ id, ...state }))
+  const destinations = availableDestinations(run.externalDestinations)
+  function confirmExternal(expected) {
+    if (!hasDestinations(destinations, expected)) {
+      setError(t('Cannot verify the external destination. Refresh before sending anything.'))
+      return false
+    }
+    const scope = destinations.map(destinationLabel).join('\n')
+    return globalThis.confirm(t('Retrying may repeat an external call and may incur charges. Send again?') + '\n\n' + scope)
+  }
   async function act(name, body = {}) {
     if (updating.current || !hasWorkflowOperation(capabilities, name)) return
+    const isCurrent = captureRouteVisit()
     updating.current = true
     setBusy(true)
     setError(null)
+    const retry = name === 'retry' ? retryIntent(projectId, runId, body.stepId, retriesInFlight.current) : null
     try {
-      const { run: updated } = await api(endpoint + '/' + name, { method: 'POST', body })
+      const { run: updated } = await api(endpoint + '/' + name, {
+        method: 'POST', body: retry ? { ...body, idempotencyKey: retry.id } : body,
+      })
+      if (!updated?.id) throw new Error(t('Workflow run is not available.'))
+      if (retry) forgetRetryIntent(retry.key, retriesInFlight.current)
       if (alive.current) {
-        if (updated?.id === runId) data.setValue(updated)
-        setTick(value => value + 1)
+        if (updated.id === runId) {
+          data.setValue(updated)
+          setTick(value => value + 1)
+        } else if (isCurrent()) {
+          // Local retries create a derived run, not a rewrite of the old
+          // history. Move to the accepted result only from the original view.
+          navigate(projectWorkflowPath(projectId, { runId: updated.id }))
+        }
         onUpdate(updated)
       }
     } catch (failure) {
@@ -251,6 +324,9 @@ export function WorkflowRunDetails({ projectId, runId, documents, capabilities, 
       <Button type="button" variant="quiet" disabled={data.loading} onClick={() => setTick(value => value + 1)}>{locale.t('Refresh')}</Button>
     </div>
     <p><code>{run.id}</code> · <RunStatus state={run.state} /></p>
+    {run.priorRunId && <p><a data-ui="text-link" href={`#${projectWorkflowPath(projectId, { runId: run.priorRunId })}`}>
+      {t('View prior run')} <code>{run.priorRunId}</code>
+    </a></p>}
     {run.workflowId && <p><a data-ui="text-link" href={`#${projectWorkflowPath(projectId, { workflowId: run.workflowId, revisionId: run.revisionId })}`}>
       {t('Workflow revision')} <code>{run.revisionId}</code>
     </a></p>}
@@ -263,7 +339,7 @@ export function WorkflowRunDetails({ projectId, runId, documents, capabilities, 
       {controls.resume === true && hasWorkflowOperation(capabilities, 'resume') &&
         <Button type="button" variant="secondary" disabled={busy} onClick={() => {
           const external = controls.resumeConfirmedExternalRequired === true
-          if (!external || globalThis.confirm(t('Retrying may repeat an external call and may incur charges. Send again?')))
+          if (!external || confirmExternal(externalStepIds(steps)))
             void act('resume', external ? { confirmedExternal: true } : undefined)
         }}>{t('Resume run')}</Button>}
     </div>
@@ -271,13 +347,16 @@ export function WorkflowRunDetails({ projectId, runId, documents, capabilities, 
       {steps.map(step => {
         const operation = step.operation ?? runDefinition?.steps?.find(item => item.id === step.id)?.operation
         const attempts = run.attempts?.[step.id] ?? step.attempts ?? []
+        const current = attempts.at(-1)
         const retry = retries.has(step.id)
+        const taskId = current?.taskId ?? step.taskId
+        const state = current?.state ?? step.state ?? (decisions.some(action => action.stepId === step.id) ? 'waiting-decision' : 'queued')
         return <li className="workflow-step" key={step.id}>
           <div className="workflow-step-head">
-            <h4>{operation ? workflowLabel(locale, operation) : step.id}</h4> <RunStatus state={step.state} />
+            <h4>{operation ? workflowLabel(locale, operation) : step.id}</h4> <RunStatus state={state} />
           </div>
-          <ErrorBox message={step.error} />
-          {step.taskId && <a data-ui="text-link" href={`#${projectTaskPath(projectId, step.taskId)}`}>{t('Job details')}</a>}
+          <ErrorBox message={current?.error ?? step.error} />
+          {taskId && <a data-ui="text-link" href={`#${projectTaskPath(projectId, taskId)}`}>{t('Job details')}</a>}
           {attempts.length > 0 && <details>
             <summary>{t('Attempts')} · {attempts.length}</summary>
             <ul>{attempts.map((attempt, index) => <li key={attempt.id ?? index}>
@@ -289,10 +368,9 @@ export function WorkflowRunDetails({ projectId, runId, documents, capabilities, 
           {retry && hasWorkflowOperation(capabilities, 'retry') &&
             <Button type="button" variant="secondary" disabled={busy} onClick={() => {
               const external = externalRetries.has(step.id)
-              if (globalThis.confirm(t(external
-                ? 'Retrying may repeat an external call and may incur charges. Send again?'
-                : 'Retry this step and its affected downstream steps? Existing results will not be overwritten.')))
-                void act('retry', { stepId: step.id, ...(external ? { confirmedExternal: true } : {}) })
+              const confirmed = external ? confirmExternal([step.id]) : globalThis.confirm(
+                t('Retry this step and its affected downstream steps? Existing results will not be overwritten.'))
+              if (confirmed) void act('retry', { stepId: step.id, ...(external ? { confirmedExternal: true } : {}) })
             }}>{t('Retry step')}</Button>}
         </li>
       })}

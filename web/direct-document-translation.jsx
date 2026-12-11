@@ -1,4 +1,6 @@
 import { useLocale } from './interface-locale.jsx'
+import { projectWorkflowPath } from './project-workflow-state.mjs'
+import { ProjectPdfTools } from './project-pdf-tools.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { allPages, api, query } from './client.mjs'
 import { projectDocumentPath } from './navigation.mjs'
@@ -170,8 +172,11 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
       </Select></label>}
       <Button disabled={!canStart} onClick={start}>{resultId ? t('Translate the entire document again') : t('Translate the entire document')}</Button>
       {job && (active.has(job.state) || job.state === 'paused') && has('cancelTask') && <Button variant="secondary" disabled={busy} onClick={() => control('cancel')}>{t('Cancel')}</Button>}
-      {job && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
+      {job && !job.workflowAttempt && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
     </div>
+    {job?.workflowAttempt && <p><a data-ui="text-link" href={`#${projectWorkflowPath(projectId,
+      { runId: job.workflowAttempt.runId })}`}>{t('Open workflow run')}</a></p>}
+    {document.format === 'pdf' && has('getProjectPdfTools') && <ProjectPdfTools projectId={projectId} docId={docId} available />}
     {!chosenService && has('getSettings') && !settings?.loading && <p className="hint"><a href="#/services" data-ui="text-link">{t('Set up a translation service in Services first.')}</a></p>}
     {sameLanguage && <p className="hint">{t('Target language must differ from the source.')}</p>}
     {document.translatableCount === 0 && <p className="hint">{t('This document has no translatable body text.')}</p>}

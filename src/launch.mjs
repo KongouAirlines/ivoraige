@@ -71,11 +71,15 @@ export function openBrowser(url) {
 
 export async function launch({ dataDir = defaultDataDirectory(), open = true, port = 0,
   appRoot = process.env.IVORAIGE_APP_ROOT ?? (isSea() ? dirname(process.execPath) : resolve(import.meta.dirname, '..')),
-  components = {}, opener = openBrowser, pairWindow, stderr = process.stderr, registryRoot } = {}) {
+  components = {}, opener = openBrowser, pairWindow, stderr = process.stderr, registryRoot,
+  pdfTools = process.env.IVORAIGE_PDF_TOOLS_PYTHON ? {
+    command: process.env.IVORAIGE_PDF_TOOLS_PYTHON,
+    ...(process.env.IVORAIGE_PDF_TOOLS_RUNNER ? { args: [process.env.IVORAIGE_PDF_TOOLS_RUNNER] } : {}),
+  } : undefined } = {}) {
   await mkdir(dataDir, { recursive: true })
   dataDir = await realpath(dataDir)
   const app = await startHost({ store: join(dataDir, 'store.sqlite'), settingsDir: join(dataDir, 'settings'),
-    components: { directory: join(dataDir, 'components'), ...components }, registryRoot },
+    components: { directory: join(dataDir, 'components'), ...components }, registryRoot, pdfTools },
     { useResidentConfig: typeof pairWindow === 'function' && !Object.keys(components).length })
   let pairing
   try {

@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createPdfTools } from '../src/adapters/pdf-tools.mjs'
+import { Context, Storage, StorageSqlite, StorageDomain, JobsLocal } from '../dist/dsh.mjs'
+import { Records } from '../src/records.mjs'
+import { inspectRetentionDomain } from '../src/retention-domain.mjs'
+import { Pdf } from '../src/adapters/pdf.mjs'
+import { Parse } from '../src/parse.mjs'
+import { Outputs } from '../src/outputs.mjs'
+import { Exporter } from '../src/export.mjs'
+import { SettingsPages } from '../src/settings-pages.mjs'
+import { Tasks } from '../src/tasks.mjs'
+import { ProjectPdfTools } from '../src/project-pdf-tools.mjs'
 
 const python = process.env.IVORAIGE_PDF_TOOLS_TEST_PYTHON || 'python'
 function command(executable, args) {
@@ -165,4 +176,121 @@ test('real local OCR adds searchable aligned text without replacing scanned imag
     }
     assert.deepEqual(await readFile(sourceFile), source)
   }
+})
+
+test('project PDF preflight is read-only and managed output resumes with the same frozen parameters after SQLite reopen', {
+  skip: !hasPypdf && 'Optional pypdf 6.x unavailable',
+}, async t => {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'ivoraige-p11-durable-'))
+  const store = join(dir, 'records.sqlite')
+  const storage = join(dir, 'pdf-originals')
+  const exports = join(dir, 'export-artifacts')
+  const original = directoryPdf()
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+  const sourceDigest = sha(original)
+  const path = join(storage, 'sources', `${sha(store)}-${sourceDigest}.pdf`)
+  await mkdir(join(storage, 'sources'), { recursive: true })
+  await writeFile(path, original, { flag: 'wx' })
+  const contexts = new Set()
+  t.after(async () => {
+    for (const ctx of contexts) await ctx.fiber.dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+  async function start({ configured = true } = {}) {
+    const ctx = new Context()
+    contexts.add(ctx)
+    const gate = inspectRetentionDomain(store)
+    await ctx.plugin(Outputs)
+    await ctx.plugin(Parse)
+    await ctx.plugin(SettingsPages)
+    await ctx.plugin(JobsLocal, { maxConcurrentJobsPerOwner: 1 })
+    await ctx.plugin(Storage)
+    await ctx.plugin(StorageSqlite, { path: store })
+    await ctx.plugin(StorageDomain, { backend: 'sqlite' })
+    await ctx.plugin(Records, {
+      storageVersion: gate.version, activateRetention: gate.activateRetention,
+      activatePromptTrace: gate.activatePromptTrace, activateProjects: gate.activateProjects,
+      activateDirectTranslation: gate.activateDirectTranslation,
+    })
+    // Real BabelDOC source-output adapter performs original path/digest checks.
+    // The fixture is a previously saved source binding; nothing starts BabelDOC.
+    await ctx.plugin(Pdf, { directory: storage, storePath: store, command: 'no-babeldoc-process-needed' })
+    await ctx.plugin(Exporter, { root: exports })
+    await ctx.plugin(Tasks)
+    const tasks = ctx.get('ivoraige.tasks')
+    await tasks.ready
+    if (configured) await ctx.plugin(ProjectPdfTools, { command: python })
+    return { ctx, tasks, records: ctx.get('ivoraige.records'), pdf: ctx.get('ivoraige.projectPdfTools'),
+      outputs: ctx.get('ivoraige.outputs') }
+  }
+  const first = await start()
+  const { id: project } = await first.records.createProject('PDF tools')
+  const { id: other } = await first.records.createProject('Another project')
+  const { document } = await first.records.persistParsed({}, {
+    projectId: project, sourceId: 'fixture-source', language: 'en', origin: 'manual',
+  }, {
+    format: 'pdf', title: 'PDF source with printed labels', sourceAdapterId: 'babeldoc',
+    sourceAdapterVersion: '0.1.0', bindingSchemaVersion: 1, availableOutputs: ['pdf'],
+    sourceBinding: { adapterId: 'babeldoc', sourceDigest, sourcePath: path },
+    units: [{ kind: 'body', sourceText: 'Cover', translatable: true }],
+  })
+  const scope = { binding: { adapterId: 'babeldoc' }, provenance: document, contentMode: 'source' }
+  assert.deepEqual(first.outputs.listAdapters(scope), ['pdf'])
+  assert.equal(first.outputs.get('pdf', scope).id, 'pdf')
+  await assert.rejects(first.pdf.inspect(other, document.id), { code: 'NOT_FOUND' })
+  await assert.rejects(first.pdf.suggest(project, document.id, { tocPages: [3], command: 'anything' }),
+    { code: 'INVALID_ARGUMENT' })
+  const preflight = await first.pdf.inspect(project, document.id)
+  assert.equal(preflight.sourceDigest, sourceDigest)
+  assert.equal(preflight.pageCount, 3)
+  const suggestions = await first.pdf.suggest(project, document.id, { tocPages: [2, 3] })
+  assert.deepEqual(suggestions.entries, toc.slice(0, 2))
+  assert.deepEqual(first.records.listSnapshots(document.id), [])
+  assert.deepEqual(first.records.listArtifacts(document.id), [])
+  await assert.rejects(first.pdf.submit(project, document.id, { tool: 'bookmarks', entries: toc, out: path }),
+    { code: 'INVALID_ARGUMENT' })
+  await assert.rejects(first.tasks.exportDocument(document.id, {
+    contentMode: 'source', outputs: [{ format: 'pdf', adapterId: 'pdf-bookmarks', parameters: { entries: toc }, out: path }],
+  }), { code: 'PRECONDITION_FAILED' })
+  assert.deepEqual(first.records.listSnapshots(document.id), [])
+  first.tasks.scheduling = true
+  const submitted = await first.pdf.submit(project, document.id, {
+    tool: 'bookmarks', entries: toc, sourceDigest: preflight.sourceDigest,
+  })
+  const paused = await first.tasks.pause(submitted.taskId)
+  assert.equal(paused.state, 'paused')
+  const originalParameters = paused.outputs[0].parameters
+  assert.equal(originalParameters.sourceDigest, sourceDigest)
+  assert.equal(originalParameters.entries[2].level, 2)
+  first.tasks.scheduling = false
+  await first.ctx.fiber.dispose()
+  contexts.delete(first.ctx)
+
+  const missingRuntime = await start({ configured: false })
+  assert.ok(!missingRuntime.pdf)
+  await assert.rejects(missingRuntime.tasks.resume(submitted.taskId), { code: 'COMPONENT_MISSING' })
+  await missingRuntime.ctx.fiber.dispose()
+  contexts.delete(missingRuntime.ctx)
+
+  const reopened = await start()
+  assert.deepEqual(reopened.records.getProjectTask(project, submitted.taskId).outputs[0].parameters, originalParameters)
+  await reopened.tasks.resume(submitted.taskId)
+  const done = await reopened.tasks.wait(submitted.taskId)
+  assert.equal(done.state, 'succeeded', JSON.stringify(done.error))
+  assert.equal(done.stats.llmCalls, 0)
+  assert.equal(done.snapshotId, submitted.snapshotId)
+  const [artifact] = reopened.records.listArtifacts(document.id)
+  assert.equal(artifact.adapterId, 'pdf-bookmarks')
+  assert.equal(artifact.taskId, submitted.taskId)
+  assert.equal(artifact.snapshotId, submitted.snapshotId)
+  assert.equal(artifact.contentMode, 'source')
+  assert.equal(artifact.managedFile, true)
+  assert.ok(artifact.path.startsWith(exports))
+  assert.notEqual(artifact.path, path)
+  assert.deepEqual(await readFile(path), original)
+  const bytes = await readFile(artifact.path)
+  assert.equal(artifact.fileDigest, sha(bytes))
+  if (available(python, ['-c', 'import fitz'])) assert.deepEqual(JSON.parse(command(python, ['-c',
+    'import fitz,json,sys; print(json.dumps(fitz.open(sys.argv[1]).get_toc()))', artifact.path])),
+  [[1, 'Preface', 2], [1, '1 Chapter', 3], [2, '1.1 Detail', 3]])
 })

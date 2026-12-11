@@ -1,4 +1,6 @@
 import { useLocale } from './interface-locale.jsx'
+import { ProjectTermsPanel } from './project-terms.jsx'
+import { ProjectBatchOutput } from './project-batch-output.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { api, allPages } from './client.mjs'
 import { navigate, projectDocumentPath, projectPath, projectTaskPath } from './navigation.mjs'
@@ -82,6 +84,7 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
   const locale = useLocale()
   const { t } = locale
   const tw = workflowCopy(locale)
+  const projectOperation = id => capabilities?.operations?.some(operation => operation.id === id && operation.available)
   const showWorkflowView = hasWorkflowOperation(capabilities, 'list')
   const workflowSelection = showWorkflowView && !taskId ? projectWorkflowLocation(path) : null
   const [tick, setTick] = useState(0)
@@ -137,6 +140,8 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
       <h2 className="project-section-title">{t('Documents')}</h2>
       {documents.length ? <div className="doc-grid">{documents.map(doc =>
         <DocumentCard key={doc.id} doc={doc} projectId={id} />)}</div> : <p className="muted">{t('No documents yet.')}</p>}
+      {!taskId && <ProjectBatchOutput key={id} projectId={id} documents={documents} tasks={tasks}
+        canExport={projectOperation('exportDocument')} onAdmitted={refresh} />}
       <div className="project-ingest">
         <section aria-label={t('Import document')}>
           <h3>{t('Import document')}</h3>
@@ -145,6 +150,8 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
         </section>
       </div>
     </section>
+    {!taskId && projectOperation('getProjectTerms') && <ProjectTermsPanel key={id} projectId={id}
+      documents={documents} epoch={epoch} onDirtyChange={onWorkspaceDirtyChange} />}
     <section className="project-section" aria-label={t('Project tasks')}>
       <h2 ref={taskHeading} className="project-section-title" tabIndex={-1}>{t('Tasks and recovery')}</h2>
       {taskId && <ProjectTask key={taskId} projectId={id} taskId={taskId} epoch={`${epoch}:${tick}`}

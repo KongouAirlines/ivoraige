@@ -32,6 +32,7 @@ import { Welcome } from './welcome.jsx'
 import { OrdinaryTranslation } from './ordinary-translation.jsx'
 import { DirectDocumentTranslation } from './direct-document-translation.jsx'
 import { ProjectDocument } from './project-document-review.jsx'
+import { projectWorkflowPath } from './project-workflow-state.mjs'
 import { Projects, ProjectDetail } from './projects.jsx'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { Brand, WorkspaceNav } from './workspace-nav.jsx'
@@ -172,7 +173,7 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
             {t('Pause')}
           </Button>
         )}
-        {!readOnly && ['paused', 'failed'].includes(task.state) && task.kind !== 'import' && (
+        {!readOnly && !task.workflowAttempt && ['paused', 'failed'].includes(task.state) && task.kind !== 'import' && (
           <Button variant="secondary" busy={busy} onClick={() => action('resume')}>
             {t('Resume')}
           </Button>
@@ -186,6 +187,9 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
           <Button variant="quiet" busy={busy} onClick={() => action('cancel')}>
             {t('Cancel')}
           </Button>
+        )}
+        {projectId && task.workflowAttempt && (
+          <a data-ui="text-link" href={`#${projectWorkflowPath(projectId, { runId: task.workflowAttempt.runId })}`}>{t('Open workflow run')}</a>
         )}
         {projectId && task.error?.unitId && task.docId && task.mode !== 'direct' && (
           <a data-ui="text-link" href={`#${projectDocumentPath(projectId, task.docId, { review: true, unit: task.error.unitId })}`}>{t('View failed segment →')}</a>

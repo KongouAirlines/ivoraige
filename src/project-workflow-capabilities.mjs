@@ -14,6 +14,15 @@ export function workflowAdapters(ctx) {
   const currentTerms = async projectId =>
     await ctx.get('ivoraige.projectTerms')?.freezeProject({ projectId }) ?? null
   const currentModel = params => model()?.freezeAdmission?.({ modelRef: params.modelRef }) ?? null
+  function disclosedEndpoint(admission) {
+    const raw = model()?.route?.(admission.provider)?.baseURL
+    try {
+      const url = new URL(raw)
+      if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash)
+        return url.href
+    } catch {}
+    fail('PRECONDITION_FAILED', 'The translation endpoint could not be verified; configure an explicit service address')
+  }
 
   function document(projectId, id) {
     const record = records.record(id)
@@ -51,7 +60,7 @@ export function workflowAdapters(ctx) {
     return {
       sourceExport: { available: canExport, version: '1', effect: 'local', title: 'Export structured source',
         inputs: { document: 'document' }, outputs: { artifact: 'artifact' }, parameterFields: [format], validateParams: validFormat },
-      directTranslate: { available: typeof model()?.freezeAdmission === 'function', version: '1', effect: 'external',
+      directTranslate: { available: typeof model()?.freezeAdmission === 'function' && typeof ctx.get('llm')?.prepareCall === 'function', version: '1', effect: 'external',
         title: 'Direct translation', inputs: { document: 'document' }, outputs: { translation: 'translation' },
         parameterFields: [{ ...parameter('targetLang', 'language'), templateSafe: true }, parameter('modelRef', 'model')],
         validateParams: p => {
@@ -89,20 +98,20 @@ export function workflowAdapters(ctx) {
       if (step.operation !== 'directTranslate') return { implementation: step.capability.version }
       const admission = currentModel(step.params)
       if (!admission) fail('PRECONDITION_FAILED', 'Configure a translation service before running this workflow')
-      return { implementation: step.capability.version, model: admission, terms: await currentTerms(projectId) }
+      return { implementation: step.capability.version, model: admission, endpoint: disclosedEndpoint(admission), terms: await currentTerms(projectId) }
     },
-    async dispatch(projectId, action) {
+    async dispatch(projectId, action, workflowAttempt) {
       const { operation, inputs, params, frozen } = action
       if (operation === 'sourceExport') {
         checkDocument(projectId, inputs.document)
-        return tasks.exportDocument(inputs.document.id, { contentMode: 'source', outputs: [{ format: params.format ?? 'md' }] })
+        return tasks.exportDocument(inputs.document.id, { contentMode: 'source', workflowAttempt, outputs: [{ format: params.format ?? 'md' }] })
       }
       if (operation === 'directTranslate') {
         const record = checkDocument(projectId, inputs.document)
         if (record.document.language === params.targetLang) fail('INVALID_ARGUMENT', 'Choose a different target language')
         const ops = ctx.get('ivoraige.operations')
         return ops.withModelAdmission(() => tasks.submit(inputs.document.id, {
-          targetLang: params.targetLang, mode: 'direct', modelRef: params.modelRef,
+          targetLang: params.targetLang, mode: 'direct', modelRef: params.modelRef, workflowAttempt,
           expectedModelAdmission: frozen.model, expectedTermsSnapshot: frozen.terms,
         }))
       }
@@ -110,7 +119,7 @@ export function workflowAdapters(ctx) {
         const { task, ref } = directResult(projectId, inputs.translation.id)
         if (inputs.translation.version !== ref.version) fail('PRECONDITION_FAILED', 'Translation reference changed')
         return tasks.exportDocument(task.docId, { contentMode: 'direct-translation', targetLang: task.targetLang,
-          translationTaskId: task.id, outputs: [{ format: params.format ?? 'md' }] })
+          translationTaskId: task.id, workflowAttempt, outputs: [{ format: params.format ?? 'md' }] })
       }
       fail('COMPONENT_MISSING', 'Workflow capability has no installed dispatch adapter')
     },

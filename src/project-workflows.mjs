@@ -341,8 +341,18 @@ export function createProjectWorkflows({
         return () => view(run)
       })
     },
-    async retryStep(projectId, runId, { stepId, confirmedExternal = false } = {}) {
+    async retryStep(projectId, runId, { stepId, confirmedExternal = false, idempotencyKey } = {}) {
+      if (typeof idempotencyKey !== 'string' || !idempotencyKey || !workflowKey('r.' + idempotencyKey))
+        throw invalidWorkflow('A valid workflow retry request ID is required')
+      if (typeof confirmedExternal !== 'boolean') throw invalidWorkflow('Invalid external confirmation')
+      const key = 'retry.' + idempotencyKey
+      const request = createHash('sha256').update(jsonKey({ runId, stepId, confirmedExternal })).digest('hex')
       return write(projectId, state => {
+        const existing = own(state.requests, key)
+        if (existing) {
+          if (existing.request !== request) conflict('Workflow retry request ID is already used for a different retry')
+          return view(getRun(state, existing.runId))
+        }
         const original = getRun(state, runId), step = original.steps.find(step => step.id === stepId)
         if (!step) missing('Workflow step', stepId)
         if (!finished.has(latest(original, stepId)?.state)) conflict('Only a settled workflow step can be rerun', { stepId })
@@ -363,6 +373,7 @@ export function createProjectWorkflows({
           updatedAt: at, attempts: Object.fromEntries(original.steps.filter(candidate => !invalidated.has(candidate.id))
             .map(candidate => [candidate.id, [{ ...snapshot(latest(original, candidate.id)), reusedFromRunId: runId }]])) }
         state.runs[id] = run
+        state.requests[key] = { request, runId: id }
         return view(run)
       })
     },

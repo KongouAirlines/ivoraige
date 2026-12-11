@@ -174,7 +174,16 @@ test('local rerun is derived, retains unaffected results and does not rewrite ol
   await service.decide('proj.1', run.id, { stepId: 'choose', choice: 'fast', actor: 'owner' })
   await succeed(service, run, 'translatedOutput', { artifact: ref('artifact', 'a.2') })
   const old = await service.getRun('proj.1', run.id)
-  const derived = await service.retryStep('proj.1', run.id, { stepId: 'translatedOutput' })
+  const retryRequest = { stepId: 'translatedOutput', idempotencyKey: 'retry.1' }
+  const [derived, replay] = await Promise.all([
+    service.retryStep('proj.1', run.id, retryRequest),
+    service.retryStep('proj.1', run.id, retryRequest),
+  ])
+  assert.equal(derived.id, replay.id)
+  assert.equal((await service.list('proj.1')).runs.filter(row => row.priorRunId === run.id).length, 1)
+  await assert.rejects(service.retryStep('proj.1', run.id, { ...retryRequest, stepId: 'sourceOutput' }), /different retry/)
+  await assert.rejects(service.retryStep('proj.1', run.id, { ...retryRequest, confirmedExternal: true }), /different retry/)
+  await assert.rejects(service.retryStep('proj.1', run.id, { stepId: 'translatedOutput' }), /request ID is required/)
   assert.notEqual(derived.id, run.id)
   assert.equal(derived.priorRunId, run.id)
   assert.deepEqual(derived.actions.map(a => a.stepId), ['translatedOutput'])
@@ -182,7 +191,14 @@ test('local rerun is derived, retains unaffected results and does not rewrite ol
   const { result } = await succeed(service, derived, 'translatedOutput', { artifact: ref('artifact', 'a.3') })
   assert.deepEqual(result.outputs, { source: ref('artifact', 'a.1'), translation: ref('artifact', 'a.3') })
   assert.deepEqual(await service.getRun('proj.1', run.id), old)
-  await assert.rejects(service.retryStep('proj.1', run.id, { stepId: 'fast' }), /requires confirmation/)
+  const reopened = await service.retryStep('proj.1', run.id, retryRequest)
+  assert.equal(reopened.id, result.id)
+  assert.equal(reopened.state, 'succeeded')
+  await assert.rejects(service.retryStep('proj.1', run.id, { stepId: 'fast', idempotencyKey: 'retry.external' }), /requires confirmation/)
+  const confirmed = { stepId: 'fast', idempotencyKey: 'retry.external', confirmedExternal: true }
+  const paidCandidate = await service.retryStep('proj.1', run.id, confirmed)
+  assert.equal((await service.retryStep('proj.1', run.id, confirmed)).id, paidCandidate.id)
+  assert.deepEqual(paidCandidate.actions.map(action => action.stepId), ['fast'])
 })
 
 test('cancel and pause prevent admission without losing an existing task link or its real completion', async () => {

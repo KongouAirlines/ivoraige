@@ -47,17 +47,17 @@ function BindingSelect({ label, choices, value, onChange, output = false, disabl
   </label>
 }
 
-function ParamField({ field, value, onChange, disabled }) {
+export function WorkflowParameterField({ field, value, onChange, disabled, label: displayLabel }) {
   const locale = useLocale()
   const t = workflowCopy(locale)
-  const label = workflowLabel(locale, field.name, field.labels)
+  const label = displayLabel ?? workflowLabel(locale, field.name, field.labels)
   const choices = field.options ?? field.enum ?? field.values
   const readValue = value ?? field.default
   if (Array.isArray(choices)) return <label className="workflow-field"><span>{label}</span>
     <Select value={readValue == null ? '' : JSON.stringify(readValue)} disabled={disabled} onChange={event => {
       onChange(event.target.value === '' ? undefined : JSON.parse(event.target.value))
     }}>
-      {(!field.required || readValue == null) && <option value="">{t('Choose a value')}</option>}
+      {(!field.required || readValue == null) && <option value="">{t(field.type === 'model' && !field.required ? 'Use the configured default service' : 'Choose a value')}</option>}
       {choices.map(option => {
         const candidate = option?.value ?? option
         return <option key={JSON.stringify(candidate)} value={JSON.stringify(candidate)}>
@@ -131,7 +131,7 @@ function StepEditor({ definition, step, index, descriptors, onUpdate, disabled }
         <dt>{t('Output')} · {workflowLabel(locale, name)}</dt><dd>{workflowLabel(locale, typeof type === 'string' ? type : type.type)}</dd>
       </React.Fragment>)}
     </dl>}
-    {fields.map(field => <ParamField key={field.name} field={field} value={step.params?.[field.name]} disabled={disabled}
+    {fields.map(field => <WorkflowParameterField key={field.name} field={field} value={step.params?.[field.name]} disabled={disabled}
       onChange={value => onUpdate(updateStep(definition, step.id, current => {
         const params = { ...current.params }
         if (value === undefined) delete params[field.name]
