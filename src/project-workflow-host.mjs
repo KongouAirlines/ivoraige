@@ -113,11 +113,12 @@ export class ProjectWorkflowHost extends Service {
   async resume(projectId, runId, input) {
     await this.serialize(projectId, runId, async () => {
       await this.reconcileLink(projectId, runId, true)
-      const resumed = await this.flows.resumeRun(projectId, runId)
+      const run = await this.flows.getRun(projectId, runId)
+      if (run.control === 'canceled') throw new KernelError('CONFLICT', 'A canceled workflow cannot be resumed')
       const key = this.key(projectId, runId)
       if (this.live.has(key)) return
-      for (const step of resumed.steps) {
-        const attempt = resumed.attempts[step.id]?.at(-1)
+      for (const step of run.steps) {
+        const attempt = run.attempts[step.id]?.at(-1)
         if (attempt?.state !== 'running') continue
         if (!attempt.taskId) {
           await this.flows.recoverUnattached(projectId, runId, { stepId: step.id, attemptId: attempt.id })
@@ -134,11 +135,13 @@ export class ProjectWorkflowHost extends Service {
             await this.ctx.get('ivoraige.operations').withModelAdmission(() => this.tasks.resume(task.id, { workflowAttempt: task.workflowAttempt }))
             task = this.records.getProjectTask(projectId, task.id)
           }
+          await this.flows.resumeRun(projectId, runId)
           this.watch(projectId, runId, step, attempt.id, task.id, input.confirmedExternal === true)
           return
         }
         await this.settle(projectId, runId, step, attempt.id, task)
       }
+      await this.flows.resumeRun(projectId, runId)
       await this.advance(projectId, runId, input.confirmedExternal === true)
     })
     return this.get(projectId, runId)
@@ -146,11 +149,13 @@ export class ProjectWorkflowHost extends Service {
   async cancel(projectId, runId) {
     await this.serialize(projectId, runId, async () => {
       await this.reconcileLink(projectId, runId, true)
-      const { activeTasks } = await this.flows.cancelRun(projectId, runId)
-      for (const { taskId } of activeTasks) {
+      const { activeTasks, steps } = await this.flows.cancelRun(projectId, runId)
+      for (const { stepId, attemptId, taskId } of activeTasks) {
         const task = this.records.getProjectTask(projectId, taskId)
-        if (!terminalTask.has(task.state)) await this.tasks.cancel(task.id)
+        const final = terminalTask.has(task.state) ? task : await this.tasks.cancel(taskId)
+        await this.settle(projectId, runId, steps.find(step => step.id === stepId), attemptId, final)
       }
+      this.live.delete(this.key(projectId, runId))
     })
     return this.get(projectId, runId)
   }

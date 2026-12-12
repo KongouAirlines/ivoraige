@@ -201,6 +201,36 @@ test('local rerun is derived, retains unaffected results and does not rewrite ol
   assert.deepEqual(paidCandidate.actions.map(action => action.stepId), ['fast'])
 })
 
+test('rerunning one failed branch leaves another failed branch and its unstarted export untouched', async () => {
+  const { service } = fixture()
+  const branches = { inputs: definition.inputs, steps: [
+    ...definition.steps.filter(row => ['parse', 'fast', 'careful'].includes(row.id)),
+    step('outputFast', 'exportTranslation', { source: from('fast', 'translation') }),
+    step('outputCareful', 'exportTranslation', { source: from('careful', 'translation') }),
+  ], outputs: { fast: from('outputFast', 'artifact'), careful: from('outputCareful', 'artifact') } }
+  const wf = await service.save('proj.1', { name: 'Two output branches', definition: branches })
+  const run = await service.createRun('proj.1', { workflowId: wf.id, inputs: { source: ref('document', 'doc.1') } })
+  await succeed(service, run, 'parse', { parsed: ref('structure', 's.1') })
+  for (const stepId of ['fast', 'careful']) {
+    const { attempt } = await service.beginStep('proj.1', run.id, { stepId, confirmedExternal: true })
+    await service.finishStep('proj.1', run.id, { stepId, attemptId: attempt.id, state: 'unknown' })
+  }
+  const before = await service.getRun('proj.1', run.id)
+  const retry = await service.retryStep('proj.1', run.id, {
+    stepId: 'fast', confirmedExternal: true, idempotencyKey: 'just-fast',
+  })
+  assert.deepEqual(retry.actions.map(x => x.stepId), ['fast'])
+  assert.equal(retry.attempts.outputCareful, undefined)
+  assert.deepEqual(retry.attempts.careful[0], { ...before.attempts.careful[0], reusedFromRunId: before.id })
+  await succeed(service, retry, 'fast', { translation: ref('translation', 't.1') }, true)
+  const { result } = await succeed(service, retry, 'outputFast', { artifact: ref('artifact', 'a.1') })
+  assert.deepEqual(result.outputs, { fast: ref('artifact', 'a.1') })
+  assert.equal(result.attempts.outputCareful, undefined)
+  assert.equal(result.state, 'unknown')
+  assert.deepEqual(result.actions, [])
+  assert.deepEqual(await service.getRun('proj.1', run.id), before)
+})
+
 test('cancel and pause prevent admission without losing an existing task link or its real completion', async () => {
   const { service, start } = fixture()
   const run = await start(['source'])

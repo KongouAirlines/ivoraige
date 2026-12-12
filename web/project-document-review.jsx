@@ -36,27 +36,35 @@ function ArtifactItem({ artifact }) {
   )
 }
 
-export function ProjectDocument({ location, epoch, interactive, dataDomainRef, capabilities, onWorkspaceDirtyChange, requestedUnit, requestedTargetLang, PdfCoverage, TaskCard }) {
+export function ProjectDocument({ location, epoch, interactive, dataDomainRef, capabilities, onWorkspaceDirtyChange, requestedUnit, PdfCoverage, TaskCard }) {
   const { t } = useLocale()
-  const { documentId, projectId } = location
+  const { documentId, projectId, directTaskId } = location
   const data = useRemote(async () => {
     const { document } = await api('/documents/' + encodeURIComponent(documentId))
-    return { projectId, documentId, document: document?.projectId === projectId ? document : null }
-  }, [projectId, documentId, epoch])
-  const owned = data.value?.projectId === projectId && data.value.documentId === documentId ? data.value : null
-  if (owned?.document) return <Workbench docId={documentId} projectId={projectId}
+    const key = { projectId, documentId, directTaskId }
+    if (document?.projectId !== projectId) return { ...key, document: null }
+    if (!directTaskId) return { ...key, document }
+    const { task } = await api(`/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(directTaskId)}`)
+    if (task?.id !== directTaskId || task.docId !== documentId || task.kind !== 'translate' || task.mode !== 'direct' ||
+        !task.targetLang || task.targetLang === 'auto')
+      return { ...key, document, invalidDirectTask: true }
+    return { ...key, document, task }
+  }, [projectId, documentId, directTaskId, epoch])
+  const row = data.value
+  const owned = row?.projectId === projectId && row.documentId === documentId && row.directTaskId === directTaskId ? row : null
+  if (owned?.document && !owned.invalidDirectTask) return <Workbench docId={documentId} projectId={projectId}
     document={owned.document} epoch={epoch} interactive={interactive}
     dataDomainRef={dataDomainRef} capabilities={capabilities} onWorkspaceDirtyChange={onWorkspaceDirtyChange}
-    requestedUnit={requestedUnit} requestedTargetLang={requestedTargetLang}
-    directTaskId={location.directTaskId} PdfCoverage={PdfCoverage} TaskCard={TaskCard} />
+    requestedUnit={requestedUnit} routeTarget={owned.task?.targetLang}
+    directTaskId={directTaskId} directTaskReady={owned.task?.state === 'succeeded'} PdfCoverage={PdfCoverage} TaskCard={TaskCard} />
   return <main className="page" aria-label={t('Project documents')}>
     <a data-ui="text-link" href={`#${projectPath(projectId)}`}>{t('Back to project')}</a>
-    {data.error || owned ? <ErrorBox message={t('This document is not in this project.')} /> : <p role="status">{t('Loading document…')}</p>}
+    {data.error || owned ? <ErrorBox message={data.error?.message ?? t(owned?.invalidDirectTask ? 'This result is not available.' : 'This document is not in this project.')} /> : <p role="status">{t('Loading document…')}</p>}
   </main>
 }
 
 function Workbench({ docId, projectId, document: record, epoch, interactive = true, dataDomainRef,
-  capabilities, onWorkspaceDirtyChange, requestedUnit, requestedTargetLang, directTaskId, PdfCoverage, TaskCard }) {
+  capabilities, onWorkspaceDirtyChange, requestedUnit, routeTarget, directTaskId, directTaskReady, PdfCoverage, TaskCard }) {
   const { t, date: fmt, languageName } = useLocale()
   const document = { value: record }
   const preferenceKey = dataDomainRef ? 'ivoraige.review.' + JSON.stringify([dataDomainRef, projectId, docId]) : null
@@ -64,9 +72,6 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
     try { return JSON.parse(preferenceKey ? readPreference(preferenceKey) : null) }
     catch { return null }
   })
-  const routeTarget = directTaskId && typeof requestedTargetLang === 'string' &&
-    /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(requestedTargetLang) && requestedTargetLang !== 'auto'
-    ? requestedTargetLang : null
   const standardTargets = record.format === 'pdf'
     ? (record.language === 'en' ? ['zh-CN', 'zh'] : ['en']) : ['zh-CN', 'zh', 'en']
   const targetChoices = routeTarget ? [...new Set([routeTarget, ...standardTargets])] : standardTargets
@@ -262,7 +267,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
   const save = () => canSave && act('save', () => saveDraft(captureEdit()))
 
   const useDirectSuggestion = () => {
-    if (!directTaskId || !currentUnit?.translatable) return
+    if (!directTaskReady || !currentUnit?.translatable) return
     if (dirtyRef.current && !window.confirm(t('Replace the unsaved edit with the direct result?'))) return
     const edit = captureEdit()
     void act('load-direct', async () => {
@@ -708,7 +713,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                   >
                     翻译此段
                   </Button>
-                  {directTaskId && (!routeTarget || routeTarget === targetLang) && <Button variant="secondary"
+                  {directTaskReady && routeTarget === targetLang && <Button variant="secondary"
                     busy={!!busy} disabled={!currentUnit.translatable} onClick={useDirectSuggestion}>
                     {t('Use direct result in editor')}
                   </Button>}

@@ -362,17 +362,24 @@ export function createProjectWorkflows({
         const invalidated = new Set([stepId])
         for (const candidate of original.steps)
           if (candidate.dependencies.some(dep => invalidated.has(dep))) invalidated.add(candidate.id)
-        // Never copy in-flight or unsettled work to another run; doing so would
-        // let two independent advances send the same operation.
-        for (const candidate of original.steps)
-          if (!invalidated.has(candidate.id) && !finished.has(latest(original, candidate.id)?.state))
-            conflict('Other retained steps must first settle', { stepId: candidate.id })
+        // A never-started descendant of a retained failure stays blocked;
+        // it has no attempt to copy and cannot be dispatched by this retry.
+        const retainedBlocked = new Set()
+        for (const candidate of original.steps) {
+          if (invalidated.has(candidate.id)) continue
+          const attempt = latest(original, candidate.id)
+          if (attempt && finished.has(attempt.state)) continue
+          const blocked = candidate.dependencies.some(dep => !invalidated.has(dep) &&
+            (retainedBlocked.has(dep) || ['failed', 'unknown', 'canceled'].includes(latest(original, dep)?.state)))
+          if (!attempt && blocked) retainedBlocked.add(candidate.id)
+          else conflict('Other retained steps must first settle', { stepId: candidate.id })
+        }
         if (original.steps.some(candidate => invalidated.has(candidate.id) && latest(original, candidate.id)?.state === 'running'))
           conflict('An affected workflow step is still running', { stepId })
         const at = clock(), id = makeId('flow-run')
         const run = { ...snapshot(original), id, priorRunId: runId, rerunFromStepId: stepId, control: 'enabled', createdAt: at,
-          updatedAt: at, attempts: Object.fromEntries(original.steps.filter(candidate => !invalidated.has(candidate.id))
-            .map(candidate => [candidate.id, [{ ...snapshot(latest(original, candidate.id)), reusedFromRunId: runId }]])) }
+          updatedAt: at, attempts: Object.fromEntries(original.steps.filter(candidate => !invalidated.has(candidate.id) &&
+            finished.has(latest(original, candidate.id)?.state)).map(candidate => [candidate.id, [{ ...snapshot(latest(original, candidate.id)), reusedFromRunId: runId }]])) }
         state.runs[id] = run
         state.requests[key] = { request, runId: id }
         return view(run)

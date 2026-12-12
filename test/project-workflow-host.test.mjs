@@ -114,13 +114,20 @@ test('a transient workflow link failure repairs the exact admitted Task in the s
   }
 })
 
-test('real workflow exposes the configured destination, rejects stale consent and exports without extra model calls', async () => {
+test('real workflow guards destinations, exports without model, and retries only the selected failed branch', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-flow-provider-'))
   const requests = []
+  let failNext = 0
   const server = createServer(async (request, response) => {
     let body = ''
     for await (const chunk of request) body += chunk
     requests.push(JSON.parse(body))
+    if (failNext > 0) {
+      failNext--
+      response.writeHead(400, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: { message: 'fixture rejection' } }))
+      return
+    }
     const events = [
       { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] },
       { choices: [{ index: 0, delta: { content: '受控译文。' }, finish_reason: null }] },
@@ -171,6 +178,34 @@ test('real workflow exposes the configured destination, rejects stale consent an
     assert.equal(output.contentMode, 'direct-translation')
     assert.equal((await invoke('startProjectWorkflowRun', params)).run.id, run.id)
     assert.equal(requests.length, 1)
+
+    // Both independent branches fail, then only one is selected for retry.
+    const branches = ['zh-CN', 'ja'].flatMap((targetLang, i) => [
+      { id: 'translate' + i, operation: 'directTranslate', bindings: { document: input }, params: { targetLang } },
+      { id: 'output' + i, operation: 'directExport',
+        bindings: { translation: { step: 'translate' + i, output: 'translation' } }, params: { format: 'md' } },
+    ])
+    const split = (await invoke('saveProjectWorkflow', { name: 'Independent languages', definition: {
+      inputs: flow.inputs, steps: branches, outputs: { chinese: artifact('output0'), japanese: artifact('output1') },
+    } })).workflow
+    const selector = { workflowId: split.id, revisionId: split.revision.id }
+    const preview = (await invoke('planProjectWorkflow', selector)).plan
+    failNext = 2
+    const failedRun = (await invoke('startProjectWorkflowRun', { ...selector, inputs: params.inputs,
+      confirmedExternal: true, consentToken: preview.consentToken })).run
+    const readRun = runId => () => invoke('getProjectWorkflowRun', { runId }).then(x => x.run)
+    const before = await until(readRun(failedRun.id), value => value.state === 'unknown')
+    assert.deepEqual(before.availableActions.retryStepIds, ['translate0', 'translate1'])
+    assert.equal(requests.length, 3)
+    const retry = (await invoke('retryProjectWorkflowStep', { runId: failedRun.id, stepId: 'translate0',
+      confirmedExternal: true, idempotencyKey: 'just-chinese' })).run
+    const partial = await until(readRun(retry.id), value => value.state === 'unknown' && value.outputs.chinese)
+    assert.equal(requests.length, 4)
+    assert.deepEqual(Object.keys(partial.outputs), ['chinese'])
+    assert.equal(partial.attempts.translate1[0].taskId, before.attempts.translate1[0].taskId)
+    assert.equal(partial.attempts.translate1[0].state, 'unknown')
+    assert.equal(partial.attempts.output1, undefined)
+    assert.deepEqual(await readRun(failedRun.id)(), before)
   } finally {
     await app?.dispose()
     server.closeAllConnections()
@@ -286,6 +321,29 @@ for (const attachTerms of [true, false]) {
     assert.ok(app.records.getDirectTranslation(docId, taskId).items.every(row => row.text === (expected ?? '无术语')))
   })
 }
+
+test('refusing resume leaves a checkpointed workflow and its task paused', { timeout: 15000 }, async t => {
+  const { app, requests, invoke, run, taskId, get, paused } = await pausedWorkflow(t)
+  const before = await get()
+  await assert.rejects(invoke('resumeProjectWorkflowRun', { runId: run.id, confirmedExternal: false }),
+    { code: 'PRECONDITION_FAILED' })
+  assert.deepEqual(await get(), before)
+  assert.deepEqual(app.records.getTask(taskId), paused)
+  assert.equal(requests.length, 2)
+})
+
+test('canceling a paused workflow settles its task attempt without an active watcher', { timeout: 15000 }, async t => {
+  const { app, requests, invoke, run, taskId, get, paused } = await pausedWorkflow(t)
+  await invoke('cancelProjectWorkflowRun', { runId: run.id })
+  const stored = await get()
+  assert.equal(stored.state, 'canceled')
+  assert.equal(stored.attempts.translate[0].taskId, taskId)
+  assert.equal(stored.attempts.translate[0].state, 'canceled')
+  const task = app.records.getTask(taskId)
+  assert.equal(task.state, 'canceled')
+  assert.deepEqual(task.checkpoints, paused.checkpoints)
+  assert.equal(requests.length, 2)
+})
 
 test('owner-scoped HTTP can plan and run an actual source workflow without exposing it to anonymous callers', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-flow-http-'))

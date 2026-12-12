@@ -329,6 +329,7 @@ export const zh = {
   'Reload and discard draft': '重新读取并舍弃草稿',
   "Back to project": "返回项目",
   "This document is not in this project.": "此项目中没有该文档。",
+  "This result is not available.": "此文档没有可用的这次译文。",
   "Loading document…": "正在读取文档…",
   "Save source": "保存原文",
   "Download translation": "下载译文",

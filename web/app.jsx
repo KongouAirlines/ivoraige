@@ -851,8 +851,7 @@ function App({ dataDomainRef, ownerGeneration }) {
               projectLocation.review ? <ProjectDocument key={JSON.stringify([projectLocation.projectId, projectLocation.documentId, projectLocation.directTaskId])}
                 location={projectLocation} epoch={epoch} interactive={!settingsOpen} dataDomainRef={dataDomainRef}
                 capabilities={capabilities.value} onWorkspaceDirtyChange={onWorkspaceDirtyChange} PdfCoverage={PdfCoverage} TaskCard={TaskCard}
-                requestedUnit={new URLSearchParams(path.split('?')[1]).get('unit')}
-                requestedTargetLang={new URLSearchParams(path.split('?')[1]).get('target')} /> :
+                requestedUnit={new URLSearchParams(path.split('?')[1]).get('unit')} /> :
               <div className="project-document-surface">
                 <div className="project-document-links">
                   <a data-ui="text-link" href={`#${projectPath(projectLocation.projectId)}`}><Icon name="back" />{t('Back to project')}</a>
