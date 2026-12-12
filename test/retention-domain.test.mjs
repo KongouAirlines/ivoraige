@@ -111,6 +111,35 @@ test('the first direct task gates the Records domain, without rewriting existing
   assert.deepEqual(app.records.record(unrelated.id), before)
 })
 
+test('a preserved direct segment activates v7 without a model and survives reopening', async t => {
+  const f = await fixture(t)
+  const unrelated = await document(f.app)
+  const before = structuredClone(f.app.records.record(unrelated.id))
+  const { document: direct } = await f.app.records.importDocument({ format: 'txt', content: '−.06' },
+    { language: 'en', sourceId: 'numeric' })
+  assert.equal(version(f.store), 2)
+  const { taskId } = await f.app.tasks.submit(direct.id, { mode: 'direct', targetLang: 'zh' })
+  const task = await f.app.tasks.wait(taskId)
+  assert.equal(task.state, 'succeeded', task.error?.message)
+  assert.equal(task.stats.llmCalls, 0)
+  assert.equal(version(f.store), 7)
+  await f.close()
+  const ctx = new Context()
+  try {
+    await ctx.plugin(Storage)
+    await ctx.plugin(StorageSqlite, { path: f.store })
+    await ctx.plugin(StorageDomain, { backend: 'sqlite' })
+    const oldSpec = StorageDomain.defineDomain({ name: 'ivoraige_records', version: 6,
+      layout: 'per-record', tables: { documents: StorageDomain.domainTable(z.unknown()),
+        imports: StorageDomain.domainTable(z.unknown()), projects: StorageDomain.domainTable(z.unknown()) } })
+    await assert.rejects(ctx.get('storageDomain').open(oldSpec), error =>
+      error.code === 'version-mismatch' && /stamped version 7/.test(error.message))
+  } finally { await ctx.fiber.dispose() }
+  const app = await f.reopen()
+  assert.equal(app.records.getTask(taskId).checkpoints[0].reason, 'not-needed')
+  assert.deepEqual(app.records.record(unrelated.id), before)
+})
+
 test('a busy SQLite store is not mislabeled as an incompatible layout', async t => {
   const f = await fixture(t)
   await f.close()

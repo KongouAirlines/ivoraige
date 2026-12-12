@@ -19,6 +19,7 @@ const targetFor = language => (language?.toLowerCase().startsWith('zh') ? 'en' :
 function ArtifactItem({ artifact }) {
   const { t, date: fmt } = useLocale()
   const mode = artifact.contentMode === 'source' ? t('Source content') :
+    artifact.contentMode === 'current-translation' ? t('Current translation') :
     artifact.contentMode === 'direct-translation' ? t('Direct result') : t('Accepted translation')
   return (
     <div>
@@ -56,7 +57,7 @@ export function ProjectDocument({ location, epoch, interactive, dataDomainRef, c
   if (owned?.document && !owned.invalidDirectTask) return <Workbench docId={documentId} projectId={projectId}
     document={owned.document} epoch={epoch} interactive={interactive}
     dataDomainRef={dataDomainRef} capabilities={capabilities} onWorkspaceDirtyChange={onWorkspaceDirtyChange}
-    requestedUnit={requestedUnit} routeTarget={owned.task?.targetLang}
+    requestedUnit={requestedUnit} routeTarget={owned.task?.targetLang ?? location.reviewTarget}
     directTaskId={directTaskId} directTaskReady={owned.task?.state === 'succeeded'} PdfCoverage={PdfCoverage} TaskCard={TaskCard} />
   return <main className="page" aria-label={t('Project documents')}>
     <a data-ui="text-link" href={`#${projectPath(projectId)}`}>{t('Back to project')}</a>
@@ -66,7 +67,7 @@ export function ProjectDocument({ location, epoch, interactive, dataDomainRef, c
   </main>
 }
 
-function Workbench({ docId, projectId, document: record, epoch, interactive = true, dataDomainRef,
+export function Workbench({ docId, projectId, document: record, epoch, interactive = true, dataDomainRef, onRead,
   capabilities, onWorkspaceDirtyChange, requestedUnit, routeTarget, directTaskId, directTaskReady, PdfCoverage, TaskCard }) {
   const { t, date: fmt, languageName, lang, number } = useLocale()
   const document = { value: record }
@@ -77,10 +78,12 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
   })
   const standardTargets = record.format === 'pdf'
     ? (record.language === 'en' ? ['zh-CN', 'zh'] : ['en']) : ['zh-CN', 'zh', 'en']
-  const targetChoices = routeTarget ? [...new Set([routeTarget, ...standardTargets])] : standardTargets
+  const savedTargets = record.savedTargetLanguages ?? []
+  const targetChoices = [...new Set([routeTarget, ...savedTargets, ...standardTargets].filter(Boolean))]
   const [targetLang, setTargetLang] = useState(() => routeTarget ?? (targetChoices.includes(recent?.targetLang) ? recent.targetLang :
-    targetChoices.includes(targetFor(record.language)) ? targetFor(record.language) : targetChoices[0]))
-  const [exportMode, setExportMode] = useState('accepted-translation')
+    savedTargets[0] ?? (targetChoices.includes(targetFor(record.language)) ? targetFor(record.language) : targetChoices[0])))
+  const supportsCurrent = capabilities?.features?.includes('current-translation')
+  const [exportMode, setExportMode] = useState(supportsCurrent ? 'current-translation' : 'accepted-translation')
   const canExport = capabilities?.operations?.some(op => op.id === 'exportDocument' && op.available) ??
     Boolean(capabilities?.features?.includes('tasks'))
   const validOutputs = record.availableOutputs ?? []
@@ -299,8 +302,9 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
       })
     )
 
-  const translate = scope =>
-    act(
+  const translate = scope => {
+    if (supportsCurrent && dirtyRef.current) return
+    return act(
       'translate',
       () =>
         api(`/documents/${docId}/translate`, {
@@ -317,6 +321,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
         }),
       { refreshSideData: true }
     )
+  }
 
   const exportNow = () =>
     act(
@@ -472,7 +477,11 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
           <a data-ui="quiet" href={`#${projectPath(projectId)}`}>
             <Icon name="back" />{t('Back to project')}
           </a>
-          <a data-ui="text-link" href={`#${projectDocumentPath(projectId, docId, { taskId: directTaskId })}`}>{t('Direct translation')}</a>
+          {onRead ? <Button variant="quiet" disabled={!!busy}
+            onClick={() => { if (!dirty || confirm(t('Discard unsaved text and leave?'))) onRead(targetLang, current) }}>
+            {t('Back to full text')}
+          </Button> : <a data-ui="text-link" href={`#${projectDocumentPath(projectId, docId, { taskId: directTaskId })}`}>
+            {supportsCurrent ? t('Back to full text') : t('Direct translation')}</a>}
           <h1 lang={record.language}>{document.value?.title || t('Workbench')}</h1>
           <span className="muted">
             {document.value?.format?.toUpperCase()} · {t('{count} units', { count: document.value?.unitCount ?? '—' })}
@@ -497,9 +506,9 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
               {targetChoices.map(code => <option key={code} value={code}>{languageName(code)}</option>)}
             </Select>
           </label>
-          <Button variant="secondary" busy={!!busy} onClick={() => translate('all')}>
+          {!supportsCurrent && <Button variant="secondary" busy={!!busy} onClick={() => translate('all')}>
             {t('Draft entire document')}
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -530,7 +539,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
           <span>{t('{count} selected', { count: number(selected.length) })}</span>
           <Button
             variant="quiet"
-            disabled={!selected.length || !!busy}
+            disabled={!selected.length || !!busy || supportsCurrent && dirty}
             onClick={() => translate('selected')}
           >
             {t('Translate selection')}
@@ -708,7 +717,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                     variant="quiet"
                     busy={!!busy}
                     onClick={() => translate('one')}
-                    disabled={!currentUnit.translatable}
+                    disabled={!currentUnit.translatable || supportsCurrent && dirty}
                   >
                     {t('Translate segment')}
                   </Button>
@@ -891,11 +900,13 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
               {canExport ? <>
               <label className="inline-label">{t('Export content')}{' '}
                 <Select value={exportMode} disabled={!!busy} onChange={event => setExportMode(event.target.value)}>
+                  {supportsCurrent && <option value="current-translation">{t('Current translation')}</option>}
                   <option value="accepted-translation">{t('Accepted translation')}</option>
                   <option value="source">{t('Source content')}</option>
                 </Select>
               </label>
               <p className="hint">{exportMode === 'source' ? t('Only the source is exported. No translation or acceptance is needed.') :
+                exportMode === 'current-translation' ? t('Export the saved text, including unreviewed translations and your edits.') :
                 t('Only accepted revisions for the selected language are exported. Save and accept any missing segments first.')}</p>
               <div className="check-list">
                 {validOutputs.map(f => (
@@ -918,7 +929,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
               <Button
                 className="full"
                 busy={!!busy}
-                disabled={!formats.some(format => validOutputs.includes(format))}
+                disabled={dirty && exportMode === 'current-translation' || !formats.some(format => validOutputs.includes(format))}
                 onClick={exportNow}
               >
                 {t('Create snapshot and export')}

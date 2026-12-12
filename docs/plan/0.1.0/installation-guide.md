@@ -65,7 +65,7 @@ node node_modules/ivoraige/src/launch.mjs
 
 ### 打包与交付边界
 
-核心 npm 归档不包含 `plugins/mineru/`。同仓库的 `@ivoraige/mineru-source` 仅包含 MIT 许可的 JavaScript/Python 桥接、DSH 声明和许可文件，不含 MinerU 本体、Python、原生库或模型权重。可使用以下命令打包并解压至本地目录：
+核心 npm 归档不包含 `plugins/mineru/`。同仓库的 `@ivoraige/mineru-source` 仅包含 MIT 许可的 JavaScript/Python 桥接、DSH 声明和许可文件，不含 MinerU 本体、Python、原生库或模型权重。升级时请一起更新入口和全部 Python 模块。模型、可选 pikepdf 结构修复、中文字体和扫描页配置见 [PDF 使用指南](pdf-guide.md#mineru-pdf)。以下命令将插件打包并解压至本地目录。
 
 ```sh
 npm pack ./plugins/mineru --ignore-scripts

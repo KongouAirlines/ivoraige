@@ -141,11 +141,12 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
       {documents.length ? <div className="doc-grid">{documents.map(doc =>
         <DocumentCard key={doc.id} doc={doc} projectId={id} />)}</div> : <p className="muted">{t('No documents yet.')}</p>}
       {!taskId && <ProjectBatchOutput key={id} projectId={id} documents={documents} tasks={tasks}
-        canExport={projectOperation('exportDocument')} onAdmitted={refresh} />}
+        canExport={projectOperation('exportDocument')} supportsCurrent={capabilities?.features?.includes('current-translation')}
+        onAdmitted={refresh} />}
       <div className="project-ingest">
         <section aria-label={t('Import document')}>
           <h3>{t('Import document')}</h3>
-          {canImport ? <Upload compact projectId={id} inputFormats={inputFormats} pdfStatus={pdfStatus} mineruStatus={mineruStatus}
+          {canImport ? <Upload compact projectId={id} capabilities={capabilities} inputFormats={inputFormats} pdfStatus={pdfStatus} mineruStatus={mineruStatus}
             captureRouteVisit={captureRouteVisit} onDone={imported} /> : <p className="muted">{t('Document import is unavailable in this configuration.')}</p>}
         </section>
       </div>

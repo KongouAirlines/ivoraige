@@ -281,6 +281,44 @@ test('API-specific compat reaches HTTP, remote CLI and MCP as input validation',
   }
 })
 
+test('CLI and MCP share editable machine drafts, accepted-only export and frozen current output', async t => {
+  const f = await fixture(t)
+  const connection = await f.connect()
+  const cli = async (...args) => {
+    let out = ''
+    const exit = await runCli(['--json', ...args], { app: f.app, stdout: { write(chunk) { out += chunk } },
+      stderr: { write() {} } })
+    assert.equal(exit, 0, out)
+    return JSON.parse(out)
+  }
+  let calls = 0
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    translate({ basis }) { calls++; return { text: '译文 ' + basis.sourceText } }
+  }
+  await f.app.ctx.plugin(Model)
+  const { document: { id: docId } } = await call(connection, 'import', upload('One.\n\nTwo.'))
+  const { taskId } = await cli('translate', docId, '--mode', 'careful', '--fill-missing', '--target-lang', targetLang)
+  assert.equal((await done(connection, taskId)).fillMissing, true)
+  const { items, coverage } = await call(connection, 'units_list', { docId, view: 'current', targetLang })
+  assert.equal(coverage.translated, 2)
+  assert.equal(items[0].decision.status, 'draft')
+  await call(connection, 'unit_update', { unitId: items[0].unit.id, targetLang,
+    text: '第一段', baseRevisionId: items[0].decision.revisionId })
+  const page = await cli('units', docId, '--view', 'current', '--target-lang', targetLang)
+  assert.equal(page.items[0].text, '第一段')
+  await failure(connection, 'export', { docId, targetLang, outputs: [{ format: 'md' }] }, 'PRECONDITION_FAILED')
+  const { snapshotId } = await cli('export', docId, '--target-lang', targetLang,
+    '--content-mode', 'current-translation', '--format', 'md')
+  const replay = await call(connection, 'export', { docId, targetLang, contentMode: 'current-translation',
+    snapshotId, outputs: [{ format: 'json' }] })
+  const rendered = await done(connection, replay.taskId)
+  assert.equal(rendered.state, 'succeeded')
+  assert.equal(rendered.artifacts[0].snapshotId, snapshotId)
+  assert.equal(rendered.stats.llmCalls, 0)
+  assert.equal(calls, 2)
+})
+
 test('SDK HTTP clients share documents, frozen outputs, and durable tasks', async t => {
   const f = await fixture(t)
   const first = await f.connect()

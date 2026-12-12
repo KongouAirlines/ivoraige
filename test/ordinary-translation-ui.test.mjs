@@ -428,6 +428,8 @@ test('formal run override is capability-gated and explicit in the translate requ
 
 test('an empty translation service picker links to the service catalog without blocking a manual save', async t => {
   const f = await interaction(t, { overrides: true, noService: true })
+  // The service catalog can load before the editor receives its language preferences.
+  await until(() => f.ui.querySelector('.ordinary-language-pair select')?.disabled === false)
   f.input('#ordinary-source', 'Unconfigured service')
   const status = await until(() => f.ui.querySelector('.ordinary-service [role="status"]'))
   assert.equal(status.textContent, '请在服务列表加入服务。')

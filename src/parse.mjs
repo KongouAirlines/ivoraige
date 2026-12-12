@@ -65,6 +65,8 @@ export class Parse extends Service {
       throw new KernelError('INVALID_ARGUMENT', 'Source adapter inputKinds must list supported input kinds')
     if (adapter.validateSourceLanguage !== undefined && typeof adapter.validateSourceLanguage !== 'function')
       throw new KernelError('INVALID_ARGUMENT', 'Source adapter validateSourceLanguage must be a function')
+    if (adapter.shouldKeepOriginal !== undefined && typeof adapter.shouldKeepOriginal !== 'function')
+      throw new KernelError('INVALID_ARGUMENT', 'Source adapter shouldKeepOriginal must be a function')
     // Cancellation support is descriptor metadata; the kernel always passes the signal through.
     if (adapter.cancellable !== undefined && typeof adapter.cancellable !== 'boolean')
       throw new KernelError('INVALID_ARGUMENT', 'Source adapter cancellable must be boolean')
@@ -88,7 +90,7 @@ export class Parse extends Service {
       .map(adapter => [adapter.id, callAdapter(adapter, 'status')]))
   }
 
-  validateTranslation(binding, unit, text, provenance = {}) {
+  validationAdapter(binding, provenance) {
     const adapter = this.adapters.get(binding.adapterId)
     if (!adapter) throw new KernelError('COMPONENT_MISSING', 'Install the source adapter before editing this document',
       { adapterId: binding.adapterId })
@@ -98,7 +100,27 @@ export class Parse extends Service {
           provenance.bindingSchemaVersion !== (adapter.bindingSchemaVersion ?? 1)))
       throw new KernelError('PRECONDITION_FAILED', 'Source validation adapter version is incompatible',
         { adapterId: binding.adapterId })
+    return adapter
+  }
+
+  validateTranslation(binding, unit, text, provenance = {}) {
+    const adapter = this.validationAdapter(binding, provenance)
     if (adapter.validateTranslation) callAdapter(adapter, 'validateTranslation', [binding, unit, text])
+  }
+
+  shouldKeepOriginal(binding, unit, provenance = {}) {
+    // Like validation, this only reads an existing binding. The parser's
+    // optional import runtime need not be running to inspect captured text.
+    const adapter = this.validationAdapter(binding, provenance)
+    // Legacy records without pinned provenance remain editable, but cannot
+    // establish which adapter revision made the keep-original decision.
+    if (!provenance.sourceAdapterId || !provenance.sourceAdapterVersion ||
+        provenance.bindingSchemaVersion === undefined) return false
+    if (adapter.shouldKeepOriginal === undefined) return false
+    const result = callAdapter(adapter, 'shouldKeepOriginal', [binding, unit])
+    if (typeof result !== 'boolean') throw new KernelError('INTERNAL',
+      'Source adapter shouldKeepOriginal must return a boolean')
+    return result
   }
 
   // Structural compatibility only: discovery must never execute projections.
@@ -161,7 +183,10 @@ export class Parse extends Service {
     const { content, contentBase64, ...rest } = file
     let bytes, text
     if (contentBase64 !== undefined) {
-      if (typeof contentBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(contentBase64))
+      // Repeating a four-character group can exhaust V8's regexp stack on a
+      // valid multi-megabyte PDF. Check quartets and final padding separately.
+      if (typeof contentBase64 !== 'string' || contentBase64.length % 4 !== 0 ||
+          !/^[A-Za-z0-9+/]*={0,2}$/.test(contentBase64))
         throw new KernelError('INVALID_ARGUMENT', 'contentBase64 is not valid base64')
       bytes = Buffer.from(contentBase64, 'base64')
     } else if (content !== undefined) {

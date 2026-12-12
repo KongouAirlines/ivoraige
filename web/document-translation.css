@@ -1,0 +1,100 @@
+.direct-document-translation { padding: 36px var(--workspace-gutter) 64px; min-width: 0; }
+.direct-document-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 14px; }
+.direct-document-actions label { display: flex; gap: 8px; align-items: center; white-space: nowrap; min-width: 0; max-width: 100%; }
+.direct-document-actions label :is(select, .select-wrap) { min-width: 0; max-width: 240px; }
+.direct-document-actions label select { width: 100%; text-overflow: ellipsis; }
+.direct-document-identity { min-width: 0; flex: 1 0 100%; overflow-wrap: anywhere; }
+.document-notes { max-width: 100%; margin: 8px 0 14px; border-inline-start: 3px solid var(--line); padding: 6px 12px; background: var(--soft); overflow-wrap: anywhere; }
+.document-notes summary { cursor: pointer; font: 600 var(--ui-small-label)/1.45 var(--ui); }
+.document-notes ul { padding-inline-start: 20px; margin: 8px 0 2px; }
+.document-notes li { margin-block: 4px; }
+.direct-document-progress { margin: 12px 0; }
+.direct-export-links { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; padding: 0; }
+.direct-coverage { margin: 20px 0 24px; padding: 16px; border: 1px solid var(--line); background: var(--paper); }
+.direct-coverage h2 { font: 600 var(--ui-label)/1.35 var(--ui); margin: 0 0 6px; }
+.direct-coverage p { margin: 8px 0 12px; }
+.direct-coverage dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); gap: 8px; margin: 12px 0; }
+.direct-coverage dl > div { padding: 8px 10px; background: var(--soft); min-width: 0; }
+.direct-coverage dt { color: var(--muted); font: var(--ui-small-label)/1.45 var(--ui); }
+.direct-coverage dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.direct-coverage .direct-coverage-failed { border-inline-start: 3px solid var(--danger); }
+.direct-coverage .direct-document-actions { margin: 12px 0; }
+.direct-result-table {
+  container-type: inline-size;
+  border-top: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.direct-result-table article { display: grid; grid-template-columns: minmax(0, 1fr); border-bottom: 1px solid var(--border); }
+.direct-result-table article.direct-result-failed { border-inline-start: 3px solid var(--danger); padding-inline-start: 12px; }
+.direct-result-table article:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
+.direct-result-failure { grid-column: 1 / -1; color: var(--danger); margin: 12px 0 0; font: 500 var(--ui-small-label)/1.45 var(--ui); }
+.direct-result-table pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--passage);
+  margin: 0;
+  padding: 16px 0;
+}
+.direct-result-table pre::before {
+  display: block;
+  content: attr(data-label);
+  color: var(--muted);
+  font: 500 var(--ui-small-label)/1.45 var(--ui);
+  margin-bottom: 4px;
+}
+.direct-result-table pre + pre { padding-top: 0; }
+
+@media (min-width: 761px) {
+  @container (min-width: 460px) {
+    .direct-result-table article { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .direct-result-table pre:first-of-type { padding-right: 16px; }
+    .direct-result-table pre + pre { border-left: 1px solid var(--border); padding: 16px 0 16px 16px; }
+    .direct-result-table article + article pre::before { display: none; }
+  }
+}
+
+.direct-result-history { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-block: 0.75rem; }
+
+.project-document-surface { min-width: 0; height: 100%; }
+.direct-document-translation { max-width: 1440px; margin-inline: auto; }
+.document-output { margin-top: 20px; }
+.draft-summary { flex: 1 1 15rem; display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; }
+.draft-summary h2 { margin: 0; font: 600 1.125rem/1.4 var(--ui); }
+.draft-coverage dl { display: flex; gap: 4px 20px; flex-wrap: wrap; color: var(--muted); margin-block: 0 12px; }
+.draft-coverage dl > div { display: flex; gap: 6px; }
+.draft-coverage dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.draft-coverage .direct-coverage-failed { color: var(--danger); }
+.draft-coverage .direct-document-actions { margin-block: 8px 0; }
+.draft-coverage p { margin-block: 10px; }
+.draft-target { padding-bottom: 16px; min-width: 0; overflow-wrap: anywhere; }
+.draft-row-tools, .draft-inline-actions { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.draft-row-tools { justify-content: space-between; min-height: var(--ui-control); color: var(--muted); font: var(--ui-small-label)/1.45 var(--ui); }
+.draft-row-tools button { color: var(--green); }
+.draft-row-tools > span { font-variant-numeric: tabular-nums; }
+#root .draft-target .draft-text {
+  display: flex; width: 100%; align-items: flex-start; justify-content: space-between;
+  text-align: start; font: var(--passage); color: var(--text); gap: 8px;
+  padding: 4px 6px 4px 0; margin: 0; min-width: 0; border: 0;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+#root .draft-target .draft-text span { min-width: 0; }
+#root .draft-target button.draft-text { cursor: text; }
+#root .draft-target button.draft-text::before { content: none; }
+@media (hover: hover) and (pointer: fine) {
+  .direct-result-table article:not(:hover, :focus-within) .draft-row-tools button,
+  .direct-result-table article:not(:hover, :focus-within) .draft-text:not(.is-empty) .icon { opacity: 0; }
+}
+#root .draft-target .draft-text .icon { flex: none; color: var(--muted); margin-top: 6px; }
+#root .draft-target .draft-text.is-empty { color: var(--muted); font: var(--ui-label)/1.5 var(--ui); align-items: center; }
+#root .draft-target button.draft-text:is(:hover, :focus-visible) { background: var(--soft); }
+#root .draft-target .draft-inline-editor textarea { width: 100%; resize: vertical; min-height: 110px; font: var(--passage); }
+.draft-inline-actions { margin-top: 8px; }
+.draft-conflict-text { white-space: pre-wrap; font: var(--passage); }
+.direct-result-history .select-wrap, .direct-result-history select { min-width: 0; max-width: 100%; }
+@media (min-width: 761px) {
+  @container (min-width: 460px) {
+    .draft-target { border-inline-start: 1px solid var(--border); padding-inline-start: 16px; }
+    .direct-result-table article:has(.draft-target) pre:first-of-type { padding-top: calc(var(--ui-control) + 4px); }
+    .direct-result-table article:has(.draft-target) pre:first-of-type::before { display: none; }
+  }
+}

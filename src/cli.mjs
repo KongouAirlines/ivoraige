@@ -20,8 +20,11 @@ MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is
 Host: host state|drain|exit|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
 Components: status, catalog, install, local --path MANIFEST, task ID, cancel ID
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
-Translate entire document without review: translate DOC --target-lang LANG --mode direct
-Export: --format md,json --content-mode source|accepted-translation|direct-translation [--target-lang LANG]
+Fill a document draft: translate DOC --target-lang LANG --mode careful --fill-missing [--retry-failed-from TASK]
+Read saved translations: units DOC --target-lang LANG --view current
+Frozen task result: translate DOC --target-lang LANG --mode direct
+Retry only failed segments: translate DOC --target-lang LANG --mode direct --retry-failed-from TASK
+Export: --format md,json --content-mode source|current-translation|accepted-translation|direct-translation [--target-lang LANG]
 Direct export: --translation-task ID or --snapshot ID
 Import/export: --adapter ID selects a registered source/output adapter
 --url verifies the HTTP origin of the resident owner selected by --store; it is not a standalone remote connection.
@@ -31,11 +34,11 @@ CLI file paths (--path, --out) are resolved against this process's working direc
 
 function parse(argv) {
   const positional = [], options = {}
-  const boolean = new Set(['json', 'json-events', 'help', 'no-wait', 'stdio', 'no-mcp', 'confirm', 'mcp-enabled'])
+  const boolean = new Set(['json', 'json-events', 'help', 'no-wait', 'stdio', 'no-mcp', 'confirm', 'mcp-enabled', 'fill-missing'])
   const known = new Set([...boolean, 'url', 'store', 'export-dir', 'settings-dir', 'pdf-config', 'host', 'port', 'static-dir',
     'path', 'format', 'adapter', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
-    'limit', 'origin', 'filter', 'text', 'base-revision', 'expected-accepted', 'mode',
-    'units', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
+    'limit', 'origin', 'filter', 'view', 'text', 'base-revision', 'expected-accepted', 'mode',
+    'units', 'retry-failed-from', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
     'prompt', 'file-action', 'content-mode', 'registry-root', 'budget-ms', 'expected-generation', 'expected-diagnostic'])
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
@@ -91,7 +94,7 @@ function route(command, args, o) {
     case 'documents': return args[0] ? ['getDocument', { docId }, 'GET', `/api/documents/${segment(docId)}`] :
       ['listDocuments', { ...paging, origin: o.origin, format: o.format }, 'GET', '/api/documents']
     case 'units': return ['listUnits', { docId: required(docId, 'document ID'), targetLang: required(targetLang, '--target-lang'),
-      filter: o.filter, ...paging }, 'GET', `/api/documents/${segment(docId)}/units`]
+      filter: o.filter, view: o.view, ...paging }, 'GET', `/api/documents/${segment(docId)}/units`]
     case 'unit': return ['getUnit', { unitId: required(unitId, 'unit ID'), targetLang: required(targetLang, '--target-lang') },
       'GET', `/api/units/${segment(unitId)}`]
     case 'revisions': return ['listRevisions', { unitId: required(unitId, 'unit ID'), targetLang: required(targetLang, '--target-lang'), ...paging },
@@ -103,7 +106,7 @@ function route(command, args, o) {
     case 'unaccept': return ['unaccept', { unitId: required(unitId, 'unit ID'), targetLang: required(targetLang, '--target-lang'),
       expectedAcceptedRevisionId: o['expected-accepted'] ?? null }, 'POST', `/api/units/${segment(unitId)}/unaccept`]
     case 'translate': return ['translate', { docId: required(docId, 'document ID'), targetLang: required(targetLang, '--target-lang'),
-      mode: o.mode, unitIds: o.units?.split(','), promptTemplateId: o.prompt }, 'POST', `/api/documents/${segment(docId)}/translate`]
+      mode: o.mode, fillMissing: o['fill-missing'], retryFailedFrom: o['retry-failed-from'], unitIds: o.units?.split(','), promptTemplateId: o.prompt }, 'POST', `/api/documents/${segment(docId)}/translate`]
     case 'export': {
       const formats = required(o.format, '--format').split(',')
       if ((o.out || o.adapter) && formats.length !== 1)

@@ -9,11 +9,12 @@ import './project-batch-output.css'
 const enc = encodeURIComponent
 const modes = {
   source: 'Source content',
+  'current-translation': 'Current translation',
   'accepted-translation': 'Accepted translation',
   'direct-translation': 'Direct result',
 }
 
-export function ProjectBatchOutput({ projectId, documents, tasks = [], canExport, onAdmitted }) {
+export function ProjectBatchOutput({ projectId, documents, tasks = [], canExport, supportsCurrent, onAdmitted }) {
   const { t, date, languageName } = useLocale()
   const [expanded, setExpanded] = useState(false)
   const [mode, setMode] = useState('source')
@@ -30,6 +31,7 @@ export function ProjectBatchOutput({ projectId, documents, tasks = [], canExport
 
   const owned = documents.filter(doc => doc.projectId === projectId && doc.availableOutputs?.length)
   const direct = mode === 'direct-translation'
+  const needsLanguage = mode === 'accepted-translation' || mode === 'current-translation'
   const { byId, directByDoc } = useMemo(() => {
     const byId = new Map()
     const directByDoc = new Map()
@@ -45,7 +47,7 @@ export function ProjectBatchOutput({ projectId, documents, tasks = [], canExport
   const runs = docId => directByDoc.get(docId) ?? []
   const selected = owned.filter(doc => choices.has(doc.id))
   const locked = busy || outcomes.length > 0
-  const ready = canExport && !locked && selected.length > 0 && (mode !== 'accepted-translation' || language) &&
+  const ready = canExport && !locked && selected.length > 0 && (!needsLanguage || language) &&
     selected.every(doc => {
       const row = choices.get(doc.id)
       return doc.availableOutputs.includes(row.format) && (!direct || runs(doc.id).some(run => run.id === row.runId))
@@ -87,7 +89,7 @@ export function ProjectBatchOutput({ projectId, documents, tasks = [], canExport
           const { taskId, snapshotId } = await api(documentPath + '/export', { method: 'POST', body: {
             contentMode: mode,
             ...(run ? { translationTaskId: run.id, targetLang: run.targetLang } :
-              mode === 'accepted-translation' ? { targetLang: language } : {}),
+              needsLanguage ? { targetLang: language } : {}),
             outputs: [{ format }],
           } })
           if (!taskId || !snapshotId) throw new Error(t('The export could not be confirmed. Check project tasks.'))
@@ -116,10 +118,11 @@ export function ProjectBatchOutput({ projectId, documents, tasks = [], canExport
       <div className="row">
         <label>{t('Export content')}{' '}
           <Select disabled={locked} value={mode} onChange={event => setMode(event.target.value)}>
-            {Object.entries(modes).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+            {Object.entries(modes).filter(([value]) => value !== 'current-translation' || supportsCurrent)
+              .map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
           </Select>
         </label>
-        {mode === 'accepted-translation' && <label>{t('Target language')}{' '}
+        {needsLanguage && <label>{t('Target language')}{' '}
           <Select disabled={locked} value={language} required onChange={event => setLanguage(event.target.value)}>
             <option value="" disabled>{t('Choose target language')}</option>
             {[...translationLanguages, ['zh']].map(([code]) => <option key={code} value={code}>{languageName(code)}</option>)}

@@ -90,7 +90,8 @@ interface Unit {
 interface Revision {
   id: Id; unitId: Id; targetLang: string; text: string;
   origin: "machine" | "human" | "imported";
-  status: "draft" | "accepted" | "superseded";
+  status: "draft" | "accepted" | "superseded" | "direct";
+  copiedFromRevisionId?: Id;            // 从所选历史直接译文复制的草稿保留来源
   modelId?: string; promptVersion?: string; reuseKey: string;
   promptTrace?: { templateId: string; version: string; contentId: string; source: string;
     pluginId: string; featureId: string; configurationId: string; protocolVersion: string;
@@ -104,6 +105,8 @@ type TaskState = "queued" | "running" | "paused" | "succeeded" | "failed" | "can
 interface Task {
   id: Id; kind: TaskKind; docId?: Id; targetLang?: string; state: TaskState;
   progress: { stage: string; done: number; total: number };
+  mode?: "careful" | "direct";         // 直接翻译与补空白任务
+  fillMissing?: true; retryFailedFrom?: Id;
   cursor?: unknown;                     // 断点位置，种类自定义
   error?: { stage: string; unitId?: Id; message: string };
   stats: TaskStats;                     // 见下
@@ -122,18 +125,21 @@ interface TaskStats {
 }
 
 interface Artifact {
-  id: Id; docId: Id; contentMode?: "source" | "accepted-translation";
+  id: Id; docId: Id; contentMode?: "source" | "accepted-translation" | "direct-translation" | "current-translation";
+  translationTaskId?: Id;              // 只用于直接翻译
   targetLang?: string; format: string; path: string;
   snapshotId: Id; revisionSetHash: string; createdAt: ISODate;
   warnings?: string[];                  // 对应本次输出的质量诊断，不改变冻结快照
 }
 
 interface ExportSnapshot {
-  id: Id; docId: Id; contentMode?: "source" | "accepted-translation";
+  id: Id; docId: Id; contentMode?: "source" | "accepted-translation" | "direct-translation" | "current-translation";
+  translationTaskId?: Id;              // 只用于直接翻译
   targetLang?: string;
   sourceBindingRef: string;             // 来源绑定标识（适配器私有）
   resourceVersions: Record<string, string>; // 输出所需资源的版本引用
-  items: { unitId: Id; decision: { type: "revision"; revisionId: Id } | { type: "skip" | "keepOriginal" | "source" } }[];
+  items: { unitId: Id; decision: { type: "revision"; revisionId: Id; status?: "draft" | "accepted" }
+    | { type: "keepOriginal"; reason?: string } | { type: "skip" | "source" } }[];
   revisionSetHash: string;              // 创建时计算一次
   createdAt: ISODate;
 }
@@ -159,14 +165,19 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/import` | `{ path?: string, contentBase64?: string, format?: string, adapterId?: string, background?: boolean, language: string, sourceId?: string, externalRef?: string, title?: string, origin?: string }`（path 与 contentBase64 二选一；当前 `language` 必填且不得为 `auto`） | 同步来源：`{ document: Document, taskId: Id, deduplicated: boolean, warnings: string[] }`；排队来源：立即返回 `{ taskId: Id }`，完成后从 Task.result 读取同一导入结果 |
+| POST | `/api/documents/import` | `{ path?: string, contentBase64?: string, format?: string, adapterId?: string, projectId?: Id, background?: boolean, language: string, sourceId?: string, externalRef?: string, title?: string, origin?: string }`（JSON 中 path 与 contentBase64 二选一。二进制传输见下文。`language` 必填且不得为 `auto`） | 同步来源：`{ document: Document, taskId: Id, deduplicated: boolean, warnings: string[] }`；排队来源：立即返回 `{ taskId: Id }`，完成后从 Task.result 读取同一导入结果 |
 | GET | `/api/documents` | `?origin=&format=&cursor=&limit=` | 分页 Document[] |
-| GET | `/api/documents/{docId}` | — | `{ document: Document }` |
+| GET | `/api/documents/{docId}` | — | `{ document: Document }`，项目文档详情可包含 `document.savedTargetLanguages`，按普通修订从新到旧列出已保存的目标语言。列表及状态事件不展开这些语言。 |
 | GET | `/api/documents/{docId}/units` | `?targetLang=<必填>&filter=all\|untranslated\|draft\|accepted&cursor=&limit=` | 分页 Unit[]（含该语言 accepted/draft 修订 id，不内嵌全文） |
+| GET | `/api/documents/{docId}/units` | `?view=current&targetLang=<必填>&limit=`，可选 `aroundUnitId` 或 `cursor`，仅允许 `filter=all` | `{ items, targetLang, outputFormats, coverage, retryGroups, previousCursor?, nextCursor?, firstFailureCursor?, nextFailureCursor?, firstOutdatedUnitId? }` |
 | GET | `/api/units/{unitId}` | `?targetLang=<必填>`；可选 `docId`、`projectId`、`translationTaskId`（指定任务时前两项必填） | `{ unit: Unit, accepted?: Revision, draft?: Revision, directSuggestion?: { translationTaskId: Id, text: string } }`，只返回本项目、本文档、该语言的已完成直接译文；不创建、保存或采纳修订 |
 | GET | `/api/units/{unitId}/revisions` | `?targetLang=<必填>` | 该语言 Revision[]（版本翻看数据源） |
 
-当前内置来源接受 UTF-8 TXT／Markdown，以及在装配 PDF 组件时接受二进制 PDF；`format` 也接受已装配来源插件声明的格式标识符，可由路径识别。`adapterId` 可在同一格式有多个实现时显式指定来源适配器；省略时按匹配分数选择，并列最高分返回 `CONFLICT`。`contentBase64` 保留原始字节，PDF 不作 UTF-8 解码；HTTP 请求体最多 10 MiB。`background: true` 将所选来源交给既有导入队列，受理即返回 `taskId`，可按该 ID 查询进度和最终文档。省略或传 `false` 时沿用适配器的原有受理方式。默认情况下，内置 TXT/MD 有界解析在请求内完成，返回已持久化的完成态 import Task。内置 PDF 解析异步执行，Task 在完成前无 docId，成功时 `result` 包含 document、deduplicated、warnings；可取消，失败后重新提交来源，不提供续跑。调用方须明确原文语言，当前没有自动检测。`path` 是服务端可访问的路径；浏览器上传使用 `contentBase64`。原始 PDF 的受管理副本随 store 保留，供冻结快照重放。
+当前内置来源接受 UTF-8 TXT／Markdown，以及在装配 PDF 组件时接受二进制 PDF；`format` 也接受已装配来源插件声明的格式标识符，可由路径识别。`adapterId` 可在同一格式有多个实现时显式指定来源适配器；省略时按匹配分数选择，并列最高分返回 `CONFLICT`。`contentBase64` 保留原始字节，PDF 不作 UTF-8 解码；HTTP JSON 请求体最多 10 MiB。`background: true` 将所选来源交给既有导入队列，受理即返回 `taskId`，可按该 ID 查询进度和最终文档。省略或传 `false` 时沿用适配器的原有受理方式。默认情况下，内置 TXT/MD 有界解析在请求内完成，返回已持久化的完成态 import Task。内置 PDF 解析异步执行，Task 在完成前无 docId，成功时 `result` 包含 document、deduplicated、warnings；可取消，失败后重新提交来源，不提供续跑。调用方须明确原文语言，当前没有自动检测。`path` 是服务端可访问的路径；浏览器小文件上传使用 `contentBase64`。原始 PDF 的受管理副本随 store 保留，供冻结快照重放。
+
+**二进制导入**　宿主通过 `resourceLimits.binaryImportBytes` 声明此可选传输。仅 `POST /api/documents/import` 接受 `Content-Type: application/octet-stream` 的原始字节，`Content-Length` 必须为 1 至 67,108,864，且与实际长度一致。不可带查询参数。请求头 `X-Ivoraige-Import` 为 `encodeURIComponent(JSON.stringify(metadata))`，`metadata` 是导入参数对象，禁止再给 `path`、`content` 或 `contentBase64`。HTTP 层将字节转为同一操作的 `contentBase64`。沿用原有持有者认证、同源和 CSRF 校验、项目归属、受理结果、取消方式及错误封装。无效长度或元数据返回 `INVALID_ARGUMENT`。
+
+工作台仅在服务端声明该能力且 PDF 超过 7 MiB 时选择二进制传输，最高 64 MiB。TXT/Markdown 及不支持此能力的旧宿主仍限制为 7 MiB。可用 PDF 插件的目录项可声明 `preferredForImport: true`，用于工作台选择默认项并显式发送 `adapterId`，用户的选择优先。命令行、MCP 与未指定适配器的操作仍按既有匹配规则执行。
 
 <a id="project-foundation"></a>
 
@@ -196,14 +207,29 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, profileId?: string, unitIds?: Id[], mode?: "fast" \| "careful" }`；unitIds 缺省=全部 translatable | `{ taskId: Id }` |
+| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", fillMissing?: true, retryFailedFrom?: Id }`，默认快速模式 | `{ taskId: Id }` |
+| GET | `/api/documents/{docId}/direct-translations/{taskId}/units` | `?cursor=&limit=`，默认 100，最多 500 | `{ items, targetLang, outputFormats, coverage, nextCursor?, firstFailureCursor?, nextFailureCursor? }` |
+| POST | `/api/operations/applyDirectTranslation` | `{ projectId, docId, translationTaskId, targetLang }` | `{ added, existing, outdated, preserved }`，分别表示新增草稿、已有译文、已失效和保留原文的数量 |
 | POST | `/api/translate-text` | `{ text: string, sourceLang?: "auto" \| string, targetLang: string, profileId?: string }` | `{ documentId: Id, unitId: Id, revision: Revision }`（文本翻译页首轮） |
 | POST | `/api/translate-text/regenerate` | `{ unitId: Id, targetLang: string, profileId?: string, previousRevisionId: Id }` | `{ documentId: Id, unitId: Id, revision: Revision }`（同一原文生成新修订，不改旧） |
 | PATCH | `/api/units/{unitId}` | `{ targetLang: string, baseRevisionId: Id \| null, text: string }`；写 human 草稿修订，不自动接受 | `{ revision: Revision }`；baseRevisionId 过期→409 |
 | POST | `/api/revisions/{revisionId}/accept` | `{ expectedAcceptedRevisionId: Id \| null }`（无 accepted 时为 null） | `{ accepted: Revision }` |
 | POST | `/api/units/{unitId}/unaccept` | `{ targetLang: string, expectedAcceptedRevisionId: Id \| null }` | `{ accepted: null }`；保留修订历史 |
 
-**当前实现**：只有 `/api/documents/{docId}/translate` 已作为翻译入口装配，使用请求中的 `targetLang`、`unitIds`、`mode`；请求级 `profileId` 尚未装配。`/api/translate-text` 及其 regenerate 路径是后续文本翻译页目标。当前自动翻译遇到非 `none` 术语约束集合会显式失败，不能把约束标识的存储与适用性检查解释为术语装配能力。
+翻译操作沿用 API 2.0。快速和精细模式省略 `unitIds` 和 `fillMissing` 时选择全部可译单元。直接翻译初次处理整篇，禁止传入 `unitIds`。请求级 `profileId` 尚未装配。项目术语按受理时的选择冻结，无法装配的约束显式失败。独立的 `/api/translate-text` 与 regenerate 路径仍是设计目标。
+
+**当前译稿**　能力 `current-translation` 启用以下增量。无 `view` 的单位列表、既有任务、修订锁、SSE 事件形状及默认导出模式保持原义。
+
+- `listUnits` 的 `view: "current"` 返回当前语言的最新普通修订，必要时回退到已接受修订。每项带 `unit`、可编辑的 `text`、`decision`，按需返回 `origin`、`outdated`、保留原文的 `taskId` 和来源适配器提供的 `sourceText`、`readableText`。未翻译项标为 `{type:"missing"}`，其原文仅供阅读。覆盖总数在下述五项外另计 `missing` 与 `outdated`，失效修订不重复计入 `translated`。指定 `aroundUnitId` 时返回该段所在页，不允许同时提供游标。未知段落返回 `NOT_FOUND`。
+- `mode: "careful", fillMissing: true` 禁止传 `unitIds`。只选择空白段以及未完成任务遗留、没有单独补译入口的失败段。并发保存时优先保留仍适用的同段修订。任务检查点与普通草稿一起写入，接受映射不变。对不合格响应沿用直接翻译的一次额外尝试和原文保留规则。凭据或传输失败仍会中止任务。
+- `retryGroups` 按已完成的补空白任务返回 `{taskId,count}`。补译时将 `retryFailedFrom` 设为该编号，传相同模式、标记和语言，沿用原模型、提示词及术语，跳过已经手改或成功补译的段落。没有可处理的段落返回 `PRECONDITION_FAILED`。
+- `applyDirectTranslation` 检查所选项目、文档、成功的直接翻译任务及目标语言，只为没有普通修订且仍适用的译文建立机器草稿。保留 `copiedFromRevisionId`，不改变原任务和接受映射，不调用模型。重复应用不会重复新增修订。
+
+**直接翻译的补译与覆盖**　使用相同文档、`targetLang`、`mode: "direct"` 和 `retryFailedFrom` 指向已完成且存在失败段的直接任务。创建新任务时沿用原模型、超时、提示词和术语，拒绝覆盖这些参数。CLI 为 `translate DOC --target-lang LANG --mode direct --retry-failed-from TASK`。MCP 使用 `translate` 和 `direct_translation_units_list`。补译的进度只计入本次处理段，结果包含沿用的成功段。
+
+- `coverage.total` 是已捕获单元总数，等于 `translated`（有译文）、`unchanged`（无需翻译）、`failed`（失败保留原文）、`excluded`（范围外非空）与 `empty`（空结构）之和。存在失败时可用 `firstFailureCursor` 和可选的 `nextFailureCursor` 跳到相应页，翻页保持相同的 `limit`。
+- 原文保留决定为 `{ type: "keepOriginal", reason? }`。可译单元必须有原因，`not-needed` 表示无需翻译。失败原因包括 `request-envelope`、`context-echo`、`placeholder-mismatch` 和 `model-failure`（空答复或截断）。范围外和空结构沿用无原因的保留决定。直接模式在已识别的坏答复后最多额外请求一次，可能计费。失败保留原文会产生任务警告。`succeeded` 代表处理完成，调用方应另行检查 `coverage.failed`。
+- `unit.completed` 的字段保持不变，表示已保存本段处理结果。保留原文不会生成修订。已完成的直接任务及其补译关系可跨重启读取。
 
 文本入口首轮即建立持久 Document 和一个承载当前输入的 Unit，修订引用该 unitId；语言检测先解析为实际语言再落库。重新生成从已有 Unit 取原文，校验 previousRevisionId 属于该单位／语言；输入原文改变时走新的文本导入，不把不同原文混入同一版本组。版本翻看、接受和进入工作台复用上表接口及 documentId，无需二次搬迁临时状态。
 
@@ -211,13 +237,17 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/export` | `{ contentMode?: "source" \| "accepted-translation", targetLang?: string, outputs: { format: string, adapterId?: string, out?: string }[], snapshotId?: Id, onMissingAccepted?: "fail" \| "skip" }`; `targetLang` is required for accepted translation and omitted for source | `{ taskId: Id, snapshotId: Id }` |
+| POST | `/api/documents/{docId}/export` | `{ contentMode?: "source" \| "accepted-translation" \| "direct-translation" \| "current-translation", targetLang?: string, outputs: { format: string, adapterId?: string, out?: string }[], snapshotId?: Id, translationTaskId?: Id, onMissingAccepted?: "fail" \| "skip" }` | `{ taskId: Id, snapshotId: Id }` |
 | GET | `/api/documents/{docId}/artifacts` | — | Artifact[] |
 | GET | `/api/documents/{docId}/snapshots` | `?targetLang=` | ExportSnapshot[]（发现可用快照；CLI `--snapshot` 的 id 来源） |
 | GET | `/api/documents/{docId}/snapshots/{snapshotId}` | — | `{ snapshot: ExportSnapshot }` |
 | DELETE | `/api/documents/{docId}/snapshots/{snapshotId}` | — | 无引用时 200；有引用 409 |
 | POST | `/api/documents/{docId}/rag/build` | `{ chunker?: string, embedModel?: string }` | `{ taskId: Id }` |
 | POST | `/api/documents/{docId}/rag/query` | `{ q: string, k?: number ≤ 50 }` | `{ chunks: RagChunk[], degraded: boolean }`（degraded=向量扩展不可用走退化路线） |
+
+省略 `contentMode` 仍默认 `accepted-translation`。指定 `current-translation` 时冻结普通修订的编号和当时的 `draft` 或 `accepted` 状态，以及明确的原文保留决定。不允许传入 `translationTaskId` 或 `onMissingAccepted`。缺少译文或翻译条件发生变化时返回 `PRECONDITION_FAILED`，包含首个需处理的 `unitId` 和 `missing`、`outdated` 数量。回放已有快照时仍以冻结决定为准。
+
+原文导出不传 `targetLang`，三种译文导出均需目标语言。仅直接译文导出使用 `translationTaskId`，它与已有 `snapshotId` 二选一，禁止传入 `onMissingAccepted`。当前译稿或直接译文的多格式导出受理后若单项失败，其他格式仍可生成。任务以 `failed` 记录失败项的序号和格式，`artifacts` 保留已完成项及 `outputIndex`，恢复时只补缺项。导出不请求模型。
 
 首次导出在受理时生成冻结清单，outputs 内所有格式共用它；单格式也是长度为 1 的 outputs。`outputs[].adapterId` 可显式选择该格式的输出实现；省略时若有多个兼容实现则返回 `CONFLICT`。传 snapshotId 时复用原清单，并检查它属于该 docId／targetLang；缺项策略沿用该清单，不允许覆盖。省略 snapshotId 则按当前适用版本创建新清单。清单保存来源绑定、原文与资源版本以及各 unit 的选定 revision／保留原文决定，之后编辑不会改变它。
 
@@ -348,6 +378,8 @@ Records 域的 prompt 字段写入前先将 DSH unit 版本从 1／2 提升到 3
 - 自持本地内核的长任务：`ivoraige translate --json-events` 输出 NDJSON，每行一个 §4 事件对象；附加到常驻 owner 时不支持 `--json-events`，应轮询 `task`。CLI 相对 `import --path`、`export --out`、`components local --path` 由 CLI 按调用者工作目录转为绝对路径后传给 owner。`--store` 选择本机 owner；`--url` 仅核验其 HTTP origin，不能单独远程连接。
 - 退出码映射见 §1.3；stderr 只写人类可读提示，脚本不应解析。
 
+项目译稿使用 `translate DOC --target-lang LANG --mode careful --fill-missing`。补译追加 `--retry-failed-from TASK`。用 `units DOC --target-lang LANG --view current` 读取译文和覆盖数，用 `export DOC --target-lang LANG --content-mode current-translation --format md,json` 生成同一快照的两种输出。
+
 ## 6. MCP tools 映射
 
 **当前实现（0.1.0 开发阶段）**：CLI `mcp --stdio --store FILE` 仅附加已有常驻 owner；`serve` 的 Streamable HTTP `/mcp` 默认关闭，需显式 `--mcp-enabled` 开启。两种传输使用同一内核操作和参数 schema。MCP tool 成功结果以 `structuredContent` 返回完整业务对象，并在文本 content 中提供其 JSON；业务失败设置 `isError: true`，`structuredContent` 为与 REST／CLI 共用的 `{ apiVersion, error: { code, message, details } }`。输入 schema 不符由 MCP SDK 返回协议级校验错误，不保证包装为业务错误。资源读取失败返回 MCP 协议错误，并附公开的业务错误信息：`NOT_FOUND` 映射为 `-32002`，`INVALID_ARGUMENT` 映射为 `-32602`，其余失败映射为 `-32603`；业务错误对象保留在协议错误的 data 中。
@@ -363,7 +395,9 @@ MCP 是可选入口服务 `ivoraige.mcp`，不拥有文档或 PDF 业务逻辑�
 | `documents_list` / `document_get` | `listDocuments` / `getDocument` | 文档列表与元数据 |
 | `units_list` / `unit_get` / `revisions_list` | `listUnits` / `getUnit` / `listRevisions` | 源单位与语言范围内的修订 |
 | `unit_update` / `revision_accept` / `unit_unaccept` | `writeRevision` / `acceptRevision` / `unaccept` | 分别使用 `baseRevisionId`、`expectedAcceptedRevisionId` 乐观锁；冲突后重读 |
-| `translate` / `export` | `translate` / `exportDocument` | Export accepts `contentMode: "source"` without `targetLang` or accepted revisions, or `contentMode: "accepted-translation"` with required `targetLang`. Both modes freeze a snapshot and never invoke a translation model. |
+| `translate` / `export` | `translate` / `exportDocument` | 补空白和直接翻译可传 `retryFailedFrom`，导出模式见 §3.3。 |
+| `direct_translation_apply` | `applyDirectTranslation` | 用选定直接译文补空白，见 §3.2。 |
+| `direct_translation_units_list` | `listDirectTranslationUnits` | 按 `docId` 和 `translationTaskId` 读取正文页、全文覆盖数和失败页游标。 |
 | `artifacts_list` / `snapshots_list` / `snapshot_get` / `snapshot_delete` | 同名列表、读取、删除操作 | 删除只允许未被引用的快照 |
 | `tasks_list` / `task_status` / `task_pause` / `task_resume` / `task_cancel` | `listTasks` / `getTask` / `pauseTask` / `resumeTask` / `cancelTask` | `task_status` 支持 `waitSeconds≤60`；断开等待不取消持久任务 |
 | `settings_get` / `settings_update` / `credential_set` | `getSettings` / `updateSettings` / `setCredential` | 仅在设置服务装配时注册；写设置和凭据须有用户明确授权 |
@@ -397,9 +431,13 @@ resources：`ivoraige://docs/{docId}`、`ivoraige://docs/{docId}/units/{unitId}?
 
 通知：`{"method":"progress","params":{"stage","done","total"}}` → 映射为 `task.progress` 事件。
 
-MinerU 插件沿用协议版本 1 的 `handshake → configure → parse/rebuild → shutdown` 与同一进程/取消边界。`handshake.capabilities` 声明 `parse:["pdf"]` 和 `rebuild:["pdf"]`；`configure` 核对本地 MinerU 4.0.10 与决定保存结构的 DocVortex 0.6.21，设置 Hugging Face/Transformers 离线开关并在 Python 层拦截常用 socket 入口，不自动安装或下载权重；这些措施不保证阻断所有网络路径，也不是操作系统级网络沙箱。其 `parse` 使用 `options:{outputDir,tier,ocrMode}`，`outputDir` 是宿主为单次导入创建的临时目录。响应中的 `doc:{engineVersion,schema,schemaVersion}` 是**该插件的私有已保存结果引用确认**，不是 BabelDOC 的 `ParsedDoc`，也不能直接作为通用 IR；Node 来源插件核对响应与已保存 MiddleJson 的 producer 版本后读取 `outputDir` 的完整 `middle_json.json`、`structured_content.json`、`markdown.md`、原件与 `images/`，检查块身份，再投影通用 units 和资源清单。成功持久化后，插件将其转入按 store 隔离的受管目录；失败/取消只在 sidecar 子进程确认退出后清理本次临时目录。资源完整性与受管路径在来源插件边界校验。
+MinerU 插件沿用协议版本 1 的 `handshake → configure → parse/rebuild → shutdown` 与同一进程/取消边界。`handshake.capabilities` 声明 `parse:["pdf"]` 和 `rebuild:["pdf"]`；`configure` 核对本地 MinerU 4.0.10 与决定保存结构的 DocVortex 0.6.21，设置 Hugging Face/Transformers 离线开关并在 Python 层拦截常用 socket 入口，不自动安装或下载权重；这些措施不保证阻断所有网络路径，也不是操作系统级网络沙箱。其 `parse` 使用 `options:{outputDir,tier,ocrMode,ocrTier?}`，`outputDir` 是宿主为单次导入创建的临时目录。响应中的 `doc:{engineVersion,schema,schemaVersion,projectionVersion?,pagePlan?}` 是**该插件的私有已保存结果引用确认**，不是 BabelDOC 的 `ParsedDoc`，也不能直接作为通用 IR；Node 来源插件核对响应与已保存 MiddleJson 的 producer 版本后读取 `outputDir` 的完整 `middle_json.json`、`structured_content.json`、`markdown.md`、原件与 `images/`，检查块身份，再投影通用 units 和资源清单。成功持久化后，插件将其转入按 store 隔离的受管目录；失败/取消只在 sidecar 子进程确认退出后清理本次临时目录。资源完整性与受管路径在来源插件边界校验。
 
-MinerU 的**私有** `rebuild` 参数为 `{bundlePath,files,replacements,outputPath,layout:"original"}`，成功结果为 `{sha256,size}`。Node 适配器先核对冻结快照的 MinerU 来源、存档 MiddleJson/structured 投影及受管文件清单；原文模式逐字节返回存档 `source.pdf`，不启动 Python。接受译文模式仅把冻结修订的单位定位、原文和译文送往 sidecar。Python 再核对 MinerU 4.0.10、DocVortex 0.6.21、`docvortex.middle` 2.0、所有文件摘要与块定位；只有确认为单个纯文本 span 且原文一致的块可替换。`asset_resolver` 只读清单内已验证的图片字节。由于 DocVortex 会将图片读取或解码失败转为占位 PDF，sidecar 记录 resolver 失败并收集该固定版本的 `pdf_image_unavailable` 诊断，两者有任一项就在写文件前拒绝成功响应。`render_pdf` 使用原有 MiddleJson 的 `PdfLayout.ORIGINAL`，成功结果写入本次独占临时目录并由 Node 核对摘要/大小后交给通用产物存储；旧冻结快照不受后续修订影响。复杂行内结构拒绝，不依赖翻译模型，不做跨引擎重建。该参数/结果不改变 BabelDOC `rebuild` 的请求契约。
+**MinerU 新导入**　可选的 `ocrTier:"basic"` 只用于显式 OCR 或按页选定的 OCR 路径，省略时沿用 `tier`。插件生成投影 3 时，响应同时声明 `projectionVersion:3`、`pagePlan`，存档的 `projection.json` 保存同一计划与按源页、块、子项物理位置索引的可编辑内容。计划使用零起始页号，包含 `ocr`、`uncertain`、`scripts`、可选的 `deskewed`、`unconfirmed`、`tagged`、`overlap`、`rotations:[[pageIndex,absoluteDegrees],...]`、`normalized`、`repaired`。`rotations` 的绝对角度取 0、90、180、270。`deskewed` 是 `ocr` 的子集，表示导入时已在临时副本中纠偏的纯扫描页。排版读取保存的块和插图，不再次校正。`unconfirmed` 表示大图内可能有正文，补识别无法确认时保留首次解析的页号，与 `ocr` 不相交。`tagged` 表示对照带标签原件调整了分栏或插图的页，`overlap` 表示仍有疑似跨栏重叠的页。二者可同时标记同一页，均与 `ocr` 不相交。插件确认页号范围、唯一性、受管文件清单和计划的一致性。结构修复副本 `repaired.pdf` 仅在 `repaired` 为真时存在。原件始终为 `source.pdf`。按页策略用 `parseOptions.preparation` 区分缓存。新导入默认 `pages-v2`，有 `tagged` 或 `overlap` 页时使用 `pages-v3`。选项另存非空的 `unconfirmed`、`tagged`、`overlap` 列表，避免后续成功补识别或调整分栏时复用不完整的缓存。包括 `pages-v1` 在内的旧来源不重写。无法读取的加密件、无法确认页树的损坏件及缺少修复组件分别传递固定原因 `locked`、`damaged`、`repair-unavailable`。
+
+MinerU 私有 `rebuild` 参数为 `{bundlePath,files,replacements,outputPath,layout:"original",projectionVersion?,rotations?}`，结果为 `{sha256,size,warnings?:string[],warningPages?:Record<string,number[]>}`。`warningPages` 只允许以本次 `warnings` 中的代码为键，值为同一代码对应的不重复、零起始页号。宿主校验范围后转成从 1 开始的页码提示，沿用已有任务及产物 `warnings`。原文模式直接返回受管原件。当前译稿、已接受译文、历史直译均只使用冻结单位，未替换的内容保留原文。Node 校验来源归属、文件清单、单位原文和定位。Python 复核 MinerU 4.0.10、DocVortex 0.6.21、`docvortex.middle` 2.0、文件摘要和源块。旧调用未声明投影 3 时保留单个纯文本 span 规则。投影 3 的 `rotations` 必须等于受管计划，对同一位置的重复替换一律拒绝。
+
+投影 3 的替换项在原有 `pageIndex/blockIndex/index/bbox/sourceText/text` 上可带 `markers`、`affixes`、`grid`。图题和脚注保留原子项序号与身份。嵌套条目通过 `part:"item"`、`itemPath`、子项类型及原始位置定位。样式和链接的成对标记必须保序且不可清空，公式和上下标的固定标记不可删除。目录前后缀从原件恢复。表格校验行列、分隔行、空白和数值，支持同一日期的日月英文到中文转换。导出时由插件从已验证的源块恢复样式、目标链接和公式，图片仅由清单内的 `asset_resolver` 提供。若图片读取失败或收到 `pdf_image_unavailable`，在写文件前拒绝成功。仅允许返回固定的 `pdf_*` 排版提示，Node 复核临时文件大小与摘要后写入产物。此增量不改变 BabelDOC 参数、共享快照、协议版本或翻译调用边界。
 
 MinerU runner 对已知运行时版本错误以 `-32002` 返回私有 `error.data:{component:"mineru"|"docvortex",reason:"missing"|"incompatible"}`。宿主只将这组枚举映射为固定公开消息；其他诊断与原始路径仅保留在本地错误原因中。这个数据字段不改变其他 sidecar 的错误契约。
 

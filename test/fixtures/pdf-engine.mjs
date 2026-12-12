@@ -15,6 +15,18 @@ const records = units.map(unit => ({
   placeholders: [{ token: '<b1>', text: 'E = mc²' }],
 }))
 if (mode === 'unresolved-mapping') records[0].placeholders[0].text = null
+if (mode === 'unattended') {
+  units[0].sourceText = '<b1>.06'
+  records[0] = { ...records[0], callback: true, requestText: units[0].sourceText,
+    placeholders: [{ token: '<b1>', text: '−' }],
+    placeholderPayloads: [{ type: 'formula', placeholder: '<b1>', formula_chars: '−' }] }
+  records[1].callback = true
+  units.push({ ...units[1], order: 2, sourceText: 'After the table.' },
+    { ...units[1], order: 3, sourceText: 'Unmapped caption.', translatable: false },
+    { ...units[1], order: 4, sourceText: '', translatable: false })
+  for (const unit of units.slice(2)) records.push({ order: unit.order, requestText: unit.sourceText,
+    sourceUnicode: unit.sourceText, page: 2, callback: unit.translatable, placeholders: [] })
+}
 if (mode === 'empty-structure') {
   units.push({ order: 2, kind: 'body', sourceText: '', translatable: false,
     locator: { page: 2, bbox: [110, 20, 130, 40], key: 'empty-layout' } })
@@ -201,6 +213,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     const source = JSON.parse(await readFile(params.docRef, 'utf8'))
     const frozen = JSON.parse(await readFile(params.revisionsRef, 'utf8'))
+    if (mode === 'unattended') {
+      const expected = ['skip', 'skip', 'revision', 'keepOriginal', 'keepOriginal']
+      if (frozen.units.some((row, i) => row.decision.type !== expected[i] ||
+          row.decision.type === 'skip' && row.unit.sourceText !== row.text))
+        throw new Error('Invalid sidecar replay decision')
+    }
     const body = JSON.stringify({ snapshotId: frozen.snapshot.id,
       sourceLanguage: source.document.language, targetLanguage: frozen.snapshot.targetLang,
       captureLanguage: source.sourceBinding.captureConfig?.sourceLanguage ?? 'en',

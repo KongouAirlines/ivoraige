@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import { startHost } from '../src/app.mjs'
+import { Service } from '../dist/dsh.mjs'
+import { KernelError } from '../src/errors.mjs'
 import { serve } from '../src/http.mjs'
 import { setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
@@ -209,6 +211,73 @@ async function pair(f) {
   initial.close()
 }
 
+test('reading, editing, review, selective retry and download share one saved translation in the real host', async t => {
+  const f = await fixture(t)
+  const calls = []
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    preflight() {}
+    translate({ basis }) {
+      const text = basis.sourceText
+      calls.push(text)
+      if (text === 'Rain.' && calls.length < 4)
+        throw new KernelError('UPSTREAM_FAILURE', 'Echo', { stage: 'model', diagnostic: 'context-echo' })
+      return { text: '译文 ' + text, modelId: 'local-test' }
+    }
+  }
+  await f.app.ctx.plugin(Model)
+  const { id: projectId } = await f.app.records.createProject('A translation')
+  const { document: doc } = await f.app.records.importDocument({ format: 'txt', content: 'Wind.\n\nRain.\n\nSnow.' },
+    { projectId, language: 'en' })
+  await pair(f)
+  const path = '#/projects/' + projectId + '/documents/' + doc.id
+  const page = f.mount(path, { liveEvents: true })
+  const find = label => [...page.doc.querySelectorAll('button, a')].find(node => node.textContent.trim() === label)
+  const press = async label => {
+    const button = await until(() => { const el = find(label); return el && !el.disabled && el })
+    button.click()
+  }
+  const second = () => page.doc.querySelector('button[aria-label="第 2 段译文"]')
+  await until(() => second()?.textContent.includes('点击填写译文'))
+  await press('翻译全文')
+  await until(() => find('仅重试失败段'))
+  assert.deepEqual(calls, ['Wind.', 'Rain.', 'Rain.', 'Snow.'])
+  const first = () => page.doc.querySelector('button[aria-label="第 1 段译文"]')
+  first().click()
+  const editor = await until(() => page.doc.querySelector('.draft-inline-editor textarea'))
+  assert.equal(editor.value, '译文 Wind.')
+  Object.getOwnPropertyDescriptor(page.window.HTMLTextAreaElement.prototype, 'value').set.call(editor, '起风了。')
+  editor.dispatchEvent(new page.window.Event('input', { bubbles: true }))
+  assert.equal(find('导出当前译稿').disabled, true)
+  assert.equal(find('仅重试失败段').disabled, true)
+  await press('保存')
+  await until(() => first()?.textContent.includes('起风了。'))
+  await press('仅重试失败段')
+  await until(() => second()?.textContent.includes('译文 Rain.'))
+  assert.deepEqual(calls, ['Wind.', 'Rain.', 'Rain.', 'Snow.', 'Rain.'])
+  const url = page.window.location.hash
+  page.doc.querySelector('[aria-label="审校第 1 段"]').click()
+  await until(() => page.doc.querySelector('textarea[aria-label="译文编辑"]')?.value === '起风了。')
+  assert.equal(page.window.location.hash, url)
+  assert.equal(find('生成全文草稿'), undefined)
+  await press('返回全文')
+  await until(() => first()?.textContent.includes('起风了。'))
+  await press('导出当前译稿')
+  await until(() => page.doc.querySelector('.direct-export-links a'))
+  await until(() => page.doc.querySelector('.document-output .status-succeeded'))
+  assert.doesNotMatch(page.doc.body.textContent, /\[object Object\]/)
+  const [file] = f.app.records.listArtifacts(doc.id)
+  assert.equal(file.contentMode, 'current-translation')
+  assert.match(await readFile(file.path, 'utf8'), /起风了。\s+译文 Rain\.\s+译文 Snow\./)
+  assert.equal(calls.length, 5)
+  assert.equal(f.writes.filter(url => url.endsWith('/accept')).length, 0)
+  page.close()
+  const reopened = f.mount(path)
+  await until(() => reopened.doc.querySelector('.draft-text')?.textContent.includes('起风了。'))
+  assert.equal(calls.length, 5)
+  assert.ok(!reopened.reads.some(url => url.includes('direct-translations')))
+})
+
 test('real project documents keep ownership and data while retired routes serve no workbench', async t => {
   const f = await fixture(t)
   const invoke = (name, input) => f.app.operations.invoke(name, input)
@@ -239,4 +308,80 @@ test('real project documents keep ownership and data while retired routes serve 
   assert.equal(f.app.records.getDocument(own.id).projectId, a.id)
   assert.equal(f.joins.length, 0)
   assert.equal(f.imports.length, 0)
+})
+
+test('previous task fills project gaps without translating again and conflicting edits stay in the editor', async t => {
+  const f = await fixture(t)
+  let calls = 0
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    translate({ basis }) { calls++; return { text: '保存済み ' + basis.sourceText } }
+  }
+  await f.app.ctx.plugin(Model)
+  const { id: projectId } = await f.app.records.createProject('History')
+  const { document: { id: docId } } = await f.app.records.importDocument(
+    { format: 'txt', content: 'Wind.\n\nRain.' }, { projectId, language: 'en' })
+  const targetLang = 'ja'
+  const { taskId } = await f.app.tasks.submit(docId, { mode: 'direct', targetLang })
+  assert.equal((await f.app.tasks.wait(taskId)).state, 'succeeded')
+  const [first, second] = f.app.records.listUnits(docId, { targetLang })
+  await f.app.records.writeRevision(first.id, { targetLang, text: '風', baseRevisionId: null })
+  await pair(f)
+  const path = '#/projects/' + projectId + '/documents/' + docId
+  const page = f.mount(path)
+  const find = label => [...page.doc.querySelectorAll('button')].find(el => el.textContent.trim() === label)
+  const press = async label => (await until(() => { const el = find(label); return el && !el.disabled && el })).click()
+  await press('用上次译文填入空白段')
+  const button = await until(() => [...page.doc.querySelectorAll('.draft-text')].find(el => el.textContent === '保存済み Rain.'))
+  assert.equal(page.doc.querySelector('.draft-text').textContent, '風')
+  assert.equal(page.doc.querySelector('a[href*="/review"]').hash, path + '/review?target=ja')
+  assert.equal(find('翻译全文'), undefined)
+  assert.equal(calls, 2)
+  assert.ok(f.writes.some(url => url.endsWith('/operations/applyDirectTranslation')))
+  button.click()
+  const editor = await until(() => page.doc.querySelector('.draft-inline-editor textarea'))
+  Object.getOwnPropertyDescriptor(page.window.HTMLTextAreaElement.prototype, 'value').set.call(editor, '雨。')
+  editor.dispatchEvent(new page.window.Event('input', { bubbles: true }))
+  const draft = f.app.records.getUnit(second.id, { targetLang }).draft
+  await f.app.records.writeRevision(second.id, { targetLang, baseRevisionId: draft.id, text: '大雨。' })
+  page.window.dispatchEvent(new page.window.Event('focus'))
+  await press('保存')
+  const conflict = await until(() => page.doc.querySelector('.draft-conflict-text'))
+  assert.equal(conflict.textContent, '大雨。')
+  assert.equal(editor.value, '雨。')
+  assert.equal(find('保存').disabled, true)
+  assert.equal(f.app.records.getUnit(second.id, { targetLang }).draft.text, '大雨。')
+  await press('保留我的输入，在新版本上继续编辑')
+  await press('保存')
+  await until(() => f.app.records.getUnit(second.id, { targetLang }).draft.text === '雨。')
+  assert.equal(f.app.records.getUnit(second.id, { targetLang }).accepted, undefined)
+  assert.equal(calls, 2)
+  assert.equal(f.writes.filter(url => url.endsWith('/translate')).length, 0)
+  const review = f.mount(path + '/review?target=ja')
+  await until(() => review.doc.querySelector('textarea[aria-label="译文编辑"]')?.value === '風')
+  assert.equal(review.doc.querySelector('textarea[aria-label="译文编辑"]').lang, 'ja')
+})
+
+test('reopening a project finds ordinary drafts even without local preferences or a translation task', async t => {
+  const f = await fixture(t)
+  const { id: projectId } = await f.app.records.createProject('Existing translation')
+  const { document: { id: docId } } = await f.app.records.importDocument(
+    { format: 'txt', content: 'The light has gone out.' }, { projectId, language: 'en' })
+  const [unit] = f.app.records.listUnits(docId, { targetLang: 'zh' })
+  for (const [targetLang, text] of [['it', 'La luce si è spenta.'], ['zh', '灯灭了。']]) {
+    await f.app.records.writeRevision(unit.id, { targetLang, text, baseRevisionId: null })
+  }
+  const details = await f.app.operations.invoke('getDocument', { docId })
+  assert.deepEqual(details.document.savedTargetLanguages, ['zh', 'it'])
+  assert.equal(f.app.records.listDocuments()[0].savedTargetLanguages, undefined)
+  await pair(f)
+  const { doc, window } = f.mount('#/projects/' + projectId + '/documents/' + docId)
+  const text = () => doc.querySelector('button.draft-text')?.textContent
+  await until(() => text() === '灯灭了。')
+  const picker = doc.querySelector('.direct-document-actions select')
+  assert.equal(picker.value, 'zh')
+  picker.value = 'it'
+  picker.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await until(() => text() === 'La luce si è spenta.')
+  assert.equal(f.writes.some(url => url.endsWith('/translate')), false)
 })

@@ -122,9 +122,9 @@ function promote(storePath, target = 2) {
     db.exec('BEGIN IMMEDIATE')
     try {
       const layoutVersion = verifyLayout(db)
-      if (![1, 2, 3, 4, 5, 6].includes(layoutVersion)) throw versionError(layoutVersion)
+      if (![1, 2, 3, 4, 5, 6, 7, 8].includes(layoutVersion)) throw versionError(layoutVersion)
       const current = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)?.version
-      if (![1, 2, 3, 4, 5, 6].includes(current)) throw versionError(current)
+      if (![1, 2, 3, 4, 5, 6, 7, 8].includes(current)) throw versionError(current)
       if (current < target) {
         const result = db.prepare('UPDATE units SET version = ? WHERE name = ? AND version = ?')
           .run(target, unitName, current)
@@ -138,52 +138,37 @@ function promote(storePath, target = 2) {
 
 export function inspectRetentionDomain(storePath) {
   verifyPin()
-  if (!existsSync(storePath)) return { version: 2, activateRetention() {},
-    activatePromptTrace() { promote(storePath, 3) }, activateProjects() { promote(storePath, 4) },
-    activateDirectTranslation() { promote(storePath, 5) }, activateProjectTerms() { promote(storePath, 6) } }
   let db
   let version, preexistingRetention, preexistingPrompt
+  if (!existsSync(storePath)) return activationGate(storePath, 2)
   try {
     db = new DatabaseSync(storePath, { readOnly: true })
     version = verifyLayout(db)
-    if (version === 'new' || version === 'new-unit') return {
-      version: 2, activateRetention() {}, activatePromptTrace() { promote(storePath, 3) },
-      activateProjects() { promote(storePath, 4) },
-      activateDirectTranslation() { promote(storePath, 5) }, activateProjectTerms() { promote(storePath, 6) },
-    }
-    if (![1, 2, 3, 4, 5, 6].includes(version)) throw versionError(version)
+    if (version === 'new' || version === 'new-unit') return activationGate(storePath, 2)
+    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(version)) throw versionError(version)
     preexistingRetention = version === 1 && hasRetentionRows(db)
     preexistingPrompt = version < 3 && hasPromptRows(db)
   } catch (error) { throw inspectError(error) }
   finally { db?.close() }
   if (preexistingRetention) { promote(storePath); version = 2 }
   if (preexistingPrompt) { promote(storePath, 3); version = 3 }
+  return activationGate(storePath, version)
+}
+
+function activationGate(storePath, version) {
+  const activate = target => () => {
+    if (version >= target) return
+    promote(storePath, target)
+    version = target
+  }
   return {
     version,
-    activateRetention() {
-      if (version >= 2) return
-      promote(storePath, 2)
-      version = 2
-    },
-    activatePromptTrace() {
-      if (version >= 3) return
-      promote(storePath, 3)
-      version = 3
-    },
-    activateProjects() {
-      if (version >= 4) return
-      promote(storePath, 4)
-      version = 4
-    },
-    activateDirectTranslation() {
-      if (version >= 5) return
-      promote(storePath, 5)
-      version = 5
-    },
-    activateProjectTerms() {
-      if (version >= 6) return
-      promote(storePath, 6)
-      version = 6
-    },
+    activateRetention: activate(2),
+    activatePromptTrace: activate(3),
+    activateProjects: activate(4),
+    activateDirectTranslation: activate(5),
+    activateProjectTerms: activate(6),
+    activateDirectRecovery: activate(7),
+    activateCurrentTranslation: activate(8),
   }
 }

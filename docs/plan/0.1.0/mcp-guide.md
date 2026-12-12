@@ -50,13 +50,21 @@ ivoraige 的 MCP 入口将已装插件贡献的内核能力提供给本机 AI �
 - 使用 `ivoraige_task_status` 查询任务状态，或传入 `waitSeconds`（0～60 秒）等待一次状态变化；若到期仍未结束可继续轮询。
 - **断连与取消语义**：HTTP 连接实际断开仅释放当次轮询订阅，**不会取消后台持久任务**。旧协议客户端仅发送取消通知而不断开请求时，无状态 HTTP 不关联跨请求取消，当次等待最多在 `waitSeconds` 到期后结束。明确取消任务须调用 `ivoraige_task_cancel`；暂停与恢复分别使用 `ivoraige_task_pause`、`ivoraige_task_resume`（翻译或恢复可能产生模型调用计费）。
 
+### 翻译全文并按需审校
+
+当 `ivoraige_capabilities` 返回 `current-translation` 时，可以在同一文档和目标语言下完成以下操作。
+
+1. 用 `ivoraige_units_list` 传入 `view: "current"`、`docId` 和 `targetLang`，查看已保存译稿和全文覆盖情况。若要沿用历史直接译文，调用 `ivoraige_direct_translation_apply`，指定所属 `projectId`、`docId`、`translationTaskId` 和 `targetLang`，只填入仍适用的空白段。
+2. 需要翻译时调用 `ivoraige_translate`，传入 `mode: "careful"` 和 `fillMissing: true`。服务会保留已有译文，对判定为不合格的答复最多额外请求一次，可能产生费用。要补译失败段，再将 `retryFailedFrom` 设为 `retryGroups` 中对应的 `taskId`，沿用该任务的模型和约束。
+3. 通过 `ivoraige_unit_update` 保存修改。调用 `ivoraige_export` 时传入 `contentMode: "current-translation"`、`docId`、`targetLang` 和 `outputs`。未翻译或翻译条件已变化的段落会阻止导出。已明确保留原文的失败段可以随稿导出。
+
 ### 审校、修订与资源读取
 
 - **审校与乐观锁**：按 `ivoraige_documents_list` → `ivoraige_units_list`／`ivoraige_unit_get` → `ivoraige_revisions_list` 查看文档和指定语言范围内的修订。单位列表、单位资源和修订查询必须指定 `targetLang`（BCP-47 语言标签；缺失、留空或非法标签会报参数或模板不匹配错误）。
   - `ivoraige_unit_update` 保存人工修订时传入最新的 `baseRevisionId`（尚无修订时传 `null`）。
   - `ivoraige_revision_accept` 和 `ivoraige_unit_unaccept` 传入最新的 `expectedAcceptedRevisionId`。
   - 若收到 `CONFLICT`，需重新读取单位与修订后再编辑，切勿盲目覆盖。
-- **冻结导出与资源 URI**：导出从已接受修订或指定 `snapshotId` 建立冻结输出，同一导出任务的多格式共用快照且不调用翻译模型。
+- **冻结导出与资源 URI**：导出默认读取已接受修订，也可显式指定当前译稿、直接翻译结果、原文或相应模式的已有 `snapshotId`，同一导出任务的多格式共用快照且不调用翻译模型。
   - 通过 `ivoraige_artifacts_list` 获取产物 ID 后，读取 `ivoraige://artifacts/{artifactId}` 资源可获得 MIME 类型与 Base64 二进制内容（仅读取已有字节，不重新导出）。
   - 文档、单位、任务资源 URI 分别为 `ivoraige://docs/{docId}`、`ivoraige://docs/{docId}/units/{unitId}?targetLang={language}`、`ivoraige://tasks/{taskId}`（返回包含 JSON 的 Markdown；请先通过对应列表工具获取 ID）。
 

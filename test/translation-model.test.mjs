@@ -135,6 +135,8 @@ test('complete request envelopes fail without exposing source data; ordinary JSO
     { text: envelope },
     { text: JSON.stringify({ ...JSON.parse(envelope), targetLang: 'de' }) },
     { text: JSON.stringify({ ...JSON.parse(envelope), effectiveTarget: undefined }) },
+    { text: JSON.stringify({ ...JSON.parse(envelope), effectiveContext: {}, targetLang: 'de' }) },
+    { text: JSON.stringify({ ...JSON.parse(envelope), effectiveContext: {}, effectiveTarget: undefined }) },
   ])
   for (let i = 0; i < 2; i++) {
     await assert.rejects(f.model.translate({ basis }), error =>
@@ -150,9 +152,12 @@ test('complete request envelopes fail without exposing source data; ordinary JSO
   assert.equal((await f.model.translate({ basis: wrapperSource })).text, envelope)
   assert.equal((await f.model.translate({ basis: { ...wrapperSource,
     sourceText: `\`\`\`json\n${wrapperSource.sourceText}\n\`\`\`` } })).text, envelope)
+  // Even a partial envelope can leak a complete neighboring paragraph.
+  for (let i = 0; i < 2; i++)
+    await assert.rejects(f.model.translate({ basis }), { code: 'UPSTREAM_FAILURE', details: { stage: 'model', diagnostic: 'context-echo' } })
   assert.match((await f.model.translate({ basis })).text, /"targetLang":"de"/)
   assert.doesNotMatch((await f.model.translate({ basis })).text, /effectiveTarget/)
-  assert.equal(f.requests.length, 8)
+  assert.equal(f.requests.length, 10)
 })
 
 test('a request envelope cannot become an accepted revision in a fast task', async t => {
@@ -542,4 +547,191 @@ test('configured model reuses an applicable manual revision before term assembly
   assert.equal(failed.stats.reusedUnits, 0)
   assert.equal(failed.stats.llmCalls, 0)
   assert.equal(f.requests.length, 0)
+})
+
+test('direct runs keep rejected segments, page to them and retry only failures across restart', async t => {
+  const wrapper = JSON.stringify({ sourceLang: 'en', targetLang: 'zh-CN',
+    effectiveContext: {}, effectiveTarget: {}, sourceText: 'unwanted model echo' })
+  const neighbor = 'The last paragraph ends here.'
+  const f = await fixture(t, [
+    { text: '第一段。' }, { text: wrapper }, { text: wrapper },
+    { text: '不完整', finishReason: 'length' }, { text: '中间段。' },
+    { text: neighbor }, { text: '答复。 ' + neighbor }, { text: '最后一段。' },
+    { text: '标签' }, { text: wrapper }, { text: wrapper }, { text: '更正的译文。' },
+  ])
+  const store = join(f.directory, 'direct.sqlite')
+  const open = () => createApp({ store, translation: f.translation })
+  let app = await open()
+  f.closeWithFixture(async () => app.dispose())
+  const { id: projectId } = await app.records.createProject('Direct recovery')
+  const { document } = await app.records.importDocument({ format: 'txt',
+    content: ['First paragraph.', '3.14', 'Label', 'Middle paragraph.', 'Target sentence.', neighbor].join('\n\n') },
+  { sourceId: 'local:direct', language: 'en', projectId })
+  const docId = document.id
+  const params = { docId, mode: 'direct', targetLang: 'zh-CN' }
+  const run = async extra => {
+    const { taskId } = await app.operations.invoke('translate', { ...params, ...extra })
+    const task = await app.tasks.wait(taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    return task
+  }
+  const read = (translationTaskId, paging = {}) => app.operations.invoke('listDirectTranslationUnits',
+    { docId, translationTaskId, ...paging })
+  const exported = async translationTaskId => {
+    const { taskId, snapshotId } = await app.operations.invoke('exportDocument', {
+      docId, contentMode: 'direct-translation', targetLang: params.targetLang, translationTaskId,
+      outputs: [{ format: 'md' }, { format: 'json' }],
+    })
+    const result = await app.tasks.wait(taskId)
+    assert.equal(result.state, 'succeeded', result.error?.message)
+    assert.equal(result.stats.llmCalls, 0)
+    assert.ok(result.artifacts.every(row => row.snapshotId === snapshotId))
+    const [markdown, json] = await Promise.all(result.artifacts.map(row => readFile(row.path, 'utf8')))
+    assert.ok(markdown.includes(snapshotId))
+    return { markdown, json: JSON.parse(json), snapshotId }
+  }
+  const task = await run()
+  assert.equal(task.stats.llmCalls, 8)
+  assert.equal(task.warnings.length, 1)
+  assert.deepEqual(task.stats.tokens.translation, { input: null, output: null })
+  assert.equal(task.checkpoints.length, 6)
+  assert.equal(task.checkpoints[2].revisionId, undefined)
+  assert.deepEqual(app.records.record(docId).accepted, {})
+  assert.equal(app.records.record(docId).revisions.length, 3)
+  const first = await read(task.id, { limit: 2 })
+  assert.deepEqual(first.coverage, { total: 6, translated: 3, unchanged: 1, failed: 2, excluded: 0, empty: 0 })
+  assert.equal(first.items[1].decision.reason, 'not-needed')
+  assert.equal(first.nextFailureCursor, first.firstFailureCursor)
+  const second = await read(task.id, { limit: 2, cursor: first.firstFailureCursor })
+  assert.equal(second.items[0].decision.reason, 'request-envelope')
+  assert.equal(second.items[1].text, '中间段。')
+  const third = await read(task.id, { limit: 2, cursor: second.nextFailureCursor })
+  assert.equal(third.items[0].decision.reason, 'context-echo')
+  assert.equal(third.items[0].text, 'Target sentence.')
+  assert.equal(third.nextFailureCursor, undefined)
+  const original = await exported(task.id)
+  assert.deepEqual(original.json.units.map(item => item.text),
+    ['第一段。', '3.14', 'Label', '中间段。', 'Target sentence.', '最后一段。'])
+  assert.equal(original.json.units[2].decision.reason, 'request-envelope')
+  assert.doesNotMatch(JSON.stringify(original), /unwanted model echo/)
+  assert.equal(f.requests.length, 8)
+  await app.dispose()
+  app = await open()
+  const terms = app.ctx.get('ivoraige.projectTerms')
+  const library = await terms.saveLibrary({ name: 'Later glossary', entries: [
+    { source: 'Label', target: '新标签', sourceLanguage: 'en', targetLanguage: 'zh-CN', category: 'general', status: 'confirmed' },
+  ] })
+  await terms.setProjectTerms({ projectId, libraryIds: [library.libraryId] })
+  const retryFailedFrom = task.id
+  for (const [extra, code] of [[{ targetLang: 'ja' }, 'PRECONDITION_FAILED'],
+    [{ docId: 'different' }, 'NOT_FOUND'], [{ mode: 'fast' }, 'INVALID_ARGUMENT'],
+    [{ timeoutMs: 1000 }, 'INVALID_ARGUMENT'], [{ unitIds: [] }, 'INVALID_ARGUMENT']]) {
+    await assert.rejects(app.operations.invoke('translate', { ...params, retryFailedFrom, ...extra }), { code })
+  }
+  assert.equal(f.requests.length, 8)
+  const retry = await run({ retryFailedFrom })
+  assert.equal(retry.stats.llmCalls, 3)
+  assert.equal(JSON.parse(f.requests[8].body.messages[1].content).terminology, undefined)
+  assert.equal(retry.termsSnapshot, undefined)
+  assert.equal(retry.progress.total, 2)
+  assert.deepEqual(retry.promptSelection, task.promptSelection)
+  assert.equal((await read(retry.id)).coverage.failed, 1)
+  let stdout = '', stderr = ''
+  const code = await runCli(['--json', 'translate', docId, '--target-lang', params.targetLang,
+    '--mode', 'direct', '--retry-failed-from', retry.id], { app,
+    stdout: { write(chunk) { stdout += chunk } }, stderr: { write(chunk) { stderr += chunk } } })
+  assert.equal(code, 0, stderr)
+  const last = await app.tasks.wait(JSON.parse(stdout).taskId)
+  assert.equal(last.state, 'succeeded', last.error?.message)
+  assert.equal(last.progress.total, 1)
+  assert.equal(last.stats.llmCalls, 1)
+  await app.dispose()
+  app = await open()
+  const repaired = await exported(last.id)
+  assert.deepEqual(repaired.json.units.map(item => item.text),
+    ['第一段。', '3.14', '标签', '中间段。', '更正的译文。', '最后一段。'])
+  assert.equal((await read(last.id)).coverage.failed, 0)
+  assert.equal((await read(task.id)).coverage.failed, 2)
+  assert.deepEqual(app.records.resolveSnapshot(docId, original.snapshotId).units.map(row => row.text),
+    original.json.units.map(row => row.text))
+  assert.equal(repaired.json.units[0].decision.revisionId, original.json.units[0].decision.revisionId)
+  await assert.rejects(app.operations.invoke('translate', { ...params, retryFailedFrom: last.id }),
+    { code: 'PRECONDITION_FAILED' })
+  assert.deepEqual(f.requests.slice(8).map(request => JSON.parse(request.body.messages[1].content).sourceText),
+    ['Label', 'Target sentence.', 'Target sentence.', 'Target sentence.'])
+  assert.equal(f.requests.length, 12)
+  const unitId = task.checkpoints[2].unitId
+  const before = app.records.getBasis(unitId, { targetLang: params.targetLang })
+  await app.records.setConstraints(unitId, { targetLang: params.targetLang,
+    effectiveContext: { ...before.effectiveContext, before: 'New context' },
+    effectiveTarget: before.effectiveTarget, termConstraintSetId: 'none' })
+  await assert.rejects(app.operations.invoke('translate', { ...params, retryFailedFrom: task.id }),
+    { code: 'PRECONDITION_FAILED' })
+  assert.equal(f.requests.length, 12)
+  assert.equal(app.records.resolveSnapshot(docId, original.snapshotId).units[2].text, 'Label')
+})
+
+test('direct mode only retries a known rejection, never a provider configuration failure', async t => {
+  const f = await fixture(t, [{ status: 401 }, { text: 'unexpected second request' }])
+  const app = await createApp({ store: join(f.directory, 'auth.sqlite'), translation: f.translation })
+  f.closeWithFixture(() => app.dispose())
+  const { document } = await app.records.importDocument({ format: 'txt', content: 'First.\n\nLast.' },
+    { sourceId: 'local:auth', language: 'en' })
+  const { taskId } = await app.tasks.submit(document.id, { targetLang: 'zh-CN', mode: 'direct' })
+  const task = await app.tasks.wait(taskId)
+  assert.equal(task.state, 'failed')
+  assert.equal(task.cursor, 0)
+  assert.equal(f.requests.length, 1)
+  assert.equal(task.stats.llmCalls, 1)
+})
+
+test('neighbor echoes on the same line never enter fast acceptance, while repeated source quotes remain legal', async t => {
+  const neighbor = 'The neighboring paragraph is here.'
+  const f = await fixture(t, [{ text: '短标签。 The neighboring\nparagraph is here.' },
+    { text: neighbor }, { text: JSON.stringify({ title: neighbor }) }])
+  const app = await createApp({ store: join(f.directory, 'adjacent.sqlite'), translation: f.translation })
+  f.closeWithFixture(() => app.dispose())
+  const { document } = await app.records.importDocument({ format: 'txt', content: 'Label\n\n' + neighbor },
+    { sourceId: 'local:adjacent', language: 'en' })
+  const { taskId } = await app.tasks.submit(document.id, { targetLang: 'zh-CN', mode: 'fast' })
+  const task = await app.tasks.wait(taskId)
+  assert.equal(task.state, 'failed')
+  assert.equal(task.stats.llmCalls, 1)
+  assert.deepEqual(app.records.record(document.id).accepted, {})
+  assert.equal(app.records.record(document.id).revisions.length, 0)
+  assert.ok(!JSON.stringify(task.error).includes(neighbor))
+  const quoted = { ...basis, sourceText: 'Quote: ' + neighbor, effectiveContext: { before: neighbor } }
+  assert.equal((await f.model.translate({ basis: quoted })).text, neighbor)
+  const legitimateJson = { ...quoted, sourceText: '{"title":"Title"}' }
+  assert.deepEqual(JSON.parse((await f.model.translate({ basis: legitimateJson })).text), { title: neighbor })
+})
+
+test('pausing a rejected result checkpoints its reason without issuing an automatic retry', async t => {
+  const received = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const f = await fixture(t, [
+    { text: '截断', finishReason: 'length', beforeRespond: () => { received.resolve(); return release.promise } },
+    { text: '下一段。' },
+  ])
+  const store = join(f.directory, 'rejected-pause.sqlite')
+  let app = await createApp({ store, translation: f.translation })
+  f.closeWithFixture(async () => { release.resolve(); await app.dispose() })
+  const { document } = await app.records.importDocument({ format: 'txt', content: 'Label\n\nNext.' },
+    { sourceId: 'local:rejected-pause', language: 'en' })
+  const { taskId } = await app.tasks.submit(document.id, { targetLang: 'zh-CN', mode: 'direct' })
+  await received.promise
+  const pausing = app.tasks.pause(taskId)
+  release.resolve()
+  const paused = await pausing
+  assert.equal(paused.state, 'paused')
+  assert.equal(paused.cursor, 1)
+  assert.equal(paused.checkpoints[0].reason, 'model-failure')
+  assert.equal(f.requests.length, 1)
+  await app.dispose()
+  app = await createApp({ store, translation: f.translation })
+  await app.tasks.resume(taskId)
+  const task = await app.tasks.wait(taskId)
+  assert.equal(task.state, 'succeeded', task.error?.message)
+  assert.equal(task.stats.llmCalls, 2)
+  assert.deepEqual(f.requests.map(request => JSON.parse(request.body.messages[1].content).sourceText), ['Label', 'Next.'])
 })

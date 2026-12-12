@@ -5,10 +5,10 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.lib.utils import ImageReader
-from PIL import ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 from pathlib import Path
 from pypdfium2 import PdfDocument
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 import os, sys
 if len(sys.argv) != 2:
     raise SystemExit('usage: mineru-live-samples.py OUTPUT_DIR')
@@ -49,3 +49,43 @@ c.drawImage(ImageReader(img),0,0,width=W,height=H);c.save()
 for name in ('mixed.pdf','scan.pdf'):
  p=root/name; f=PdfReader(str(p))
  print(name,p.stat().st_size,'bytes, extractable text length:',sum(len(page.extract_text() or '') for page in f.pages))
+
+# Mixed native/bitmap regression. The inset page has a misleading hidden
+# search layer. Include inverted pixels, a cropped skewed image under a
+# rotation flag, and a pasted scan with a selectable introductory paragraph.
+inset = canvas.Canvas(str(root/'inset.pdf'), pagesize=A4, invariant=True)
+inset.drawImage(ImageReader(img), W*.16, H*.16, width=W*.68, height=H*.68)
+overlay = inset.beginText(W*.21, H*.77)
+overlay.setTextRenderMode(3)
+for _ in range(6):
+    overlay.textLine("Obsolete search text in an invisible layer.")
+inset.drawText(overlay)
+inset.showPage()
+inset.drawImage(ImageReader(img.rotate(180)), 0, 0, width=W, height=H)
+inset.showPage()
+tilted = img.rotate(-5, resample=Image.Resampling.BICUBIC, expand=True, fillcolor="white")
+inset.drawImage(ImageReader(tilted), 0, 0, width=W, height=H, preserveAspectRatio=True)
+inset.showPage()
+inset.setFont('Helvetica', 11)
+inset.drawString(50, H-45, 'The field notes below were pasted in as a photograph. All the numbers are fictional.')
+inset.drawString(50, H-61, 'The caption and reading order should survive the second pass over the source image.')
+inset.drawImage(ImageReader(img), W*.1, H*.08, width=W*.8, height=H*.8)
+inset.save()
+out = PdfWriter()
+native = PdfReader(root/'mixed.pdf')
+photos = PdfReader(root/'inset.pdf')
+out.add_page(native.pages[0]).rotate(90)
+out.add_page(photos.pages[0])
+out.add_blank_page(width=420, height=640)
+out.add_page(photos.pages[1])
+cropped = out.add_page(photos.pages[2])
+cropped.cropbox.lower_left = (8, 8)
+cropped.cropbox.upper_right = (W - 8, H - 8)
+cropped.rotate(270)
+out.add_page(photos.pages[3])
+out.write(root/'irregular.pdf')
+original = (root/'irregular.pdf').read_bytes()
+offset = original.rindex(b'\nxref')
+(root/'missing-xref.pdf').write_bytes(original[:offset])
+out.encrypt("synthetic-password")
+out.write(root/'locked.pdf')

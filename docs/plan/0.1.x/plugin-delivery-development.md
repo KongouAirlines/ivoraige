@@ -75,7 +75,7 @@ also verifies conflict with the existing legacy PDF composition fails explicitly
 and releases ownership; existing PDF suites preserve the legacy-only path.
 
 `npm run smoke:package` packs and installs the core in isolation, proves absence
-of the MinerU package, independently packs/extracts/installs the five-file MIT
+of the MinerU package, independently packs/extracts/installs the eight-file MIT
 source package and exercises the installed recovery entry. No Python runtime,
 model or native binary is installed by this check. P08's actual engine/resource
 license closure and complete distributable runtime remain separate acceptance.
