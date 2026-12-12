@@ -275,7 +275,7 @@ def rebuild(params):
             raise SidecarError(-32001, "MinerU page rotations are invalid")
         with contextlib.redirect_stdout(sys.stderr):
             rendered = restore_line_art(rendered, repaired_source or saved_source, document, dict(rotations),
-                                        warning_pages)
+                                        warning_pages, set(plan.get("ocr", [])))
         for item in diagnostics:
             if item.code in {"pdf_title_layout_expanded", "pdf_table_layout", "pdf_formula_layout", "pdf_table_source"}:
                 continue

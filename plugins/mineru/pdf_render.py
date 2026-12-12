@@ -59,20 +59,26 @@ def render_original(document, resolver, warnings):
     return renderer.render()
 
 
-def line_art(page, blocks, dimensions):
-    """Only rasterize uncovered drawing paths, never text or annotations."""
+def line_art(page, blocks, dimensions, native):
+    """Keep unclaimed artwork, excluding annotations and original type."""
     import pypdfium2.raw as raw
     from PIL import ImageChops, Image, ImageDraw
 
     # If parsing found no blocks, retain the page's visible contents in
     # place. This also covers stamps on pages classified as blank.
-    has_paths = not blocks
-    for obj in page.get_objects(max_depth=1) if blocks else ():
-        if obj.type == raw.FPDF_PAGEOBJ_PATH:
-            has_paths = True
+    has_art = not blocks
+    # Illustrations in native PDFs can interleave gradient fills, raster
+    # fragments and paths. Keep the layers together. On OCR pages, a raster
+    # can contain the old text itself and must never underlay the translation.
+    for obj in page.get_objects(max_depth=15 if native else 1) if blocks else ():
+        if obj.type == raw.FPDF_PAGEOBJ_PATH or (native and obj.type in {
+                raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_SHADING}):
+            has_art = True
+        elif native and obj.type == raw.FPDF_PAGEOBJ_FORM and obj.level < 14:
+            continue  # Filter its children in the same traversal.
         elif not raw.FPDFPageObj_SetIsActive(obj, False):
             raise ValueError("Cannot isolate source line art")
-    if not has_paths:
+    if not has_art:
         return None
     scale = min(2, 2048 / max(dimensions))
     with closing(page.render(scale=scale, draw_annots=False)) as bitmap:
@@ -101,8 +107,8 @@ def line_art(page, blocks, dimensions):
     return None
 
 
-def restore_line_art(rendered, source, document, rotations, warning_pages):
-    """Underlay path-only decorations omitted by structured PDF rendering.
+def restore_line_art(rendered, source, document, rotations, warning_pages, ocr_pages):
+    """Underlay inert artwork omitted by structured PDF rendering.
 
     The only page imported by pypdf comes from an in-memory ReportLab canvas.
     The original PDF never contributes active objects, actions or text layers.
@@ -129,7 +135,7 @@ def restore_line_art(rendered, source, document, rotations, warning_pages):
                 if abs(float(out.mediabox.width) - w) > 0.1 or abs(float(out.mediabox.height) - h) > 0.1:
                     raise ValueError("MinerU PDF replay changed the page size")
                 try:
-                    image = line_art(page, page_info.blocks, (w, h))
+                    image = line_art(page, page_info.blocks, (w, h), idx not in ocr_pages)
                 except (ValueError, OSError, pdfium.PdfiumError, AttributeError):
                     # Isolation is optional. Never fall back to copying all
                     # unfiltered page objects when the drawing pass fails.

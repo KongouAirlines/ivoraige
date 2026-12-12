@@ -506,8 +506,10 @@ export function MinerUSource(ctx, config = {}) {
         fail('UPSTREAM_FAILURE', 'MinerU MiddleJson producer version is incompatible')
       const plan = response.doc.pagePlan
       const parseOptions = { tier, ocrMode, ...(ocrTier ? { ocrTier } : {}),
-        ...(plan ? { preparation: 'pages-v2' } : {}),
-        ...(plan?.unconfirmed?.length ? { unconfirmed: plan.unconfirmed } : {}) }
+        ...(plan ? { preparation: plan.tagged?.length || plan.overlap?.length ? 'pages-v3' : 'pages-v2' } : {}),
+        ...(plan?.unconfirmed?.length ? { unconfirmed: plan.unconfirmed } : {}),
+        ...(plan?.tagged?.length ? { tagged: plan.tagged } : {}),
+        ...(plan?.overlap?.length ? { overlap: plan.overlap } : {}) }
       const bundlePath = bundleOf(root, storePath, sourceDigest, parseOptions)
       const version = response.doc.projectionVersion
       if (version !== undefined && version !== 3 || (version === 3) !== files.some(file => file.path === 'projection.json'))
@@ -527,6 +529,8 @@ export function MinerUSource(ctx, config = {}) {
             !checkPages(plan.unconfirmed ?? []) || plan.unconfirmed?.some(i => plan.ocr.includes(i)) ||
             typeof plan.repaired !== 'boolean' || typeof plan.normalized !== 'boolean' ||
             plan.repaired !== files.some(file => file.path === 'repaired.pdf') ||
+            !checkPages(plan.tagged ?? []) || plan.tagged?.some(i => plan.ocr.includes(i)) ||
+            !checkPages(plan.overlap ?? []) || plan.overlap?.some(i => plan.ocr.includes(i)) ||
             !checkPages(plan.scripts ?? []) || !Array.isArray(plan.rotations) ||
             plan.rotations.some(pair => !Array.isArray(pair) || pair.length !== 2 || ![0, 90, 180, 270].includes(pair[1])) ||
             !checkPages(plan.rotations.map(pair => pair[0])))
@@ -541,6 +545,8 @@ export function MinerUSource(ctx, config = {}) {
         report('MinerU straightened scanned text, check page edges', plan.deskewed ?? [])
         report('MinerU OCR, check recognition', plan.ocr)
         report('MinerU kept an image with possible text, check these pages', plan.unconfirmed ?? [])
+        report('MinerU adjusted tagged figures or columns', plan.tagged ?? [])
+        report('MinerU detected possible overlapping columns', plan.overlap ?? [])
         report('MinerU restored script positions, check formulas', plan.scripts ?? [])
         const keptTables = new Set(result.units.filter(unit => !unit.locator.part && !unit.locator.grid &&
           middle.pages[unit.locator.pageIndex].blocks[unit.locator.blockIndex].type === 'table').map(u => u.locator.pageIndex))

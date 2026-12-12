@@ -1,4 +1,6 @@
 export const zh = {
+  'MinerU adjusted tagged figures or columns': '已对照原页调整分栏或插图，请核对',
+  'MinerU detected possible overlapping columns': '栏位可能重叠，请对照原件检查',
   'MinerU adjusted page orientation': '已旋转至阅读方向',
   'MinerU straightened scanned text, check page edges': '已纠正扫描倾斜，请核对页边内容',
   'MinerU kept an image with possible text, check these pages': '图中可能有未识别的正文，已保留原图，请核对',

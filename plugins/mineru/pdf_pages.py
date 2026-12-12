@@ -581,5 +581,8 @@ def parse_pages(source, output, tier, mode, ocr_tier=None):
                              page_range=format_page_range(i + 1 for i in indices))
 
             result = recover_insets(result, report, parse_ocr)
+        if tier == "flash" and mode != "ocr":
+            from pdf_tagged import recover_tagged
+            recover_tagged(path, result, report, Path(scratch, "physical.pdf"))
         report["scripts"] = recover_scripts(path, result, set(report["ocr"]))
         return result, report

@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "mineru"))
 from pdf_content import (inconsistent_columns, index_entry, inline, is_prose, project,
                          replace_content, same_cell)
+from pdf_tagged import conflicts, isolated, recover_columns, split_columns
 from pdf_pages import (hidden_prose, merge_ranges, prefer_ocr, recover_insets, rotation_from_lines,
                        scripted_body, stable_skew, upright_rotation)
 
@@ -63,6 +64,87 @@ class PageTest(unittest.TestCase):
         self.assertEqual(plain.content, native.content)
         native.content[0].type = "hyperlink"
         self.assertFalse(prefer_ocr(page, Struct(blocks=[plain, column])))
+
+    def test_tagged_column_split_requires_all_printed_text_in_two_unique_boxes(self):
+        class Node(Struct):
+            def model_copy(self, *, update):
+                return Node(**{**vars(self), **update})
+
+        start = "All twenty stations checked the printed inter\u00adval. "
+        end = "The paper record starts in the right column at 07:30."
+        def block(text, bbox):
+            return Node(type="text", index=3, content=[Node(type="text", content=text, styles=[])],
+                        anchor=None, bbox=bbox)
+
+        tagged = block(start + end[:-6], (.05, .1, .95, .96))
+        tagged.content.append(Node(type="text", content=end[-6:], styles=["bold"]))
+        left = block(start.replace("\u00ad", ""), (.05, .85, .46, .96))
+        right = block(end, (.53, .1, .95, .25))
+        self.assertTrue(conflicts(tagged, [tagged, left, right]))
+        self.assertFalse(conflicts(left, [left, right]))
+        recovered = split_columns(tagged, [left, right], 4)
+        self.assertEqual([b.index for b in recovered], [3, 4])
+        self.assertEqual([b.bbox for b in recovered], [left.bbox, right.bbox])
+        self.assertEqual("".join(s.content for b in recovered for s in b.content), start + end)
+        self.assertEqual(recovered[1].content[-1].styles, ["bold"])
+        for bad in ([left], [left, left, right], [left, block(end[:-1], right.bbox)],
+                    [left, block(end.replace("07", "17"), right.bbox)],
+                    [left, block(end, (.3, .1, .95, .25))]):
+            self.assertIsNone(split_columns(tagged, bad, 4))
+        tagged.anchor = "named"
+        self.assertIsNone(split_columns(tagged, [left, right], 4))
+        tagged.anchor = None
+        tagged.content[0].type = "hyperlink"
+        self.assertIsNone(split_columns(tagged, [left, right], 4))
+
+    def test_tagged_subset_matches_geometry_and_preserves_image_rotations(self):
+        class Block(Struct):
+            def model_copy(self, *, update):
+                return Block(**{**vars(self), **update})
+
+        text = Block(type="text", bbox=(.05, .1, .95, .95), index=5)
+        image = Block(type="image", bbox=(.1, .25, .36, .54), index=8)
+        page = Struct(page_idx=1, blocks=[text, image])
+        layout = dict(page_idx=1, image_rotations={"8": 90, "9": 270})
+        middle = Struct(extensions={"docvortex_layout": {"pages": [layout, {"page_idx": 0}]}},
+                        frames={1: (612, 792)})
+        primary = Struct(pages=[None, page], middle_json=middle)
+        alternate = Struct(pages=[Struct(page_idx=0, blocks=[])], middle_json=Struct(frames={0: (792, 612)}))
+        fixed, unresolved = set(), set()
+        pair = [text, text.model_copy(update={"index": 6})]
+        geometry = Struct(read_layout_geometry=lambda doc: doc.frames)
+        with patch.dict(sys.modules, {"docvortex.document.pdf.layout": geometry}), \
+                patch("pdf_tagged.split_columns", return_value=pair) as split:
+            recover_columns(primary, alternate, [1], fixed, unresolved)
+            self.assertEqual(unresolved, {1})
+            self.assertFalse(fixed)
+            split.assert_not_called()
+            alternate.middle_json.frames[0] = (612.02, 792)
+            unresolved.clear()
+            recover_columns(primary, alternate, [1], fixed, unresolved)
+            self.assertEqual(fixed, {1})
+            self.assertFalse(unresolved)
+            self.assertEqual([b.index for b in page.blocks], [5, 6, 9])
+            self.assertEqual(layout["image_rotations"], {"9": 90})
+            alternate.pages[0].page_idx = 1
+            with self.assertRaises(ValueError):
+                recover_columns(primary, alternate, [1], fixed, unresolved)
+
+    def test_tagged_bitmap_must_not_copy_a_neighbour_or_a_caption(self):
+        child = Struct(type="image_body", image_base64="...", bbox=(.1, .3, .35, .4))
+        caption = Struct(bbox=(.1, .4, .3, .5))
+        parent = Struct(content=[child, caption], bbox=(.1, .3, .4, .5))
+        other = Struct(bbox=(.35, .3, .5, .4))
+        blocks = [parent, other]
+        self.assertTrue(isolated(child, parent, blocks))
+        for item in (caption, other):
+            bbox = item.bbox
+            for invalid in (None, (.3, .39, .5, .6)):
+                item.bbox = invalid
+                self.assertFalse(isolated(child, parent, blocks))
+            item.bbox = bbox
+        child.bbox = (-.1, .3, .3, .4)
+        self.assertFalse(isolated(child, parent, blocks))
 
     def test_two_up_and_ranges(self):
         figure = Struct(type="image", bbox=[.05, .1, .48, .92],

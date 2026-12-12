@@ -93,7 +93,7 @@ test('MinerU staging excludes local Python bytecode from the independent bridge'
     await writeFile(manifestPath, JSON.stringify(manifest))
     const plugin = join(root, 'plugins/mineru')
     await mkdir(join(plugin, '__pycache__'), { recursive: true })
-    for (const name of ['index.mjs', 'pdf_content.py', 'pdf_pages.py', 'pdf_render.py', 'runner.py', 'package.json'])
+    for (const name of ['index.mjs', 'pdf_content.py', 'pdf_pages.py', 'pdf_render.py', 'pdf_tagged.py', 'runner.py', 'package.json'])
       await writeFile(join(plugin, name), name)
     await writeFile(join(plugin, '__pycache__/runner.cpython-312.pyc'), 'local bytecode')
     await buildWebGuides(root, join(root, 'dist/web'))
@@ -101,7 +101,7 @@ test('MinerU staging excludes local Python bytecode from the independent bridge'
     const stage = join(root, 'stage/package')
     await stageNpmPackage(root, stage)
     assert.deepEqual((await readdir(join(stage, 'plugins/mineru'))).sort(),
-      ['index.mjs', 'package.json', 'pdf_content.py', 'pdf_pages.py', 'pdf_render.py', 'runner.py'])
+      ['index.mjs', 'package.json', 'pdf_content.py', 'pdf_pages.py', 'pdf_render.py', 'pdf_tagged.py', 'runner.py'])
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

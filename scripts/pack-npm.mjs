@@ -18,7 +18,7 @@ export async function stageNpmPackage(root, stage) {
     if (file === 'plugins/mineru/') {
       // Package only the reviewed bridge, never local Python bytecode or scratch assets.
       await mkdir(destination, { recursive: true })
-      for (const name of ['index.mjs', 'pdf_content.py', 'pdf_pages.py', 'pdf_render.py', 'runner.py', 'package.json'])
+      for (const name of ['index.mjs', 'pdf_content.py', 'pdf_pages.py', 'pdf_render.py', 'pdf_tagged.py', 'runner.py', 'package.json'])
         await copyFile(join(source, name), join(destination, name))
     } else await cp(source, destination, { recursive: true })
   }

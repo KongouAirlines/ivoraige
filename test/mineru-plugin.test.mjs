@@ -785,7 +785,8 @@ function complexPdf() {
     type, bbox, content: ['Note 1. Check both gauges.', 'Read **both** at $t_0$', 'North Cut', 'Date'][i],
   })) }, { page_idx: 1, blocks: [] }]
   const projection = { version: 3,
-    pagePlan: { ocr: [0], unconfirmed: [1], deskewed: [0], rotations: [[0, 270]], scripts: [], uncertain: [], repaired: false, normalized: true },
+    pagePlan: { ocr: [0], unconfirmed: [1], deskewed: [0], rotations: [[0, 270]],
+      tagged: [1], overlap: [1], scripts: [], uncertain: [], repaired: false, normalized: true },
     items: {
       '0/0': { text: 'Note 1. Check both gauges.', editable: true },
       '0/1': { text: 'Read <b1>both</b1> at <f3>', editable: true,
@@ -838,8 +839,13 @@ test('MinerU v3 validates editable spans and table cells before persistence and 
   const binding = app.records.record(id).sourceBinding
   assert.deepEqual(binding.pagePlan, rich.projection.pagePlan)
   assert.equal(binding.parseOptions.ocrTier, 'basic')
+  assert.equal(binding.parseOptions.preparation, 'pages-v3')
+  assert.deepEqual(binding.parseOptions.tagged, [1])
+  assert.deepEqual(binding.parseOptions.overlap, [1])
   const notes = app.records.getDocument(id).warnings.join(' ')
   assert.match(notes, /adjusted page orientation: 1/)
+  assert.match(notes, /adjusted tagged figures or columns: 2/)
+  assert.match(notes, /detected possible overlapping columns: 2/)
   assert.match(notes, /straightened scanned text, check page edges: 1/)
   assert.match(notes, /kept an image with possible text, check these pages: 2/)
   assert.match(notes, /no translatable text on pages: 2/)
@@ -892,11 +898,13 @@ test('MinerU v3 validates editable spans and table cells before persistence and 
 })
 
 test('MinerU v3 rejects invalid page positions, inconsistent OCR and plan disagreement', async t => {
-  for (const mismatch of ['disagreement', 'range', 'duplicate', 'unscanned']) {
+  for (const mismatch of ['disagreement', 'range', 'duplicate', 'unscanned', 'tagged', 'overlap']) {
     const dir = await fixture(t)
     const rich = complexPdf()
     if (mismatch === 'disagreement') rich.plan = { ...rich.projection.pagePlan, normalized: false }
     else if (mismatch === 'range') rich.projection.pagePlan.ocr = [2]
+    else if (mismatch === 'tagged') rich.projection.pagePlan.tagged = [0]
+    else if (mismatch === 'overlap') rich.projection.pagePlan.overlap = [2]
     else rich.projection.pagePlan.deskewed = mismatch === 'duplicate' ? [0, 0] : [1]
     const runner = await fakeRunner(dir, { rich })
     const app = await createFixtureApp(t, { store: join(dir, 'db.sqlite') })

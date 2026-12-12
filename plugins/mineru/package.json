@@ -29,6 +29,7 @@
     "pdf_pages.py",
     "pdf_content.py",
     "pdf_render.py",
+    "pdf_tagged.py",
     "cordis.patch.yml",
     "LICENSE"
   ]
