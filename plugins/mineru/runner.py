@@ -257,8 +257,7 @@ def rebuild(params):
             return verified_images[relative]
         warnings = set()
         with collect_pdf_diagnostics() as diagnostics:
-            if projection == 3 and (os.environ.get("IVORAIGE_MINERU_HAN_FONT") or
-                                    os.environ.get("IVORAIGE_MINERU_HAN_BOLD_FONT")):
+            if projection == 3:
                 from pdf_render import render_original
                 rendered = render_original(document, asset_resolver, warnings)
             else:

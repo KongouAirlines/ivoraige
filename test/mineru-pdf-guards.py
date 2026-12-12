@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "mineru"))
 from pdf_content import (inconsistent_columns, index_entry, inline, is_prose, project,
                          replace_content, same_cell)
+from pdf_render import wrap_prose
 from pdf_tagged import conflicts, isolated, recover_columns, split_columns
 from pdf_pages import (hidden_prose, merge_ranges, prefer_ocr, recover_insets, rotation_from_lines,
                        scripted_body, stable_skew, upright_rotation)
@@ -195,6 +196,52 @@ class PageTest(unittest.TestCase):
                 self.assertIsNone(reconstruct(line * 2))
                 self.assertIsNone(reconstruct(line, ["bold"]))
             self.assertIsNone(reconstruct("See e=h-h. wR"))
+
+
+class WrappingTest(unittest.TestCase):
+    def test_only_tighten_the_affected_line(self):
+        widths = [118, 120]
+        for text, next_text in (("第一句", "，接下句"), ("读数为−", "3毫米"), ("有（", "两张）"), ("共2", "4份")):
+            original = Struct(kind=0, lines=[(4, [text]), (10, [next_text])])
+            moved = Struct(kind=0, lines=[(1, [text[:-1]]), (1, [text[-1] + next_text])])
+
+            def measure(available):
+                self.assertEqual(available[1], 120)
+                return original if available[0] == 118 else moved
+
+            self.assertIs(wrap_prose(measure, widths, 11), moved)
+            self.assertEqual(widths, [118, 120])
+
+    def test_leave_layout_alone_if_reflow_changes_height_text_or_overflows(self):
+        original = Struct(kind=0, lines=[(0, ["第一次"]), (2, ["，读数"])])
+        for lines in ([(0, ["第一"]), (3, ["次，"]), (1, ["读数"])],
+                      [(1, ["第一"]), (3, ["次，读"])],
+                      [(0, ["第一"]), (-40, ["次，读数"])]):
+            candidate = Struct(kind=0, lines=lines)
+            calls = []
+
+            def measure(widths):
+                calls.append(widths)
+                return original if len(calls) == 1 else candidate
+
+            self.assertIs(wrap_prose(measure, [100], 10), original)
+            self.assertLessEqual(len(calls), 9)
+
+    def test_never_move_or_replace_an_inline_formula(self):
+        formula = Struct(text="", cbDefn=object())
+
+        def line(*parts):
+            return Struct(extraSpace=0, words=[Struct(text=t) if isinstance(t, str) else t for t in parts])
+
+        original = Struct(kind=1, lines=[line("结果", formula, "等"), line("，按原文")])
+        for other in (Struct(text="", cbDefn=object()), formula):
+            candidate = Struct(kind=1, lines=[line("结果", other), line("等，按原文")])
+            measured = iter([original, candidate])
+            self.assertIs(wrap_prose(lambda widths: next(measured), [120, 120], 11),
+                          candidate if other is formula else original)
+        moved = Struct(kind=1, lines=[line("结果"), line(formula, "等，按原文")])
+        measured = iter([original, moved])
+        self.assertIs(wrap_prose(lambda widths: next(measured), [120, 120], 11), original)
 
 
 class ContentTest(unittest.TestCase):

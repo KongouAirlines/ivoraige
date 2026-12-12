@@ -5,14 +5,71 @@ from contextlib import closing
 from pathlib import Path
 
 
+def wrap_prose(measure, widths, em):
+    """Use the pinned CJK breaker to keep punctuation and numbers together."""
+    def rows(result):
+        if result.kind == 0:
+            return [("".join(words), slack) for slack, words in result.lines]
+        # A formula occupies space even though its callback has no text.
+        return [("".join(w.text or "\ufffc" for w in line.words), line.extraSpace) for line in result.lines]
+
+    def boundaries(lines):
+        issues = set()
+        for i, ((left, _), (right, _)) in enumerate(zip(lines, lines[1:])):
+            a, b = left.rstrip(), right.lstrip()
+            if a and b and (a[-1] in "（【《「『“‘" or b[0] in "，。！？、：；）】》」』”’" or
+                            b[0].isdigit() and (a[-1] in "+−" or a[-1].isdigit())):
+                issues.add(i)
+        return issues
+
+    def objects(result):
+        return [(i, id(word.cbDefn)) for i, line in enumerate(result.lines)
+                for word in getattr(line, "words", ()) if hasattr(word, "cbDefn")]
+
+    original = measure(widths)
+    if not isinstance(widths, (tuple, list)) or not widths or not 2 <= len(original.lines) <= 128:
+        return original
+    lines = rows(original)
+    issues = boundaries(lines)
+    if not issues:
+        return original
+    text = "".join(s for s, _ in lines)
+    callbacks = objects(original)
+    available = list(widths) + [widths[-1]] * (len(lines) - len(widths))
+    limits = available.copy()
+    # Move the last character of the preceding line down. A new break can
+    # displace another mark. Cap work and keep the first layout if too tight.
+    for _ in range(8):
+        for i in issues:
+            limits[i] -= max(0, lines[i][1]) + em * 0.25
+            if limits[i] < 4 * em:
+                return original
+        candidate = measure(limits.copy())
+        new = rows(candidate)
+        if (len(new) != len(lines) or "".join(s for s, _ in new) != text or
+                objects(candidate) != callbacks):
+            return original
+        issues = boundaries(new)
+        # The breaker may hang CJK stops outside the requested width.
+        issues.update(i for i, (_, slack) in enumerate(new) if limits[i] - slack > available[i] + 0.01)
+        if not issues:
+            return candidate
+        lines = new
+    return original
+
+
 def render_original(document, resolver, warnings):
     """Use the pinned engine's own paragraph, fitting, table and formula layout."""
     from docvortex.document.pdf.layout import read_layout_geometry
     from docvortex.render._internal.pdf.original import OriginalPdfRenderer
+    from docvortex.render._internal.pdf.paragraph import CJKParagraph, PlainCJKParagraph
     from docvortex.render._internal.pdf.styles import HAN_FONT
     from docvortex.schema import TitleBlockBase
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont, TTFError
+
+    if document.metadata.file_suffix != "pdf":
+        raise ValueError("MinerU original layout requires a PDF source")
 
     def load_font(key, name):
         path = os.environ.get(key)
@@ -29,6 +86,10 @@ def render_original(document, resolver, warnings):
             warnings.add("pdf_font_fallback")
             return None
 
+    class BodyParagraph(PlainCJKParagraph):
+        def breakLinesCJK(self, maxWidths):
+            return wrap_prose(super().breakLinesCJK, maxWidths, self.style.fontSize)
+
     class LocalRenderer(OriginalPdfRenderer):
         def _paragraph(self, spans, style, page_idx, block, **kwargs):
             paragraph = super()._paragraph(spans, style, page_idx, block, **kwargs)
@@ -44,6 +105,10 @@ def render_original(document, resolver, warnings):
                     frag.fontName = font.fontName
                 elif font:
                     warnings.add("pdf_font_fallback")
+            if (type(paragraph) in (PlainCJKParagraph, CJKParagraph) and block.type == "text" and
+                    not kwargs.get("anchor") and not kwargs.get("preserve_newlines") and not paragraph.bulletText
+                    and not any(getattr(f, "link", None) or hasattr(f, "lineBreak") for f in paragraph.frags)):
+                return BodyParagraph("", paragraph.style, frags=paragraph.frags)
             return paragraph
 
     regular = load_font("IVORAIGE_MINERU_HAN_FONT", "IvoraigeHan")
