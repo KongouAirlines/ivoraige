@@ -90,7 +90,8 @@ interface Unit {
 interface Revision {
   id: Id; unitId: Id; targetLang: string; text: string;
   origin: "machine" | "human" | "imported";
-  status: "draft" | "accepted" | "superseded";
+  status: "draft" | "accepted" | "superseded" | "direct";
+  copiedFromRevisionId?: Id;            // 从所选历史直接译文复制的草稿保留来源
   modelId?: string; promptVersion?: string; reuseKey: string;
   promptTrace?: { templateId: string; version: string; contentId: string; source: string;
     pluginId: string; featureId: string; configurationId: string; protocolVersion: string;
@@ -104,6 +105,8 @@ type TaskState = "queued" | "running" | "paused" | "succeeded" | "failed" | "can
 interface Task {
   id: Id; kind: TaskKind; docId?: Id; targetLang?: string; state: TaskState;
   progress: { stage: string; done: number; total: number };
+  mode?: "careful" | "direct";         // 直接翻译与补空白任务
+  fillMissing?: true; retryFailedFrom?: Id;
   cursor?: unknown;                     // 断点位置，种类自定义
   error?: { stage: string; unitId?: Id; message: string };
   stats: TaskStats;                     // 见下
@@ -122,18 +125,21 @@ interface TaskStats {
 }
 
 interface Artifact {
-  id: Id; docId: Id; contentMode?: "source" | "accepted-translation";
+  id: Id; docId: Id; contentMode?: "source" | "accepted-translation" | "direct-translation" | "current-translation";
+  translationTaskId?: Id;              // 只用于直接翻译
   targetLang?: string; format: string; path: string;
   snapshotId: Id; revisionSetHash: string; createdAt: ISODate;
   warnings?: string[];                  // 对应本次输出的质量诊断，不改变冻结快照
 }
 
 interface ExportSnapshot {
-  id: Id; docId: Id; contentMode?: "source" | "accepted-translation";
+  id: Id; docId: Id; contentMode?: "source" | "accepted-translation" | "direct-translation" | "current-translation";
+  translationTaskId?: Id;              // 只用于直接翻译
   targetLang?: string;
   sourceBindingRef: string;             // 来源绑定标识（适配器私有）
   resourceVersions: Record<string, string>; // 输出所需资源的版本引用
-  items: { unitId: Id; decision: { type: "revision"; revisionId: Id } | { type: "skip" | "keepOriginal" | "source" } }[];
+  items: { unitId: Id; decision: { type: "revision"; revisionId: Id; status?: "draft" | "accepted" }
+    | { type: "keepOriginal"; reason?: string } | { type: "skip" | "source" } }[];
   revisionSetHash: string;              // 创建时计算一次
   createdAt: ISODate;
 }
@@ -161,8 +167,9 @@ interface RagChunk {
 |---|---|---|---|
 | POST | `/api/documents/import` | `{ path?: string, contentBase64?: string, format?: string, adapterId?: string, background?: boolean, language: string, sourceId?: string, externalRef?: string, title?: string, origin?: string }`（path 与 contentBase64 二选一；当前 `language` 必填且不得为 `auto`） | 同步来源：`{ document: Document, taskId: Id, deduplicated: boolean, warnings: string[] }`；排队来源：立即返回 `{ taskId: Id }`，完成后从 Task.result 读取同一导入结果 |
 | GET | `/api/documents` | `?origin=&format=&cursor=&limit=` | 分页 Document[] |
-| GET | `/api/documents/{docId}` | — | `{ document: Document }` |
+| GET | `/api/documents/{docId}` | — | `{ document: Document }`，项目文档详情可包含 `document.savedTargetLanguages`，按普通修订从新到旧列出已保存的目标语言。列表及状态事件不展开这些语言。 |
 | GET | `/api/documents/{docId}/units` | `?targetLang=<必填>&filter=all\|untranslated\|draft\|accepted&cursor=&limit=` | 分页 Unit[]（含该语言 accepted/draft 修订 id，不内嵌全文） |
+| GET | `/api/documents/{docId}/units` | `?view=current&targetLang=<必填>&limit=`，可选 `aroundUnitId` 或 `cursor`，仅允许 `filter=all` | `{ items, targetLang, outputFormats, coverage, retryGroups, previousCursor?, nextCursor?, firstFailureCursor?, nextFailureCursor?, firstOutdatedUnitId? }` |
 | GET | `/api/units/{unitId}` | `?targetLang=<必填>`；可选 `docId`、`projectId`、`translationTaskId`（指定任务时前两项必填） | `{ unit: Unit, accepted?: Revision, draft?: Revision, directSuggestion?: { translationTaskId: Id, text: string } }`，只返回本项目、本文档、该语言的已完成直接译文；不创建、保存或采纳修订 |
 | GET | `/api/units/{unitId}/revisions` | `?targetLang=<必填>` | 该语言 Revision[]（版本翻看数据源） |
 
@@ -196,15 +203,23 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", retryFailedFrom?: Id }`，默认快速模式 | `{ taskId: Id }` |
+| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", fillMissing?: true, retryFailedFrom?: Id }`，默认快速模式 | `{ taskId: Id }` |
 | GET | `/api/documents/{docId}/direct-translations/{taskId}/units` | `?cursor=&limit=`，默认 100，最多 500 | `{ items, targetLang, outputFormats, coverage, nextCursor?, firstFailureCursor?, nextFailureCursor? }` |
+| POST | `/api/operations/applyDirectTranslation` | `{ projectId, docId, translationTaskId, targetLang }` | `{ added, existing, outdated, preserved }`，分别表示新增草稿、已有译文、已失效和保留原文的数量 |
 | POST | `/api/translate-text` | `{ text: string, sourceLang?: "auto" \| string, targetLang: string, profileId?: string }` | `{ documentId: Id, unitId: Id, revision: Revision }`（文本翻译页首轮） |
 | POST | `/api/translate-text/regenerate` | `{ unitId: Id, targetLang: string, profileId?: string, previousRevisionId: Id }` | `{ documentId: Id, unitId: Id, revision: Revision }`（同一原文生成新修订，不改旧） |
 | PATCH | `/api/units/{unitId}` | `{ targetLang: string, baseRevisionId: Id \| null, text: string }`；写 human 草稿修订，不自动接受 | `{ revision: Revision }`；baseRevisionId 过期→409 |
 | POST | `/api/revisions/{revisionId}/accept` | `{ expectedAcceptedRevisionId: Id \| null }`（无 accepted 时为 null） | `{ accepted: Revision }` |
 | POST | `/api/units/{unitId}/unaccept` | `{ targetLang: string, expectedAcceptedRevisionId: Id \| null }` | `{ accepted: null }`；保留修订历史 |
 
-翻译操作沿用 API 2.0。快速和精细模式省略 `unitIds` 时选择全部可译单元。直接翻译初次处理整篇，禁止传入 `unitIds`。请求级 `profileId` 尚未装配。项目术语按受理时的选择冻结，无法装配的约束显式失败。独立的 `/api/translate-text` 与 regenerate 路径仍是设计目标。
+翻译操作沿用 API 2.0。快速和精细模式省略 `unitIds` 和 `fillMissing` 时选择全部可译单元。直接翻译初次处理整篇，禁止传入 `unitIds`。请求级 `profileId` 尚未装配。项目术语按受理时的选择冻结，无法装配的约束显式失败。独立的 `/api/translate-text` 与 regenerate 路径仍是设计目标。
+
+**当前译稿**　能力 `current-translation` 启用以下增量。无 `view` 的单位列表、既有任务、修订锁、SSE 事件形状及默认导出模式保持原义。
+
+- `listUnits` 的 `view: "current"` 返回当前语言的最新普通修订，必要时回退到已接受修订。每项带 `unit`、可编辑的 `text`、`decision`，按需返回 `origin`、`outdated`、保留原文的 `taskId` 和来源适配器提供的 `sourceText`、`readableText`。未翻译项标为 `{type:"missing"}`，其原文仅供阅读。覆盖总数在下述五项外另计 `missing` 与 `outdated`，失效修订不重复计入 `translated`。指定 `aroundUnitId` 时返回该段所在页，不允许同时提供游标。未知段落返回 `NOT_FOUND`。
+- `mode: "careful", fillMissing: true` 禁止传 `unitIds`。只选择空白段以及未完成任务遗留、没有单独补译入口的失败段。并发保存时优先保留仍适用的同段修订。任务检查点与普通草稿一起写入，接受映射不变。对不合格响应沿用直接翻译的一次额外尝试和原文保留规则。凭据或传输失败仍会中止任务。
+- `retryGroups` 按已完成的补空白任务返回 `{taskId,count}`。补译时将 `retryFailedFrom` 设为该编号，传相同模式、标记和语言，沿用原模型、提示词及术语，跳过已经手改或成功补译的段落。没有可处理的段落返回 `PRECONDITION_FAILED`。
+- `applyDirectTranslation` 检查所选项目、文档、成功的直接翻译任务及目标语言，只为没有普通修订且仍适用的译文建立机器草稿。保留 `copiedFromRevisionId`，不改变原任务和接受映射，不调用模型。重复应用不会重复新增修订。
 
 **直接翻译的补译与覆盖**　使用相同文档、`targetLang`、`mode: "direct"` 和 `retryFailedFrom` 指向已完成且存在失败段的直接任务。创建新任务时沿用原模型、超时、提示词和术语，拒绝覆盖这些参数。CLI 为 `translate DOC --target-lang LANG --mode direct --retry-failed-from TASK`。MCP 使用 `translate` 和 `direct_translation_units_list`。补译的进度只计入本次处理段，结果包含沿用的成功段。
 
@@ -218,7 +233,7 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/export` | `{ contentMode?: "source" \| "accepted-translation" \| "direct-translation", targetLang?: string, outputs: { format: string, adapterId?: string, out?: string }[], snapshotId?: Id, translationTaskId?: Id, onMissingAccepted?: "fail" \| "skip" }` | `{ taskId: Id, snapshotId: Id }` |
+| POST | `/api/documents/{docId}/export` | `{ contentMode?: "source" \| "accepted-translation" \| "direct-translation" \| "current-translation", targetLang?: string, outputs: { format: string, adapterId?: string, out?: string }[], snapshotId?: Id, translationTaskId?: Id, onMissingAccepted?: "fail" \| "skip" }` | `{ taskId: Id, snapshotId: Id }` |
 | GET | `/api/documents/{docId}/artifacts` | — | Artifact[] |
 | GET | `/api/documents/{docId}/snapshots` | `?targetLang=` | ExportSnapshot[]（发现可用快照；CLI `--snapshot` 的 id 来源） |
 | GET | `/api/documents/{docId}/snapshots/{snapshotId}` | — | `{ snapshot: ExportSnapshot }` |
@@ -226,7 +241,9 @@ interface RagChunk {
 | POST | `/api/documents/{docId}/rag/build` | `{ chunker?: string, embedModel?: string }` | `{ taskId: Id }` |
 | POST | `/api/documents/{docId}/rag/query` | `{ q: string, k?: number ≤ 50 }` | `{ chunks: RagChunk[], degraded: boolean }`（degraded=向量扩展不可用走退化路线） |
 
-原文导出不传 `targetLang`，两种译文导出均需目标语言。仅直接译文导出使用 `translationTaskId`，它与已有 `snapshotId` 二选一，禁止传入 `onMissingAccepted`。多格式直接译文导出受理后若单项失败，其他格式仍可生成。任务以 `failed` 记录失败项的序号和格式，`artifacts` 保留已完成项及 `outputIndex`，恢复时只补缺项。导出不请求模型。
+省略 `contentMode` 仍默认 `accepted-translation`。指定 `current-translation` 时冻结普通修订的编号和当时的 `draft` 或 `accepted` 状态，以及明确的原文保留决定。不允许传入 `translationTaskId` 或 `onMissingAccepted`。缺少译文或翻译条件发生变化时返回 `PRECONDITION_FAILED`，包含首个需处理的 `unitId` 和 `missing`、`outdated` 数量。回放已有快照时仍以冻结决定为准。
+
+原文导出不传 `targetLang`，三种译文导出均需目标语言。仅直接译文导出使用 `translationTaskId`，它与已有 `snapshotId` 二选一，禁止传入 `onMissingAccepted`。当前译稿或直接译文的多格式导出受理后若单项失败，其他格式仍可生成。任务以 `failed` 记录失败项的序号和格式，`artifacts` 保留已完成项及 `outputIndex`，恢复时只补缺项。导出不请求模型。
 
 首次导出在受理时生成冻结清单，outputs 内所有格式共用它；单格式也是长度为 1 的 outputs。`outputs[].adapterId` 可显式选择该格式的输出实现；省略时若有多个兼容实现则返回 `CONFLICT`。传 snapshotId 时复用原清单，并检查它属于该 docId／targetLang；缺项策略沿用该清单，不允许覆盖。省略 snapshotId 则按当前适用版本创建新清单。清单保存来源绑定、原文与资源版本以及各 unit 的选定 revision／保留原文决定，之后编辑不会改变它。
 
@@ -357,6 +374,8 @@ Records 域的 prompt 字段写入前先将 DSH unit 版本从 1／2 提升到 3
 - 自持本地内核的长任务：`ivoraige translate --json-events` 输出 NDJSON，每行一个 §4 事件对象；附加到常驻 owner 时不支持 `--json-events`，应轮询 `task`。CLI 相对 `import --path`、`export --out`、`components local --path` 由 CLI 按调用者工作目录转为绝对路径后传给 owner。`--store` 选择本机 owner；`--url` 仅核验其 HTTP origin，不能单独远程连接。
 - 退出码映射见 §1.3；stderr 只写人类可读提示，脚本不应解析。
 
+项目译稿使用 `translate DOC --target-lang LANG --mode careful --fill-missing`。补译追加 `--retry-failed-from TASK`。用 `units DOC --target-lang LANG --view current` 读取译文和覆盖数，用 `export DOC --target-lang LANG --content-mode current-translation --format md,json` 生成同一快照的两种输出。
+
 ## 6. MCP tools 映射
 
 **当前实现（0.1.0 开发阶段）**：CLI `mcp --stdio --store FILE` 仅附加已有常驻 owner；`serve` 的 Streamable HTTP `/mcp` 默认关闭，需显式 `--mcp-enabled` 开启。两种传输使用同一内核操作和参数 schema。MCP tool 成功结果以 `structuredContent` 返回完整业务对象，并在文本 content 中提供其 JSON；业务失败设置 `isError: true`，`structuredContent` 为与 REST／CLI 共用的 `{ apiVersion, error: { code, message, details } }`。输入 schema 不符由 MCP SDK 返回协议级校验错误，不保证包装为业务错误。资源读取失败返回 MCP 协议错误，并附公开的业务错误信息：`NOT_FOUND` 映射为 `-32002`，`INVALID_ARGUMENT` 映射为 `-32602`，其余失败映射为 `-32603`；业务错误对象保留在协议错误的 data 中。
@@ -372,7 +391,8 @@ MCP 是可选入口服务 `ivoraige.mcp`，不拥有文档或 PDF 业务逻辑�
 | `documents_list` / `document_get` | `listDocuments` / `getDocument` | 文档列表与元数据 |
 | `units_list` / `unit_get` / `revisions_list` | `listUnits` / `getUnit` / `listRevisions` | 源单位与语言范围内的修订 |
 | `unit_update` / `revision_accept` / `unit_unaccept` | `writeRevision` / `acceptRevision` / `unaccept` | 分别使用 `baseRevisionId`、`expectedAcceptedRevisionId` 乐观锁；冲突后重读 |
-| `translate` / `export` | `translate` / `exportDocument` | 直接翻译可传 `retryFailedFrom`，导出模式见 §3.3。 |
+| `translate` / `export` | `translate` / `exportDocument` | 补空白和直接翻译可传 `retryFailedFrom`，导出模式见 §3.3。 |
+| `direct_translation_apply` | `applyDirectTranslation` | 用选定直接译文补空白，见 §3.2。 |
 | `direct_translation_units_list` | `listDirectTranslationUnits` | 按 `docId` 和 `translationTaskId` 读取正文页、全文覆盖数和失败页游标。 |
 | `artifacts_list` / `snapshots_list` / `snapshot_get` / `snapshot_delete` | 同名列表、读取、删除操作 | 删除只允许未被引用的快照 |
 | `tasks_list` / `task_status` / `task_pause` / `task_resume` / `task_cancel` | `listTasks` / `getTask` / `pauseTask` / `resumeTask` / `cancelTask` | `task_status` 支持 `waitSeconds≤60`；断开等待不取消持久任务 |

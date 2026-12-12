@@ -142,6 +142,18 @@ test('MinerU exports exact direct-run text through its own PDF, MD and JSON path
   assert.ok(output.artifacts.every(item => item.translationTaskId === taskId && item.snapshotId === queued.snapshotId))
   const bytes = await readFile(output.artifacts.find(item => item.format === 'pdf').path, 'utf8')
   assert.match(bytes, /直译A\|直译B/)
+  const project = await app.records.createProject('MinerU')
+  await app.operations.invoke('addProjectDocument', { docId: document.id, projectId: project.id })
+  const applied = await app.operations.invoke('applyDirectTranslation', {
+    projectId: project.id, docId: document.id, targetLang: 'zh', translationTaskId: taskId,
+  })
+  assert.equal(applied.added, 2)
+  const row = app.records.listUnits(document.id, { targetLang: 'zh' })[0]
+  await app.records.writeRevision(row.id, { targetLang: 'zh', text: '校订A', baseRevisionId: row.draftRevisionId })
+  const saved = await app.exporter.exportDocument(document.id, {
+    contentMode: 'current-translation', targetLang: 'zh', outputs: [{ format: 'pdf' }],
+  })
+  assert.match(await readFile(saved.artifacts[0].path, 'utf8'), /校订A\|直译B/)
   assert.equal(calls, 2)
   assert.ok(app.records.listUnits(document.id, { targetLang: 'zh' }).every(unit => !unit.acceptedRevisionId))
 })

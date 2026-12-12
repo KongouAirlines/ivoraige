@@ -37,8 +37,13 @@ export const parameters = {
   addProjectDocument: shape({ projectId: id, docId: id }),
   listDocuments: shape({ ...page, origin: z.string().optional(), format: z.string().optional() }),
   getDocument: shape(document),
+  applyDirectTranslation: shape({ ...document, projectId: id, translationTaskId: id, targetLang: lang }),
   listDirectTranslationUnits: shape({ ...document, translationTaskId: id, ...page }),
-  listUnits: shape({ ...document, targetLang: lang, ...page, filter: z.enum(['all', 'untranslated', 'draft', 'accepted']).default('all') }),
+  listUnits: shape({ ...document, targetLang: lang, ...page, view: z.literal('current').optional(), aroundUnitId: id.optional(),
+    filter: z.enum(['all', 'untranslated', 'draft', 'accepted']).default('all') })
+    .refine(p => !p.view || p.filter === 'all', { message: 'The current view requires all units' })
+    .refine(p => !p.aroundUnitId || p.view === 'current' && p.cursor === undefined,
+      { message: 'Locating a unit requires the current view without a cursor' }),
   getUnit: shape({ ...unit, docId: id.optional(), projectId: id.optional(), translationTaskId: id.optional() })
     .refine(p => !p.translationTaskId || !!(p.docId && p.projectId),
       { path: ['translationTaskId'], message: 'A direct suggestion requires its project and document' }),
@@ -48,8 +53,11 @@ export const parameters = {
   unaccept: shape({ ...unit, expectedAcceptedRevisionId: lock }),
   translate: shape({ ...document, targetLang: lang, mode: z.enum(['fast', 'careful', 'direct']).default('fast'),
     unitIds: z.array(id).optional(), promptTemplateId: id.optional(), retryFailedFrom: id.optional(),
+    fillMissing: z.literal(true).optional(),
     modelRef: modelReference.optional(),
-    timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() }),
+    timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() })
+    .refine(p => !p.fillMissing || p.mode === 'careful' && p.unitIds === undefined,
+      { message: 'Filling gaps requires a whole-document draft task' }),
   ordinaryCandidate: shape({ ...document, ...unit, baseRevisionId: lock,
     mode: z.enum(['word', 'sentence']), draftText: z.string().min(1).max(32000),
     start: z.number().int().nonnegative(), end: z.number().int().positive(),
@@ -65,7 +73,7 @@ export const parameters = {
   bindPrompt: shape({ pluginId: id, featureId: id, configurationId: id, docId: id.optional(), templateId: id }),
   restorePrompt: shape({ pluginId: id, featureId: id, configurationId: id, docId: id.optional() }),
   resolvePrompt: shape({ pluginId: id, featureId: id, configurationId: id, docId: id.optional(), templateId: id.optional() }),
-  exportDocument: shape({ ...document, contentMode: z.enum(['source', 'accepted-translation', 'direct-translation']).optional(),
+  exportDocument: shape({ ...document, contentMode: z.enum(['source', 'accepted-translation', 'direct-translation', 'current-translation']).optional(),
     targetLang: lang.optional(), outputs: z.array(shape({ format: z.string().regex(/^[a-z][a-z0-9-]*$/),
       adapterId: id.optional(), out: id.optional() })).min(1),
     snapshotId: id.optional(), translationTaskId: id.optional(), onMissingAccepted: z.enum(['fail', 'skip']).optional() })
@@ -74,7 +82,9 @@ export const parameters = {
     .refine(value => value.contentMode === 'direct-translation'
       ? (value.snapshotId ? !value.translationTaskId : !!value.translationTaskId) && value.onMissingAccepted === undefined
       : value.translationTaskId === undefined,
-      { path: ['translationTaskId'], message: 'Direct translation export requires its finished task or an existing snapshot' }),
+      { path: ['translationTaskId'], message: 'Direct translation export requires its finished task or an existing snapshot' })
+    .refine(value => value.contentMode !== 'current-translation' || value.onMissingAccepted === undefined,
+      { path: ['onMissingAccepted'], message: 'A current translation cannot skip missing segments' }),
   listArtifacts: shape({ ...document, ...page }), listSnapshots: shape({ ...document, ...page, targetLang: lang.optional() }),
   listArtifactCleanup: shape({ ...document, ...page }),
   deleteArtifact: shape({ ...document, artifactId: id, fileAction: z.enum(['retain', 'delete-owned']).default('retain') }),
@@ -150,10 +160,16 @@ export const results = {
   listProjects: pageResult, getProject: result({ project: result({ id, title: id }) }),
   listProjectDocuments: pageResult, listProjectTasks: pageResult, getProjectTask: taskResult,
   addProjectDocument: result({ document: result({ id }) }),
+  applyDirectTranslation: result({ added: segmentCount, existing: segmentCount, outdated: segmentCount, preserved: segmentCount }),
   listDirectTranslationUnits: pageResult.extend({ targetLang: lang, outputFormats: z.array(z.string()),
     coverage: directCoverage, firstFailureCursor: id.optional(), nextFailureCursor: id.optional() }),
   listDocuments: pageResult, getDocument: result({ document: result({ id }) }),
-  listUnits: pageResult, getUnit: result({ unit: z.object({ id }).passthrough(),
+  listUnits: pageResult.extend({
+    targetLang: lang.optional(), outputFormats: z.array(z.string()).optional(),
+    coverage: directCoverage.extend({ missing: segmentCount, outdated: segmentCount }).optional(),
+    retryGroups: z.array(shape({ taskId: id, count: segmentCount })).optional(),
+    firstOutdatedUnitId: id.optional(), firstFailureCursor: id.optional(), nextFailureCursor: id.optional(), previousCursor: id.optional(),
+  }), getUnit: result({ unit: z.object({ id }).passthrough(),
     directSuggestion: shape({ translationTaskId: id, text: z.string() }).optional() }), listRevisions: pageResult,
   writeRevision: result({ revision: result({ id }) }), acceptRevision: result({ accepted: result({ id }) }),
   unaccept: result({ accepted: z.null() }), translate: result({ taskId: id }),
@@ -223,5 +239,5 @@ export function paginate(items, { cursor, limit = 100 }) {
 
 export function taskView(task) {
   const { mode, unitIds, checkpoints, profileId, outputs, preparedDocId, ...view } = task
-  return mode === 'direct' ? { ...view, mode } : view
+  return mode === 'direct' || task.fillMissing ? { ...view, mode } : view
 }

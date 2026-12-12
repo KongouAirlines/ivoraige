@@ -141,7 +141,8 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
       {documents.length ? <div className="doc-grid">{documents.map(doc =>
         <DocumentCard key={doc.id} doc={doc} projectId={id} />)}</div> : <p className="muted">{t('No documents yet.')}</p>}
       {!taskId && <ProjectBatchOutput key={id} projectId={id} documents={documents} tasks={tasks}
-        canExport={projectOperation('exportDocument')} onAdmitted={refresh} />}
+        canExport={projectOperation('exportDocument')} supportsCurrent={capabilities?.features?.includes('current-translation')}
+        onAdmitted={refresh} />}
       <div className="project-ingest">
         <section aria-label={t('Import document')}>
           <h3>{t('Import document')}</h3>

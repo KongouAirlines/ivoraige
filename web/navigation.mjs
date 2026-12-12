@@ -12,7 +12,7 @@ export function projectDocumentPath(projectId, docId, { review = false, taskId, 
   const path = `${projectPath(projectId)}/documents/${encodeURIComponent(docId)}${review ? '/review' : ''}`
   const params = new URLSearchParams()
   if (taskId) params.set('task', taskId)
-  if (review && taskId && target) params.set('target', target)
+  if (review && target) params.set('target', target)
   if (unit) params.set('unit', unit)
   return params.size ? `${path}?${params}` : path
 }
@@ -26,7 +26,9 @@ export function projectLocationFromPath(path) {
   try {
     const projectId = decodeURIComponent(match[1])
     return match[3]
-      ? { projectId, documentId: decodeURIComponent(match[3]), review: Boolean(match[4]), directTaskId: query.get('task') }
+      ? { projectId, documentId: decodeURIComponent(match[3]), review: Boolean(match[4]), directTaskId: query.get('task'),
+          ...(match[4] && !query.has('task') && /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(query.get('target') ?? '') &&
+            query.get('target') !== 'auto' ? { reviewTarget: query.get('target') } : {}) }
       : { projectId, taskId: match[2] ? decodeURIComponent(match[2]) : null }
   } catch { return null }
 }

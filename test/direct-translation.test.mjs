@@ -211,35 +211,39 @@ test('one-unit review suggestions use the exact succeeded run and do not read or
   assert.equal(f.calls.length, document.translatableCount)
 })
 
-test('one renderer failure leaves direct text outputs available; resume only rebuilds missing formats', async t => {
-  const f = await fixture(t)
-  const { document } = await f.app.records.importDocument({ format: 'txt', content: 'Only this paragraph.' },
-    { sourceId: 'local:partial-output', language: 'en' })
-  const { taskId } = await f.app.tasks.submit(document.id, { mode: 'direct', targetLang: 'zh' })
-  await f.app.tasks.wait(taskId)
-  let attempts = 0
-  const adapter = { id: 'broken', supports: () => true, rebuild() {
-    if (++attempts === 1) throw new Error('Simulated layout failure')
-    return 'Recovered'
-  } }
-  f.app.outputs.register(adapter)
-  const job = await f.app.tasks.exportDocument(document.id, { contentMode: 'direct-translation',
-    targetLang: 'zh', translationTaskId: taskId, outputs: [{ format: 'broken' }, { format: 'md' }, { format: 'json' }] })
-  const failed = await f.app.tasks.wait(job.taskId)
-  assert.equal(failed.state, 'failed')
-  assert.match(failed.error.message, /broken/)
-  assert.deepEqual(failed.artifacts.map(row => row.format), ['md', 'json'])
-  assert.equal(failed.progress.done, 2)
-  assert.equal(failed.cursor, 0)
-  await f.restart()
-  f.app.outputs.register(adapter)
-  await f.app.tasks.resume(job.taskId)
-  const recovered = await f.app.tasks.wait(job.taskId)
-  assert.equal(recovered.state, 'succeeded', recovered.error?.message)
-  assert.equal(recovered.cursor, 3)
-  assert.deepEqual(recovered.artifacts.slice(1), failed.artifacts)
-  assert.ok(recovered.artifacts.every(row => row.snapshotId === job.snapshotId))
-  assert.equal(recovered.stats.llmCalls, 0)
-  assert.equal(attempts, 2)
-  assert.equal(f.calls.length, 1)
-})
+for (const current of [false, true]) {
+  test(`one failed renderer keeps ${current ? 'current' : 'direct'} text outputs available and retries only missing formats`, async t => {
+    const f = await fixture(t)
+    const { document } = await f.app.records.importDocument({ format: 'txt', content: 'Only this paragraph.' },
+      { sourceId: 'local:partial-output', language: 'en' })
+    const { taskId } = await f.app.tasks.submit(document.id, { targetLang: 'zh',
+      ...(current ? { mode: 'careful', fillMissing: true } : { mode: 'direct' }) })
+    await f.app.tasks.wait(taskId)
+    let attempts = 0
+    const adapter = { id: 'broken', supports: () => true, rebuild() {
+      if (++attempts === 1) throw new Error('Simulated layout failure')
+      return 'Recovered'
+    } }
+    f.app.outputs.register(adapter)
+    const job = await f.app.tasks.exportDocument(document.id, {
+      ...(current ? { contentMode: 'current-translation' } : { contentMode: 'direct-translation', translationTaskId: taskId }),
+      targetLang: 'zh', outputs: [{ format: 'broken' }, { format: 'md' }, { format: 'json' }] })
+    const failed = await f.app.tasks.wait(job.taskId)
+    assert.equal(failed.state, 'failed')
+    assert.match(failed.error.message, /broken/)
+    assert.deepEqual(failed.artifacts.map(row => row.format), ['md', 'json'])
+    assert.equal(failed.progress.done, 2)
+    assert.equal(failed.cursor, 0)
+    await f.restart()
+    f.app.outputs.register(adapter)
+    await f.app.tasks.resume(job.taskId)
+    const recovered = await f.app.tasks.wait(job.taskId)
+    assert.equal(recovered.state, 'succeeded', recovered.error?.message)
+    assert.equal(recovered.cursor, 3)
+    assert.deepEqual(recovered.artifacts.slice(1), failed.artifacts)
+    assert.ok(recovered.artifacts.every(row => row.snapshotId === job.snapshotId))
+    assert.equal(recovered.stats.llmCalls, 0)
+    assert.equal(attempts, 2)
+    assert.equal(f.calls.length, 1)
+  })
+}

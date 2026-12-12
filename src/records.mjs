@@ -7,7 +7,7 @@ import { Service, StorageDomain, z } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
 import { basisFor, digest, sameBasis } from './basis.mjs'
 import { documentRequiresRetention, importRequiresRetention } from './retention-payload.mjs'
-import { paginate } from './protocol.mjs'
+import { pageCursor, paginate } from './protocol.mjs'
 import { directIndex, failurePages, isFallback, preservationReasons } from './direct-translation.mjs'
 import { managedPathKey } from './managed-path.mjs'
 import { projectTermsSnapshotSchema } from './project-terms.mjs'
@@ -55,7 +55,7 @@ const taskSchema = z.object({
   state: z.enum(['queued', 'running', 'paused', 'succeeded', 'failed', 'canceled', 'abandoned']),
   progress: z.object({ stage: z.string(), done: z.number(), total: z.number() }),
   cursor: z.number(), checkpoints: z.array(checkpointSchema),
-  retryFailedFrom: z.string().optional(),
+  retryFailedFrom: z.string().optional(), fillMissing: z.literal(true).optional(),
   stats: z.object({ stageDurationsMs: z.record(z.string(), z.number()), llmCalls: z.number(),
     reusedUnits: z.number(), reuseRatio: z.number(), tokens: z.record(z.string(),
       z.object({ input: z.number().nullable(), output: z.number().nullable() })) }),
@@ -67,7 +67,7 @@ const taskSchema = z.object({
   workflowAttempt: workflowAttemptSchema.optional(),
   profileId: z.string().optional(), error: z.object({ stage: z.string(), unitId: z.string().optional(), message: z.string(), traceId: z.string().optional() }).optional(),
 })
-const operationTaskSchema = taskSchema.omit({ retryFailedFrom: true, mode: true, unitIds: true, checkpoints: true, profileId: true, modelAdmission: true, termsSnapshot: true })
+const operationTaskSchema = taskSchema.omit({ fillMissing: true, retryFailedFrom: true, mode: true, unitIds: true, checkpoints: true, profileId: true, modelAdmission: true, termsSnapshot: true })
   .extend({ kind: z.enum(['import', 'export']), targetLang: z.string().optional(),
     adapterId: z.string().optional(), adapterVersion: z.string().optional(),
     snapshotId: z.string().optional(), outputs: z.array(z.object({ format: z.string(), adapterId: z.string().optional(),
@@ -94,7 +94,7 @@ function assertJson(value, path = '$', seen = new Set()) {
   seen.delete(value)
 }
 const generic = z.record(z.string(), z.unknown())
-const contentModeSchema = z.enum(['source', 'accepted-translation', 'direct-translation'])
+const contentModeSchema = z.enum(['source', 'accepted-translation', 'direct-translation', 'current-translation'])
 const recordSchema = z.object({
   document: z.object({ id: z.string(), sourceId: z.string(), format: z.string().min(1), language: z.string(),
     title: z.string(), origin: z.enum(['manual', 'zotero', 'cli', 'mcp']), externalRef: z.string().optional(), unitCount: z.number(),
@@ -111,14 +111,14 @@ const recordSchema = z.object({
     sourceText: z.string(), context: z.string().optional(), locator: generic.optional(), translatable: z.boolean() })),
   revisions: z.array(z.object({ id: z.string(), unitId: z.string(), targetLang: z.string(), text: z.string(),
     origin: z.enum(['human', 'machine', 'imported']), modelId: z.string().optional(), promptVersion: z.string().optional(),
-    promptTrace: generic.optional(), directTaskId: z.string().optional(),
+    promptTrace: generic.optional(), directTaskId: z.string().optional(), copiedFromRevisionId: z.string().optional(),
     reuseKey: z.string(), basis: generic, createdAt: z.string() })),
   latest: z.record(z.string(), z.string()), accepted: z.record(z.string(), z.string()),
   constraints: z.record(z.string(), generic), snapshots: z.array(z.object({ id: z.string(), docId: z.string(),
     contentMode: contentModeSchema.optional(), targetLang: z.string().optional(), translationTaskId: z.string().optional(),
     sourceBindingRef: z.string(), resourceVersions: z.record(z.string(), z.string()),
     items: z.array(z.object({ unitId: z.string(), decision: z.discriminatedUnion('type', [
-      z.object({ type: z.literal('revision'), revisionId: z.string() }),
+      z.object({ type: z.literal('revision'), revisionId: z.string(), status: z.enum(['draft', 'accepted']).optional() }),
       z.object({ type: z.literal('skip') }), z.object({ type: z.literal('keepOriginal'), reason: originalReason.optional() }),
       z.object({ type: z.literal('source') }),
     ]) })), revisionSetHash: z.string(), createdAt: z.string() })),
@@ -146,14 +146,15 @@ const spec = version => StorageDomain.defineDomain({ name: 'ivoraige_records', v
 export class Records {
   static inject = ['storageDomain']
 
-  constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace, activateProjects, activateDirectTranslation, activateProjectTerms, activateDirectRecovery } = {}) {
-    if (![1, 2, 3, 4, 5, 6, 7].includes(storageVersion) ||
+  constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace, activateProjects, activateDirectTranslation, activateProjectTerms, activateDirectRecovery, activateCurrentTranslation } = {}) {
+    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(storageVersion) ||
         (storageVersion === 1 && typeof activateRetention !== 'function') ||
         (activateRetention !== undefined && typeof activateRetention !== 'function') ||
         (activatePromptTrace !== undefined && typeof activatePromptTrace !== 'function') ||
         (activateProjects !== undefined && typeof activateProjects !== 'function') ||
         (activateDirectTranslation !== undefined && typeof activateDirectTranslation !== 'function') ||
         (activateDirectRecovery !== undefined && typeof activateDirectRecovery !== 'function') ||
+        (activateCurrentTranslation !== undefined && typeof activateCurrentTranslation !== 'function') ||
         (activateProjectTerms !== undefined && typeof activateProjectTerms !== 'function')) {
       throw new KernelError('INVALID_ARGUMENT', 'Records storage version and retention activation are invalid')
     }
@@ -173,6 +174,9 @@ export class Records {
     })
     this.activateDirectRecovery = activateDirectRecovery ?? (storageVersion >= 7 ? () => {} : () => {
       throw new KernelError('PRECONDITION_FAILED', 'Direct recovery requires a Records storage gate')
+    })
+    this.activateCurrentTranslation = activateCurrentTranslation ?? (storageVersion >= 8 ? () => {} : () => {
+      throw new KernelError('PRECONDITION_FAILED', 'Current translation requires a Records storage gate')
     })
     this.directCheckpointIndexes = new WeakMap()
     this.leases = new Map()
@@ -309,6 +313,9 @@ export class Records {
       }
       assertJson(next)
       recordSchema.parse(next)
+      if (next.tasks?.some(task => task.fillMissing) || next.revisions.some(row => row.copiedFromRevisionId) ||
+          next.snapshots.some(snapshot => snapshot.contentMode === 'current-translation'))
+        this.activateCurrentTranslation()
       if (directTranslation) this.activateDirectTranslation()
       // Older builds would strip v6-only metadata on read and could
       // then overwrite a pending workflow or lose the exact PDF tool options.
@@ -576,9 +583,18 @@ export class Records {
     return clone(this.table.get(docId).document)
   }
 
-  getDocument(docId) {
+  getDocument(docId, { includeTranslationTargets = false } = {}) {
     const record = this.record(docId)
-    return clone({ ...record.document,
+    // Only the opened document needs a language picker. Do not scan every
+    // project's revision history during list and owner-state refreshes.
+    const targets = new Set()
+    if (includeTranslationTargets && record.document.projectId) {
+      for (let i = record.revisions.length - 1; i >= 0; i--) {
+        const revision = record.revisions[i]
+        if (!revision.directTaskId) targets.add(revision.targetLang)
+      }
+    }
+    return clone({ ...record.document, ...(targets.size ? { savedTargetLanguages: [...targets] } : {}),
       availableOutputs: this.ctx.get('ivoraige.outputs')?.availableFor(record.sourceBinding, { provenance: record.document }) ?? [] })
   }
   listDocuments() { this.requireReady(); return [...this.table.keys()].map(docId => this.getDocument(docId)) }
@@ -652,11 +668,13 @@ export class Records {
     return parser.shouldKeepOriginal(record.sourceBinding, unit, record.document)
   }
 
-  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', retryFailedFrom, profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot, workflowAttempt, workflowPromptSelection, workflowTermsSnapshot } = {}) {
+  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', fillMissing, retryFailedFrom, profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot, workflowAttempt, workflowPromptSelection, workflowTermsSnapshot } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
     required(['fast', 'careful', 'direct'].includes(mode), 'Invalid translation mode')
     required(mode !== 'direct' || unitIds === undefined, 'Direct translation runs on the entire document')
+    required(fillMissing === undefined || (fillMissing === true && mode === 'careful' && unitIds === undefined),
+      'Filling untranslated segments requires a whole-document draft task')
     required(profileId === undefined, 'Translation profiles are deferred')
     required(promptTemplateId === undefined || (typeof promptTemplateId === 'string' && promptTemplateId.trim()),
       'promptTemplateId must be a nonempty string')
@@ -664,9 +682,9 @@ export class Records {
       unitIds.every(unitId => typeof unitId === 'string') && new Set(unitIds).size === unitIds.length),
     'unitIds must be a unique string array')
     if (retryFailedFrom !== undefined) {
-      required(typeof retryFailedFrom === 'string' && retryFailedFrom && mode === 'direct' &&
+      required(typeof retryFailedFrom === 'string' && retryFailedFrom && (mode === 'direct' || fillMissing) &&
         !workflowAttempt && !promptTemplateId && !workflowPromptSelection && workflowTermsSnapshot === undefined,
-      'Retry requires an existing direct result without overrides')
+      'Retry requires an existing result without overrides')
     }
     const workflow = workflowAttemptFor(workflowAttempt)
     if (!workflow && (workflowPromptSelection !== undefined || workflowTermsSnapshot !== undefined))
@@ -684,16 +702,24 @@ export class Records {
       const existing = (current.tasks ?? []).find(task => task.kind === 'translate' && activeTask(task.state))
       if (existing) throw new KernelError('CONFLICT', 'Translation task already active', { taskId: existing.id })
       let parent, failures
+      const draft = fillMissing ? this.currentTranslation(current, targetLang) : null
       if (retryFailedFrom) {
         parent = current.tasks?.find(task => task.id === retryFailedFrom) ?? missing('translationTaskId', retryFailedFrom)
-        if (parent.mode !== 'direct' || parent.state !== 'succeeded' || parent.targetLang !== targetLang ||
+        if (parent.mode !== mode || parent.fillMissing !== fillMissing || parent.state !== 'succeeded' ||
+            parent.targetLang !== targetLang ||
             !isDeepStrictEqual(parent.modelAdmission, modelAdmission))
-          throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed direct run and model')
+          throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed run and model')
         this.validateTaskCheckpoints(parent.id)
-        failures = parent.checkpoints.filter(isFallback).map(item => item.unitId)
+        failures = draft ? draft.items.filter(row => row.taskId === parent.id && isFallback(row.decision))
+          .map(row => row.unit.id) : parent.checkpoints.filter(isFallback).map(item => item.unitId)
         if (!failures.length) throw new KernelError('PRECONDITION_FAILED', 'No failed segments to retry')
       }
-      const selected = new Set(failures ?? unitIds ?? current.units.filter(unit => unit.translatable).map(unit => unit.id))
+      const incomplete = draft && !parent ? draft.items.filter(row => row.decision.type === 'missing' ||
+        (isFallback(row.decision) && !draft.retryGroups.some(group => group.taskId === row.taskId))) : null
+      if (incomplete && !incomplete.length)
+        throw new KernelError('PRECONDITION_FAILED', 'There are no untranslated segments to fill')
+      const selected = new Set(failures ?? incomplete?.map(row => row.unit.id) ?? unitIds ??
+        current.units.filter(unit => unit.translatable).map(unit => unit.id))
       required(mode !== 'direct' || selected.size > 0, 'This document has no translatable text')
       // Source order makes a cursor meaningful even when callers supply an unordered subset.
       const ordered = current.units.filter(unit => unit.translatable && selected.has(unit.id)).map(unit => unit.id)
@@ -718,6 +744,7 @@ export class Records {
       }
       const timestamp = now()
       created = { id: `${docId}.${id()}`, kind: 'translate', docId, targetLang, mode,
+        ...(fillMissing ? { fillMissing: true } : {}),
         ...(parent ? { retryFailedFrom,
           ...(parent.promptSelection ? { promptSelection: parent.promptSelection } : {}),
           ...(parent.promptTemplateId ? { promptTemplateId: parent.promptTemplateId } : {}) } : {}),
@@ -821,13 +848,13 @@ export class Records {
     const record = this.record(task.docId)
     const units = new Map(record.units.map(unit => [unit.id, unit]))
     const revisions = new Map(record.revisions.map(revision => [revision.id, revision]))
-    const completed = task.retryFailedFrom ?
+    const completed = task.mode === 'direct' && task.retryFailedFrom ?
       new Map(this.directIndex(record, record.tasks.find(row => row.id === task.retryFailedFrom)).entries) : new Map()
     for (const checkpoint of task.checkpoints) completed.set(checkpoint.unitId, { checkpoint, taskId })
     for (const { checkpoint, taskId: owner } of completed.values()) {
       const unit = units.get(checkpoint.unitId)
       if (checkpoint.reason) {
-        if (task.mode !== 'direct' || !unit || digest(this.basis(record, unit, task.targetLang,
+        if ((!task.fillMissing && task.mode !== 'direct') || !unit || digest(this.basis(record, unit, task.targetLang,
           { termsSnapshot: task.termsSnapshot ?? null, rejectConflicts: true })) !== checkpoint.basisHash)
           throw new KernelError('PRECONDITION_FAILED', 'Preserved unit is no longer applicable', { taskId, unitId: checkpoint.unitId })
         continue
@@ -886,7 +913,7 @@ export class Records {
       required(updated && updated.id === taskId && updated.docId === docId &&
         updated.kind === 'translate' && updated.targetLang === tasks[index].targetLang &&
         updated.mode === tasks[index].mode && updated.profileId === tasks[index].profileId &&
-        updated.retryFailedFrom === tasks[index].retryFailedFrom &&
+        updated.fillMissing === tasks[index].fillMissing && updated.retryFailedFrom === tasks[index].retryFailedFrom &&
         updated.cursor === tasks[index].cursor &&
         updated.unitIds.length === tasks[index].unitIds.length &&
         updated.unitIds.every((value, i) => value === tasks[index].unitIds[i]) &&
@@ -948,15 +975,21 @@ export class Records {
       const unit = current.units.find(item => item.id === unitId) ?? missing('unitId', unitId)
       const basis = this.basis(current, unit, task.targetLang,
         { termsSnapshot: task.termsSnapshot ?? null, rejectConflicts: true })
-      if (result) this.validateTranslation(current, unit, result.text)
       if (!sameBasis(expectedBasis, basis)) throw new KernelError('PRECONDITION_FAILED',
         'Translation basis changed', { unitId })
       const key = keyFor(unitId, task.targetLang)
       const latestId = current.latest[key] ?? null
       const acceptedId = current.accepted[key] ?? null
       const direct = task.mode === 'direct'
-      if (keepOriginal) {
-        required(direct, 'Only direct results can preserve a selected unit without a revision')
+      // A save while queued or while awaiting the model wins this segment.
+      // It stays local to its unit, never becoming a reusable accepted draft.
+      const saved = task.fillMissing && latestId ? current.revisions.find(row => row.id === latestId) : null
+      if (task.fillMissing && latestId && (!saved || saved.directTaskId || saved.unitId !== unitId ||
+          saved.targetLang !== task.targetLang || !sameBasis(saved.basis, basis)))
+        throw new KernelError('CONFLICT', 'The saved translation needs review', { unitId })
+      if (result && !saved) this.validateTranslation(current, unit, result.text)
+      if (keepOriginal && !saved) {
+        required(direct || task.fillMissing, 'This task cannot preserve a selected unit without a revision')
         this.validateTranslation(current, unit, unit.sourceText)
         const checkpoint = { unitId, reason: keepOriginal, basisHash: digest(basis), reused: false }
         const warning = 'Some segments were kept in the original language after translation failed'
@@ -969,12 +1002,16 @@ export class Records {
       }
       // A direct task freezes its own result without replacing review drafts.
       if (direct) required(reusedRevisionId === undefined, 'Direct translation cannot reuse a review revision')
-      if (!direct && (latestId !== baseRevisionId || acceptedId !== expectedAcceptedRevisionId)) {
+      if (!direct && !saved && (latestId !== baseRevisionId || acceptedId !== expectedAcceptedRevisionId)) {
         throw new KernelError('CONFLICT', 'Revision changed during translation',
           { latestRevisionId: latestId, acceptedRevisionId: acceptedId })
       }
       let textValue, origin = 'machine', modelId, promptVersion, promptTrace, reused = false, sameUnit = false
-      if (result) ({ text: textValue, modelId, promptVersion, promptTrace } = result)
+      if (saved) {
+        sameUnit = true
+        reused = true
+        reusedRevisionId = saved.id
+      } else if (result) ({ text: textValue, modelId, promptVersion, promptTrace } = result)
       else {
         // An absent source keeps the existing applicability error; ambiguous
         // identities still fail closed instead of selecting an arbitrary owner.
@@ -1109,6 +1146,128 @@ export class Records {
     return clone(constraints)
   }
 
+  // Historical runs stay immutable. Explicit import only adds applicable
+  // machine drafts to blank units, never a fabricated human acceptance.
+  async applyDirectTranslation(docId, { projectId, translationTaskId, targetLang }) {
+    await this.ready
+    const counts = { added: 0, existing: 0, outdated: 0, preserved: 0 }
+    await this.update(docId, record => {
+      if (record.document.projectId !== projectId || !projectId) missing('docId', docId)
+      const result = this.directResult(record, translationTaskId)
+      if (result.targetLang !== targetLang)
+        throw new KernelError('PRECONDITION_FAILED', 'Direct translation task target language mismatch')
+      const byId = new Map(record.revisions.map(row => [row.id, row]))
+      const latest = { ...record.latest }
+      const revisions = [...record.revisions]
+      for (const { unit, decision } of result.items) {
+        const key = keyFor(unit.id, targetLang)
+        if (latest[key] || record.accepted[key]) { counts.existing++; continue }
+        if (decision.type !== 'revision') { counts.preserved++; continue }
+        const source = byId.get(decision.revisionId)
+        if (!this.applicable(record, unit, source)) { counts.outdated++; continue }
+        this.validateTranslation(record, unit, source.text)
+        const { directTaskId: _run, ...metadata } = source
+        const revision = { ...metadata, id: `${docId}.${unit.order.toString(36)}.${id()}`,
+          copiedFromRevisionId: source.id, createdAt: now() }
+        latest[key] = revision.id
+        revisions.push(revision)
+        counts.added++
+      }
+      return { ...record, latest, revisions }
+    })
+    return counts
+  }
+  // Reading, filling gaps and freezing an export must agree on one saved text.
+  // Results are ordinary revisions. Only source-preservation decisions need a
+  // checkpoint lookup, since a failed model response never becomes a revision.
+  currentTranslation(record, targetLang, paging) {
+    required(language(targetLang), 'targetLang must be a real BCP-47 tag')
+    const preserved = new Map()
+    for (const task of record.tasks ?? []) {
+      if (!task.fillMissing || task.targetLang !== targetLang) continue
+      if (task.mode !== 'careful' || task.docId !== record.document.id)
+        throw new KernelError('PRECONDITION_FAILED', 'Invalid document translation task', { taskId: task.id })
+      for (const checkpoint of task.checkpoints) {
+        if (checkpoint.reason) preserved.set(checkpoint.unitId, { checkpoint, task })
+      }
+    }
+    const revisions = new Map(record.revisions.map(row => [row.id, row]))
+    const { projectId } = record.document
+    const termsSnapshot = projectId ? this.ctx.get('ivoraige.projectTerms')?.freezeProject({ projectId }) : null
+    const coverage = { total: record.units.length, translated: 0, unchanged: 0, failed: 0, excluded: 0,
+      empty: 0, missing: 0, outdated: 0 }
+    // Determine source-only segments on read as well as during translation.
+    // This keeps a number or formula from blocking export after a manual
+    // translation or an import from a previous result. Missing optional
+    // adapters leave ordinary drafts readable without assuming a safe skip.
+    const parser = this.ctx.get('ivoraige.parse')
+    const preserveSource = unit => {
+      if (!parser) return false
+      try {
+        if (!parser.shouldKeepOriginal(record.sourceBinding, unit, record.document)) return false
+      } catch (error) {
+        if (error instanceof KernelError && ['COMPONENT_MISSING', 'PRECONDITION_FAILED'].includes(error.code)) return false
+        throw error
+      }
+      const constraints = this.termBasis(record, unit, targetLang, termsSnapshot)
+      if (constraints.termConstraintSetId !== 'none' || constraints.effectiveTerms) return false
+      this.validateTranslation(record, unit, unit.sourceText)
+      return true
+    }
+    const failures = [], retries = new Map()
+    let firstOutdatedUnitId
+    const rows = record.units.map((unit, index) => {
+      const original = { unit, text: unit.sourceText, decision: { type: 'keepOriginal' } }
+      if (!unit.translatable) {
+        coverage[unit.sourceText.trim() ? 'excluded' : 'empty']++
+        return original
+      }
+      const key = keyFor(unit.id, targetLang)
+      const revisionId = record.latest[key] ?? record.accepted[key]
+      if (revisionId) {
+        const revision = revisions.get(revisionId)
+        if (!revision || revision.unitId !== unit.id || revision.targetLang !== targetLang || revision.directTaskId)
+          throw new KernelError('PRECONDITION_FAILED', 'Invalid current translation', { unitId: unit.id })
+        const status = record.accepted[key] === revisionId ? 'accepted' : 'draft'
+        const outdated = !this.applicable(record, unit, revision, { termsSnapshot })
+        coverage[outdated ? 'outdated' : 'translated']++
+        if (outdated) firstOutdatedUnitId ??= unit.id
+        return { unit, text: revision.text, origin: revision.origin, decision: { type: 'revision', revisionId, status },
+          ...(outdated ? { outdated: true } : {}) }
+      }
+      const saved = preserved.get(unit.id)
+      if (saved && saved.checkpoint.basisHash === digest(this.basis(record, unit, targetLang, { termsSnapshot }))) {
+        const { checkpoint, task } = saved
+        if (isFallback(checkpoint)) {
+          coverage.failed++
+          failures.push(index)
+          if (task.state === 'succeeded') retries.set(task.id, (retries.get(task.id) ?? 0) + 1)
+        } else coverage.unchanged++
+        return { ...original, decision: { type: 'keepOriginal', reason: checkpoint.reason }, taskId: task.id }
+      }
+      if (preserveSource(unit)) {
+        coverage.unchanged++
+        return { ...original, decision: { type: 'keepOriginal', reason: 'not-needed' } }
+      }
+      coverage.missing++
+      return { unit, text: unit.sourceText, decision: { type: 'missing' } }
+    })
+    const limit = paging?.limit ?? 100
+    if (paging?.aroundUnitId) {
+      const index = record.units.findIndex(unit => unit.id === paging.aroundUnitId)
+      if (index < 0) missing('unitId', paging.aroundUnitId)
+      paging = { ...paging, cursor: pageCursor(Math.floor(index / limit) * limit) }
+    }
+    const page = paging ? paginate(rows, paging) : { items: rows }
+    const first = page.items[0]?.unit.order ?? rows.length
+    return { ...page, targetLang, coverage, ...(firstOutdatedUnitId ? { firstOutdatedUnitId } : {}),
+      retryGroups: [...retries].map(([taskId, count]) => ({ taskId, count })),
+      ...(paging && first > 0 ? { previousCursor: pageCursor(Math.max(0, first - limit)) } : {}),
+      ...(paging ? failurePages({ failures }, first, limit) : {}) }
+  }
+  getCurrentTranslation(docId, { targetLang, ...paging }) {
+    return clone(this.currentTranslation(this.record(docId), targetLang, paging))
+  }
   directIndex(record, task) {
     if (!task) throw new KernelError('PRECONDITION_FAILED', 'Direct translation history is missing')
     let index = this.directCheckpointIndexes.get(task)
@@ -1158,7 +1317,13 @@ export class Records {
     required(['fail', 'skip'].includes(onMissingAccepted), 'Invalid onMissingAccepted')
     let snapshot
     await this.update(docId, current => {
-      const result = direct ? this.directResult(current, translationTaskId) : null
+      const result = direct ? this.directResult(current, translationTaskId) :
+        contentMode === 'current-translation' ? this.currentTranslation(current, targetLang) : null
+      if (result?.coverage.outdated || result?.coverage.missing) {
+        const unit = result.items.find(row => row.outdated || row.decision.type === 'missing').unit
+        throw new KernelError('PRECONDITION_FAILED', 'Review outdated translations and finish untranslated segments before export',
+          { unitId: unit.id, missing: result.coverage.missing, outdated: result.coverage.outdated })
+      }
       if (result && result.targetLang !== targetLang) throw new KernelError('PRECONDITION_FAILED',
         'Direct translation task target language mismatch', { translationTaskId })
       const items = result ? result.items.map(({ unit, decision }) => ({ unitId: unit.id, decision })) : current.units.map(unit => {
@@ -1254,10 +1419,12 @@ export class Records {
           (direct ? revision.directTaskId !== owner?.taskId : revision.directTaskId !== undefined)))
         throw new KernelError('PRECONDITION_FAILED',
         'Pinned revision unavailable', { revisionId: item.decision.revisionId })
+      const status = direct ? 'direct' : snapshot.contentMode === 'current-translation' ? item.decision.status : 'accepted'
+      if (revision && !status) throw new KernelError('PRECONDITION_FAILED', 'Frozen translation status is missing')
       return { unit: { ...clone(unit), ...(snapshot.targetLang ? { targetLang: snapshot.targetLang } : {}),
-        ...(revision ? { [direct ? 'directRevisionId' : 'acceptedRevisionId']: revision.id } : {}) },
+        ...(revision ? { [status + 'RevisionId']: revision.id } : {}) },
         decision: clone(item.decision), text: revision?.text ?? unit.sourceText,
-        ...(revision ? { revision: { ...clone((({ basis, ...publicRevision }) => publicRevision)(revision)), status: direct ? 'direct' : 'accepted' } } : {}) }
+        ...(revision ? { revision: { ...clone((({ basis, ...publicRevision }) => publicRevision)(revision)), status } } : {}) }
     })
     return clone({ snapshot, document: record.document, sourceBinding: record.sourceBinding,
       ...(record.sourceIR ? { sourceIR: record.sourceIR } : {}), units })
@@ -1299,7 +1466,7 @@ export class Records {
         const completed = new Set(task.artifacts.map(row => row.outputIndex))
         if (task.state !== 'running' || !Number.isSafeInteger(outputIndex) || outputIndex < task.cursor ||
             task.outputs[outputIndex]?.format !== format || completed.has(outputIndex) ||
-            (outputIndex !== task.cursor && snapshot.contentMode !== 'direct-translation'))
+            (outputIndex !== task.cursor && !['direct-translation', 'current-translation'].includes(snapshot.contentMode)))
           throw new KernelError('CONFLICT', 'Export checkpoint changed')
         if (outputIndex !== task.cursor) this.activateDirectRecovery()
         completed.add(outputIndex)

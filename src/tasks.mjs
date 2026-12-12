@@ -109,14 +109,15 @@ export class Tasks extends Service {
         throw new KernelError('PRECONDITION_FAILED', 'This translation service does not support run overrides')
       let modelAdmission
       if (options.retryFailedFrom !== undefined) {
-        if (options.mode !== 'direct' || modelRef !== undefined || timeoutMs !== undefined || options.unitIds !== undefined ||
+        if (!(options.mode === 'direct' || options.mode === 'careful' && options.fillMissing) ||
+            modelRef !== undefined || timeoutMs !== undefined || options.unitIds !== undefined ||
             options.promptTemplateId !== undefined || workflowAttempt !== undefined)
-          throw new KernelError('INVALID_ARGUMENT', 'Retry uses the original direct run without overrides')
+          throw new KernelError('INVALID_ARGUMENT', 'Retry uses the original run without overrides')
         const parent = this.records.getTask(options.retryFailedFrom)
-        if (parent.docId !== docId || parent.mode !== 'direct')
-          throw new KernelError('NOT_FOUND', 'Direct translation not found')
+        if (parent.docId !== docId || parent.mode !== options.mode || parent.fillMissing !== options.fillMissing)
+          throw new KernelError('NOT_FOUND', 'Translation not found')
         if (parent.state !== 'succeeded' || parent.targetLang !== options.targetLang)
-          throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed direct run and target')
+          throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed run and target')
         modelAdmission = parent.modelAdmission
         if (!model || modelAdmission === null || (modelAdmission || parent.promptSelection) && !model.resolvePromptSelection)
           throw new KernelError('COMPONENT_MISSING', 'The original translation service is unavailable')
@@ -461,12 +462,20 @@ export class Tasks extends Service {
     } } }
   }
 
-  async translateUnit(live, model, request, commit, direct) {
+  async translateUnit(live, model, request, commit, allowPreservation) {
     const { taskId, controller } = live
     for (let attempt = 0; ; attempt++) {
       await model.preflight?.(request)
       if (this.tearingDown || live.cancel || controller.signal.aborted || live.pause || this.closing) return
-      const previousStats = this.records.getTask(taskId).stats
+      // A concurrent save can land during preflight or after a rejected
+      // response. Do not send another request for that segment.
+      const task = this.records.getTask(taskId)
+      if (task.fillMissing) {
+        const view = this.records.getUnit(commit.unitId, { targetLang: task.targetLang })
+        const saved = view.draft ?? view.accepted
+        if (saved) return this.records.commitTaskUnit(taskId, { ...commit, reusedRevisionId: saved.id })
+      }
+      const previousStats = task.stats
       await this.records.incrementTaskCall(taskId)
       if (this.tearingDown) return
       if (live.cancel || controller.signal.aborted || live.pause || this.closing) {
@@ -485,7 +494,7 @@ export class Tasks extends Service {
         return await this.records.commitTaskUnit(taskId, { ...commit, result })
       } catch (error) {
         if (live.cancel || controller.signal.aborted || this.tearingDown) return
-        const reason = direct && rejectedCandidate(error)
+        const reason = allowPreservation && rejectedCandidate(error)
         if (!reason) throw error
         if (attempt === 0 && !live.pause && !this.closing) continue
         // Finish at the current unit boundary even if paused: a rejected
@@ -523,7 +532,7 @@ export class Tasks extends Service {
               signal: controller.signal })
           } catch (error) {
             if (controller.signal.aborted || live.cancel || this.closing || task.outputs.length === 1 ||
-                snapshot.contentMode !== 'direct-translation') throw error
+                !['direct-translation', 'current-translation'].includes(snapshot.contentMode)) throw error
             // Other formats use the same immutable snapshot. Keep the first
             // missing index as the resume cursor and never rewrite good files.
             failedOutputs.push({ index, format: task.outputs[index].format, error })
@@ -542,7 +551,10 @@ export class Tasks extends Service {
         const expectedAcceptedRevisionId = view?.accepted?.id ?? null
         const commit = { unitId, expectedBasis: basis, baseRevisionId, expectedAcceptedRevisionId }
         let outcome
-        if (task.mode === 'direct' && !basis.effectiveTerms && this.records.shouldKeepOriginal(unitId)) {
+        const allowPreservation = task.mode === 'direct' || task.fillMissing
+        if (task.fillMissing && baseRevisionId) {
+          outcome = await this.records.commitTaskUnit(taskId, { ...commit, reusedRevisionId: baseRevisionId })
+        } else if (allowPreservation && !basis.effectiveTerms && this.records.shouldKeepOriginal(unitId)) {
           outcome = await this.records.commitTaskUnit(taskId, { ...commit, keepOriginal: 'not-needed' })
         } else {
           const model = this.ctx.get('ivoraige.translationModel')
@@ -591,7 +603,7 @@ export class Tasks extends Service {
             if (basis.effectiveTerms && model.supportsTerms !== true)
               throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot apply project terminology')
             outcome = await this.translateUnit(live, model, { basis, signal: controller.signal, docId: task.docId,
-              promptTemplateId: task.promptTemplateId, pinned }, commit, task.mode === 'direct')
+              promptTemplateId: task.promptTemplateId, pinned }, commit, allowPreservation)
             if (!outcome) {
               if (this.tearingDown) return
               break

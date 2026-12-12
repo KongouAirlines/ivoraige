@@ -763,41 +763,47 @@ test('canceling an active PDF rebuild leaves no artifact and a new export works'
   assert.equal(after.task.artifacts.length, 1)
 })
 
-test('direct PDF preserves numeric payloads, rejects damaged placeholders and continues through frozen replay', async t => {
-  const f = await fixture(t, 'unattended')
-  const doc = await imported(f)
-  const calls = []
-  class Model extends Service {
-    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
-    async translate({ basis }) {
-      calls.push(basis.sourceText)
-      return { text: basis.sourceText.includes('<b1>') ? '错误 <b1></b1>' : '表格之后。' }
+for (const current of [false, true]) {
+  test(`${current ? 'current' : 'direct'} PDF preserves numeric payloads, rejects damaged placeholders and continues through frozen replay`, async t => {
+    const f = await fixture(t, 'unattended')
+    const doc = await imported(f)
+    const calls = []
+    class Model extends Service {
+      constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+      async translate({ basis }) {
+        calls.push(basis.sourceText)
+        return { text: basis.sourceText.includes('<b1>') ? '错误 <b1></b1>' : '表格之后。' }
+      }
     }
-  }
-  await f.app.ctx.plugin(Model)
-  const { taskId } = await f.app.tasks.submit(doc.id, { mode: 'direct', targetLang: 'zh-CN' })
-  const task = await f.app.tasks.wait(taskId)
-  assert.equal(task.state, 'succeeded', task.error?.message)
-  assert.deepEqual(calls, ['The result <b1> is reproducible.', 'The result <b1> is reproducible.', 'After the table.'])
-  assert.equal(task.stats.llmCalls, 3)
-  assert.deepEqual(task.checkpoints.map(row => row.reason), ['not-needed', 'placeholder-mismatch', undefined])
-  assert.equal(f.app.records.record(doc.id).revisions.length, 1)
-  await f.restart()
-  const result = await f.app.operations.invoke('listDirectTranslationUnits', { docId: doc.id, translationTaskId: taskId })
-  assert.deepEqual(result.coverage, { total: 5, translated: 1, unchanged: 1, failed: 1, excluded: 1, empty: 1 })
-  assert.equal(result.items[0].readableText, '−.06')
-  assert.equal(result.items[1].unit.locator.page, 2)
-  assert.equal(result.items[2].text, '表格之后。')
-  const out = await exported(f.app, doc.id, { contentMode: 'direct-translation', targetLang: 'zh-CN',
-    translationTaskId: taskId, outputs })
-  const json = JSON.parse(await readFile(out.artifacts.json.path, 'utf8'))
-  assert.equal(json.snapshotId, out.snapshotId)
-  assert.deepEqual(json.units.map(row => row.text),
-    ['−.06', 'The result E = mc² is reproducible.', '表格之后。', 'Unmapped caption.', ''])
-  assert.deepEqual(json.units[1].decision, { type: 'keepOriginal', reason: 'placeholder-mismatch' })
-  const pdf = JSON.parse((await readFile(out.artifacts.pdf.path, 'utf8')).split('\n')[1])
-  assert.equal(pdf.snapshotId, out.snapshotId)
-  assert.deepEqual(pdf.units.map(row => row.text), result.items.map(row => row.text))
-  assert.match(await readFile(out.artifacts.md.path, 'utf8'), /表格之后。/)
-  assert.equal(out.task.stats.llmCalls, 0)
-})
+    await f.app.ctx.plugin(Model)
+    const { taskId } = await f.app.tasks.submit(doc.id, { targetLang: 'zh-CN',
+      ...(current ? { mode: 'careful', fillMissing: true } : { mode: 'direct' }) })
+    const task = await f.app.tasks.wait(taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    assert.deepEqual(calls, ['The result <b1> is reproducible.', 'The result <b1> is reproducible.', 'After the table.'])
+    assert.equal(task.stats.llmCalls, 3)
+    assert.deepEqual(task.checkpoints.map(row => row.reason), current ?
+      ['placeholder-mismatch', undefined] : ['not-needed', 'placeholder-mismatch', undefined])
+    assert.equal(f.app.records.record(doc.id).revisions.length, 1)
+    await f.restart()
+    const result = current ? await f.app.operations.invoke('listUnits', { docId: doc.id, view: 'current', targetLang: 'zh-CN' }) :
+      await f.app.operations.invoke('listDirectTranslationUnits', { docId: doc.id, translationTaskId: taskId })
+    assert.deepEqual(result.coverage, { total: 5, translated: 1, unchanged: 1, failed: 1, excluded: 1, empty: 1,
+      ...(current ? { missing: 0, outdated: 0 } : {}) })
+    assert.equal(result.items[0].readableText, '−.06')
+    assert.equal(result.items[1].unit.locator.page, 2)
+    assert.equal(result.items[2].text, '表格之后。')
+    const out = await exported(f.app, doc.id, { targetLang: 'zh-CN', outputs,
+      ...(current ? { contentMode: 'current-translation' } : { contentMode: 'direct-translation', translationTaskId: taskId }) })
+    const json = JSON.parse(await readFile(out.artifacts.json.path, 'utf8'))
+    assert.equal(json.snapshotId, out.snapshotId)
+    assert.deepEqual(json.units.map(row => row.text),
+      ['−.06', 'The result E = mc² is reproducible.', '表格之后。', 'Unmapped caption.', ''])
+    assert.deepEqual(json.units[1].decision, { type: 'keepOriginal', reason: 'placeholder-mismatch' })
+    const pdf = JSON.parse((await readFile(out.artifacts.pdf.path, 'utf8')).split('\n')[1])
+    assert.equal(pdf.snapshotId, out.snapshotId)
+    assert.deepEqual(pdf.units.map(row => row.text), result.items.map(row => row.text))
+    assert.match(await readFile(out.artifacts.md.path, 'utf8'), /表格之后。/)
+    assert.equal(out.task.stats.llmCalls, 0)
+  })
+}

@@ -69,7 +69,7 @@ const replaySkipReasons = new Set(['not-needed', 'placeholder-mismatch', 'reques
   'model-failure', 'context-echo'])
 
 export function pdfReplaySnapshot(frozen) {
-  if (frozen.snapshot.contentMode !== 'direct-translation') return frozen
+  if (!['direct-translation', 'current-translation'].includes(frozen.snapshot.contentMode)) return frozen
   const records = frozen.sourceBinding.records
   return { ...frozen, units: frozen.units.map(item => {
     const record = records?.[item.unit.order]

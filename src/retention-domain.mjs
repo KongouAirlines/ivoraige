@@ -122,9 +122,9 @@ function promote(storePath, target = 2) {
     db.exec('BEGIN IMMEDIATE')
     try {
       const layoutVersion = verifyLayout(db)
-      if (![1, 2, 3, 4, 5, 6, 7].includes(layoutVersion)) throw versionError(layoutVersion)
+      if (![1, 2, 3, 4, 5, 6, 7, 8].includes(layoutVersion)) throw versionError(layoutVersion)
       const current = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)?.version
-      if (![1, 2, 3, 4, 5, 6, 7].includes(current)) throw versionError(current)
+      if (![1, 2, 3, 4, 5, 6, 7, 8].includes(current)) throw versionError(current)
       if (current < target) {
         const result = db.prepare('UPDATE units SET version = ? WHERE name = ? AND version = ?')
           .run(target, unitName, current)
@@ -145,7 +145,7 @@ export function inspectRetentionDomain(storePath) {
     db = new DatabaseSync(storePath, { readOnly: true })
     version = verifyLayout(db)
     if (version === 'new' || version === 'new-unit') return activationGate(storePath, 2)
-    if (![1, 2, 3, 4, 5, 6, 7].includes(version)) throw versionError(version)
+    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(version)) throw versionError(version)
     preexistingRetention = version === 1 && hasRetentionRows(db)
     preexistingPrompt = version < 3 && hasPromptRows(db)
   } catch (error) { throw inspectError(error) }
@@ -169,5 +169,6 @@ function activationGate(storePath, version) {
     activateDirectTranslation: activate(5),
     activateProjectTerms: activate(6),
     activateDirectRecovery: activate(7),
+    activateCurrentTranslation: activate(8),
   }
 }
