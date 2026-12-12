@@ -49,6 +49,7 @@
     "smoke:package": "node scripts/smoke-package.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "followups": "node scripts/followups.mjs",
+    "check:ui": "npm run build && node --import ./test/fixtures/host-test-env.mjs --test test/ui-style.test.mjs test/direct-project-navigation-ui.test.mjs test/workbench-efficiency-ui.test.mjs test/workbench-locale.test.mjs test/pdf-coverage-ui.test.mjs",
     "test:ci": "node --test --test-timeout=120000 test/*.test.mjs"
   },
   "dependencies": {
@@ -73,6 +74,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
+    "css-tree": "3.2.1",
     "fflate": "0.8.3",
     "jsdom": "27.4.0",
     "marked": "18.1.3",

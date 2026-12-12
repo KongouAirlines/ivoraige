@@ -6,7 +6,7 @@ import { mockOwnerSession } from './fixtures/browser-owner.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
-async function coverageText(sourceCoverage) {
+async function coverageText(sourceCoverage, languages) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://localhost/#/projects/fixture-project/documents/doc/review', runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -26,7 +26,7 @@ async function coverageText(sourceCoverage) {
     } else throw new Error(`Unexpected request ${path}`)
     return { ok: true, status: 200, json: async () => data }
   }
-  mockOwnerSession(window)
+  mockOwnerSession(window, { languages })
   window.eval(bundle)
   try {
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -50,4 +50,10 @@ test('PDF coverage labels callbacks and overlapping retained groups without clai
 test('older PDF coverage shows known legacy counts and unknown new counts', async () => {
   const text = await coverageText({ called: 1, uncalled: [{ key: 'retained' }] })
   assert.match(text, /捕获单位 — · 翻译回调 1 · 未进入回调但保留 1 · 其中行审计补录 — · 空文本单位 —/)
+})
+
+test('English review localizes PDF coverage while preserving unknown counts', async () => {
+  const text = await coverageText({ called: 1, uncalled: [{ key: 'retained' }] }, ['en-US'])
+  assert.match(text, /Captured — · Callbacks 1 · Kept without a callback 1 · Line audit — · Empty —/)
+  assert.doesNotMatch(text, /\p{Script=Han}/u)
 })

@@ -332,6 +332,17 @@ test('refusing resume leaves a checkpointed workflow and its task paused', { tim
   assert.equal(requests.length, 2)
 })
 
+test('a task refusing admission cannot enable a paused run', async t => {
+  const { app, requests, invoke, run, get } = await pausedWorkflow(t)
+  const count = requests.length
+  t.mock.method(app.tasks, 'resume', async () => { throw Error('checkpoint refused') })
+  await assert.rejects(invoke('resumeProjectWorkflowRun', { runId: run.id, confirmedExternal: true }), /checkpoint refused/)
+  assert.equal((await get()).control, 'paused')
+  assert.equal(requests.length, count)
+  await invoke('cancelProjectWorkflowRun', { runId: run.id })
+  assert.equal((await get()).attempts.translate.at(-1).state, 'canceled')
+})
+
 test('canceling a paused workflow settles its task attempt without an active watcher', { timeout: 15000 }, async t => {
   const { app, requests, invoke, run, taskId, get, paused } = await pausedWorkflow(t)
   await invoke('cancelProjectWorkflowRun', { runId: run.id })
@@ -342,6 +353,8 @@ test('canceling a paused workflow settles its task attempt without an active wat
   const task = app.records.getTask(taskId)
   assert.equal(task.state, 'canceled')
   assert.deepEqual(task.checkpoints, paused.checkpoints)
+  await invoke('cancelProjectWorkflowRun', { runId: run.id })
+  await assert.rejects(invoke('resumeProjectWorkflowRun', { runId: run.id, confirmedExternal: true }), /canceled workflow/)
   assert.equal(requests.length, 2)
 })
 

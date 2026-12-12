@@ -89,7 +89,7 @@ Wry 的无窗口模式不等于无 WebView 安装依赖；[Tauri 3 alpha 的打�
 
 ## 视觉建议
 
-首页延续文字优先、暖调纸感与克制的编辑式排版。逐页重绘 WebUI 及桌面共享页面时，采用 ivoraige 的 C1 象牙印记、日夜语义色和同一套控件状态。双语审校页把油彩纹理留在侧栏，正文按段对齐。设置与工具页优先保证信息密度、对比度和编辑效率。[#105 的 UI 建议](https://github.com/KongouAirlines/ivoraige/issues/105#issuecomment-6915604667) · [界面规范与 SVG 素材](../../requirements/0.1.x/ui-style.md)
+首页延续文字优先、暖调纸感与克制的编辑式排版。首页、桥图渐变和阅读工作区共用[页面底色](../../requirements/0.1.x/ui-style.md#品牌与颜色)，日间采用象牙白，夜间在深灰绿色纸面上用象牙白显示正文。逐页重绘 WebUI 及桌面共享页面时，采用 ivoraige 的 C1 象牙印记、日夜语义色和同一套控件状态。双语审校页把油彩纹理留在侧栏，正文按段对齐。设置与工具页优先保证信息密度、对比度和编辑效率。[#105 的 UI 建议](https://github.com/KongouAirlines/ivoraige/issues/105#issuecomment-6915604667) · [界面规范与 SVG 素材](../../requirements/0.1.x/ui-style.md)
 
 象牙桥插画只用于首页/欢迎页：低矮单拱、大块石材、略斜视角，桥与象牙白底同色、钢笔轮廓纹理；两侧大笔触水彩/水粉树花并有少量鲜艳花朵，不画山和房屋。水面 ASCII 设无/少量/大量三档，默认少量；深色用夜景版本。减少动态、隐藏暂停为建议验收项，插画不能侵入工作台或降低文字可读性。细节沿用 [原讨论](https://github.com/KongouAirlines/ivoraige/issues/105#issuecomment-6941188113)，不以插画完成阻塞功能切片。
 

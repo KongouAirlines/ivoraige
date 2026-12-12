@@ -3,8 +3,8 @@ import { projectWorkflowPath } from './project-workflow-state.mjs'
 import { ProjectPdfTools } from './project-pdf-tools.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { allPages, api, query } from './client.mjs'
-import { projectDocumentPath } from './navigation.mjs'
-import { Button, ErrorBox, Select, status, useRemote } from './ui.jsx'
+import { projectDocumentPath, projectPath, projectTaskPath } from './navigation.mjs'
+import { Button, ErrorBox, Icon, Select, status, useRemote } from './ui.jsx'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import './direct-document-translation.css'
 
@@ -55,7 +55,7 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
   const { t, date, languageName, number } = useLocale()
   const has = id => capabilities?.operations?.some(op => op.id === id && op.available)
   const path = '/documents/' + enc(docId)
-  const projectTask = id => '/projects/' + enc(projectId) + '/tasks/' + enc(id)
+  const projectTask = id => projectTaskPath(projectId, id)
   const canUseOverrides = has('getSettings') && capabilities?.features?.includes('translation-run-overrides')
   const [choice, setChoice] = useState(null)
   const serviceChoices = canUseOverrides ? translationServiceChoices(settings?.value) : []
@@ -151,11 +151,23 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
     })
   }
   const retry = () => setTick(value => value + 1)
-  if (metadata.loading && !document) return <main className="page"><p role="status">{t('Loading project document…')}</p></main>
-  if (!owned) return <main className="page"><ErrorBox message={metadata.error || t('This document does not belong to this project.')} onRetry={metadata.error ? retry : undefined} /></main>
-  return <main className="direct-document-translation" aria-label={t('{title} · Document translation', { title: document.title })}>
+  const reviewHref = '#' + projectDocumentPath(projectId, docId, {
+    review: true, taskId: resultId || requestedTaskId, target: resultId ? job.targetLang : undefined,
+  })
+  const links = <nav className="project-document-links">
+    <a data-ui="text-link" href={'#' + projectPath(projectId)}><Icon name="back" />{t('Back to project')}</a>
+    <a data-ui="text-link" href={reviewHref}>{t('Segment review')}</a>
+  </nav>
+  if (!owned) return <>{links}<main className="page">
+    {metadata.loading && !document ? <p role="status">{t('Loading project document…')}</p> :
+      <ErrorBox message={metadata.error || t('This document does not belong to this project.')} onRetry={metadata.error ? retry : undefined} />}
+  </main></>
+  return <>{links}<main className="direct-document-translation" aria-label={t('{title} · Document translation', { title: document.title })}>
     <div className="direct-document-actions">
-      <div className="direct-document-identity"><strong>{document.title}</strong> <span className="hint">{t('{count} segments', { count: number(document.translatableCount) })}</span></div>
+      <div className="direct-document-identity">
+        <h1 lang={document.language}>{document.title}</h1>
+        <span className="hint">{t('{count} segments', { count: number(document.translatableCount) })}</span>
+      </div>
       <label>{t('Target language')} <Select value={targetLang} disabled={waiting || busy} onChange={event => setTarget(event.target.value)}>
         <option value="" disabled>{t('Choose target language')}</option>
         {targetLang && !languages.includes(targetLang) && <option value={targetLang}>{targetLang}</option>}
@@ -201,7 +213,7 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
     {resultId && <section aria-label={t('Direct result')}>
       <div className="direct-document-actions">
         <span className="hint">{t('Direct result')} · {job.targetLang}</span>
-        <a data-ui="text-link" href={`#${projectDocumentPath(projectId, docId, { review: true, taskId: resultId })}&target=${enc(job.targetLang)}`}>
+        <a data-ui="text-link" href={reviewHref}>
           {t('Review this result')}
         </a>
         {formatsReady && has('exportDocument') && <label>{t('Export format')} <Select value={format} onChange={event => setOutput(event.target.value)}>
@@ -222,8 +234,11 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
       {shown && <>
         <div className="direct-result-table">
           {shown.items.map(({ unit, text, decision, sourceText, readableText }) => <article key={unit.id}>
-            <pre aria-label={t('Segment {number} source', { number: number(unit.order + 1) })}>{sourceText ?? unit.sourceText}</pre>
-            <pre aria-label={t('Segment {number} translation', { number: number(unit.order + 1) })}>{readableText ?? text}{decision.type === 'keepOriginal' && <span className="hint">{t(' (original kept)')}</span>}</pre>
+            <pre lang={document.language} data-label={t('Source')}
+              aria-label={t('Segment {number} source', { number: number(unit.order + 1) })}>{sourceText ?? unit.sourceText}</pre>
+            <pre lang={decision.type === 'keepOriginal' ? document.language : job.targetLang} data-label={t('Translation')}
+              aria-label={t('Segment {number} translation', { number: number(unit.order + 1) })}>{readableText ?? text}{decision.type === 'keepOriginal' &&
+                <span className="hint">{t(' (original kept)')}</span>}</pre>
           </article>)}
         </div>
         {(activeCursors.length > 0 || shown.nextCursor) && <div className="direct-document-actions">
@@ -235,5 +250,5 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
         </div>}
       </>}
     </section>}
-  </main>
+  </main></>
 }

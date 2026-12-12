@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
-import { mockOwnerSession } from './fixtures/browser-owner.mjs'
+import { mockOwnerSession, setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 const project = { id: 'project.a', title: 'Book' }
@@ -18,7 +18,7 @@ async function until(read) {
   assert.fail('Project direct-translation state was not reached')
 }
 function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLanguage = 'en', historicalFormat, directHistory = [],
-  reviewDrafts = new Map(), storedReview, targetLanguage = translation.targetLang } = {}) {
+  reviewDrafts = new Map(), storedReview, languages, run = translation } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -74,7 +74,7 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
       }
       const query = new URL(String(url), 'http://localhost').searchParams
       const directSuggestion = query.get('translationTaskId') === translation.id && query.get('projectId') === project.id &&
-        query.get('docId') === document.id && query.get('targetLang') === targetLanguage
+        query.get('docId') === document.id && query.get('targetLang') === run.targetLang
         ? { translationTaskId: translation.id, text: '冻结直接译文。' } : undefined
       return reply({ unit, draft: reviewDrafts.get(unit.id) || null, accepted: null, directSuggestion })
     }
@@ -86,7 +86,7 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
         unit: reviewUnits[0], text: '旧的冻结译文。', decision: { type: 'replace' },
       }],
     })
-    if (path === '/api/projects/project.a/tasks/translation.1') return reply({ task: { ...translation, targetLang: targetLanguage, state } })
+    if (path === '/api/projects/project.a/tasks/translation.1') return reply({ task: { ...run, state } })
     if (path === '/api/tasks/translation.1/resume') { state = 'succeeded'; return reply({}) }
     if (path === '/api/documents/book/direct-translations/translation.1/units') return reply({ outputFormats: ['md'], items: [
       { unit: { id: 'u.1', order: 0, sourceText: 'First paragraph.' }, text: '第一段。', decision: { type: 'replace' } },
@@ -104,7 +104,7 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
       ? [{ id: 'artifact', translationTaskId: exportedTaskId, format: 'md', createdAt: '2026-12-08T00:00:00Z' }] : [] })
     return reply({ items: [] })
   }
-  mockOwnerSession(window)
+  mockOwnerSession(window, { languages })
   window.eval(bundle)
   return { doc: window.document, window, reads, writes,
     externalState(value) {
@@ -254,7 +254,7 @@ test('project review restores the saved segment and keeps source and accepted ex
   const reviewDrafts = new Map()
   const { doc, window, writes } = mount(t, prefix + '?task=translation.1', 'succeeded', { reviewDrafts })
   const review = await until(() => doc.querySelector('.project-document-links a[href*="/review"]'))
-  assert.match(review.href, /task=translation.1$/)
+  assert.equal(new URLSearchParams(review.hash.split('?')[1]).get('task'), translation.id)
   review.click()
   const editor = () => doc.querySelector('textarea[aria-label="译文编辑"]')
   await until(() => editor())
@@ -334,9 +334,9 @@ test('review of a particular direct run can load its unit as an unsaved edit wit
 
 for (const targetLanguage of ['ja', 'zh-CN']) {
   test(`the top review link resolves ${targetLanguage} from its exact direct task without saving`, async t => {
-    const view = mount(t, prefix + '?task=translation.1', 'succeeded', { targetLanguage })
+    const view = mount(t, prefix + '?task=translation.1', 'succeeded', { run: { ...translation, targetLang: targetLanguage } })
     const link = await until(() => view.doc.querySelector('.project-document-links a[href*="/review"]'))
-    assert.match(link.href, /task=translation.1$/)
+    assert.equal(new URLSearchParams(link.hash.split('?')[1]).get('task'), translation.id)
     link.click()
     const editor = await until(() => view.doc.querySelector('textarea[aria-label="译文编辑"]'))
     assert.equal(editor.getAttribute('lang'), targetLanguage)
@@ -349,3 +349,61 @@ for (const targetLanguage of ['ja', 'zh-CN']) {
     assert.match(view.doc.body.textContent, /尚未保存/)
   })
 }
+
+test('both review links and legacy bookmarks use the project task language even with a stale target', async t => {
+  const run = { ...translation, targetLang: 'ja' }
+  const { doc, writes, window } = mount(t, prefix, 'succeeded', { run, directHistory: [run] })
+  const result = await until(() => doc.querySelector('.direct-document-translation a[href*="/review"]'))
+  assert.equal(doc.querySelector('.direct-document-identity h1').textContent, document.title)
+  await until(() => doc.querySelector('.direct-result-table article pre'))
+  const pair = [...doc.querySelectorAll('.direct-result-table article:first-child pre')]
+  assert.deepEqual(pair.map(el => el.lang), ['en', 'ja'])
+  assert.deepEqual(pair.map(el => el.dataset.label), ['原文', '译文'])
+  const header = doc.querySelector('.project-document-links a[href*="/review"]')
+  assert.equal(header.hash, prefix + '/review?task=translation.1&target=ja')
+  assert.equal(header.hash, result.hash)
+  header.click()
+  const editor = await until(() => doc.querySelector('.editor-section textarea'))
+  assert.equal(editor.lang, 'ja')
+  button(doc, '把直接译文载入编辑器').click()
+  await until(() => editor.value === '冻结直接译文。')
+  setBrowserLanguages(window, ['en-US'])
+  window.dispatchEvent(new window.Event('languagechange'))
+  await until(() => doc.body.textContent.includes('Direct result loaded into the editor without saving.'))
+  assert.equal(doc.querySelector('.editor-section textarea'), editor)
+  assert.equal(editor.lang, 'ja')
+  assert.equal(editor.value, '冻结直接译文。')
+  assert.ok(doc.body.textContent.includes('Not saved yet'))
+  assert.deepEqual(writes, [])
+  for (const suffix of ['', '&target=de']) {
+    const page = mount(t, prefix + '/review?task=translation.1' + suffix, 'succeeded', { run })
+    const target = await until(() => page.doc.querySelector('.editor-section textarea'))
+    assert.equal(target.lang, 'ja')
+    assert.equal(target.value, '')
+    assert.deepEqual(page.writes, [])
+  }
+})
+
+test('a foreign direct result cannot set the review language or offer to load text', async t => {
+  const { doc, writes } = mount(t, prefix + '/review?task=translation.1&target=ja', 'succeeded',
+    { run: { ...translation, docId: 'another', targetLang: 'ja' } })
+  await until(() => doc.body.textContent.includes('此文档没有可用的这次译文。'))
+  assert.equal(doc.querySelector('.editor-section textarea'), null)
+  const fallback = doc.querySelector('a[href$="/review"]')
+  assert.equal(fallback.hash, prefix + '/review')
+  fallback.click()
+  const editor = await until(() => doc.querySelector('.editor-section textarea'))
+  assert.notEqual(editor.lang, 'ja')
+  assert.ok(!button(doc, '把直接译文载入编辑器'))
+  assert.deepEqual(writes, [])
+})
+
+test('English review controls and accessible labels follow the interface locale, independent of the content', async t => {
+  const { doc } = mount(t, prefix + '/review', 'succeeded', { languages: ['en-US'] })
+  await until(() => doc.querySelector('.editor-section textarea'))
+  const root = doc.querySelector('.workbench')
+  assert.doesNotMatch(root.textContent, /\p{Script=Han}/u)
+  for (const el of root.querySelectorAll('[aria-label], [placeholder], [title]'))
+    for (const key of ['aria-label', 'placeholder', 'title']) assert.doesNotMatch(el.getAttribute(key) || '', /\p{Script=Han}/u)
+  assert.ok(button(doc, 'Save draft'))
+})

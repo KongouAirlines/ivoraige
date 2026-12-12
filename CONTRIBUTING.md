@@ -29,6 +29,10 @@ provider. Run checks relevant to your change and state what you ran; documentati
 edits do not need the full suite. Keep business behavior in its owning service or
 adapter. Update both READMEs and the relevant guide when behavior or setup changes.
 
+## UI contributions
+
+Web, desktop and plugin views share the [UI specification](docs/requirements/0.1.x/ui-style.md). Reuse the theme variables and controls, localize interface text and keep document languages independent. After setup, run `npm run check:ui` and tests for the affected interaction. Include representative screen states and limitations in the PR. The same style tests run in the normal test suite and CI. Record a design change in the specification and its tests together.
+
 ## License and sign-off
 
 The core uses **LGPL-3.0-or-later**, the existing business modules listed in
