@@ -4,7 +4,7 @@ import { resourcePolicy } from '../src/resource-policy.mjs'
 import { api } from './client.mjs'
 import { Button, ErrorBox, Icon, Select } from './ui.jsx'
 
-export function Upload({ onDone, compact = false, welcome = false, inputFormats = [], pdfStatus, mineruStatus, projectId, captureRouteVisit, confirmUpload = false, projectOptions = [] }) {
+export function Upload({ onDone, compact = false, welcome = false, capabilities, inputFormats = [], pdfStatus, mineruStatus, projectId, captureRouteVisit, confirmUpload = false, projectOptions = [] }) {
   const { t } = useLocale()
   const input = useRef()
   const submitting = useRef(false)
@@ -27,6 +27,16 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
   }
 
   const pdfEnabled = inputFormats.includes('pdf')
+  const pdfSources = (capabilities?.plugins ?? []).filter(plugin =>
+    plugin.category?.toLowerCase() === 'pdf' && plugin.enabled && plugin.readiness !== 'unavailable')
+  const [chosenSource, setChosenSource] = useState('')
+  const preferred = pdfSources.find(source => source.preferredForImport) ?? pdfSources[0]
+  const pdfSource = chosenSource || preferred?.id
+  const missingSource = chosenSource && !pdfSources.some(source => source.id === chosenSource)
+  const binaryLimit = capabilities?.resourceLimits?.binaryImportBytes
+  const pdfLimit = Number.isSafeInteger(binaryLimit) && binaryLimit > resourcePolicy.uploadFileBytes
+    ? Math.min(resourcePolicy.binaryImportBytes, binaryLimit) : resourcePolicy.uploadFileBytes
+  const pdfMiB = Math.floor(pdfLimit / (1024 * 1024))
   const supported = pdfEnabled ? t('TXT, Markdown or PDF') : t('TXT or Markdown')
 
   async function upload(file) {
@@ -48,8 +58,14 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
       setError('PDF sources must be in English or Simplified Chinese.')
       return
     }
-    if (file.size > resourcePolicy.uploadFileBytes) {
-      setError('This file exceeds the 7 MB upload limit.')
+    if (format === 'pdf' && missingSource) {
+      setError(t('The selected PDF parser is unavailable. Choose another parser.'))
+      return
+    }
+    if (file.size > (format === 'pdf' ? pdfLimit : resourcePolicy.uploadFileBytes)) {
+      setError(format === 'pdf' && pdfLimit > resourcePolicy.uploadFileBytes
+        ? t('This PDF exceeds the {size} MiB upload limit.', { size: pdfMiB })
+        : 'This file exceeds the 7 MB upload limit.')
       return
     }
     const isCurrent = captureRouteVisit?.()
@@ -58,7 +74,8 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
     setUploadingFormat(format)
     setError('')
     try {
-      const contentBase64 = await new Promise((resolve, reject) => {
+      const binary = format === 'pdf' && file.size > resourcePolicy.uploadFileBytes
+      const contentBase64 = binary ? undefined : await new Promise((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => resolve(String(reader.result).split(',')[1])
         reader.onerror = () => reject(new Error('Could not read the file'))
@@ -68,12 +85,14 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
         method: 'POST',
         body: {
           contentBase64,
+          ...(format === 'pdf' && pdfSource ? { adapterId: pdfSource } : {}),
           format,
           language,
           title: file.name,
           sourceId: `upload:${file.name}`,
           projectId: targetProject, background: true,
         },
+        ...(binary ? { file } : {}),
         timeout: 300000,
       })
       setPendingFile(null)
@@ -116,7 +135,9 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
               ? uploadingFormat === 'pdf'
                 ? t('Importing and parsing PDF…')
                 : t('Importing document…')
-              : t(pdfEnabled ? '{formats} · Up to 7 MB' : '{formats} · Up to 7 MB · UTF-8 text', { formats: supported })}
+              : pdfEnabled && pdfLimit > resourcePolicy.uploadFileBytes
+                ? t('PDF up to {size} MiB · TXT and Markdown up to 7 MiB', { size: pdfMiB })
+                : t(pdfEnabled ? '{formats} · Up to 7 MB' : '{formats} · Up to 7 MB · UTF-8 text', { formats: supported })}
           </p>
           {pdfEnabled && (
             <p className="hint">
@@ -149,6 +170,14 @@ export function Upload({ onDone, compact = false, welcome = false, inputFormats 
             <option value="zh">{t('Chinese')}</option>
           </Select>
         </label>
+        {pdfEnabled && (pdfSources.length > 1 || missingSource) &&
+          (!pendingFile || /\.pdf$/i.test(pendingFile.name)) && <label className="upload-parser">
+            {t('PDF parser')}{' '}
+            <Select value={pdfSource} onChange={event => setChosenSource(event.target.value)} disabled={busy}>
+              {missingSource && <option value={chosenSource} disabled>{t('Parser unavailable')}</option>}
+              {pdfSources.map(source => <option key={source.id} value={source.id}>{source.label}</option>)}
+            </Select>
+          </label>}
         {confirmUpload && <label>{t('Import into')}{' '}
           <Select value={targetProject} onChange={event => setChosenProject(event.target.value)} disabled={busy}>
             <option value="" disabled>{t('Choose project')}</option>

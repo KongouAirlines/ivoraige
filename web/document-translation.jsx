@@ -18,6 +18,45 @@ const pageSize = 50
 const active = new Set(['queued', 'running'])
 const retryable = new Set(['paused', 'failed'])
 const post = (path, body) => api(path, { method: 'POST', body })
+const layoutNotes = new Map([
+  ['pdf_layout_scaled', 'Some blocks were scaled to fit the source layout.'],
+  ['pdf_layout_font_exception', 'The size of a heading was adjusted locally.'],
+  ['pdf_layout_small_text', 'Some text is smaller than 6 pt. Check the exported PDF.'],
+  ['pdf_layout_approximate', 'Some positions are approximate. Check grouped items.'],
+  ['pdf_title_clearance_unavailable', 'A heading may be close to adjacent text.'],
+  ['pdf_title_geometry_conflict', 'Check a possible overlap near a heading.'],
+  ['pdf_unrecognized_page_image', 'An unrecognized page was retained as an image.'],
+  ['pdf_drawing_layer_incomplete', 'Some source drawings could not be restored.'],
+  ['pdf_font_fallback', 'A fallback font was used. Check special characters.'],
+  ['pdf_table_fallback', 'A table used a fallback. Check its content against the original.'],
+  ['pdf_formula_fallback', 'Check formulas displayed using a fallback.'],
+  ['pdf_formula_clearance_unavailable', 'Check spacing around a formula.'],
+  ['pdf_table_clearance_unavailable', 'Check spacing around a table.'],
+  ['pdf_layout_visual_fallback', 'A visual region was rebuilt from its contents.'],
+  ['pdf_layout_reflow_fallback', 'Some content was reflowed. Check pagination.'],
+  ['pdf_duplicate_anchor', 'Check destinations for repeated link anchors.'],
+  ['pdf_layout_placeholder', 'A block could not be rendered. Check the original.'],
+  ['pdf_content_placeholder', 'A block could not be rendered. Check the original.'],
+])
+
+function DocumentNotes({ warnings, exported = false }) {
+  const { t, number, lang } = useLocale()
+  if (!warnings?.length) return null
+  const describe = message => {
+    const paged = /^(.*): ([0-9, –…()]+)$/.exec(message)
+    if (paged) {
+      const pages = lang === 'zh-CN' ? paged[2].replaceAll(', ', '、') : paged[2]
+      return t(/^\d+$/.test(pages) ? 'Page {pages} · {note}' : 'Pages {pages} · {note}',
+        { pages, note: t(layoutNotes.get(paged[1]) ?? paged[1]) })
+    }
+    return t(layoutNotes.get(message) ?? message)
+  }
+  return <details className="document-notes">
+    <summary>{t(exported ? 'Layout notes ({count})' : 'Import notes ({count})', { count: number(warnings.length) })}</summary>
+    <ul>{warnings.map((warning, index) => <li key={index}>{describe(warning)}</li>)}</ul>
+  </details>
+}
+
 const failureReasons = {
   'request-envelope': 'The model returned the request instead of a translation.',
   'placeholder-mismatch': 'The translation changed protected placeholders.',
@@ -164,15 +203,23 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
       item.contentMode === 'current-translation' && item.targetLang === targetLang : item.translationTaskId === resultId).reverse() }))
     : Promise.resolve(null), [owned, resultId, has('listArtifacts'), path, exportJob.task?.state, tick])
   const files = savedExports.value?.run === resultId ? savedExports.value.items : []
-  const latestFiles = files.filter(item => item.snapshotId === files[0].snapshotId)
-  const earlierFiles = files.filter(item => item.snapshotId !== files[0].snapshotId)
+  // Replaying a frozen snapshot creates a distinct file. Show the most
+  // recent download per format, retaining every copy in export history.
+  const latestFiles = [], earlierFiles = []
+  for (const file of files) {
+    if (file.snapshotId === files[0].snapshotId && !latestFiles.some(item => item.format === file.format))
+      latestFiles.push(file)
+    else earlierFiles.push(file)
+  }
   function downloadLinks(items) {
     return <ul className="direct-export-links" aria-label={t('Translation files')}>{items.map(item =>
       <li key={item.id}><a data-ui="text-link" href={'/api/artifacts/' + enc(item.id) + '/download'}>{t('Download {format} · {date}',
-        { format: item.format.toUpperCase(), date: date(item.createdAt) })}</a></li>)}</ul>
+        { format: item.format.toUpperCase(), date: date(item.createdAt) })}</a>
+        <DocumentNotes warnings={item.warnings} exported />
+      </li>)}</ul>
   }
   const exportOutputs = shown?.outputFormats ?? []
-  const format = exportOutputs.includes(output) ? output : exportOutputs.includes('md') ? 'md' : exportOutputs[0]
+  const format = [output, document?.format, 'md'].find(value => value && exportOutputs.includes(value)) ?? exportOutputs[0]
   const coverage = shown?.coverage
   const formatsReady = Boolean(shown && !result.error && format)
   const canExport = formatsReady && !editing && !busy && !result.loading && (!currentView ||
@@ -349,6 +396,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
       {job && (active.has(job.state) || job.state === 'paused') && has('cancelTask') && <Button variant="secondary" disabled={busy} onClick={() => control('cancel')}>{t('Cancel')}</Button>}
       {job && !job.workflowAttempt && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
     </div>
+    <DocumentNotes warnings={document.warnings} />
     {prior && <div className="notice">
       <p>{t('A previous translation is available for this language. Use it without calling the model or replacing your edits.')}</p>
       <Button variant="secondary" disabled={busy || !!editing} onClick={() => applyHistory(prior)}>{t('Fill blanks from the last translation')}</Button>

@@ -106,7 +106,9 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
       return reply({ task: { id: 'export.1', state: 'succeeded' } })
     }
     if (path === '/api/documents/book/artifacts') return reply({ items: exported
-      ? [{ id: 'artifact', translationTaskId: exportedTaskId, format: 'md', createdAt: '2026-12-08T00:00:00Z' }] : [] })
+      ? ['earlier', 'artifact'].map((id, i) => ({ id, translationTaskId: exportedTaskId, format: 'md',
+        warnings: ['pdf_layout_scaled: 1–3, 5', 'pdf_font_fallback: 4'],
+        snapshotId: 'one-frozen-snapshot', createdAt: '2026-12-08T0' + i + ':00:00Z' })) : [] })
     return reply({ items: [] })
   }
   mockOwnerSession(window, { languages })
@@ -142,6 +144,12 @@ test('project document defaults to direct translation and exports that exact tas
   const output = await until(() => button(doc, '导出译文'))
   output.click()
   await until(() => doc.querySelector('a[href="/api/artifacts/artifact/download"]'))
+  assert.equal(doc.querySelector('.direct-export-links').querySelectorAll('a').length, 1)
+  const warnings = doc.querySelector('.direct-export-links .document-notes').textContent
+  assert.match(warnings, /第 1–3、5 页/)
+  assert.match(warnings, /第 4 页/)
+  assert.doesNotMatch(warnings, /pdf_/)
+  assert.equal(doc.querySelector('a[href="/api/artifacts/earlier/download"]').closest('details').open, false)
   assert.deepEqual(writes.filter(([path]) => path.startsWith('/api/documents/')), [
     ['/api/documents/book/translate', { targetLang: 'zh-CN', mode: 'direct' }],
     ['/api/documents/book/export', { contentMode: 'direct-translation', translationTaskId: translation.id,

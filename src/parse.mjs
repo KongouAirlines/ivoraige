@@ -183,7 +183,10 @@ export class Parse extends Service {
     const { content, contentBase64, ...rest } = file
     let bytes, text
     if (contentBase64 !== undefined) {
-      if (typeof contentBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(contentBase64))
+      // Repeating a four-character group can exhaust V8's regexp stack on a
+      // valid multi-megabyte PDF. Check quartets and final padding separately.
+      if (typeof contentBase64 !== 'string' || contentBase64.length % 4 !== 0 ||
+          !/^[A-Za-z0-9+/]*={0,2}$/.test(contentBase64))
         throw new KernelError('INVALID_ARGUMENT', 'contentBase64 is not valid base64')
       bytes = Buffer.from(contentBase64, 'base64')
     } else if (content !== undefined) {

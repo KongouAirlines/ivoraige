@@ -26,6 +26,9 @@
   "files": [
     "index.mjs",
     "runner.py",
+    "pdf_pages.py",
+    "pdf_content.py",
+    "pdf_render.py",
     "cordis.patch.yml",
     "LICENSE"
   ]

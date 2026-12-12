@@ -146,7 +146,7 @@ export function ProjectDetail({ id, taskId, epoch, inputFormats, pdfStatus, mine
       <div className="project-ingest">
         <section aria-label={t('Import document')}>
           <h3>{t('Import document')}</h3>
-          {canImport ? <Upload compact projectId={id} inputFormats={inputFormats} pdfStatus={pdfStatus} mineruStatus={mineruStatus}
+          {canImport ? <Upload compact projectId={id} capabilities={capabilities} inputFormats={inputFormats} pdfStatus={pdfStatus} mineruStatus={mineruStatus}
             captureRouteVisit={captureRouteVisit} onDone={imported} /> : <p className="muted">{t('Document import is unavailable in this configuration.')}</p>}
         </section>
       </div>

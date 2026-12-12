@@ -66,13 +66,19 @@ def parse(params):
     tier, ocr_mode = options.get("tier"), options.get("ocrMode")
     if not isinstance(path, str) or not isinstance(output, str) or not Path(path).is_file():
         raise SidecarError(-32001, "MinerU input or output path is invalid")
-    if tier not in {"flash", "standard"} or ocr_mode not in {"auto", "txt", "ocr"}:
+    ocr_tier = options.get("ocrTier")
+    if (tier not in {"flash", "standard"} or ocr_mode not in {"auto", "txt", "ocr"} or
+            ocr_tier not in {None, "basic"}):
         raise SidecarError(-32001, "MinerU parse options are invalid")
-    from mineru.parser import parse as mineru_parse
+    from pdf_pages import PdfInputError, parse_pages
     from mineru.parser.writer import FileBasedDataWriter
 
     with contextlib.redirect_stdout(sys.stderr):
-        result = mineru_parse(Path(path), tier=tier, ocr_mode=ocr_mode)
+        try:
+            result, report = parse_pages(Path(path), Path(output), tier, ocr_mode, ocr_tier)
+        except PdfInputError as exc:
+            raise SidecarError(-32001, "Cannot read PDF", {"code": "PRECONDITION_FAILED",
+                                                          "reason": str(exc)}) from exc
         result.save(FileBasedDataWriter(output))
     middle = json.loads((Path(output) / "middle_json.json").read_text(encoding="utf-8"))
     metadata = middle.get("metadata") if isinstance(middle, dict) else None
@@ -80,8 +86,12 @@ def parse(params):
     if (not isinstance(middle, dict) or middle.get("schema") != "docvortex.middle" or middle.get("schema_version") != "2.0"
             or not isinstance(producer, dict) or producer.get("version") != PIN):
         raise SidecarError(-32001, "MinerU MiddleJson version is incompatible")
+    from pdf_content import project
+    projection = {**project(middle), "pagePlan": report}
+    (Path(output) / "projection.json").write_text(json.dumps(projection, ensure_ascii=False), encoding="utf-8")
     return {"doc": {"engineVersion": PIN, "schema": middle["schema"],
-                    "schemaVersion": middle["schema_version"]}}
+                    "projectionVersion": 3,
+                    "schemaVersion": middle["schema_version"], "pagePlan": report}}
 
 
 def rebuild(params):
@@ -104,7 +114,8 @@ def rebuild(params):
         raise SidecarError(-32001, "MinerU replay paths are invalid")
     recorded = set()
     verified_images = {}
-    saved_middle = None
+    saved_middle = saved_projection = None
+    saved_source = repaired_source = None
     for row in files:
         if not isinstance(row, dict) or not isinstance(row.get("path"), str) or not isinstance(row.get("sha256"), str) or not isinstance(row.get("size"), int):
             raise SidecarError(-32001, "MinerU replay inventory is invalid")
@@ -120,6 +131,12 @@ def rebuild(params):
             raise SidecarError(-32001, "MinerU saved resource changed")
         if row["path"] == "middle_json.json":
             saved_middle = data
+        if row["path"] == "source.pdf":
+            saved_source = data
+        if row["path"] == "projection.json":
+            saved_projection = json.loads(data)
+        if row["path"] == "repaired.pdf":
+            repaired_source = data
         if row["path"].startswith("images/"):
             verified_images[row["path"]] = data
     if "middle_json.json" not in recorded or "source.pdf" not in recorded:
@@ -127,6 +144,14 @@ def rebuild(params):
     middle = json.loads(saved_middle.decode("utf-8"))
     if middle.get("schema") != "docvortex.middle" or middle.get("schema_version") != "2.0" or middle.get("metadata", {}).get("producer", {}).get("version") != PIN:
         raise SidecarError(-32001, "MinerU MiddleJson version is incompatible")
+    projection = params.get("projectionVersion", 1)
+    if type(projection) is not int or projection not in (1, 2, 3) or (projection == 3) != ("projection.json" in recorded):
+        raise SidecarError(-32001, "MinerU replay projection is incompatible")
+    if projection == 3:
+        plan = saved_projection.get("pagePlan", {})
+        if (saved_projection.get("version") != 3 or plan.get("rotations") != params.get("rotations") or
+                plan.get("repaired") is not (repaired_source is not None)):
+            raise SidecarError(-32001, "MinerU replay page plan changed")
     seen = set()
     for row in replacements:
         if (not isinstance(row, dict) or type(row.get("pageIndex")) is not int or row["pageIndex"] < 0 or
@@ -135,9 +160,14 @@ def rebuild(params):
             raise SidecarError(-32001, "MinerU frozen text is invalid")
         page_index, block_index = row["pageIndex"], row["blockIndex"]
         part = row.get("part")
-        if part is not None and part not in {"caption", "footnote"}:
+        if part is not None and part not in {"caption", "footnote"} and not (projection == 3 and part == "item"):
             raise SidecarError(-32001, "MinerU frozen text part is invalid")
-        key = (page_index, block_index, part, row.get("itemIndex"))
+        item_path = row.get("itemPath", [])
+        if (not isinstance(item_path, list) or len(item_path) > 32 or (part == "item") != bool(item_path) or
+                any(type(index) is not int or index < 0 for index in item_path)):
+            raise SidecarError(-32001, "MinerU frozen nested position is invalid")
+        key = (page_index, block_index, part, tuple(item_path) if part == "item" else
+               row.get("itemIndex") if part else None)
         if key in seen:
             raise SidecarError(-32001, "MinerU frozen text is duplicated")
         seen.add(key)
@@ -150,8 +180,24 @@ def rebuild(params):
             raise SidecarError(-32001, "MinerU frozen block identity is incompatible")
         target = block
         if part is None:
-            if block.get("type") not in {"text", "doc_title", "paragraph_title", "title", "paragraph", "caption", "list_item", "list-item", "footnote"}:
+            supported = {"text", "doc_title", "paragraph_title", "title", "paragraph", "caption", "list_item", "list-item", "footnote"}
+            if projection == 3:
+                supported.update({"table", "page_footnote"})
+            if block.get("type") not in supported:
                 raise SidecarError(-32001, "MinerU frozen block type is incompatible")
+        elif part == "item":
+            container = block.get("type")
+            if container not in {"list", "index"}:
+                raise SidecarError(-32001, "MinerU frozen container is incompatible")
+            for index in item_path:
+                if (target.get("type") != container or not isinstance(target.get("content"), list) or
+                        index >= len(target["content"])):
+                    raise SidecarError(-32001, "MinerU frozen nested position is incompatible")
+                target = target["content"][index]
+            allowed = {"text"} if container == "list" else {"text", "doc_title", "paragraph_title"}
+            if (target.get("type") not in allowed or target["type"] != row.get("childType") or
+                    target.get("index") != row.get("childIndex") or target.get("bbox") != row.get("childBbox")):
+                raise SidecarError(-32001, "MinerU frozen nested content is incompatible")
         else:
             child_order = row.get("childOrder")
             if (block.get("type") not in {"image", "table", "chart", "code"} or
@@ -174,10 +220,27 @@ def rebuild(params):
                                             item[1].get("index") or 0, item[0]))
             if row["itemIndex"] >= len(matching) or matching[row["itemIndex"]][1] is not target:
                 raise SidecarError(-32001, "MinerU frozen annotation order is incompatible")
+        if projection == 3:
+            from pdf_content import replace_content
+            try:
+                replace_content(target, row, block["type"] if part == "item" else None)
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                raise SidecarError(-32001, "MinerU frozen rich text is incompatible") from exc
+            continue
         spans = target.get("content")
         if not isinstance(spans, list) or len(spans) != 1 or not isinstance(spans[0], dict) or spans[0].get("type") != "text" or spans[0].get("content") != row.get("sourceText"):
             raise SidecarError(-32001, "MinerU complex inline text needs manual review")
         spans[0]["content"] = row["text"]
+    if projection == 3:
+        # A rejected grid must not leak unstable OCR cell positions into the
+        # output. Ask DocVortex for its source-image fallback, retaining edits
+        # to independently bound captions and footnotes.
+        for page in middle["pages"]:
+            for pos, block in enumerate(page.get("blocks", [])):
+                if block["type"] == "table" and f"{page['page_idx']}/{pos}" not in saved_projection["items"]:
+                    for child in block["content"]:
+                        if child["type"] == "table_body" and child.get("image_path"):
+                            child["content"] = ""
     from mineru.parser.base import ParseResult
     from mineru.render import PdfLayout, render_pdf
     # DocVortex 0.6.21 catches PdfAssetError and may emit a placeholder PDF.
@@ -192,13 +255,40 @@ def rebuild(params):
                 missing_assets.append(True)
                 raise ValueError("MinerU PDF asset is unavailable")
             return verified_images[relative]
+        warnings = set()
         with collect_pdf_diagnostics() as diagnostics:
-            rendered = render_pdf(document, asset_resolver=asset_resolver, layout=PdfLayout.ORIGINAL)
+            if projection == 3 and (os.environ.get("IVORAIGE_MINERU_HAN_FONT") or
+                                    os.environ.get("IVORAIGE_MINERU_HAN_BOLD_FONT")):
+                from pdf_render import render_original
+                rendered = render_original(document, asset_resolver, warnings)
+            else:
+                rendered = render_pdf(document, asset_resolver=asset_resolver, layout=PdfLayout.ORIGINAL)
     if missing_assets or any(item.code == "pdf_image_unavailable" for item in diagnostics):
         raise SidecarError(-32001, "MinerU PDF image could not be replayed")
+    warning_pages = {}
+    if projection == 3:
+        from pdf_render import restore_line_art
+        rotations = params.get("rotations", [])
+        if (not isinstance(rotations, list) or any(not isinstance(pair, list) or len(pair) != 2 or
+                type(pair[0]) is not int or not 0 <= pair[0] < len(document.pages) or type(pair[1]) is not int or
+                pair[1] not in (0, 90, 180, 270) for pair in rotations) or len(dict(rotations)) != len(rotations)):
+            raise SidecarError(-32001, "MinerU page rotations are invalid")
+        with contextlib.redirect_stdout(sys.stderr):
+            rendered = restore_line_art(rendered, repaired_source or saved_source, document, dict(rotations),
+                                        warning_pages)
+        for item in diagnostics:
+            if item.code in {"pdf_title_layout_expanded", "pdf_table_layout", "pdf_formula_layout", "pdf_table_source"}:
+                continue
+            warnings.add(item.code)
+            if item.page_index is not None:
+                warning_pages.setdefault(item.code, set()).add(item.page_index)
+        warnings.update(warning_pages)
     with open(output, "xb") as stream:
         stream.write(rendered)
-    return {"sha256": hashlib.sha256(rendered).hexdigest(), "size": len(rendered)}
+    return {"sha256": hashlib.sha256(rendered).hexdigest(), "size": len(rendered),
+            **({"warnings": sorted(warnings)} if warnings else {}),
+            **({"warningPages": {code: sorted(pages) for code, pages in warning_pages.items()}}
+               if warning_pages else {})}
 
 
 def dispatch(request):

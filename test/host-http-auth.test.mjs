@@ -217,3 +217,38 @@ test('browser retries pre-dispatch CSRF failure at most once and preserves edito
     assert.equal(lost, 0)
   } finally { Object.assign(globalThis, original) }
 })
+
+test('binary upload stays on authenticated document import and preserves exact bytes and Unicode metadata', async t => {
+  const calls = []
+  const app = { operations: { invoke: async (operation, body) => {
+    calls.push({ operation, body })
+    return { taskId: 'import.large' }
+  } } }
+  const server = await serve(app, { port: 0, authorizeOwner: req => req.headers['x-test-owner'] === 'granted' })
+  t.after(() => server.close())
+  const metadata = { format: 'pdf', language: 'en', title: '扫描表 · 01.pdf', adapterId: 'mineru',
+    projectId: 'work', background: true }
+  const file = Buffer.alloc(8 * 1024 * 1024, 0x89)
+  file.write('%PDF-1.7')
+  const request = (fields, { path = '/documents/import', body = file.subarray(0, 12), auth = true } = {}) =>
+    fetch(server.url + '/api' + path, { method: 'POST', body, headers: {
+      'content-type': 'application/octet-stream',
+      ...(auth ? { 'x-test-owner': 'granted' } : {}),
+      'x-ivoraige-import': typeof fields === 'string' ? fields : encodeURIComponent(JSON.stringify(fields)),
+    } })
+  assert.equal((await request(metadata, { auth: false })).status, 401)
+  for (const fields of ['%', [], null, { ...metadata, path: '/another/file' }, { ...metadata, contentBase64: 'AA==' }])
+    assert.equal((await request(fields)).status, 400)
+  assert.equal((await request(metadata, { path: '/documents/import?path=elsewhere' })).status, 400)
+  assert.equal((await request(metadata, { path: '/projects' })).status, 400)
+  assert.equal((await request(metadata, { body: Buffer.alloc(0) })).status, 400)
+  assert.equal(calls.length, 0)
+  const response = await request(metadata, { body: file })
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).taskId, 'import.large')
+  assert.equal(calls.length, 1)
+  const [{ operation, body: { contentBase64, ...received } }] = calls
+  assert.equal(operation, 'importDocument')
+  assert.deepEqual(received, metadata)
+  assert.deepEqual(Buffer.from(contentBase64, 'base64'), file)
+})

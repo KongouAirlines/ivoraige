@@ -140,7 +140,7 @@ try {
   const pluginPack = JSON.parse(run(process.execPath, [npmCli, 'pack', '--json', '--ignore-scripts',
     '--pack-destination', work], join(root, 'plugins/mineru')))[0]
   assert.deepEqual(pluginPack.files.map(file => file.path).sort(),
-    ['LICENSE', 'cordis.patch.yml', 'index.mjs', 'package.json', 'runner.py'])
+    ['LICENSE', 'cordis.patch.yml', 'index.mjs', 'package.json', 'pdf_content.py', 'pdf_pages.py', 'pdf_render.py', 'runner.py'])
   const pluginSource = join(work, 'independent-plugin')
   await mkdir(pluginSource)
   await extractTar({ file: join(work, pluginPack.filename), cwd: pluginSource, strip: 1 })

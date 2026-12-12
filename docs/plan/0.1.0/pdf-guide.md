@@ -1,6 +1,12 @@
 # 0.1.0 PDF 使用指南
 
-配套源码 sidecar 提供原生文本英文→中文、简体中文→英文单语 PDF 路由，可从同一份已接受译文导出 PDF、Markdown 和 JSON。中文→英文的真实引擎排版尚待实机核验。PDF 能力由可选 BabelDOC 组件提供；未安装时仍可正常使用文本与 Markdown。
+有两条可选的 PDF 路径。混合扫描件、旋转页、图文和表格混排可先试 [MinerU](#mineru-pdf)。原生文本 PDF 也可用 BabelDOC。两者同时可用时，浏览器默认选中 MinerU。可以在上传前切换，导入完成后由同一引擎重建。已有文档保留原来的解析器和译文。两个插件都未安装时，文本与 Markdown 仍能正常使用。
+
+先选项目和原文语言，上传后查看「导入提示」。在项目文档中选择目标语言和服务，启动全文翻译。译文会自动保存，点击需要修改的段落即可校订。选 PDF 并点「导出当前译稿」，无需逐段接受。导出后可展开「排版提示」，旧文件仍能从导出历史下载。按原稿、当前译稿或已接受译文导出均不调用翻译模型。
+
+## BabelDOC 原生文本 PDF
+
+配套源码 sidecar 提供英文→中文、简体中文→英文单语 PDF 路由。中文→英文的真实引擎排版尚待实机核验。
 
 当前源码已升级到 `0.7.1+ivoraige.3` 派生桥，具体构建、平台边界和旧快照迁移见 [0.1.x 升级指南](../0.1.x/babeldoc-0.7.1.md)。旧 `0.6.4`、`0.7.1+ivoraige.1` 和 `.2` 绑定不可直接由新 renderer 回放，需重新捕获并人工核对接受修订；旧 MD/JSON 和来源模式原件复制仍保留可读。不要将历史 Windows 验收算作本次派生构建验收。
 
@@ -15,7 +21,7 @@
 
 ### 基本操作流程
 
-1. **上传与声明源语言**：在首页或文档页上传不超过 7 MiB 的原生文本 PDF，按实际原文选择 English（`en`）或中文（`zh`）；CLI/API 还可声明 `zh-CN` 或 `zh-Hans`。程序不会自动识别 PDF 语言；`zh-TW` 等未列出的语言标签会在解析前被拒绝。
+1. **上传与声明源语言**：在首页或文档页上传原生文本 PDF（支持二进制上传的宿主最高 64 MiB，旧宿主 7 MiB），按实际原文选择 English（`en`）或中文（`zh`）；CLI/API 还可声明 `zh-CN` 或 `zh-Hans`。程序不会自动识别 PDF 语言；`zh-TW` 等未列出的语言标签会在解析前被拒绝。
 2. **查看解析任务**：在任务页查看捕获进度，完成后打开文档；不需要继续时可以取消（导入任务不支持暂停续传）。
 3. **启动翻译**：英文来源选择“简体中文（zh-CN）”或“中文（zh）”；中文来源选择 English（`en`）。精细模式保留草稿，快速模式自动接受结果；两种模式均需按内容质量人工检查。
 4. **对照审校**：对照来源页码、原文与译文，保存修改并接受所需修订。`zh` 与 `zh-CN` 分别独立保存译文；已有中文任务须选择一致的目标语言。
@@ -52,17 +58,26 @@
 
 备份前请退出程序，完整复制整个用户数据目录（保留 SQLite 数据库及同级的 `pdf/` 目录），切勿单独移动数据库或手工修改受管理原件。若受管原件丢失或损坏，可重新导入完全相同的原始 PDF 以恢复本库副本，无需重新翻译已有文档。跨版本升级和其他平台迁移需另行验证。更多范围见[能力与限制](capabilities.md)；维护者的来源绑定、目录清理和真实样本证据见源码中的 [PDF 实施记录](pdf.md)。
 
+<a id="mineru-pdf"></a>
+
 ## 可选 MinerU 解析与同引擎回放源码插件（实验）
 
 ### 能力范围与实验证据
 
-本源码包含独立的 `plugins/mineru/` 包，基于 MinerU **4.0.10 SDK** 导入 PDF 并保存原件、完整 MiddleJson、结构化视图、Markdown 和图片资源；支持通用原文模式（`contentMode: source`）导出 MD/JSON 及逐字节原件 PDF。实验性 `mineru-pdf` 输出适配器使用本地 **DocVortex 0.6.21**，从同一份已保存 MiddleJson 和冻结的人工接受修订重建 PDF，不借用 BabelDOC renderer，也不调用翻译模型。
+MinerU 4.0.10 在本机逐页检查文字方向、图像覆盖和不可见文字层。自动模式按页使用文字解析或 OCR，再按原页码还原为一份文档。旋转、纠偏与结构修复都在副本上进行。存档包含原始 PDF、MiddleJson、结构化视图、Markdown、图片及新版定位信息。DocVortex 0.6.21 读取同一份存档和冻结译稿重建 PDF。原文模式的 PDF 保持原件字节，包括原有的方向和结构问题。
 
-Linux CPU/flash 已用原创原生与纯图片扫描样本完成实际解析、重启、来源导出和 PDF 回放；但这不代表任意 PDF／OCR／排版质量验收，目前也没有可下载的独立 MinerU 安装包。实测环境、样本与局限见[来源实施证据](../0.1.x/evidence/mineru-source-p05-p06.md)和[回放实施证据](../0.1.x/evidence/mineru-renderer-p09.md)。
+- **混合页面**　导入提示会列出 OCR、修正方向、方向不确定、没有可译正文及保留原表的页码。空白页占用原来的页码。扫描件可能丢失小数点、空格、上下标或细线，请先核对提示页。无法判断方向时保持原方向。
+- **倾斜扫描**　当一张纯图扫描页上有足够多的长行、倾角一致且约为 1.5° 到 9° 时，程序会自动纠偏并缩放到原页内。导入提示会列出纠偏页。请核对页边、图注和字号。需要纠偏的纯扫描页如果带有裁切框或批注，先在临时副本里按可见范围生成图像。批注图标可能保留在图中，交互批注仍需在原件中查阅。原件保留裁切范围外的数据。混有文字层的页面不自动做小角度纠偏。
+- **同一页含原生文字和扫描正文**　即使已经找到了部分原生段落，程序也会检查较大图片内是否有成段文字。有明显线索时才会再用 OCR 解析这一页。若在图中找回正文，程序会核对原来文字的位置和内容，保留能够对应的原生段落。无法确认或补识别失败时，保留首次解析结果并标明页码。
+- **表格与图文**　能确认结构的表格保留原行列和合并关系，只替换文字。编辑时保留竖线、分隔行、数字和空单元格。表头跨列、同列数字粘连或格内含复杂格式时，可能改用原表图片。图表中的像素文字不会自动翻译，独立图题和脚注可以翻译。
+- **编辑时保留标记**　例如 `<b1>重点</b1>` 保留粗体，`<l2>链接名称</l2>` 保留链接地址，`<f3>` 保留公式或上下标。可改标签内的文字，须保留标记和顺序。目录标题可编辑时，序号、点线和页码由程序放回。
+- **文件异常**　需要密码时请提供已解锁副本。检测到页树受损而无法确认完整性时停止导入。若提示结构已修复，请对照原件核对页数和顺序。无法保证恢复已丢失的数据。
+
+本地验证覆盖原创双栏长文、扫描与原生页混排、目录、旋转、倾斜、空白、裁切和缺失交叉引用表的样本。仍需人工核对密集图表、复杂数学式与极小字号。详见[复杂 PDF 实测](../0.1.x/evidence/mineru-complex-pdf-0.1.x.md)、[来源实施证据](../0.1.x/evidence/mineru-source-p05-p06.md)和[回放实施证据](../0.1.x/evidence/mineru-renderer-p09.md)。
 
 ### 本地环境装配与操作命令
 
-已自行准备本地 MinerU 4.0.10 Python 环境及模型资源的开发者，可在关闭程序后将 `plugins/mineru/` 复制到数据目录的 `settings/node_modules/@ivoraige/mineru-source/`（保留 `index.mjs`、`runner.py` 和 `package.json`），并在 `settings/cordis.patch.yml` 的现有补丁列表中追加一项（不要覆盖其他补丁）：
+先按[独立插件指南](installation-guide.md#offline-independent-source-plugins)准备本地包和运行环境。已有 MinerU 4.0.10 环境及模型时，也可在宿主关闭后将源码插件复制到数据目录的 `settings/node_modules/@ivoraige/mineru-source/`，保留 `package.json`、`index.mjs`、`runner.py`、`pdf_pages.py`、`pdf_content.py`、`pdf_render.py`、`cordis.patch.yml` 和 `LICENSE`。在 `settings/cordis.patch.yml` 的现有补丁列表追加下列条目，保留其他补丁。
 
 ```yaml
 - insert:
@@ -79,11 +94,13 @@ Linux CPU/flash 已用原创原生与纯图片扫描样本完成实际解析、�
 - 重启后显式指定 `--adapter mineru` 导入并导出：
   - 导入：`ivoraige import FILE.pdf --format pdf --adapter mineru --source-lang en`
   - 原文导出：`ivoraige export DOC_ID --format pdf,md,json --content-mode source`
-  - 译文冻结导出（检查并接受目标语言译文后）：`ivoraige export DOC_ID --format pdf,md,json --target-lang zh`（缺失接受译文默认拒绝，API 可显式传 `onMissingAccepted: skip` 保留原文；旧快照不随新修订改变）。
-- 若 BabelDOC 同时在场，导入时不指定 `--adapter` 可能触发同分冲突，程序不会暗中代选。停用插件时将该 DSH profile 行设为 `disabled: true` 并重启；TXT/Markdown 与已有只读记录继续可用，MinerU 私有修订校验在插件缺席时不可用。
+  - 导出当前译稿用 `ivoraige export DOC_ID --format pdf,md,json --target-lang zh-CN --content-mode current-translation`，语言标识须与保存的译文一致。如省略 `--content-mode`，仍只导出已接受译文。
+- 在 WebUI 上传前可选择解析器。CLI/API 同时装有多种 PDF 来源时请指定 `--adapter mineru` 或 `adapterId: "mineru"`，同分时仍返回冲突。停用插件可将对应 DSH 行设为 `disabled: true` 并重启，TXT/Markdown 和已有只读记录继续可用。
+- 默认 `tier: flash` 和 `ocrMode: auto`。在已有 **basic** 本地模型时，可在同一配置层添加 `ocrTier: basic` 以增强扫描页的公式识别。缺少模型请先省略该项。原生文字页沿用 `tier`。固定使用文字或 OCR 的入口保留 `ocrMode: txt` 和 `ocrMode: ocr`。
+- 本次 macOS 验证使用 pypdfium2 5.15.2。可在插件 Python 环境另装 `pikepdf==10.18.4`，用于 PDFium 无法打开的部分残缺交叉引用表。可选环境变量 `IVORAIGE_MINERU_HAN_FONT` 和 `IVORAIGE_MINERU_HAN_BOLD_FONT` 接受本地可嵌入中文 TrueType 字体的绝对路径。字体由使用者准备。未配置时使用 DocVortex 默认字体。
 
 ### 运行边界、备份与许可说明
 
 - **版本核对与离线限制**：sidecar 握手后严格核对 MinerU `4.0.10` 与 DocVortex `0.6.21` 版本，设置 Hugging Face／Transformers 离线开关并在 Python 进程内拦截常用 socket 入口（非操作系统沙箱，严格离线仍需隔离本地环境）。缺少本地运行时或资源会直接失败，插件不会自动安装或下载。
-- **单 span 回放与质量边界**：回放仅替换能与存档块身份对应的**单个纯文本 span**；复杂行内混排或因 Markdown 转义／样式导致结构化文本不同于原 span 的单位不会凭模糊匹配改写，应人工处理或保留来源（来源 MD/JSON 仍保留这些文字）。图表块已捕获的 caption/footnote 作为独立可读单元保留，但表格表头仍可能并入 caption，公式文本和 PDF 英文字距仍有缺口，需逐页核对。备份时需将 SQLite 库与受管 `mineru/` 目录一起复制。
+- **兼容与备份**　旧投影保留原有的单段纯文本回放规则。新版定位只在新导入时生成。旧文档如需使用新版定位，请另行导入并核对译文，避免混用不同引擎或不同解析结果的位置。备份时同时复制 SQLite 库和受管的 `mineru/` 目录。
 - **上游依赖与许可**：上游 MinerU 4.0.10 要求 Python `>=3.10,<3.15`。官方 [MinerU-4 ONNX 模型仓](https://huggingface.co/opendatalab/MinerU-4_models_onnx/tree/358310b4f64b95f9fefc372ad899356e4111f376)在该修订的文件合计 858,220,651 字节（约 858 MB，不含完整 Python 环境或其他模型）。插件桥的 MIT 许可不覆盖 MinerU 本体或模型；上游[许可](https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md)包含商用规模门槛和第三方在线服务显著署名要求，独立分发前需核对实际 Python、模型、字体与原生库闭包。

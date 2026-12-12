@@ -26,7 +26,7 @@ ivoraige 将分散的翻译和文档工具组合成可以按需选择的工作�
 
 在**服务**中添加 OpenAI 模型时，可选择 GPT-6.2 Sol、Astra 和 GPT-6.1 Sol、Terra。新建 OpenAI 预设会先选中 GPT-6.2 Sol。选中模型后可以查看目录默认容量和可用推理强度。
 
-WebUI 的「插件」统一管理可选组件。BabelDOC 和 MinerU 是普通插件条目，可以都不安装；旧 PDF 设置书签仍可定位 BabelDOC。
+在「插件」查看已安装的组件。两个 PDF 解析器都可用时，上传框默认选择 MinerU，也可以切换到 BabelDOC。译文 PDF 使用导入时的引擎。新版服务端支持浏览器上传最大 64 MiB 的 PDF，TXT、Markdown 和未提供二进制上传的旧服务端仍限 7 MiB。
 
 浏览器和 Windows 桌面预览中的首页、文档、任务、审校与设置共用日夜主题。日间工作区使用象牙白底色，编辑器和设置窗口采用更浅的暖白。夜间在深灰绿色背景上使用象牙白文字。项目译稿和逐段审阅共用衬线正文，窄窗口内每段按原文在上、译文在下排列。审校时，左栏用衬线字显示原文摘要，用等宽数字显示段号，短竖笔标出当前段落。圆角搜索框可按原文或 `#3` 这样的段号筛选。[界面设计规范](docs/requirements/0.1.x/ui-style.md) · [图解规范（PDF）](docs/assets/0.1.x/ui/watercolor-ui-spec.pdf)
 
@@ -88,7 +88,8 @@ Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry �
   - 识别出的链接保留可见文字与跳转地址，包括紧邻标识符的 URL 和 `www` 地址、尖括号包围且保留末尾地址字符的 URL、ASCII 或 Unicode 标点（含中文标点）位于引号内或引号外的邮箱及 IPv6 主机；正文转义不会成为地址的一部分。邮箱按完整候选校验，支持 ASCII dot-atom 名称和使用 ASCII 句点分隔的 DNS/Unicode/Punycode 域名（域名经 IDNA 规范化，名称中的 URI 分隔符编码为地址数据）。无效的 `www` 候选和无效或不支持的邮箱候选保持纯文本，不会回退到较短地址。详见 [PDF 指南](docs/plan/0.1.0/pdf-guide.md) 的支持范围与边界规则。
 - **任务配额与本地诊断。** 组件安装与文档任务共享有限后台任务配额：安装期间受理的文档任务排队等待；文档任务执行时提交安装会提示冲突，可在任务结束后重试。配套源码 sidecar 的 PDF 失败会保留有界本地诊断，公开错误不附加诊断 traceback；兼容行为与限制见 [PDF 开发参考](docs/plan/0.1.0/pdf-development.md)。
 - **可选 MinerU 4.0.10 与独立来源插件。**
-  - 源码包含可选的 MinerU 4.0.10 包，可通过 DSH profile 加载本地副本，保存原件、完整 MiddleJson 和图片资源，不配置翻译模型也能导出原文 MD/JSON 和逐字节原件 PDF。实验性同引擎 renderer 能从冻结快照回放人工接受的文本，无需调用翻译模型，也不借用 BabelDOC renderer。Linux CPU/flash 已用原创原生与纯图片扫描合成 PDF 完成真实导入、OCR 和同引擎回放，但表格／公式有文本漏项，PDF 字距也不理想，不能据此认定任意文档质量或独立分发已验收。使用已自行准备的本地 MinerU 环境前，请先阅读 [PDF 指南](docs/plan/0.1.0/pdf-guide.md)。
+  - 扫描页和文字页混排时，建议用 MinerU 自动逐页识别。同一页内的大图也会检查是否有遗漏的正文。打开「导入提示」查看旋转、扫描纠偏、结构修复、纯图和 OCR 页。整篇翻译完成后，按需修改任一段，直接「导出当前译稿」，无需逐段接受。PDF 使用同次导入的版面和导出时冻结的译文。所有导出都不会重新调用翻译模型。
+  - 可选桥接包需要本机的 MinerU 4.0.10 和 DocVortex 0.6.21。新导入的文件支持行内样式、链接、公式保护、嵌套列表、带点线的目录和普通表格单元格。列归属不可靠的表格可以保留原图。请对照原件核对数值、列位置、公式和字体。模型资源、可选结构修复与旧文档兼容说明见 [PDF 指南](docs/plan/0.1.0/pdf-guide.md)。
   - 独立本地来源插件通过停机后的 `ivoraige-plugins` 入口安装、禁用及恢复。MinerU 的 MIT 桥接包与主体分开打包，不包含原生运行时或模型。参见[离线插件安装](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)和 [P05 开发说明](docs/plan/0.1.x/plugin-delivery-development.md)。
   - 可选独立 BabelDOC 来源/输出包 `0.1.1`（对应引擎 `0.7.1+ivoraige.3`）：见[安装与兼容边界](plugins/babeldoc/README.md)。运行时准备及 PDF 质量仍需分别验证。
 

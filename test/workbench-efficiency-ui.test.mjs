@@ -27,6 +27,7 @@ async function until(check, message = 'Workbench did not reach expected state') 
 
 test('workbench-helpers: extractPdfPlaceholders and validatePdfPlaceholders detect missing, extra, and reordered tags', () => {
   assert.deepEqual(extractPdfPlaceholders('Plain text without tags'), [])
+  assert.deepEqual(extractPdfPlaceholders('See <l3>the list</l3>'), ['<l3>', '</l3>'])
   assert.deepEqual(
     extractPdfPlaceholders('Read <b1>important</b1> formula <f1> carefully.'),
     ['<b1>', '</b1>', '<f1>']

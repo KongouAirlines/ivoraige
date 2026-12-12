@@ -1,0 +1,278 @@
+# SPDX-License-Identifier: MIT
+"""Lossless editable slots for MinerU / DocVortex PDF blocks.
+
+The saved MiddleJson remains authoritative. Projection and replay use the same
+function so a replacement cannot create formatting, links, formulas or cells.
+"""
+import re
+
+TOKEN = re.compile(r"</?[biuslf][0-9]+>")
+STYLES = {"bold": "b", "italic": "i", "underline": "u", "strikethrough": "s"}
+PROSE = {"text", "paragraph_title", "doc_title", "page_footnote"}
+
+
+def visible(span):
+    value = span.get("content", "")
+    if isinstance(value, list):
+        return "".join(visible(item) for item in value)
+    return value if isinstance(value, str) else ""
+
+
+def is_prose(value):
+    """Keep labels like 007, standalone subscripts and equations out of the LLM."""
+    value = value.strip()
+    if not any(c.isalpha() for c in value):
+        return False
+    if re.fullmatch(r"[A-Za-z]", value) and value not in {"I", "A"}:
+        return False
+    # Some layout models report short code lines and page labels as headings.
+    if re.fullmatch(r"(?:[A-Za-z]{1,3}[-.][0-9]+|[A-Za-z0-9]+(?:_\w+)+|\w+://\S+|\S+@\S+\.\S+)", value):
+        return False
+    if re.match(r"^(?:async +)?(?:def|class|function)\s+[\w.]+[(:{]", value) or re.match(
+            r"^(?:if|elif|while|for|except|with)\s+.+:\s*$|^else:$|^return\s+(?:['\x22]|[\w.]+\()|"
+            r"^(?:const|let|var)\s+\w+\s*=|^(?:from\s+[\w.]+\s+)?import\s+[\w.]+(?:\s+as\s+\w+)?$", value):
+        return False
+    if re.search(r"[=<>≤≥±]", value) and re.fullmatch(r"[a-zA-Z0-9\s+\-−*/=<>≤≥±^.,%()_{}]+", value):
+        return not all(len(s) == 1 for s in re.findall(r"[a-zA-Z]+", value))
+    return True
+
+
+def inline(target, translated=None):
+    spans = target.get("content")
+    if not isinstance(spans, list) or not spans:
+        return None
+    plain = "".join(visible(span) for span in spans)
+    if not plain.strip():
+        return None
+    if TOKEN.search(plain):
+        return {"text": plain, "editable": False, "reason": "literal-token"}
+    pieces, markers, slots = [], [], []
+    prose = []
+
+    def mark(code, value=""):
+        markers.append([code, value])
+        pieces.append(code)
+
+    for i, span in enumerate(spans):
+        value = visible(span)
+        styles = span.get("styles", [])
+        if (span["type"] == "hyperlink" and len(span.get("content", [])) == 1 and
+                span["content"][0].get("type") == "text" and is_prose(value) and value != span.get("url")):
+            prose.append(value)
+            mark(f"<l{i}>")
+            pieces.append(value)
+            mark(f"</l{i}>")
+            slots.append(("link", span))
+            continue
+        if span["type"] != "text" or any(style in ("subscript", "superscript") for style in styles):
+            mark(f"<f{i}>", value)
+            slots.append(("fixed", span))
+            continue
+        prose.append(value)
+        if styles and len(spans) > 1 and value.strip():
+            tag = next((STYLES[s] for s in styles if s in STYLES), "b")
+            mark(f"<{tag}{i}>")
+            pieces.append(value)
+            mark(f"</{tag}{i}>")
+            slots.append(("style", span))
+        else:
+            pieces.append(value)
+    text = "".join(pieces)
+    if not is_prose("".join(prose)):
+        return {"text": plain, "editable": False}
+    if translated is not None:
+        tokens = [key for key, _ in markers]
+        if tokens != TOKEN.findall(translated):
+            raise ValueError("Invalid protected token sequence")
+        if len(spans) == 1 and not markers:
+            return [{**spans[0], "content": translated}]
+        # Only unstyled text between protected slots can be freely recombined.
+        fields = iter(TOKEN.split(translated))
+        result = []
+        for role, slot in slots:
+            if value := next(fields):
+                result.append({"type": "text", "content": value})
+            if role == "link":
+                label = next(fields)
+                if not label.strip():
+                    raise ValueError("Link label was lost")
+                result.append({**slot, "content": [{**slot["content"][0], "content": label}]})
+            elif role == "style":
+                value = next(fields)
+                if not value.strip():
+                    raise ValueError("Styled content was lost")
+                result.append({**slot, "content": value})
+            else:
+                result.append(slot)
+        if value := next(fields):
+            result.append({"type": "text", "content": value})
+        return result
+    return {"text": text, "editable": True, **({"markers": markers} if markers else {})}
+
+
+MONTHS = "January February March April May June July August September October November December".lower().split()
+
+
+def same_cell(source, target):
+    if source == target:
+        return True
+    if not target or not any(c.isalpha() for c in source) or re.fullmatch(r"[A-Za-z](?:[A-Za-z]{0,2}[-.][0-9]+)?", source):
+        return False
+    date = re.fullmatch(r"([0-9]{1,2})\s+([A-Za-z]{3,9})(?:\s+([0-9]{4}))?", source)
+    if date:
+        month = next((i for i, full in enumerate(MONTHS, 1) if date[2].lower() in (full, full[:3])), None)
+        if month:
+            zh = re.fullmatch(r"(?:([0-9]{4})\s*年\s*)?([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*[日号]", target)
+            return bool(zh and zh[1] == date[3] and int(zh[2]) == month and int(zh[3]) == int(date[1]))
+    numbers = r"[+−-]?[0-9]+(?:[.:,][0-9]+)*"
+    return re.findall(numbers, source) == re.findall(numbers, target)
+
+
+def inconsistent_columns(rows):
+    """A split numeric column can land in a neighbour after OCR.
+
+    Do not try to move ambiguous values. Defer the entire grid to its original
+    image when a column of numbers contains a pair of unseparated values.
+    """
+    number = r"[+−-]?[0-9]+(?:[.,][0-9]+)?%?"
+    for column in zip(*rows[1:]):
+        # A separate A/B/C identifier column can be collapsed into an
+        # adjacent measurement. A repeated unit such as "12 m" is different.
+        labels = set()
+        for cell in column:
+            match = re.fullmatch(r"([A-Z])\s+" + number + "|" + number + r"\s+([A-Z])", cell)
+            if match:
+                labels.add(match[1] or match[2])
+        if len(labels) >= 3:
+            return True
+        if (any(re.fullmatch(number, cell) for cell in column) and
+                any(re.fullmatch(number + r"(?:\s+" + number + r")+", cell) for cell in column)):
+            return True
+    return False
+
+
+def table(target, translated=None):
+    """Only text leaves in a verified HTML grid can be replaced."""
+    from docvortex.render._internal.common.html_table import HtmlTableError, parse_html_tables
+
+    children = target.get("content") or []
+    bodies = [child for child in children if child.get("type") == "table_body"]
+    if len(bodies) != 1 or not isinstance(bodies[0].get("content"), str):
+        return None
+    try:
+        grids = parse_html_tables(bodies[0]["content"])
+    except HtmlTableError:
+        return None
+    if len(grids) != 1:
+        return None
+    grid = grids[0]
+    if not grid.cells or grid.column_count * grid.row_count > 2500:
+        return None
+    rows = [[""] * grid.column_count for _ in range(grid.row_count)]
+    for cell in grid.cells:
+        if cell.tag.find(True):
+            return None
+        value = cell.tag.get_text().strip()
+        if "|" in value or len(value.splitlines()) > 1 or TOKEN.search(value):
+            return None
+        rows[cell.row][cell.column] = value
+    # Keep numeric-only grids and oversized tables in the source renderer.
+    if inconsistent_columns(rows) or not any(is_prose(s) and not re.fullmatch(r"[A-Za-z]", s)
+                                              for row in rows for s in row):
+        return None
+    rows.insert(1, ["---"] * grid.column_count)
+    text = "\n".join("| " + " | ".join(row) + " |" for row in rows)
+    if len(text) > 12000:
+        return None
+    if translated is None:
+        return {"text": text, "editable": True, "grid": True}
+    lines = translated.strip().splitlines()
+    cells = [[s.strip() for s in line.strip().split("|")[1:-1]] for line in lines]
+    if (len(cells) != len(rows) or any(not line.strip().startswith("|") or not line.strip().endswith("|")
+                                      for line in lines) or cells[1] != rows[1]):
+        raise ValueError("Invalid table shape")
+    for before, after in zip(rows, cells):
+        if len(before) != len(after):
+            raise ValueError("Invalid table width")
+        for old, new in zip(before, after):
+            if not same_cell(old, new):
+                raise ValueError("A table number or empty cell changed")
+    for cell in grid.cells:
+        cell.tag.string = cells[cell.row + (cell.row > 0)][cell.column]
+    # If fitting a translated grid fails, prefer DocVortex's plain text
+    # fallback to the original image, which would silently undo revisions.
+    body = {**bodies[0], "content": str(grid.tag)}
+    for field in ("image_path", "image_url", "image_base64"):
+        body.pop(field, None)
+    return [body if child is bodies[0] else child for child in children]
+
+
+def index_entry(target, translated=None):
+    """Keep the original section number, leaders and page number out of the prompt."""
+    spans = target.get("content", [])
+    source = visible(target)
+    if len(spans) != 1 or spans[0].get("type") != "text" or TOKEN.search(source):
+        return {"text": source, "editable": False} if source.strip() else None
+    match = re.fullmatch(r"(\s*(?:(?:\d+\.)*\d+\.?\s+)?)(.+?)"
+                         r"(\s*(?:[.·…]\s*){2,}(?:[0-9]+|[ivxlcdmIVXLCDM]+)\s*)", source)
+    if not match:
+        return {"text": source, "editable": False} if source.strip() else None
+    if translated is not None:
+        return [{**spans[0], "content": match[1] + translated + match[3]}]
+    return {"text": match[2], "editable": is_prose(match[2]), "affixes": [match[1], match[3]]}
+
+
+def projection_for(target, container=None, translated=None):
+    if container == "index":
+        return index_entry(target, translated)
+    if target["type"] == "table":
+        return table(target, translated)
+    if target["type"] == "ref_text":
+        return {"text": visible(target), "editable": False} if visible(target).strip() else None
+    return inline(target, translated)
+
+
+def project(middle):
+    items = {}
+
+    def add_children(parent, key, container, depth=0):
+        if depth >= 32:
+            raise ValueError("MinerU nested structure is too deep")
+        for i, child in enumerate(parent["content"]):
+            child_key = f"{key}/{i}"
+            if child["type"] == container:
+                add_children(child, child_key, container, depth + 1)
+            elif entry := projection_for(child, container):
+                items[child_key] = entry
+
+    for page in middle["pages"]:
+        for pos, block in enumerate(page.get("blocks", [])):
+            key = f"{page['page_idx']}/{pos}"
+            kind = block["type"]
+            if kind in {"list", "index"}:
+                add_children(block, key, kind)
+            if kind in PROSE:
+                entry = inline(block)
+                if entry:
+                    items[key] = entry
+            if kind == "table":
+                entry = table(block)
+                if entry:
+                    items[key] = entry
+            if kind in {"image", "chart", "table", "code"}:
+                for order, child in enumerate(block.get("content", [])):
+                    if child["type"] in {kind + "_caption", kind + "_footnote"}:
+                        entry = inline(child)
+                        if entry:
+                            items[f"{key}/{order}"] = entry
+    return {"version": 3, "items": items}
+
+
+def replace_content(target, row, container=None):
+    entry = projection_for(target, container)
+    if (not entry or not entry.get("editable") or entry["text"] != row["sourceText"] or
+            entry.get("markers", []) != row.get("markers", []) or
+            entry.get("affixes") != row.get("affixes") or
+            entry.get("grid", False) != row.get("grid", False)):
+        raise ValueError("Frozen content disagrees with MinerU")
+    target["content"] = projection_for(target, container, row["text"])
