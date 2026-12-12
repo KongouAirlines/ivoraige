@@ -1,6 +1,9 @@
 import { useLocale } from './interface-locale.jsx'
+import { projectWorkflowPath } from './project-workflow-state.mjs'
+import { ProjectPdfTools } from './project-pdf-tools.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { allPages, api, query } from './client.mjs'
+import { projectDocumentPath } from './navigation.mjs'
 import { Button, ErrorBox, Select, status, useRemote } from './ui.jsx'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import './direct-document-translation.css'
@@ -77,9 +80,9 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
   const metadata = useRemote(() => api(path), [path, tick])
   const document = metadata.value?.document
   const owned = document?.id === docId && document?.projectId === projectId
-  const history = useRemote(() => owned && has('listTasks') && !requestedTaskId && !selection
+  const history = useRemote(() => owned && has('listTasks')
     ? allPages('/tasks', { docId, kind: 'translate' }).then(list => list.filter(task => task.mode === 'direct'))
-    : Promise.resolve([]), [owned, has('listTasks'), docId, requestedTaskId, selection, tick])
+    : Promise.resolve([]), [owned, has('listTasks'), docId, tick])
   const last = history.value?.at(-1)
   const translationTaskId = requestedTaskId || selection || last?.id || ''
   const loadingHistory = owned && !requestedTaskId && !selection && history.loading
@@ -169,18 +172,38 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
       </Select></label>}
       <Button disabled={!canStart} onClick={start}>{resultId ? t('Translate the entire document again') : t('Translate the entire document')}</Button>
       {job && (active.has(job.state) || job.state === 'paused') && has('cancelTask') && <Button variant="secondary" disabled={busy} onClick={() => control('cancel')}>{t('Cancel')}</Button>}
-      {job && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
+      {job && !job.workflowAttempt && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
     </div>
+    {job?.workflowAttempt && <p><a data-ui="text-link" href={`#${projectWorkflowPath(projectId,
+      { runId: job.workflowAttempt.runId })}`}>{t('Open workflow run')}</a></p>}
+    {document.format === 'pdf' && has('getProjectPdfTools') && <ProjectPdfTools projectId={projectId} docId={docId} available />}
     {!chosenService && has('getSettings') && !settings?.loading && <p className="hint"><a href="#/services" data-ui="text-link">{t('Set up a translation service in Services first.')}</a></p>}
     {sameLanguage && <p className="hint">{t('Target language must differ from the source.')}</p>}
     {document.translatableCount === 0 && <p className="hint">{t('This document has no translatable body text.')}</p>}
     {(waiting || job) && <p role="status" className="direct-document-progress">{job ? <>{status(job.state)} · {number(job.progress?.done ?? 0)}/{t('{count} segments', { count: number(job.progress?.total ?? document.translatableCount) })}</> : t('Loading translation progress…')}</p>}
+    {history.value?.length > 1 && <label className="direct-result-history">
+      {t('Translation run')}{' '}
+      <Select value={translationTaskId} disabled={busy} onChange={event => {
+        const next = event.target.value
+        if (next === translationTaskId || !history.value.some(row => row.id === next)) return
+        setSelection(next); setExportTaskId(''); setComplaint(''); onTask?.(next)
+      }}>
+        {translationTaskId && !history.value.some(row => row.id === translationTaskId) &&
+          <option value={translationTaskId}>{t('Current task')}</option>}
+        {history.value.slice().reverse().map(row => <option value={row.id} key={row.id}>
+          {row.createdAt ? date(row.createdAt) : row.id} · {languageName(row.targetLang)} · {t(row.state === 'succeeded' ? 'Completed' : 'Not completed')}
+        </option>)}
+      </Select>
+    </label>}
     {translation.task && !job && <ErrorBox message={t('This task is not a direct translation of this document.')} />}
     <ErrorBox message={job?.error?.message || translation.error || history.error} onRetry={translation.error || history.error ? retry : undefined} />
     <ErrorBox message={complaint} />
     {resultId && <section aria-label={t('Direct result')}>
       <div className="direct-document-actions">
         <span className="hint">{t('Direct result')} · {job.targetLang}</span>
+        <a data-ui="text-link" href={`#${projectDocumentPath(projectId, docId, { review: true, taskId: resultId })}&target=${enc(job.targetLang)}`}>
+          {t('Review this result')}
+        </a>
         {formatsReady && has('exportDocument') && <label>{t('Export format')} <Select value={format} onChange={event => setOutput(event.target.value)}>
           {exportOutputs.map(item => <option key={item} value={item}>{item.toUpperCase()}</option>)}
         </Select></label>}

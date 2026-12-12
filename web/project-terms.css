@@ -1,0 +1,17 @@
+.project-terms { display: grid; gap: .75rem; min-width: 0; }
+.project-terms-head h2, .project-terms-head p, .project-terms fieldset p { margin-block: 0 .4rem; }
+.project-terms fieldset { padding: 0; margin: .6rem 0; border: 0; min-width: 0; }
+.project-terms legend, .project-terms summary { font-weight: 600; }
+.project-terms summary { cursor: pointer; padding-block: .35rem; }
+.project-terms form { margin: 0; }
+.project-terms-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.project-terms-library-order { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .4rem; }
+.project-terms-library-order li { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.project-terms-field { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 1.5fr); gap: .5rem; align-items: center; margin-block: .45rem; }
+.project-terms-field.multiline { align-items: start; }
+.project-terms :is(input[data-ui], textarea, select) { box-sizing: border-box; width: 100%; min-width: 0; }
+.project-terms-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.project-terms-pair label { display: grid; gap: .25rem; }
+.project-terms-entry { display: grid; gap: .5rem; padding-block: .6rem; border-block-start: 1px solid color-mix(in srgb, currentColor 24%, transparent); }
+.project-terms-evidence dd { margin: 0 0 .5rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 520px) { .project-terms-field, .project-terms-pair { grid-template-columns: minmax(0, 1fr); } }

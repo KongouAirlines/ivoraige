@@ -122,9 +122,9 @@ function promote(storePath, target = 2) {
     db.exec('BEGIN IMMEDIATE')
     try {
       const layoutVersion = verifyLayout(db)
-      if (![1, 2, 3, 4, 5].includes(layoutVersion)) throw versionError(layoutVersion)
+      if (![1, 2, 3, 4, 5, 6].includes(layoutVersion)) throw versionError(layoutVersion)
       const current = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)?.version
-      if (![1, 2, 3, 4, 5].includes(current)) throw versionError(current)
+      if (![1, 2, 3, 4, 5, 6].includes(current)) throw versionError(current)
       if (current < target) {
         const result = db.prepare('UPDATE units SET version = ? WHERE name = ? AND version = ?')
           .run(target, unitName, current)
@@ -140,7 +140,7 @@ export function inspectRetentionDomain(storePath) {
   verifyPin()
   if (!existsSync(storePath)) return { version: 2, activateRetention() {},
     activatePromptTrace() { promote(storePath, 3) }, activateProjects() { promote(storePath, 4) },
-    activateDirectTranslation() { promote(storePath, 5) } }
+    activateDirectTranslation() { promote(storePath, 5) }, activateProjectTerms() { promote(storePath, 6) } }
   let db
   let version, preexistingRetention, preexistingPrompt
   try {
@@ -149,9 +149,9 @@ export function inspectRetentionDomain(storePath) {
     if (version === 'new' || version === 'new-unit') return {
       version: 2, activateRetention() {}, activatePromptTrace() { promote(storePath, 3) },
       activateProjects() { promote(storePath, 4) },
-      activateDirectTranslation() { promote(storePath, 5) },
+      activateDirectTranslation() { promote(storePath, 5) }, activateProjectTerms() { promote(storePath, 6) },
     }
-    if (![1, 2, 3, 4, 5].includes(version)) throw versionError(version)
+    if (![1, 2, 3, 4, 5, 6].includes(version)) throw versionError(version)
     preexistingRetention = version === 1 && hasRetentionRows(db)
     preexistingPrompt = version < 3 && hasPromptRows(db)
   } catch (error) { throw inspectError(error) }
@@ -179,6 +179,11 @@ export function inspectRetentionDomain(storePath) {
       if (version >= 5) return
       promote(storePath, 5)
       version = 5
+    },
+    activateProjectTerms() {
+      if (version >= 6) return
+      promote(storePath, 6)
+      version = 6
     },
   }
 }

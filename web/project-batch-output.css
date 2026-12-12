@@ -1,0 +1,5 @@
+.project-batch-output { margin-block: 1rem; }
+.project-batch-output > summary { cursor: pointer; }
+.project-batch-output form { display: grid; gap: .75rem; margin-block-start: .75rem; }
+.project-batch-files { display: grid; gap: .5rem; padding: 0; list-style: none; }
+.project-batch-files > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; }
