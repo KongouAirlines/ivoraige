@@ -8,10 +8,11 @@ export const taskPath = id => `/tasks/${encodeURIComponent(id)}`
 export const projectPath = id => `/projects/${encodeURIComponent(id)}`
 export const projectTaskPath = (projectId, taskId) => `${projectPath(projectId)}${taskPath(taskId)}`
 
-export function projectDocumentPath(projectId, docId, { review = false, taskId, unit } = {}) {
+export function projectDocumentPath(projectId, docId, { review = false, taskId, unit, target } = {}) {
   const path = `${projectPath(projectId)}/documents/${encodeURIComponent(docId)}${review ? '/review' : ''}`
   const params = new URLSearchParams()
   if (taskId) params.set('task', taskId)
+  if (review && taskId && target) params.set('target', target)
   if (unit) params.set('unit', unit)
   return params.size ? `${path}?${params}` : path
 }

@@ -699,7 +699,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
             ? t('Rewrite service: {service}', { service: translationServiceLabel(settings.value, destination) })
             : permitsOverrides ? t('Select an available service on the text translation page first.')
               : t('Rewrite uses the host’s default translation model.')}</p>
-          {range && <label>{t('Instructions (optional)')}<input value={instruction} maxLength={500}
+          {range && <label>{t('Instructions (optional)')}<input data-ui="input" value={instruction} maxLength={500}
             onChange={event => { cancelRewrite(); setRewrite(null); setInstruction(event.target.value) }} /></label>}
           <div className="ordinary-controls">
             <Button variant="secondary" disabled={!canRewrite || rewriteBusy} onClick={() => propose('word')}>{t('Replace selected words')}</Button>
@@ -764,7 +764,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     </section>}
     {manual && session?.docId && !differs && <details>
       <summary>{t('Unsaved translation')}</summary>
-      <label>{t('Unsaved text')}<textarea value={manual} disabled={inProgress} onChange={event => setManual(event.target.value)} /></label>
+      <label>{t('Unsaved text')}<textarea data-ui="editor" lang={targetLang} value={manual} disabled={inProgress} onChange={event => setManual(event.target.value)} /></label>
       <Button variant="secondary" disabled={inProgress || !manual.trim()} onClick={saveSource}>{t('Save as draft')}</Button>
       <Button variant="secondary" onClick={() => copy(manual)}>{t('Copy unsaved text')}</Button>
     </details>}

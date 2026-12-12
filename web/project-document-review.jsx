@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocale } from './interface-locale.jsx'
 import { api, allPages, query } from './client.mjs'
-import { projectPath, projectDocumentPath } from './navigation.mjs'
+import { projectPath, projectDocumentPath, projectTaskPath } from './navigation.mjs'
 import { Button, Empty, ErrorBox, Icon, SearchInput, Select, Toast, useMediaQuery, useRemote } from './ui.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
 import { refreshDisposition, savedEditIsCurrent } from './editor-state.mjs'
 import { computeWordDiff, filterWorkbenchUnits, insertAtSelection, validatePdfPlaceholders } from './workbench-helpers.mjs'
 
-const revisionStatus = s => (
+const revisionStatus = (s, t) => (
   <span className={`status revision-${s}`}>
-    {{ accepted: '已接受', draft: '草稿', superseded: '历史版本' }[s] || s || '—'}
+    {{ accepted: t('Accepted'), draft: t('Draft'), superseded: t('Previous version') }[s] || s || '—'}
   </span>
 )
 
@@ -42,11 +42,12 @@ export function ProjectDocument({ location, epoch, interactive, dataDomainRef, c
   const data = useRemote(async () => {
     const { document } = await api('/documents/' + encodeURIComponent(documentId))
     const key = { projectId, documentId, directTaskId }
-    if (document?.projectId !== projectId) return { ...key, document: null }
+    if (document?.id !== documentId || document.projectId !== projectId) return { ...key, document: null }
     if (!directTaskId) return { ...key, document }
-    const { task } = await api(`/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(directTaskId)}`)
-    if (task?.id !== directTaskId || task.docId !== documentId || task.kind !== 'translate' || task.mode !== 'direct' ||
-        !task.targetLang || task.targetLang === 'auto')
+    const { task } = await api(projectTaskPath(projectId, directTaskId))
+    if (task?.id !== directTaskId || task.docId !== documentId || (task.projectId && task.projectId !== projectId) ||
+        task.kind !== 'translate' || task.mode !== 'direct' || typeof task.targetLang !== 'string' ||
+        !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(task.targetLang) || task.targetLang === 'auto')
       return { ...key, document, invalidDirectTask: true }
     return { ...key, document, task }
   }, [projectId, documentId, directTaskId, epoch])
@@ -59,13 +60,15 @@ export function ProjectDocument({ location, epoch, interactive, dataDomainRef, c
     directTaskId={directTaskId} directTaskReady={owned.task?.state === 'succeeded'} PdfCoverage={PdfCoverage} TaskCard={TaskCard} />
   return <main className="page" aria-label={t('Project documents')}>
     <a data-ui="text-link" href={`#${projectPath(projectId)}`}>{t('Back to project')}</a>
+    {directTaskId && (owned?.invalidDirectTask || data.error) && <a data-ui="text-link"
+      href={`#${projectDocumentPath(projectId, documentId, { review: true, unit: requestedUnit })}`}>{t('Segment review')}</a>}
     {data.error || owned ? <ErrorBox message={data.error?.message ?? t(owned?.invalidDirectTask ? 'This result is not available.' : 'This document is not in this project.')} /> : <p role="status">{t('Loading document…')}</p>}
   </main>
 }
 
 function Workbench({ docId, projectId, document: record, epoch, interactive = true, dataDomainRef,
   capabilities, onWorkspaceDirtyChange, requestedUnit, routeTarget, directTaskId, directTaskReady, PdfCoverage, TaskCard }) {
-  const { t, date: fmt, languageName } = useLocale()
+  const { t, date: fmt, languageName, lang, number } = useLocale()
   const document = { value: record }
   const preferenceKey = dataDomainRef ? 'ivoraige.review.' + JSON.stringify([dataDomainRef, projectId, docId]) : null
   const [recent] = useState(() => {
@@ -92,7 +95,15 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
   const [busy, setBusy] = useState('')
   const actionPending = useRef(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
+  const [completedAction, setCompletedAction] = useState('')
+  const message = completedAction && ({
+    save: t('Draft saved'),
+    accept: t('Translation accepted'),
+    'save-accept': t('Translation accepted'),
+    'batch-accept': t('Selected drafts accepted'),
+    'load-direct': t('Direct result loaded into the editor without saving.'),
+    export: t('Export task created'),
+  }[completedAction] ?? t('Action submitted'))
   const [artifacts, setArtifacts] = useState([])
   const [tasks, setTasks] = useState([])
   const [formats, setFormats] = useState(() => validOutputs.includes('md') ? ['md'] : validOutputs.slice(0, 1))
@@ -188,7 +199,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
   }, [loadCurrent, epoch])
 
   const choose = id => {
-    if (id !== current && dirtyRef.current && !confirm('当前修改尚未保存。仍要切换段落吗？')) return
+    if (id !== current && dirtyRef.current && !confirm(t('Switch segments and discard unsaved edits?'))) return
     if (unitDrawer.current?.open) unitDrawer.current.close()
     if (id === current) return
     dirtyRef.current = false
@@ -204,7 +215,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
     actionPending.current = true
     setBusy(name)
     setError('')
-    setMessage('')
+    setCompletedAction('')
     try {
       const result = await fn()
       if (refreshEditor) {
@@ -213,19 +224,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
       }
       if (name === 'load-direct' && result === false) return
       if (refreshSideData) await refreshSide()
-      setMessage(
-        name === 'save'
-          ? '草稿已保存'
-          : name === 'accept' || name === 'save-accept'
-            ? '已接受译文'
-            : name === 'batch-accept'
-              ? '已批量接受所选草稿'
-              : name === 'load-direct'
-                ? t('Direct result loaded into the editor without saving.')
-                : name === 'export'
-                ? '导出任务已创建'
-                : '操作已提交'
-      )
+      setCompletedAction(name)
       return result
     } catch (e) {
       if (name === 'save-accept' || name === 'batch-accept') {
@@ -233,7 +232,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
         setActionTick(x => x + 1)
       }
       setError(
-        e.code === 'CONFLICT' ? `${e.message} 请重新读取当前版本。` : e.message
+        e.code === 'CONFLICT' ? t('{message} Reload the latest version.', { message: e.message }) : e.message
       )
     } finally {
       actionPending.current = false
@@ -369,7 +368,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
             body: { expectedAcceptedRevisionId: u.acceptedRevisionId ?? null },
           })
         } catch (error) {
-          throw new Error(`已接受 ${count} 段，第 ${u.order + 1} 段接受失败。${error.message}`, { cause: error })
+          throw new Error(t('Accepted {count}. Could not accept segment {segment}. {message}', { count, segment: u.order + 1, message: error.message }), { cause: error })
         }
         // This acceptance is our own confirmed write, not an external refresh.
         // Keep dirty text intact, but advance its accepted baseline before a
@@ -405,9 +404,9 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
 
   const placeholderCheck = useMemo(() => {
     if (!currentUnit) return null
-    const check = validatePdfPlaceholders(currentUnit.sourceText, text)
+    const check = validatePdfPlaceholders(currentUnit.sourceText, text, t)
     return check.required.length ? check : null
-  }, [currentUnit?.sourceText, text])
+  }, [currentUnit?.sourceText, text, t])
 
   const insertPlaceholderToken = token => {
     const el = textareaRef.current
@@ -459,7 +458,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [interactive, current, unitData, dirty, text, index, visible])
+  }, [interactive, current, unitData, dirty, text, index, visible, t])
 
   useLayoutEffect(() => {
     onWorkspaceDirtyChange?.(dirty)
@@ -471,21 +470,21 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
       <div className="workbench-head">
         <div>
           <a data-ui="quiet" href={`#${projectPath(projectId)}`}>
-            <Icon name="back" />返回项目
+            <Icon name="back" />{t('Back to project')}
           </a>
           <a data-ui="text-link" href={`#${projectDocumentPath(projectId, docId, { taskId: directTaskId })}`}>{t('Direct translation')}</a>
-          <h1>{document.value?.title || '工作台'}</h1>
+          <h1 lang={record.language}>{document.value?.title || t('Workbench')}</h1>
           <span className="muted">
-            {document.value?.format?.toUpperCase()} · {document.value?.unitCount ?? '—'} 个单位
+            {document.value?.format?.toUpperCase()} · {t('{count} units', { count: document.value?.unitCount ?? '—' })}
           </span>
         </div>
         <div className="row">
           <label className="inline-label">
-            目标语言{' '}
+            {t('Target language')}{' '}
             <Select
               value={targetLang}
               onChange={e => {
-                if (dirty && !confirm('修改尚未保存。仍要切换语言吗？')) return
+                if (dirty && !confirm(t('Switch languages and discard unsaved edits?'))) return
                 dirtyRef.current = false
                 loadRef.current++
                 viewKeyRef.current = JSON.stringify([docId, e.target.value, current])
@@ -499,7 +498,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
             </Select>
           </label>
           <Button variant="secondary" busy={!!busy} onClick={() => translate('all')}>
-            生成全文草稿
+            {t('Draft entire document')}
           </Button>
         </div>
       </div>
@@ -514,27 +513,27 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
       <div className="workbench-toolbar">
         <div className="row">
           {narrow && <button data-ui="secondary" aria-haspopup="dialog" onClick={() => unitDrawer.current?.showModal()}>
-            <Icon name="list" />段落目录
+            <Icon name="list" />{t('Segments')}
           </button>}
-          <span><span className="numeric">{visible.length}</span> 个单位</span>
+          <span>{t('{count} units', { count: number(visible.length) })}</span>
           {visibleTranslatableIds.length > 0 && (
             <button
               type="button"
               data-ui="quiet"
               onClick={toggleSelectAllVisible}
             >
-              {allVisibleSelected ? '取消全选' : '全选'}
+              {allVisibleSelected ? t('Clear selection') : t('Select all')}
             </button>
           )}
         </div>
         <div className="row">
-          <span><span className="numeric">{selected.length}</span> 项已选</span>
+          <span>{t('{count} selected', { count: number(selected.length) })}</span>
           <Button
             variant="quiet"
             disabled={!selected.length || !!busy}
             onClick={() => translate('selected')}
           >
-            翻译所选
+            {t('Translate selection')}
           </Button>
           {selectedDraftUnits.length > 0 && (
             <Button
@@ -542,7 +541,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
               disabled={!!busy}
               onClick={batchAcceptSelected}
             >
-              接受所选草稿 ({selectedDraftUnits.length})
+              {t('Accept selected drafts ({count})', { count: number(selectedDraftUnits.length) })}
             </Button>
           )}
         </div>
@@ -552,31 +551,31 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
       {message && <Toast>{message}</Toast>}
 
       <div className={`workbench-grid ${contextOpen ? '' : 'context-hidden'}`}>
-        <UnitList className="unit-list" aria-label="段落目录" ref={unitDrawer} data-ui={narrow ? 'drawer' : undefined}
+        <UnitList className="unit-list" aria-label={t('Segments')} ref={unitDrawer} data-ui={narrow ? 'drawer' : undefined}
           onClick={narrow ? e => { if (e.target === e.currentTarget) e.currentTarget.close() } : undefined}>
           <div className="unit-list-head">
-            <strong>段落目录</strong>
+            <strong>{t('Segments')}</strong>
             <Select
               value={filter}
               onChange={e => setFilter(e.target.value)}
-              aria-label="筛选段落"
+              aria-label={t('Filter segments')}
             >
-              <option value="all">全部</option>
-              <option value="untranslated">未译</option>
-              <option value="draft">草稿</option>
-              <option value="accepted">已接受</option>
+              <option value="all">{t('All')}</option>
+              <option value="untranslated">{t('Untranslated')}</option>
+              <option value="draft">{t('Draft')}</option>
+              <option value="accepted">{t('Accepted')}</option>
             </Select>
-            {narrow && <button data-ui="icon" aria-label="关闭段落目录" onClick={() => unitDrawer.current.close()}><Icon name="close" /></button>}
+            {narrow && <button data-ui="icon" aria-label={t('Close segment list')} onClick={() => unitDrawer.current.close()}><Icon name="close" /></button>}
           </div>
           <div className="unit-search-box">
             <SearchInput
-              aria-label="搜索段落"
+              aria-label={t('Search segments')}
               aria-describedby="unit-search-syntax"
               value={unitSearch}
               onChange={e => setUnitSearch(e.target.value)}
-              placeholder="查找段落"
+              placeholder={t('Find a segment')}
             />
-            <small id="unit-search-syntax">原文、#序号{document.value?.format === 'pdf' && '、p:页码'}</small>
+            <small id="unit-search-syntax">{document.value?.format === 'pdf' ? t('Source text, #number, p:page') : t('Source text, #number')}</small>
           </div>
           <div className="unit-scroll">
             {visible.map(u => (
@@ -592,7 +591,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                         : selected.filter(id => id !== u.id)
                     )
                   }
-                  aria-label={`选择段落 ${u.order + 1}`}
+                  aria-label={t('Select segment {number}', { number: u.order + 1 })}
                 /></label>
                 <button data-ui="paragraph" className={current === u.id ? 'selected' : undefined}
                   aria-current={current === u.id ? 'location' : undefined} title={u.sourceText} onClick={() => choose(u.id)}>
@@ -600,7 +599,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                   <span className="unit-snippet" lang={document.value?.language || ''}>{u.sourceText.slice(0, 110)}</span>
                   <span className="unit-state">
                     <Icon name={u.draftRevisionId ? 'edit' : u.acceptedRevisionId ? 'check' : u.translatable ? 'circle' : 'doc'} />
-                    <span className="sr">{u.draftRevisionId ? '草稿待接受' : u.acceptedRevisionId ? '已接受' : u.translatable ? '未译' : '原文保留'}</span>
+                    <span className="sr">{u.draftRevisionId ? t('Draft awaiting acceptance') : u.acceptedRevisionId ? t('Accepted') : u.translatable ? t('Untranslated') : t('Original kept')}</span>
                   </span>
                 </button>
               </div>
@@ -612,32 +611,32 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
           {currentUnit ? (
             <>
               <div className="editor-meta">
-                <button data-ui="anchor" aria-current="location" aria-label={`当前段落 ${currentUnit.order + 1}，定位译文`}
+                <button data-ui="anchor" aria-current="location" aria-label={t('Segment {number}, focus translation', { number: currentUnit.order + 1 })}
                   onClick={() => textareaRef.current?.focus()} disabled={!currentUnit.translatable || !!busy}>
                   {String(currentUnit.order + 1).padStart(2, '0')}
                 </button>
-                <span>共 <span className="numeric">{document.value?.unitCount}</span> 段</span>
+                <span>{t('of {count}', { count: document.value?.unitCount })}</span>
                 <span>{currentUnit.kind}</span>
                 {currentUnit.locator?.page != null && (
-                  <span>第 {currentUnit.locator.page} 页</span>
+                  <span>{t('Page {number}', { number: currentUnit.locator.page })}</span>
                 )}
               </div>
 
               <div className="bilingual-row">
                 <div className="editor-section">
                   <div className="section-label">
-                    原文 <span>SOURCE</span>
+                    {t('Source')} {lang !== 'en' && <span lang="en">SOURCE</span>}
                   </div>
                   <div className="source-text" lang={document.value?.language || ''}>{currentUnit.sourceText}</div>
                 </div>
 
                 <div className="editor-section">
                   <div className="section-label">
-                    译文 <span>TRANSLATION</span>
+                    {t('Translation')} {lang !== 'en' && <span lang="en">TRANSLATION</span>}
                   </div>
 
                   {placeholderCheck && (
-                    <div className="placeholder-toolbar" aria-label="PDF 占位符工具栏">
+                    <div className="placeholder-toolbar" aria-label={t('PDF placeholder tools')}>
                       <div className="placeholder-toolbar-head">
                         <span
                           className={`placeholder-status ${placeholderCheck.valid ? 'ok' : 'warn'}`}
@@ -654,19 +653,19 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                               insertPlaceholderToken(placeholderCheck.missing.join(''))
                             }
                           >
-                            一键补齐缺失标记
+                            {t('Insert missing tags')}
                           </button>
                         )}
                       </div>
                       <div className="placeholder-chips">
-                        <span className="muted small">点击插入：</span>
+                        <span className="muted small">{t('Insert a tag')}</span>
                         {placeholderCheck.required.map((token, idx) => (
                           <button data-ui="secondary"
                             key={`${token}-${idx}`}
                             type="button"
                             className={`placeholder-chip ${placeholderCheck.missing.includes(token) ? 'missing' : ''}`}
                             onClick={() => insertPlaceholderToken(token)}
-                            title={`在光标处插入 ${token}`}
+                            title={t('Insert {token} at the cursor', { token })}
                           >
                             {token}
                           </button>
@@ -685,9 +684,9 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                       setText(e.target.value)
                       setDirty(true)
                     }}
-                    placeholder="译文将在这里显示。您也可以直接输入译文…"
+                    placeholder={t('The translation will appear here. You can also type it directly…')}
                     lang={targetLang}
-                    aria-label="译文编辑"
+                    aria-label={t('Translation editor')}
                     disabled={!currentUnit.translatable || !!busy}
                   />
                 </div>
@@ -696,13 +695,13 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
               <div className="editor-actions">
                 <span data-ui="save-status" role="status">
                   <Icon name={writing ? 'history' : dirty || unitData?.draft ? 'edit' : unitData?.accepted ? 'check' : 'doc'} />
-                  {writing ? (busy === 'accept' ? '正在接受…' : '正在保存…') : dirty
-                    ? '尚未保存'
+                  {writing ? (busy === 'accept' ? t('Accepting…') : t('Saving…')) : dirty
+                    ? t('Not saved yet')
                     : unitData?.draft
-                      ? '草稿待接受'
+                      ? t('Draft awaiting acceptance')
                       : unitData?.accepted
-                        ? '已接受'
-                        : '暂无译文'}
+                        ? t('Accepted')
+                        : t('No translation yet')}
                 </span>
                 <div className="row">
                   <Button
@@ -711,7 +710,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                     onClick={() => translate('one')}
                     disabled={!currentUnit.translatable}
                   >
-                    翻译此段
+                    {t('Translate segment')}
                   </Button>
                   {directTaskReady && routeTarget === targetLang && <Button variant="secondary"
                     busy={!!busy} disabled={!currentUnit.translatable} onClick={useDirectSuggestion}>
@@ -723,30 +722,30 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                     onClick={save}
                     disabled={!canSave}
                   >
-                    保存草稿
+                    {t('Save draft')}
                   </Button>
                   {!dirty && unitData?.draft && <Button variant="secondary" busy={!!busy} onClick={() => accept()}>
-                    接受译文
+                    {t('Accept translation')}
                   </Button>}
                   <Button variant="primary-key" busy={!!busy} onClick={saveAndAccept}
                     aria-keyshortcuts={dirty ? 'Control+Shift+Enter Meta+Shift+Enter' : 'Control+Enter Meta+Enter'}
                     disabled={!currentUnit.translatable || !text.trim() || (!dirty && !unitData?.draft) || placeholderCheck?.valid === false}>
-                    {dirty ? '保存并接受' : '接受并继续'}
+                    {dirty ? t('Save and accept') : t('Accept and continue')}
                     <kbd className="key" aria-hidden="true">{/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'}{dirty ? ' ⇧' : ''} ↵</kbd>
                   </Button>
                 </div>
               </div>
 
               <div className="shortcut-hint-bar">
-                <span>⌘/Ctrl+Enter 保存或接受 · ⌘/Ctrl+⇧+Enter 保存并接受</span>
-                <span>⌘/Ctrl+S 仅保存 · ⌘/Ctrl+R 重译此段 · Alt+↑/↓ 切换段落</span>
+                <span>{t('⌘/Ctrl+Enter Save or accept · ⌘/Ctrl+⇧+Enter Save and accept')}</span>
+                <span>{t('⌘/Ctrl+S Save only · ⌘/Ctrl+R Retranslate · Alt+↑/↓ Switch segments')}</span>
               </div>
 
               <div className="history">
                 <div className="row spread">
                   <div>
-                    <span className="eyebrow">REVISION HISTORY</span>
-                    <h3>修订历史</h3>
+                    {lang !== 'en' && <span className="eyebrow" lang="en">REVISION HISTORY</span>}
+                    <h3>{t('Revision history')}</h3>
                   </div>
                   <div className="row">
                     {history.length > 0 && (
@@ -755,12 +754,12 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                         data-ui="quiet"
                         onClick={() => setShowDiff(v => !v)}
                       >
-                        {showDiff ? '隐藏差异' : '对比差异'}
+                        {showDiff ? t('Hide changes') : t('Compare changes')}
                       </button>
                     )}
                     {unitData?.accepted && (
                       <Button variant="quiet" busy={!!busy} onClick={unaccept}>
-                        取消接受
+                        {t('Revoke acceptance')}
                       </Button>
                     )}
                   </div>
@@ -781,12 +780,12 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                             <span>
                               <b>
                                 {r.origin === 'machine'
-                                  ? '机器'
+                                  ? t('Machine')
                                   : r.origin === 'human'
-                                    ? '人工'
-                                    : '导入'}
+                                    ? t('Human')
+                                    : t('Imported')}
                               </b>{' '}
-                              · {revisionStatus(r.status)}
+                              · {revisionStatus(r.status, t)}
                             </span>
                             <span className="muted">{fmt(r.createdAt)}</span>
                           </div>
@@ -806,7 +805,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                               )}
                             </div>
                           ) : (
-                            <p>{r.text}</p>
+                            <p lang={targetLang}>{r.text}</p>
                           )}
                           <div className="row">
                             <button
@@ -818,7 +817,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                                 setDirty(true)
                               }}
                             >
-                              加载到编辑器
+                              {t('Load into editor')}
                             </button>
                             {r.status !== 'accepted' && (
                               <button
@@ -826,7 +825,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                                 disabled={!!busy}
                                 onClick={() => accept(r.id)}
                               >
-                                接受此版本
+                                {t('Accept this version')}
                               </button>
                             )}
                           </div>
@@ -835,14 +834,14 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                     })}
                   </div>
                 ) : (
-                  <p className="muted">尚无修订。保存草稿或发起翻译后会保留历史。</p>
+                  <p className="muted">{t('Save a draft or translate a segment to start its revision history.')}</p>
                 )}
               </div>
             </>
           ) : (
             <Empty
-              title="选择一个段落"
-              detail="从左侧列表选择需要翻译或审校的段落。"
+              title={t('Select a segment')}
+              detail={t('Choose a segment from the list to translate or review it.')}
             />
           )}
         </main>
@@ -850,44 +849,44 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
         {contextOpen && (
           <aside className="context-panel">
             <div className="row spread">
-              <strong>上下文与输出</strong>
+              <strong>{t('Context and output')}</strong>
               <button
                 data-ui="icon"
                 onClick={() => setContextOpen(false)}
-                aria-label="收起侧栏"
+                aria-label={t('Hide context and output')}
               >
                 <Icon name="close" />
               </button>
             </div>
             <div className="context-block">
-              <span className="eyebrow">POSITION</span>
-              <h4>来源位置</h4>
+              {lang !== 'en' && <span className="eyebrow" lang="en">POSITION</span>}
+              <h4>{t('Source position')}</h4>
               <p>
-                段落 #{currentUnit ? currentUnit.order + 1 : '—'} ·{' '}
+                {t('Segment #{number}', { number: currentUnit ? currentUnit.order + 1 : '—' })} ·{' '}
                 {currentUnit?.kind || '—'}
               </p>
               {currentUnit?.locator?.page != null && (
-                <p>第 {currentUnit.locator.page} 页</p>
+                <p>{t('Page {number}', { number: currentUnit.locator.page })}</p>
               )}
               {currentUnit?.locator?.bbox && (
-                <p>坐标 {JSON.stringify(currentUnit.locator.bbox)}</p>
+                <p>{t('Bounds {box}', { box: JSON.stringify(currentUnit.locator.bbox) })}</p>
               )}
               {currentUnit?.locator && (
                 <details>
-                  <summary>完整来源信息</summary>
+                  <summary>{t('Full source details')}</summary>
                   <pre>{JSON.stringify(currentUnit.locator, null, 2)}</pre>
                 </details>
               )}
             </div>
             <div className="context-block context-neighbors">
-              <span className="eyebrow">NEIGHBORS</span>
-              <h4>前后文</h4>
+              {lang !== 'en' && <span className="eyebrow" lang="en">NEIGHBORS</span>}
+              <h4>{t('Surrounding text')}</h4>
               <p lang={document.value?.language || ''}>{visible[index - 1]?.sourceText?.slice(0, 120) || '—'}</p>
               <div className="hairline" />
               <p lang={document.value?.language || ''}>{visible[index + 1]?.sourceText?.slice(0, 120) || '—'}</p>
             </div>
             <div className="context-block">
-              <span className="eyebrow">EXPORT</span>
+              {lang !== 'en' && <span className="eyebrow" lang="en">EXPORT</span>}
               <h4>{t('Export frozen document')}</h4>
               {canExport ? <>
               <label className="inline-label">{t('Export content')}{' '}
@@ -922,21 +921,21 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
                 disabled={!formats.some(format => validOutputs.includes(format))}
                 onClick={exportNow}
               >
-                创建冻结快照并导出
+                {t('Create snapshot and export')}
               </Button>
-              <p className="hint">所有所选格式共享同一份快照。</p>
+              <p className="hint">{t('All selected formats share one snapshot.')}</p>
               </> : <p className="hint">{t('Export is unavailable in this installation.')}</p>}
             </div>
             <div className="context-block">
-              <span className="eyebrow">ARTIFACTS</span>
-              <h4>已生成文件</h4>
+              {lang !== 'en' && <span className="eyebrow" lang="en">ARTIFACTS</span>}
+              <h4>{t('Generated files')}</h4>
               {artifacts.length ? (
                 artifacts
                   .slice()
                   .reverse()
                   .map(a => <ArtifactItem key={a.id} artifact={a} />)
               ) : (
-                <p className="muted">暂无产物</p>
+                <p className="muted">{t('No files yet')}</p>
               )}
             </div>
             {tasks
@@ -950,7 +949,7 @@ function Workbench({ docId, projectId, document: record, epoch, interactive = tr
       </div>
       {!contextOpen && (
         <button data-ui="secondary" className="context-toggle" onClick={() => setContextOpen(true)}>
-          显示上下文与输出 →
+          {t('Show context and output →')}
         </button>
       )}
     </div>

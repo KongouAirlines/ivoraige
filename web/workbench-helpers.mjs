@@ -8,7 +8,7 @@ export function extractPdfPlaceholders(text) {
   return text.match(PLACEHOLDER_PATTERN) ?? []
 }
 
-export function validatePdfPlaceholders(sourceText, candidateText) {
+export function validatePdfPlaceholders(sourceText, candidateText, t) {
   const required = extractPdfPlaceholders(sourceText)
   if (!required.length) {
     return {
@@ -34,7 +34,7 @@ export function validatePdfPlaceholders(sourceText, candidateText) {
       missing: [],
       extra: [],
       orderMismatch: false,
-      message: `占位符完整 (${required.length}/${required.length})`,
+      message: t('All placeholders present ({count}/{count})', { count: required.length }),
     }
   }
 
@@ -49,9 +49,9 @@ export function validatePdfPlaceholders(sourceText, candidateText) {
   const orderMismatch = !missing.length && !extra.length
 
   const parts = []
-  if (missing.length) parts.push(`缺少 ${missing.join(' ')}`)
-  if (extra.length) parts.push(`多余 ${extra.join(' ')}`)
-  if (orderMismatch) parts.push(`顺序不符（应为 ${required.join(' ')}）`)
+  if (missing.length) parts.push(t('Missing {tags}', { tags: missing.join(' ') }))
+  if (extra.length) parts.push(t('Extra {tags}', { tags: extra.join(' ') }))
+  if (orderMismatch) parts.push(t('Expected order {tags}', { tags: required.join(' ') }))
 
   return {
     required,
@@ -60,7 +60,7 @@ export function validatePdfPlaceholders(sourceText, candidateText) {
     missing,
     extra,
     orderMismatch,
-    message: parts.join('；'),
+    message: parts.join(' · '),
   }
 }
 
