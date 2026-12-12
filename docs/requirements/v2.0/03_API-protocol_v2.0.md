@@ -196,14 +196,21 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, profileId?: string, unitIds?: Id[], mode?: "fast" \| "careful" }`；unitIds 缺省=全部 translatable | `{ taskId: Id }` |
+| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", retryFailedFrom?: Id }`，默认快速模式 | `{ taskId: Id }` |
+| GET | `/api/documents/{docId}/direct-translations/{taskId}/units` | `?cursor=&limit=`，默认 100，最多 500 | `{ items, targetLang, outputFormats, coverage, nextCursor?, firstFailureCursor?, nextFailureCursor? }` |
 | POST | `/api/translate-text` | `{ text: string, sourceLang?: "auto" \| string, targetLang: string, profileId?: string }` | `{ documentId: Id, unitId: Id, revision: Revision }`（文本翻译页首轮） |
 | POST | `/api/translate-text/regenerate` | `{ unitId: Id, targetLang: string, profileId?: string, previousRevisionId: Id }` | `{ documentId: Id, unitId: Id, revision: Revision }`（同一原文生成新修订，不改旧） |
 | PATCH | `/api/units/{unitId}` | `{ targetLang: string, baseRevisionId: Id \| null, text: string }`；写 human 草稿修订，不自动接受 | `{ revision: Revision }`；baseRevisionId 过期→409 |
 | POST | `/api/revisions/{revisionId}/accept` | `{ expectedAcceptedRevisionId: Id \| null }`（无 accepted 时为 null） | `{ accepted: Revision }` |
 | POST | `/api/units/{unitId}/unaccept` | `{ targetLang: string, expectedAcceptedRevisionId: Id \| null }` | `{ accepted: null }`；保留修订历史 |
 
-**当前实现**：只有 `/api/documents/{docId}/translate` 已作为翻译入口装配，使用请求中的 `targetLang`、`unitIds`、`mode`；请求级 `profileId` 尚未装配。`/api/translate-text` 及其 regenerate 路径是后续文本翻译页目标。当前自动翻译遇到非 `none` 术语约束集合会显式失败，不能把约束标识的存储与适用性检查解释为术语装配能力。
+翻译操作沿用 API 2.0。快速和精细模式省略 `unitIds` 时选择全部可译单元。直接翻译初次处理整篇，禁止传入 `unitIds`。请求级 `profileId` 尚未装配。项目术语按受理时的选择冻结，无法装配的约束显式失败。独立的 `/api/translate-text` 与 regenerate 路径仍是设计目标。
+
+**直接翻译的补译与覆盖**　使用相同文档、`targetLang`、`mode: "direct"` 和 `retryFailedFrom` 指向已完成且存在失败段的直接任务。创建新任务时沿用原模型、超时、提示词和术语，拒绝覆盖这些参数。CLI 为 `translate DOC --target-lang LANG --mode direct --retry-failed-from TASK`。MCP 使用 `translate` 和 `direct_translation_units_list`。补译的进度只计入本次处理段，结果包含沿用的成功段。
+
+- `coverage.total` 是已捕获单元总数，等于 `translated`（有译文）、`unchanged`（无需翻译）、`failed`（失败保留原文）、`excluded`（范围外非空）与 `empty`（空结构）之和。存在失败时可用 `firstFailureCursor` 和可选的 `nextFailureCursor` 跳到相应页，翻页保持相同的 `limit`。
+- 原文保留决定为 `{ type: "keepOriginal", reason? }`。可译单元必须有原因，`not-needed` 表示无需翻译。失败原因包括 `request-envelope`、`context-echo`、`placeholder-mismatch` 和 `model-failure`（空答复或截断）。范围外和空结构沿用无原因的保留决定。直接模式在已识别的坏答复后最多额外请求一次，可能计费。失败保留原文会产生任务警告。`succeeded` 代表处理完成，调用方应另行检查 `coverage.failed`。
+- `unit.completed` 的字段保持不变，表示已保存本段处理结果。保留原文不会生成修订。已完成的直接任务及其补译关系可跨重启读取。
 
 文本入口首轮即建立持久 Document 和一个承载当前输入的 Unit，修订引用该 unitId；语言检测先解析为实际语言再落库。重新生成从已有 Unit 取原文，校验 previousRevisionId 属于该单位／语言；输入原文改变时走新的文本导入，不把不同原文混入同一版本组。版本翻看、接受和进入工作台复用上表接口及 documentId，无需二次搬迁临时状态。
 
@@ -211,13 +218,15 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/export` | `{ contentMode?: "source" \| "accepted-translation", targetLang?: string, outputs: { format: string, adapterId?: string, out?: string }[], snapshotId?: Id, onMissingAccepted?: "fail" \| "skip" }`; `targetLang` is required for accepted translation and omitted for source | `{ taskId: Id, snapshotId: Id }` |
+| POST | `/api/documents/{docId}/export` | `{ contentMode?: "source" \| "accepted-translation" \| "direct-translation", targetLang?: string, outputs: { format: string, adapterId?: string, out?: string }[], snapshotId?: Id, translationTaskId?: Id, onMissingAccepted?: "fail" \| "skip" }` | `{ taskId: Id, snapshotId: Id }` |
 | GET | `/api/documents/{docId}/artifacts` | — | Artifact[] |
 | GET | `/api/documents/{docId}/snapshots` | `?targetLang=` | ExportSnapshot[]（发现可用快照；CLI `--snapshot` 的 id 来源） |
 | GET | `/api/documents/{docId}/snapshots/{snapshotId}` | — | `{ snapshot: ExportSnapshot }` |
 | DELETE | `/api/documents/{docId}/snapshots/{snapshotId}` | — | 无引用时 200；有引用 409 |
 | POST | `/api/documents/{docId}/rag/build` | `{ chunker?: string, embedModel?: string }` | `{ taskId: Id }` |
 | POST | `/api/documents/{docId}/rag/query` | `{ q: string, k?: number ≤ 50 }` | `{ chunks: RagChunk[], degraded: boolean }`（degraded=向量扩展不可用走退化路线） |
+
+原文导出不传 `targetLang`，两种译文导出均需目标语言。仅直接译文导出使用 `translationTaskId`，它与已有 `snapshotId` 二选一，禁止传入 `onMissingAccepted`。多格式直接译文导出受理后若单项失败，其他格式仍可生成。任务以 `failed` 记录失败项的序号和格式，`artifacts` 保留已完成项及 `outputIndex`，恢复时只补缺项。导出不请求模型。
 
 首次导出在受理时生成冻结清单，outputs 内所有格式共用它；单格式也是长度为 1 的 outputs。`outputs[].adapterId` 可显式选择该格式的输出实现；省略时若有多个兼容实现则返回 `CONFLICT`。传 snapshotId 时复用原清单，并检查它属于该 docId／targetLang；缺项策略沿用该清单，不允许覆盖。省略 snapshotId 则按当前适用版本创建新清单。清单保存来源绑定、原文与资源版本以及各 unit 的选定 revision／保留原文决定，之后编辑不会改变它。
 
@@ -363,7 +372,8 @@ MCP 是可选入口服务 `ivoraige.mcp`，不拥有文档或 PDF 业务逻辑�
 | `documents_list` / `document_get` | `listDocuments` / `getDocument` | 文档列表与元数据 |
 | `units_list` / `unit_get` / `revisions_list` | `listUnits` / `getUnit` / `listRevisions` | 源单位与语言范围内的修订 |
 | `unit_update` / `revision_accept` / `unit_unaccept` | `writeRevision` / `acceptRevision` / `unaccept` | 分别使用 `baseRevisionId`、`expectedAcceptedRevisionId` 乐观锁；冲突后重读 |
-| `translate` / `export` | `translate` / `exportDocument` | Export accepts `contentMode: "source"` without `targetLang` or accepted revisions, or `contentMode: "accepted-translation"` with required `targetLang`. Both modes freeze a snapshot and never invoke a translation model. |
+| `translate` / `export` | `translate` / `exportDocument` | 直接翻译可传 `retryFailedFrom`，导出模式见 §3.3。 |
+| `direct_translation_units_list` | `listDirectTranslationUnits` | 按 `docId` 和 `translationTaskId` 读取正文页、全文覆盖数和失败页游标。 |
 | `artifacts_list` / `snapshots_list` / `snapshot_get` / `snapshot_delete` | 同名列表、读取、删除操作 | 删除只允许未被引用的快照 |
 | `tasks_list` / `task_status` / `task_pause` / `task_resume` / `task_cancel` | `listTasks` / `getTask` / `pauseTask` / `resumeTask` / `cancelTask` | `task_status` 支持 `waitSeconds≤60`；断开等待不取消持久任务 |
 | `settings_get` / `settings_update` / `credential_set` | `getSettings` / `updateSettings` / `setCredential` | 仅在设置服务装配时注册；写设置和凭据须有用户明确授权 |

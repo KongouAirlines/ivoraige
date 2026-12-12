@@ -10,6 +10,16 @@ import { waitForJob } from './job-wait.mjs'
 import { basename, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
+// Only a known rejected candidate may be retried automatically. Network
+// interruptions, auth failures and source-binding errors have no such proof.
+function rejectedCandidate(error) {
+  if (!(error instanceof KernelError) || error.details?.canceled) return
+  const { diagnostic, stage } = error.details
+  if (error.code === 'PRECONDITION_FAILED' && diagnostic === 'placeholder-mismatch') return diagnostic
+  if (error.code === 'UPSTREAM_FAILURE' && stage === 'model' &&
+      ['request-envelope', 'context-echo', 'model-failure'].includes(diagnostic)) return diagnostic
+}
+
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'abandoned'])
 const active = new Set(['queued', 'running'])
 function safeMessage(error, kind = 'translate') {
@@ -95,9 +105,24 @@ export class Tasks extends Service {
       const model = this.ctx.get('ivoraige.translationModel')
       // Record a known absence; a mounted provider without freezing keeps its existing contract.
       const { modelRef, timeoutMs, expectedModelAdmission, workflowAttempt, workflowPromptSelection } = options
-      if ((modelRef || timeoutMs !== undefined) && typeof model?.selectReference !== 'function')
+      if (options.retryFailedFrom === undefined && (modelRef || timeoutMs !== undefined) && typeof model?.selectReference !== 'function')
         throw new KernelError('PRECONDITION_FAILED', 'This translation service does not support run overrides')
-      const modelAdmission = model ? model.freezeAdmission?.({ modelRef, timeoutMs }) : null
+      let modelAdmission
+      if (options.retryFailedFrom !== undefined) {
+        if (options.mode !== 'direct' || modelRef !== undefined || timeoutMs !== undefined || options.unitIds !== undefined ||
+            options.promptTemplateId !== undefined || workflowAttempt !== undefined)
+          throw new KernelError('INVALID_ARGUMENT', 'Retry uses the original direct run without overrides')
+        const parent = this.records.getTask(options.retryFailedFrom)
+        if (parent.docId !== docId || parent.mode !== 'direct')
+          throw new KernelError('NOT_FOUND', 'Direct translation not found')
+        if (parent.state !== 'succeeded' || parent.targetLang !== options.targetLang)
+          throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed direct run and target')
+        modelAdmission = parent.modelAdmission
+        if (!model || modelAdmission === null || (modelAdmission || parent.promptSelection) && !model.resolvePromptSelection)
+          throw new KernelError('COMPONENT_MISSING', 'The original translation service is unavailable')
+        if (modelAdmission || parent.promptSelection)
+          await model.resolvePromptSelection({ docId, pinned: { ...parent.promptSelection, ...modelAdmission } })
+      } else modelAdmission = model ? model.freezeAdmission?.({ modelRef, timeoutMs }) : null
       if (expectedModelAdmission !== undefined && !isDeepStrictEqual(modelAdmission, expectedModelAdmission))
         throw new KernelError('PRECONDITION_FAILED', 'Translation model configuration changed before admission',
           { reason: 'model-admission-mismatch' })
@@ -436,6 +461,40 @@ export class Tasks extends Service {
     } } }
   }
 
+  async translateUnit(live, model, request, commit, direct) {
+    const { taskId, controller } = live
+    for (let attempt = 0; ; attempt++) {
+      await model.preflight?.(request)
+      if (this.tearingDown || live.cancel || controller.signal.aborted || live.pause || this.closing) return
+      const previousStats = this.records.getTask(taskId).stats
+      await this.records.incrementTaskCall(taskId)
+      if (this.tearingDown) return
+      if (live.cancel || controller.signal.aborted || live.pause || this.closing) {
+        // No model request was dispatched. Undo the provisional call count.
+        await this.records.updateTask(taskId, current => {
+          const { translation: _provisional, ...tokens } = current.stats.tokens
+          if (previousStats.tokens.translation !== undefined) tokens.translation = previousStats.tokens.translation
+          return { ...current, stats: { ...current.stats, llmCalls: previousStats.llmCalls,
+            reuseRatio: previousStats.reuseRatio, tokens } }
+        })
+        return
+      }
+      try {
+        const result = await model.translate(request)
+        if (live.cancel || controller.signal.aborted || this.tearingDown) return
+        return await this.records.commitTaskUnit(taskId, { ...commit, result })
+      } catch (error) {
+        if (live.cancel || controller.signal.aborted || this.tearingDown) return
+        const reason = direct && rejectedCandidate(error)
+        if (!reason) throw error
+        if (attempt === 0 && !live.pause && !this.closing) continue
+        // Finish at the current unit boundary even if paused: a rejected
+        // response must never become an accepted or reusable revision.
+        return this.records.commitTaskUnit(taskId, { ...commit, keepOriginal: reason })
+      }
+    }
+  }
+
   async run(live, job) {
     const { taskId, controller } = live
     try {
@@ -447,6 +506,7 @@ export class Tasks extends Service {
         await this.runImport(task, input.file, input.metadata, controller, job, input.selection)
         return
       }
+      const failedOutputs = []
       for (let index = task.cursor; index < task.progress.total; index++) {
         if (this.tearingDown) return
         if (live.cancel || controller.signal.aborted) break
@@ -455,10 +515,20 @@ export class Tasks extends Service {
           const exporter = this.ctx.get('ivoraige.export')
           if (!exporter) throw new KernelError('COMPONENT_MISSING', 'Install an export service before exporting')
           const snapshot = this.records.getSnapshot(task.docId, task.snapshotId)
-          await exporter.exportDocument(task.docId, { contentMode: snapshot.contentMode ?? 'accepted-translation',
-            targetLang: task.targetLang,
-            snapshotId: task.snapshotId, outputs: [task.outputs[index]], taskId, outputIndex: index,
-            signal: controller.signal })
+          if (task.artifacts.some(artifact => artifact.outputIndex === index)) continue
+          try {
+            await exporter.exportDocument(task.docId, { contentMode: snapshot.contentMode ?? 'accepted-translation',
+              targetLang: task.targetLang,
+              snapshotId: task.snapshotId, outputs: [task.outputs[index]], taskId, outputIndex: index,
+              signal: controller.signal })
+          } catch (error) {
+            if (controller.signal.aborted || live.cancel || this.closing || task.outputs.length === 1 ||
+                snapshot.contentMode !== 'direct-translation') throw error
+            // Other formats use the same immutable snapshot. Keep the first
+            // missing index as the resume cursor and never rewrite good files.
+            failedOutputs.push({ index, format: task.outputs[index].format, error })
+            continue
+          }
           task = this.records.getTask(taskId)
           job.updateProgress(`${task.progress.done}/${task.progress.total}`)
           this.progress(task)
@@ -470,76 +540,63 @@ export class Tasks extends Service {
         const basis = this.records.getBasis(unitId, { targetLang: task.targetLang, termsSnapshot, rejectConflicts: true })
         const baseRevisionId = view?.draft?.id ?? view?.accepted?.id ?? null
         const expectedAcceptedRevisionId = view?.accepted?.id ?? null
-        const model = this.ctx.get('ivoraige.translationModel')
-        const claimsPrompts = Boolean(model && this.ctx.get('ivoraige.prompts')?.hasFeature?.(TRANSLATION_FEATURE))
-        const resolvesPrompts = typeof model?.resolvePromptSelection === 'function'
-        const checksBasis = typeof model?.preflight === 'function'
-        if ((task.promptTemplateId || task.promptSelection || task.modelAdmission) && !resolvesPrompts)
-          throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot resolve the prompt template')
-        if ((claimsPrompts || resolvesPrompts) && (!resolvesPrompts || !checksBasis))
-          throw new KernelError('COMPONENT_MISSING', 'Translation model prompt contract requires selection and preflight')
-        let selection = task.promptSelection
-        const frozenWithoutModel = task.modelAdmission === null
-        const liveConfigurationMissing = !task.modelAdmission?.explicitModel &&
-          (claimsPrompts || resolvesPrompts) && model?.configuration?.() === null
-        const configurationMissing = frozenWithoutModel || liveConfigurationMissing
-        const noConfiguredModel = !task.promptTemplateId && !task.promptSelection && !task.modelAdmission &&
-          configurationMissing
-        const missingMessage = frozenWithoutModel && model && !liveConfigurationMissing
-          ? 'No translation model was configured when this task was admitted; start a new translation to generate'
-          : 'No translation model configured'
-        if (configurationMissing && !noConfiguredModel)
-          throw new KernelError('COMPONENT_MISSING', missingMessage)
-        // Resolve the selected prompt before reuse; basis preflight is only for an actual model call.
-        if (resolvesPrompts && !noConfiguredModel) {
-          selection = await model.resolvePromptSelection({ docId: task.docId,
-            promptTemplateId: task.promptTemplateId, pinned: task.modelAdmission ? { ...selection, ...task.modelAdmission } : selection })
-        }
-        if ((task.promptTemplateId || task.promptSelection || (claimsPrompts && !noConfiguredModel) ||
-             selection?.prompt || selection?.promptTrace) &&
-            (!selection?.prompt || !selection?.promptTrace))
-          throw new KernelError('COMPONENT_MISSING', 'Selected translation model did not resolve the prompt template')
-        if (!task.promptSelection && selection?.promptTrace) {
-          task = await this.records.updateTask(taskId, current => ({ ...current, promptSelection: selection }))
-        }
-        const pinned = selection?.prompt ? selection : task.modelAdmission
-        const promptTrace = selection?.promptTrace
-        const reusable = task.mode === 'direct' ? null :
-          this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace, termsSnapshot })
+        const commit = { unitId, expectedBasis: basis, baseRevisionId, expectedAcceptedRevisionId }
         let outcome
-        if (reusable) {
-          outcome = await this.records.commitTaskUnit(taskId, { unitId, expectedBasis: basis,
-            baseRevisionId, expectedAcceptedRevisionId, reusedRevisionId: reusable.id })
+        if (task.mode === 'direct' && !basis.effectiveTerms && this.records.shouldKeepOriginal(unitId)) {
+          outcome = await this.records.commitTaskUnit(taskId, { ...commit, keepOriginal: 'not-needed' })
         } else {
-          // Optional capabilities are resolved per unit so later plugin mounts
-          // and replacements take effect without restarting the task service.
-          if (!model) throw new KernelError('COMPONENT_MISSING', 'Configure a translation model before translating')
-          if (configurationMissing) throw new KernelError('COMPONENT_MISSING', missingMessage)
-          if (basis.effectiveTerms && model.supportsTerms !== true)
-            throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot apply project terminology')
-          await model.preflight?.({ basis, signal: controller.signal, docId: task.docId,
-            promptTemplateId: task.promptTemplateId, pinned })
-          if (this.tearingDown) return
-          if (live.cancel || controller.signal.aborted || live.pause || this.closing) break
-          const previousStats = this.records.getTask(taskId).stats
-          await this.records.incrementTaskCall(taskId)
-          if (this.tearingDown) return
-          if (live.cancel || controller.signal.aborted || live.pause || this.closing) {
-            // No model request was dispatched. Undo the provisional call count
-            // before settling the task at its current checkpoint.
-            await this.records.updateTask(taskId, current => {
-              const { translation: _provisional, ...tokens } = current.stats.tokens
-              if (previousStats.tokens.translation !== undefined) tokens.translation = previousStats.tokens.translation
-              return { ...current, stats: { ...current.stats, llmCalls: previousStats.llmCalls,
-                reuseRatio: previousStats.reuseRatio, tokens } }
-            })
-            break
+          const model = this.ctx.get('ivoraige.translationModel')
+          const claimsPrompts = Boolean(model && this.ctx.get('ivoraige.prompts')?.hasFeature?.(TRANSLATION_FEATURE))
+          const resolvesPrompts = typeof model?.resolvePromptSelection === 'function'
+          const checksBasis = typeof model?.preflight === 'function'
+          if ((task.promptTemplateId || task.promptSelection || task.modelAdmission) && !resolvesPrompts)
+            throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot resolve the prompt template')
+          if ((claimsPrompts || resolvesPrompts) && (!resolvesPrompts || !checksBasis))
+            throw new KernelError('COMPONENT_MISSING', 'Translation model prompt contract requires selection and preflight')
+          let selection = task.promptSelection
+          const frozenWithoutModel = task.modelAdmission === null
+          const liveConfigurationMissing = !task.modelAdmission?.explicitModel &&
+            (claimsPrompts || resolvesPrompts) && model?.configuration?.() === null
+          const configurationMissing = frozenWithoutModel || liveConfigurationMissing
+          const noConfiguredModel = !task.promptTemplateId && !task.promptSelection && !task.modelAdmission &&
+            configurationMissing
+          const missingMessage = frozenWithoutModel && model && !liveConfigurationMissing
+            ? 'No translation model was configured when this task was admitted; start a new translation to generate'
+            : 'No translation model configured'
+          if (configurationMissing && !noConfiguredModel)
+            throw new KernelError('COMPONENT_MISSING', missingMessage)
+          // Resolve the selected prompt before reuse; basis preflight is only for an actual model call.
+          if (resolvesPrompts && !noConfiguredModel) {
+            selection = await model.resolvePromptSelection({ docId: task.docId,
+              promptTemplateId: task.promptTemplateId, pinned: task.modelAdmission ? { ...selection, ...task.modelAdmission } : selection })
           }
-          const result = await model.translate({ basis, signal: controller.signal, docId: task.docId,
-            promptTemplateId: task.promptTemplateId, pinned })
-          if (live.cancel || controller.signal.aborted) break
-          outcome = await this.records.commitTaskUnit(taskId, { unitId, expectedBasis: basis,
-            baseRevisionId, expectedAcceptedRevisionId, result })
+          if ((task.promptTemplateId || task.promptSelection || (claimsPrompts && !noConfiguredModel) ||
+               selection?.prompt || selection?.promptTrace) &&
+              (!selection?.prompt || !selection?.promptTrace))
+            throw new KernelError('COMPONENT_MISSING', 'Selected translation model did not resolve the prompt template')
+          if (!task.promptSelection && selection?.promptTrace) {
+            task = await this.records.updateTask(taskId, current => ({ ...current, promptSelection: selection }))
+          }
+          const pinned = selection?.prompt ? selection : task.modelAdmission
+          const promptTrace = selection?.promptTrace
+          const reusable = task.mode === 'direct' ? null :
+            this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace, termsSnapshot })
+          if (reusable) {
+            outcome = await this.records.commitTaskUnit(taskId, { ...commit, reusedRevisionId: reusable.id })
+          } else {
+            // Optional capabilities are resolved per unit so later plugin mounts
+            // and replacements take effect without restarting the task service.
+            if (!model) throw new KernelError('COMPONENT_MISSING', 'Configure a translation model before translating')
+            if (configurationMissing) throw new KernelError('COMPONENT_MISSING', missingMessage)
+            if (basis.effectiveTerms && model.supportsTerms !== true)
+              throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot apply project terminology')
+            outcome = await this.translateUnit(live, model, { basis, signal: controller.signal, docId: task.docId,
+              promptTemplateId: task.promptTemplateId, pinned }, commit, task.mode === 'direct')
+            if (!outcome) {
+              if (this.tearingDown) return
+              break
+            }
+          }
         }
         task = outcome.task
         job.updateProgress(`${task.progress.done}/${task.progress.total}`)
@@ -547,6 +604,11 @@ export class Tasks extends Service {
         this.progress(task)
       }
       if (this.tearingDown) return
+      if (failedOutputs.length && !live.cancel && !live.pause && !this.closing && !controller.signal.aborted) {
+        const names = failedOutputs.map(({ index, format }) => `${index + 1} (${format})`)
+        throw new KernelError('PRECONDITION_FAILED', `Export failed for outputs: ${names.join(', ')}`,
+          {}, { cause: failedOutputs[0].error })
+      }
       if (live.cancel && task.cursor < task.progress.total) {
         task = await this.records.updateTask(taskId, current => ({ ...this.withDuration(live, current), state: 'canceled',
           updatedAt: new Date().toISOString() }))
@@ -674,7 +736,8 @@ export class Tasks extends Service {
         if (current.kind === 'translate') this.records.validateTaskCheckpoints(taskId)
         else if (current.kind === 'export') {
           const frozen = this.records.resolveSnapshot(current.docId, current.snapshotId)
-          const pendingOutputs = current.outputs.slice(current.cursor)
+          const pendingOutputs = current.outputs.filter((_, index) => index >= current.cursor &&
+            !current.artifacts.some(artifact => artifact.outputIndex === index))
           if (pendingOutputs.length) {
             const outputRegistry = this.ctx.get('ivoraige.outputs')
             if (!outputRegistry) throw new KernelError('COMPONENT_MISSING', 'Output adapter registry is unavailable')

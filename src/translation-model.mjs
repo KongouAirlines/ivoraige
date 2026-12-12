@@ -34,6 +34,24 @@ function upstreamFailure(canceled = false, reason = 'Model translation failed', 
   return new KernelError('UPSTREAM_FAILURE', reason, { stage: 'model', ...(canceled ? { canceled: true } : {}) }, { cause })
 }
 
+function invalidCandidate(reason) {
+  return new KernelError('UPSTREAM_FAILURE', reason, { stage: 'model', diagnostic: 'model-failure' })
+}
+
+// Only flag complete, verbatim adjacent paragraphs. Length alone cannot
+// establish contamination, and quoted content may be part of the target.
+function echoesContext(text, source, context) {
+  if (parseObject(source) || parseObject(source, true)) return false
+  const normalize = value => value.trim().replace(/\s+/gu, ' ')
+  const answer = normalize(text)
+  const original = normalize(source)
+  return [context?.before, context?.after].some(neighbor => {
+    if (typeof neighbor !== 'string') return false
+    const value = normalize(neighbor)
+    return value.length >= 12 && /\p{L}/u.test(value) && !original.includes(value) && answer.includes(value)
+  })
+}
+
 const REQUEST_FIELDS = ['sourceLang', 'targetLang', 'effectiveContext', 'effectiveTarget', 'sourceText']
 
 function parseObject(text, fenced = false) {
@@ -217,14 +235,14 @@ export class TranslationModel extends Service {
     if (!finished) throw upstreamFailure(false, 'Model response ended without a finish event')
     const finish = assembler.finish
     if (finish.kind !== 'stop') {
-      throw upstreamFailure(Boolean(signal?.aborted),
-        finish.kind === 'max-tokens' ? 'Model response was truncated' : 'Model translation failed')
+      if (finish.kind === 'max-tokens') throw invalidCandidate('Model response was truncated')
+      throw upstreamFailure(Boolean(signal?.aborted), 'Model translation failed')
     }
     const blocks = assembler.blocks()
     if (blocks.some(block => block.type !== 'text' && block.type !== 'reasoning'))
       throw upstreamFailure(false, 'Model returned unsupported content')
     const text = blocks.filter(block => block.type === 'text').map(block => block.text).join('')
-    if (!text.trim()) throw upstreamFailure(false, 'Model returned empty translation')
+    if (!text.trim()) throw invalidCandidate('Model returned empty translation')
     return { text, tokens: { input: count(assembler.usage?.inputTokens), output: count(assembler.usage?.outputTokens) } }
   }
 
@@ -248,6 +266,9 @@ export class TranslationModel extends Service {
       throw new KernelError('UPSTREAM_FAILURE', 'Model returned an internal request envelope',
         { stage: 'model', diagnostic: 'request-envelope' })
     }
+    if (echoesContext(text, sourceText, effectiveContext))
+      throw new KernelError('UPSTREAM_FAILURE', 'Model returned adjacent context',
+        { stage: 'model', diagnostic: 'context-echo' })
     return {
       text,
       modelId: `${provider}/${model}`,

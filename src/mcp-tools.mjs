@@ -14,7 +14,7 @@ const aliases = {
   writeRevision: ['unit_update', 'Save a human revision using its baseRevisionId.'],
   acceptRevision: ['revision_accept', 'Accept a revision using expectedAcceptedRevisionId.'],
   unaccept: ['unit_unaccept', 'Remove acceptance using expectedAcceptedRevisionId.'],
-  translate: ['translate', 'Start translation with the configured DSH model; direct mode produces a whole-document result without review acceptance. May incur model usage.'],
+  translate: ['translate', 'Start translation with the configured DSH model; direct mode keeps the original for rejected segments after one retry. Set retryFailedFrom to retry only those segments in a new direct run. May incur model usage.'],
   exportDocument: ['export', 'Start export with contentMode source (no targetLang or accepted revisions needed) or accepted-translation (targetLang required), or direct-translation (targetLang and completed translationTaskId). A matching saved snapshotId can be used instead. Never invokes a translation model; outputs share a frozen snapshot.'],
   listArtifacts: ['artifacts_list', 'List saved artifacts.'],
   listArtifactCleanup: ['artifact_cleanup_list', 'List pending or failed managed-file cleanups.'],

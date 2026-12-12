@@ -47,7 +47,7 @@ export const parameters = {
   acceptRevision: shape({ revisionId: id, expectedAcceptedRevisionId: lock }),
   unaccept: shape({ ...unit, expectedAcceptedRevisionId: lock }),
   translate: shape({ ...document, targetLang: lang, mode: z.enum(['fast', 'careful', 'direct']).default('fast'),
-    unitIds: z.array(id).optional(), promptTemplateId: id.optional(),
+    unitIds: z.array(id).optional(), promptTemplateId: id.optional(), retryFailedFrom: id.optional(),
     modelRef: modelReference.optional(),
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() }),
   ordinaryCandidate: shape({ ...document, ...unit, baseRevisionId: lock,
@@ -131,6 +131,9 @@ export const parameters = {
 const result = fields => z.object(fields).passthrough()
 const anyObject = result({})
 const pageResult = result({ items: z.array(z.unknown()), nextCursor: z.string().optional() })
+const segmentCount = z.number().int().nonnegative()
+const directCoverage = shape({ total: segmentCount, translated: segmentCount, unchanged: segmentCount,
+  failed: segmentCount, excluded: segmentCount, empty: segmentCount })
 const taskResult = result({ task: z.object({ id: id, state: z.string() }).passthrough() })
 const translationEntryResult = result({ preference: shape({ mode: translationEntryMode,
   fixed: translationEntryReference, last: translationEntryReference, languages: translationEntryLanguages }) })
@@ -147,7 +150,8 @@ export const results = {
   listProjects: pageResult, getProject: result({ project: result({ id, title: id }) }),
   listProjectDocuments: pageResult, listProjectTasks: pageResult, getProjectTask: taskResult,
   addProjectDocument: result({ document: result({ id }) }),
-  listDirectTranslationUnits: pageResult.extend({ targetLang: lang, outputFormats: z.array(z.string()) }),
+  listDirectTranslationUnits: pageResult.extend({ targetLang: lang, outputFormats: z.array(z.string()),
+    coverage: directCoverage, firstFailureCursor: id.optional(), nextFailureCursor: id.optional() }),
   listDocuments: pageResult, getDocument: result({ document: result({ id }) }),
   listUnits: pageResult, getUnit: result({ unit: z.object({ id }).passthrough(),
     directSuggestion: shape({ translationTaskId: id, text: z.string() }).optional() }), listRevisions: pageResult,
@@ -201,6 +205,8 @@ export function errorEnvelope(error) {
     exitCode: details.canceled ? 5 : status < 404 ? 2 : status < 500 || status === 503 ? 3 : 4 }
 }
 
+export const pageCursor = offset => Buffer.from(JSON.stringify({ offset })).toString('base64url')
+
 export function paginate(items, { cursor, limit = 100 }) {
   let start = 0
   if (cursor !== undefined) {
@@ -212,7 +218,7 @@ export function paginate(items, { cursor, limit = 100 }) {
   }
   const next = start + limit
   return { items: items.slice(start, next), ...(next < items.length ?
-    { nextCursor: Buffer.from(JSON.stringify({ offset: next })).toString('base64url') } : {}) }
+    { nextCursor: pageCursor(next) } : {}) }
 }
 
 export function taskView(task) {

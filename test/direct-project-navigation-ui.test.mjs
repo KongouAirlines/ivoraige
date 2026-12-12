@@ -18,7 +18,7 @@ async function until(read) {
   assert.fail('Project direct-translation state was not reached')
 }
 function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLanguage = 'en', historicalFormat, directHistory = [],
-  reviewDrafts = new Map(), storedReview, languages, run = translation } = {}) {
+  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -78,7 +78,10 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
         ? { translationTaskId: translation.id, text: '冻结直接译文。' } : undefined
       return reply({ unit, draft: reviewDrafts.get(unit.id) || null, accepted: null, directSuggestion })
     }
-    if (path === '/api/documents/book/translate') return reply({ taskId: translation.id })
+    if (path === '/api/documents/book/translate') return reply({ taskId: JSON.parse(options.body).retryFailedFrom ? 'translation.retry' : translation.id })
+    if (path === '/api/projects/project.a/tasks/translation.retry') return reply({ task: {
+      ...run, id: 'translation.retry', state: 'queued', progress: { total: 1, done: 0 },
+    } })
     if (path === '/api/projects/project.a/tasks/translation.older')
       return reply({ task: directHistory.find(row => row.id === 'translation.older') })
     if (path === '/api/documents/book/direct-translations/translation.older/units') return reply({
@@ -88,6 +91,8 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
     })
     if (path === '/api/projects/project.a/tasks/translation.1') return reply({ task: { ...run, state } })
     if (path === '/api/tasks/translation.1/resume') { state = 'succeeded'; return reply({}) }
+    if (path === '/api/documents/book/direct-translations/translation.1/units' && directPage)
+      return reply(directPage(new URL(String(url), 'http://localhost').searchParams))
     if (path === '/api/documents/book/direct-translations/translation.1/units') return reply({ outputFormats: ['md'], items: [
       { unit: { id: 'u.1', order: 0, sourceText: 'First paragraph.' }, text: '第一段。', decision: { type: 'replace' } },
       { unit: { id: 'u.2', order: 1, sourceText: 'Second paragraph.' }, text: '第二段。', decision: { type: 'replace' } },
@@ -406,4 +411,82 @@ test('English review controls and accessible labels follow the interface locale,
   for (const el of root.querySelectorAll('[aria-label], [placeholder], [title]'))
     for (const key of ['aria-label', 'placeholder', 'title']) assert.doesNotMatch(el.getAttribute(key) || '', /\p{Script=Han}/u)
   assert.ok(button(doc, 'Save draft'))
+})
+
+test('direct result reports whole-document coverage and locates failures with opaque cursors', async t => {
+  const cursors = []
+  const coverage = { total: 104, translated: 99, unchanged: 1, failed: 2, excluded: 1, empty: 1 }
+  const directPage = params => {
+    const cursor = params.get('cursor')
+    cursors.push(cursor)
+    const base = { outputFormats: ['md'], coverage, firstFailureCursor: 'opaque-first' }
+    if (cursor === 'opaque-first') return { ...base, nextCursor: 'ordinary-after', nextFailureCursor: 'opaque-second', items: [
+      { unit: { id: 'failed.1', order: 55, sourceText: 'Formula {x}' }, text: 'Formula {x}',
+        decision: { type: 'keepOriginal', reason: 'placeholder-mismatch' } },
+    ] }
+    if (cursor === 'opaque-second') return { ...base, items: [
+      { unit: { id: 'failed.2', order: 101, sourceText: 'Last paragraph' }, text: 'Last paragraph',
+        decision: { type: 'keepOriginal', reason: 'model-failure' } },
+    ] }
+    if (cursor === 'ordinary-next') return { ...base, items: [] }
+    return { ...base, nextCursor: 'ordinary-next', items: [
+      { unit: { id: 'plain.1', order: 0, sourceText: 'Unchanged' }, text: 'Unchanged',
+        decision: { type: 'keepOriginal', reason: 'not-needed' } },
+    ] }
+  }
+  const { doc, writes } = mount(t, prefix + '?task=translation.1', 'succeeded', { directPage })
+  await until(() => doc.querySelector('.direct-coverage'))
+  assert.match(doc.querySelector('.direct-coverage').textContent, /全文翻译覆盖情况.*104.*已翻译99.*无需翻译1.*待复核2.*不在翻译范围1.*空段落1/s)
+  assert.match(doc.querySelector('[aria-label="第 1 段译文"]').textContent, /无需翻译/)
+  assert.doesNotMatch(doc.querySelector('.direct-result-table').textContent, /待复核/)
+  assert.deepEqual(writes, [])
+  button(doc, '定位失败段').click()
+  await until(() => doc.querySelector('.direct-result-failure')?.textContent.includes('第 56 段待复核'))
+  assert.match(doc.querySelector('.direct-result-failure').textContent, /占位符/)
+  assert.ok(cursors.includes('opaque-first'))
+  await until(() => doc.activeElement.dataset.unitId === 'failed.1')
+  button(doc, '定位失败段').click()
+  assert.equal(doc.activeElement.dataset.unitId, 'failed.1')
+  button(doc, '下一处失败页').click()
+  await until(() => doc.querySelector('.direct-result-failure')?.textContent.includes('第 102 段待复核'))
+  assert.ok(cursors.includes('opaque-second'))
+  await until(() => doc.activeElement.dataset.unitId === 'failed.2')
+  button(doc, '上一页').click()
+  await until(() => doc.querySelector('[aria-label="第 1 段译文"]'))
+  button(doc, '下一页').click()
+  await until(() => cursors.includes('ordinary-next'))
+  assert.deepEqual(writes, [])
+})
+
+test('failed-only retry submits the frozen source task without applying current service overrides', async t => {
+  const { doc, window, writes } = mount(t, prefix + '?task=translation.1', 'succeeded', { directPage: () => ({
+    outputFormats: ['md'], coverage: { total: 2, translated: 1, unchanged: 0, failed: 1, excluded: 0, empty: 0 },
+    firstFailureCursor: 'opaque-zero', items: [
+      { unit: { id: 'u.1', order: 0, sourceText: 'First paragraph.' }, text: '第一段。', decision: { type: 'replace' } },
+      { unit: { id: 'u.2', order: 1, sourceText: 'Second paragraph.' }, text: 'Second paragraph.',
+        decision: { type: 'keepOriginal', reason: 'context-echo' } },
+    ],
+  }) })
+  const retry = await until(() => button(doc, '仅重试失败段'))
+  assert.match(doc.querySelector('.direct-coverage').textContent, /可能产生费用/)
+  assert.deepEqual(writes, [])
+  assert.match(doc.querySelector('.direct-result-failure').textContent, /第 2 段待复核.*上下文/)
+  retry.click()
+  await until(() => window.location.hash === prefix + '?task=translation.retry')
+  assert.deepEqual(writes, [['/api/documents/book/translate', {
+    targetLang: 'zh-CN', mode: 'direct', retryFailedFrom: 'translation.1',
+  }]])
+})
+
+test('older keepOriginal decisions without reasons retain the original-kept label', async t => {
+  const { doc } = mount(t, prefix + '?task=translation.1', 'succeeded', { directPage: () => ({
+    outputFormats: ['md'], items: [
+      { unit: { id: 'u.1', order: 0, sourceText: 'First paragraph.' }, text: 'First paragraph.',
+        decision: { type: 'keepOriginal' } },
+    ],
+  }) })
+  await until(() => doc.querySelector('[aria-label="第 1 段译文"]'))
+  assert.match(doc.querySelector('[aria-label="第 1 段译文"]').textContent, /保留原文/)
+  assert.equal(doc.querySelector('.direct-result-failure'), null)
+  assert.equal(doc.querySelector('.direct-coverage'), null)
 })

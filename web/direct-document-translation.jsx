@@ -13,6 +13,13 @@ const languages = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'fr', 'de', 'es']
 const active = new Set(['queued', 'running'])
 const retryable = new Set(['paused', 'failed'])
 const post = (path, body) => api(path, { method: 'POST', body })
+const failureReasons = {
+  'request-envelope': 'The model returned the request instead of a translation.',
+  'placeholder-mismatch': 'The translation changed protected placeholders.',
+  'model-failure': 'The translation service failed for this segment.',
+  'context-echo': 'The model repeated context instead of translating this segment.',
+}
+const isFailed = decision => decision?.type === 'keepOriginal' && !!decision.reason && decision.reason !== 'not-needed'
 function chineseScript(code) {
   try {
     const locale = new Intl.Locale(code)
@@ -70,7 +77,7 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
   const [selection, setSelection] = useState('')
   const [exportTaskId, setExportTaskId] = useState('')
   const [output, setOutput] = useState('')
-  const [page, setPage] = useState({ taskId: '', cursors: [] })
+  const [page, setPage] = useState({ taskId: '', cursors: [], jumped: false })
   const [tick, setTick] = useState(0)
   const [busy, setBusy] = useState(false)
   const [complaint, setComplaint] = useState('')
@@ -137,6 +144,14 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
       if (current()) { setSelection(taskId); setExportTaskId(''); onTask?.(taskId) }
     })
   }
+  function retryFailed() {
+    void perform(async current => {
+      const { taskId } = await post(path + '/translate', {
+        targetLang: job.targetLang, mode: 'direct', retryFailedFrom: resultId,
+      })
+      if (current()) { setSelection(taskId); setExportTaskId(''); onTask?.(taskId) }
+    })
+  }
   function control(action) {
     void perform(async current => {
       await post('/tasks/' + enc(job.id) + '/' + action, {})
@@ -151,6 +166,23 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
     })
   }
   const retry = () => setTick(value => value + 1)
+  const failuresOnPage = shown?.items?.filter(item => isFailed(item.decision)) ?? []
+  const firstFailureOnPage = failuresOnPage[0]?.unit?.id
+  const documentView = useRef(null)
+  function focusFailure() {
+    const segment = documentView.current?.querySelector('.direct-result-failed')
+    segment?.scrollIntoView?.({ block: 'center' })
+    segment?.focus({ preventScroll: true })
+  }
+  useEffect(() => {
+    if (page.focusFailure && resultId === page.taskId && firstFailureOnPage) focusFailure()
+  }, [page, resultId, firstFailureOnPage])
+  function jumpToFailure() {
+    if (firstFailureOnPage) return focusFailure()
+    const cursor = shown?.firstFailureCursor
+    if (cursor != null && cursor !== activeCursors.at(-1))
+      setPage({ taskId: resultId, cursors: [cursor], jumped: true, focusFailure: true })
+  }
   const reviewHref = '#' + projectDocumentPath(projectId, docId, {
     review: true, taskId: resultId || requestedTaskId, target: resultId ? job.targetLang : undefined,
   })
@@ -186,13 +218,14 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
       {job && (active.has(job.state) || job.state === 'paused') && has('cancelTask') && <Button variant="secondary" disabled={busy} onClick={() => control('cancel')}>{t('Cancel')}</Button>}
       {job && !job.workflowAttempt && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
     </div>
+    {!job && has('translate') && <p className="hint">{t('A rejected segment may be retried once and incur an extra charge. If it still fails, the source is kept for review.')}</p>}
     {job?.workflowAttempt && <p><a data-ui="text-link" href={`#${projectWorkflowPath(projectId,
       { runId: job.workflowAttempt.runId })}`}>{t('Open workflow run')}</a></p>}
     {document.format === 'pdf' && has('getProjectPdfTools') && <ProjectPdfTools projectId={projectId} docId={docId} available />}
     {!chosenService && has('getSettings') && !settings?.loading && <p className="hint"><a href="#/services" data-ui="text-link">{t('Set up a translation service in Services first.')}</a></p>}
     {sameLanguage && <p className="hint">{t('Target language must differ from the source.')}</p>}
     {document.translatableCount === 0 && <p className="hint">{t('This document has no translatable body text.')}</p>}
-    {(waiting || job) && <p role="status" className="direct-document-progress">{job ? <>{status(job.state)} · {number(job.progress?.done ?? 0)}/{t('{count} segments', { count: number(job.progress?.total ?? document.translatableCount) })}</> : t('Loading translation progress…')}</p>}
+    {(waiting || job) && <p role="status" className="direct-document-progress">{job ? <>{shown?.coverage?.failed ? t('Completed with segments to review') : status(job.state)} · {number(job.progress?.done ?? 0)}/{t('{count} segments', { count: number(job.progress?.total ?? document.translatableCount) })}</> : t('Loading translation progress…')}</p>}
     {history.value?.length > 1 && <label className="direct-result-history">
       {t('Translation run')}{' '}
       <Select value={translationTaskId} disabled={busy} onChange={event => {
@@ -232,21 +265,54 @@ export function DirectDocumentTranslation({ projectId, docId, taskId: requestedT
       {result.loading && !shown && <p role="status">{t('Loading translation…')}</p>}
       <ErrorBox message={result.error} onRetry={retry} />
       {shown && <>
-        <div className="direct-result-table">
-          {shown.items.map(({ unit, text, decision, sourceText, readableText }) => <article key={unit.id}>
+        {shown.coverage && <div className="direct-coverage" aria-label={t('Translation coverage')}>
+          <h2>{t('Translation coverage')}</h2>
+          <p>{t('{count} segments in this document', { count: number(shown.coverage.total) })}</p>
+          <dl>
+            {[
+              ['translated', 'Translated'], ['unchanged', 'No translation needed'],
+              ['failed', 'Needs review'], ['excluded', 'Outside translation scope'], ['empty', 'Empty'],
+            ].map(([key, label]) => <div key={key} className={key === 'failed' && shown.coverage.failed ? 'direct-coverage-failed' : ''}>
+              <dt>{t(label)}</dt><dd>{number(shown.coverage[key] ?? 0)}</dd>
+            </div>)}
+          </dl>
+          {shown.coverage.failed > 0 && <>
+            <p role="status">{t('{count} segments kept the original after a translation problem. Review them before using the result.',
+              { count: number(shown.coverage.failed) })}</p>
+            <div className="direct-document-actions">
+              {(firstFailureOnPage || shown.firstFailureCursor != null) && <Button variant="secondary" onClick={jumpToFailure}>
+                {t('Find a failed segment')}
+              </Button>}
+              {shown.nextFailureCursor != null && (failuresOnPage.length > 0 ||
+                shown.nextFailureCursor !== shown.firstFailureCursor) && <Button variant="secondary" disabled={result.loading}
+                onClick={() => setPage({ taskId: resultId, cursors: [shown.nextFailureCursor], jumped: true, focusFailure: true })}>
+                {t('Next failed page')}
+              </Button>}
+              {has('translate') && <Button variant="secondary" disabled={busy} onClick={retryFailed}>
+                {t('Retry failed segments')}
+              </Button>}
+            </div>
+            <p className="hint">{t('Retrying starts a new task with the original model and terminology and may incur charges. The current result stays available.')}</p>
+          </>}
+        </div>}
+        <div className="direct-result-table" ref={documentView}>
+          {shown.items.map(({ unit, text, decision, sourceText, readableText }) => <article key={unit.id}
+            data-unit-id={unit.id} tabIndex={isFailed(decision) ? -1 : undefined} className={isFailed(decision) ? 'direct-result-failed' : undefined}>
+            {isFailed(decision) && <p className="direct-result-failure">{t('Segment {number} needs review', { number: number(unit.order + 1) })}
+              {' · '}{t(failureReasons[decision.reason] ?? 'Translation failed for this segment.')}</p>}
             <pre lang={document.language} data-label={t('Source')}
               aria-label={t('Segment {number} source', { number: number(unit.order + 1) })}>{sourceText ?? unit.sourceText}</pre>
             <pre lang={decision.type === 'keepOriginal' ? document.language : job.targetLang} data-label={t('Translation')}
               aria-label={t('Segment {number} translation', { number: number(unit.order + 1) })}>{readableText ?? text}{decision.type === 'keepOriginal' &&
-                <span className="hint">{t(' (original kept)')}</span>}</pre>
+                <span className="hint">{decision.reason === 'not-needed' ? t(' (no translation needed)') : t(' (original kept)')}</span>}</pre>
           </article>)}
         </div>
         {(activeCursors.length > 0 || shown.nextCursor) && <div className="direct-document-actions">
           <Button variant="secondary" disabled={!activeCursors.length || result.loading}
-            onClick={() => setPage({ taskId: resultId, cursors: activeCursors.slice(0, -1) })}>{t('Previous page')}</Button>
-          <span className="hint">{t('Page {number}', { number: number(activeCursors.length + 1) })}</span>
+            onClick={() => setPage({ taskId: resultId, cursors: activeCursors.slice(0, -1), jumped: page.jumped && activeCursors.length > 1 })}>{t('Previous page')}</Button>
+          <span className="hint">{page.jumped && activeCursors.length ? t('Page starting at segment {number}', { number: number((shown.items[0]?.unit?.order ?? 0) + 1) }) : t('Page {number}', { number: number(activeCursors.length + 1) })}</span>
           <Button variant="secondary" disabled={!shown.nextCursor || result.loading}
-            onClick={() => setPage({ taskId: resultId, cursors: [...activeCursors, shown.nextCursor] })}>{t('Next page')}</Button>
+            onClick={() => setPage({ taskId: resultId, cursors: [...activeCursors, shown.nextCursor], jumped: page.jumped })}>{t('Next page')}</Button>
         </div>}
       </>}
     </section>}

@@ -4,6 +4,7 @@
 import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { KernelError } from '../errors.mjs'
+import { isPlainMath } from './plain-math.mjs'
 
 export const txt = {
   id: 'txt',
@@ -11,6 +12,8 @@ export const txt = {
   formats: ['txt'],
   inputKinds: ['text', 'bytes', 'managed-resource'], cancellable: true,
   readableText: (_binding, _unit, text) => text,
+  shouldKeepOriginal: (binding, unit) => binding?.adapterId === 'txt' &&
+    unit?.translatable === true && isPlainMath(unit.sourceText),
   match(file) {
     if (file.format !== undefined) return file.format.toLowerCase() === 'txt' ? 1 : 0
     return /\.txt$/i.test(file.path ?? file.name ?? '') ? 0.8 : 0

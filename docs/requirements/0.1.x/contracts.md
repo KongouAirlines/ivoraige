@@ -99,7 +99,13 @@ Records 去掉具体 parse 依赖不能丢掉现有 `validateTranslation` 保护
 纯解析产物拟使用 `contentMode: source`，保存原文结构与资源；翻译快照拟使用 `contentMode: accepted-translation` 并携带 targetLang。二者必须区分，旧快照按旧规则解读。原文导出不读取已有 accepted 译文，不创建假的修订。OCR/VLM、翻译和重建外部服务的用途/授权/usage 分开声明，禁用翻译不等于禁止已授权的识别模型。
 P02 首次启用该区分：省略 `contentMode` 的旧快照按 `accepted-translation` 读取，`source` 快照没有 `targetLang`，所有 unit 均固定为原文决策。记录载荷按需由 v1 升至 v2，旧数据在只读操作中不改写；未知的更高记录版本拒绝写入。此阶段保留存储 domain v1 与现有来源 binding/适用性语义，真实用户库迁移不在此合同启用范围。
 
-直接翻译 `mode: direct` 生成与任务绑定的全文译文，不更新草稿或接受映射。`GET /api/documents/:docId/direct-translations/:taskId/units` 只读取已成功且属于该文档的直接翻译任务，分页返回该次结果。导出用 `contentMode: direct-translation` 和同一 `translationTaskId`（或匹配的已冻结 `snapshotId`）；未完成、错误文档或语言不匹配不能导出，也不能用原文或其他任务的译文填空。无需接受、导出时不重新调用模型，且产物不标为已人工确认。直接翻译页只读取与构造当前页的结果，并通过宿主状态同步观察本次任务在其他窗口继续；连接不可用时按任务状态低频复查。
+直接翻译 `mode: direct` 生成与任务绑定的全文结果，不更新草稿或接受映射。每个可译单元都要有本次修订或明确的原文保留决定。来源适配器可通过同步的 `shouldKeepOriginal(binding, unit)` 判断有充分依据的数值和公式。没有该能力、缺少旧绑定版本信息或已有适用术语时不自动跳过。来源绑定校验始终有效。
+
+对于空答复、截断、完整请求回显、逐字混入较长邻段或已确认的占位符损坏，直接翻译在本段至多多请求一次，仍失败则保存原文和原因并继续。暂停时不再发起下一次请求。坏候选不生成修订。凭据、注册、来源或存储错误及结果未知的连接中断仍按任务失败处理。快速与精细模式继续在拒绝候选时停止。
+
+`GET /api/documents/:docId/direct-translations/:taskId/units` 只读取该文档已成功的直接翻译任务。每页返回全文覆盖统计和失败页游标，仅解析当前页的译文。任务处理进度与来源覆盖分开统计。补译用 `retryFailedFrom` 产生新任务，沿用原语言、模型选择、提示词、术语及仍适用的已有成果，只替换上一次失败的单元。不得从任意其他任务填空。原结果和已冻结文件不变。
+
+用 `contentMode: direct-translation` 和同一 `translationTaskId` 或匹配的 `snapshotId` 导出。未完成、错误文档、目标语言不符或检查点缺失时拒绝导出。直接译文无需人工接受，也不标为人工确认。导出不调用模型。多格式任务受理后，单一格式生成失败时保留其余成功产物并报告失败项，恢复只处理缺失的输出。详见[接口与保留原因](../v2.0/03_API-protocol_v2.0.md#32-翻译与编辑)。
 
 ## 术语服务与翻译复用
 
