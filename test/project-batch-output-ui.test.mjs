@@ -63,7 +63,7 @@ async function mount(t, { rejectSecond = false, canExport = true } = {}) {
     throw new Error('Unexpected batch request: ' + path)
   }
   mockOwnerSession(window, { languages: ['en'] })
-  window.fixture = { projectId, documents, tasks, canExport, onAdmitted: () => { refreshed++ } }
+  window.fixture = { projectId, documents, tasks, canExport, supportsCurrent: true, onAdmitted: () => { refreshed++ } }
   window.eval(bundle)
   const doc = window.document
   if (canExport) {
@@ -100,18 +100,20 @@ test('batch submits source exports separately, reports partial failure, and neve
   assert.equal(f.button().disabled, true, 'a second click must not resubmit the successful file')
 })
 
-test('batch accepted export requires the user to choose the target language', async t => {
-  const f = await mount(t)
-  f.input(0).click()
-  f.setMode('accepted-translation')
-  const select = await until(() => [...f.doc.querySelectorAll('form select')].find(el => el.required))
-  assert.equal(f.button().disabled, true)
-  f.choose(select, 'zh')
-  await until(() => !f.button().disabled)
-  f.button().click()
-  await until(() => f.refreshCount() === 1)
-  assert.deepEqual(f.calls.map(call => call.body), [{ contentMode: 'accepted-translation', targetLang: 'zh', outputs: [{ format: 'md' }] }])
-})
+for (const mode of ['accepted-translation', 'current-translation']) {
+  test(`batch ${mode} export requires the user to choose the target language`, async t => {
+    const f = await mount(t)
+    f.input(0).click()
+    f.setMode(mode)
+    const select = await until(() => [...f.doc.querySelectorAll('form select')].find(el => el.required))
+    assert.equal(f.button().disabled, true)
+    f.choose(select, 'zh')
+    await until(() => !f.button().disabled)
+    f.button().click()
+    await until(() => f.refreshCount() === 1)
+    assert.deepEqual(f.calls.map(call => call.body), [{ contentMode: mode, targetLang: 'zh', outputs: [{ format: 'md' }] }])
+  })
+}
 
 test('batch direct export requires an exact succeeded scoped run and validates that run’s format', async t => {
   const f = await mount(t)

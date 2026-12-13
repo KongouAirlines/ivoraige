@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 ivoraige contributors; see LICENSE for the full notice.
 
-const PLACEHOLDER_PATTERN = /<\/?(?:b|i|u|s|f)\d+>/g
+const PLACEHOLDER_PATTERN = /<\/?(?:b|i|u|s|l|f)\d+>/g
 
 export function extractPdfPlaceholders(text) {
   if (typeof text !== 'string' || !text) return []
@@ -103,7 +103,7 @@ export function filterWorkbenchUnits(units, { filter = 'all', query = '' } = {})
   })
 }
 
-const DIFF_TOKEN_PATTERN = /(<\/?(?:b|i|u|s|f)\d+>|\s+|[\u4e00-\u9fff]|[A-Za-z0-9_]+|[^\s])/g
+const DIFF_TOKEN_PATTERN = /(<\/?(?:b|i|u|s|l|f)\d+>|\s+|[\u4e00-\u9fff]|[A-Za-z0-9_]+|[^\s])/g
 
 function tokenizeForDiff(text) {
   if (typeof text !== 'string' || !text) return []

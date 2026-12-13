@@ -30,7 +30,7 @@ import { navigate, taskPath, projectPath, projectTaskPath, projectDocumentPath, 
 import { Button, Empty, ErrorBox, Icon, kindNames, status, useMediaQuery, useRemote } from './ui.jsx'
 import { Welcome } from './welcome.jsx'
 import { OrdinaryTranslation } from './ordinary-translation.jsx'
-import { DirectDocumentTranslation } from './direct-document-translation.jsx'
+import { DocumentTranslation } from './document-translation.jsx'
 import { ProjectDocument } from './project-document-review.jsx'
 import { projectWorkflowPath } from './project-workflow-state.mjs'
 import { Projects, ProjectDetail } from './projects.jsx'
@@ -124,7 +124,7 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
       </div>
       <p className="muted">
         {documentId && projectId ? (
-          <a data-ui="text-link" href={`#${projectDocumentPath(projectId, documentId, { taskId: task.mode === 'direct' ? task.id : undefined })}`}>{t('Open document →')}</a>
+          <a data-ui="text-link" href={`#${projectDocumentPath(projectId, documentId, { taskId: task.mode === 'direct' || task.fillMissing ? task.id : undefined })}`}>{t('Open document →')}</a>
         ) : documentId ? (
           <span>{t('Unassigned document')}</span>
         ) : task.kind === 'import' ? (
@@ -850,12 +850,14 @@ function App({ dataDomainRef, ownerGeneration }) {
                 entryPreviewGrant={previewEntryGrant} revokeEntryPreview={revokeEntryPreview}
                 onWorkspaceDirtyChange={onWorkspaceDirtyChange} />
             ) : projectLocation?.documentId && features.includes('projects') && features.includes('workbench') ? (
-              projectLocation.review ? <ProjectDocument key={JSON.stringify([projectLocation.projectId, projectLocation.documentId, projectLocation.directTaskId])}
+              projectLocation.review ? <ProjectDocument key={JSON.stringify([projectLocation.projectId, projectLocation.documentId, projectLocation.directTaskId, projectLocation.reviewTarget])}
                 location={projectLocation} epoch={epoch} interactive={!settingsOpen} dataDomainRef={dataDomainRef}
                 capabilities={capabilities.value} onWorkspaceDirtyChange={onWorkspaceDirtyChange} PdfCoverage={PdfCoverage} TaskCard={TaskCard}
                 requestedUnit={new URLSearchParams(path.split('?')[1]).get('unit')} /> :
               <div className="project-document-surface">
-                <DirectDocumentTranslation key={JSON.stringify([projectLocation.projectId, projectLocation.documentId])}
+                <DocumentTranslation key={JSON.stringify([projectLocation.projectId, projectLocation.documentId, projectLocation.directTaskId])}
+                  epoch={epoch} interactive={!settingsOpen} dataDomainRef={dataDomainRef}
+                  onWorkspaceDirtyChange={onWorkspaceDirtyChange} PdfCoverage={PdfCoverage} TaskCard={TaskCard}
                   projectId={projectLocation.projectId} docId={projectLocation.documentId} taskId={projectLocation.directTaskId}
                   capabilities={capabilities.value} captureRouteVisit={captureRouteVisit}
                   taskState={projectedTasks && { generation: snapshot.generation, tasks: projectedTasks }}

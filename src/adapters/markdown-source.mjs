@@ -6,6 +6,7 @@ import { basename } from 'node:path'
 import { isMap, parseDocument } from 'yaml'
 import { KernelError } from '../errors.mjs'
 import { renderMarkdown } from './markdown-output.mjs'
+import { isPlainMath } from './plain-math.mjs'
 
 const invalid = message => { throw new KernelError('INVALID_ARGUMENT', `Unsupported Markdown: ${message}`) }
 
@@ -106,6 +107,12 @@ export const markdownSource = {
   formats: ['md', 'markdown'],
   inputKinds: ['text', 'bytes', 'managed-resource'], cancellable: true,
   readableText: (_binding, _unit, text) => text,
+  shouldKeepOriginal: (binding, unit) => binding?.adapterId === 'markdown' &&
+    unit?.translatable === true && isPlainMath(unit.sourceText) &&
+    binding.spans?.[unit.order]?.order === unit.order &&
+    binding.spans[unit.order].start === unit.locator?.start &&
+    binding.spans[unit.order].end === unit.locator?.end &&
+    binding.raw?.slice(unit.locator?.start, unit.locator?.end) === unit.sourceText,
   renderMarkdown,
   match(file) {
     if (file.format !== undefined) return ['md', 'markdown'].includes(file.format.toLowerCase()) ? 1 : 0

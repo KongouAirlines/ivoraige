@@ -55,7 +55,7 @@ export function Welcome({ capabilities, tasks, documents, water, projects, captu
           {hasProjects && <a data-ui="secondary" href="#/projects?new=1"><Icon name="book" />{t('New project')}</a>}
         </nav>
         {hasProjects && canImport && projectList.length > 0 && <section aria-label={t('Import document')}>
-          <Upload inputFormats={capabilities.inputFormats} captureRouteVisit={captureRouteVisit}
+          <Upload inputFormats={capabilities.inputFormats} capabilities={capabilities} captureRouteVisit={captureRouteVisit}
             confirmUpload projectOptions={projectList}
             onDone={(result, isCurrent, projectId) => {
               if (isCurrent && !isCurrent()) return

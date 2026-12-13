@@ -6,7 +6,8 @@ import { readFile, writeFile, mkdir, mkdtemp, rm, stat, copyFile, realpath, rena
 import { constants, lstatSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { KernelError } from './errors.mjs'
-import { readablePdfText, renderPdfMarkdown, validatePdfTranslation } from './pdf-text.mjs'
+import { readablePdfText, renderPdfMarkdown, validatePdfTranslation,
+  shouldKeepPdfOriginal, pdfReplaySnapshot } from './pdf-text.mjs'
 
 // Resolve aliases in existing ancestors without requiring a newly configured
 // resource directory to exist. The managed root itself must not be a symlink.
@@ -299,7 +300,7 @@ class PdfRuntime {
       const revisionsRef = join(temporary, 'snapshot.json')
       const out = join(temporary, 'result.pdf')
       await writeFile(docRef, JSON.stringify({ document: frozen.document, sourceBinding: effectiveBinding }))
-      await writeFile(revisionsRef, JSON.stringify({ ...frozen, sourceBinding: effectiveBinding }))
+      await writeFile(revisionsRef, JSON.stringify(pdfReplaySnapshot({ ...frozen, sourceBinding: effectiveBinding })))
       const result = await this.request('rebuild', { docRef, revisionsRef, out, format: 'pdf' }, { signal })
       if (result?.path !== out) fail('PDF component returned an unexpected output path')
       const content = await readFile(out)
@@ -340,6 +341,7 @@ export function BabelDOCSource(ctx, config = {}) {
     import: (file, persist, isReferenced) => runtime.import(file, persist, isReferenced),
     validateSourceLanguage,
     validateTranslation: validatePdfTranslation,
+    shouldKeepOriginal: shouldKeepPdfOriginal,
     readableText: readablePdfText,
     renderMarkdown: renderPdfMarkdown,
   }))
