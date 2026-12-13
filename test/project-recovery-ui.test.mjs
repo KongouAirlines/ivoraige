@@ -279,7 +279,7 @@ test('reading, editing, review, selective retry and download share one saved tra
   assert.ok(!reopened.reads.some(url => url.includes('direct-translations')))
 })
 
-test('one click retries all original groups across pages, without looping on another rejection', async t => {
+test('one background retry spans pages after closing the browser and never loops on another rejection', async t => {
   const f = await fixture(t)
   const calls = [], rejected = new Set(['First.', 'Last.'])
   class Model extends Service {
@@ -301,7 +301,9 @@ test('one click retries all original groups across pages, without looping on ano
   await f.app.tasks.wait(taskId)
   const offset = calls.length
   await pair(f)
-  const { doc: page } = f.mount('#/projects/' + projectId + '/documents/' + doc.id, { liveEvents: true })
+  const route = '#/projects/' + projectId + '/documents/' + doc.id
+  const initial = f.mount(route, { liveEvents: true })
+  let page = initial.doc
   const button = label => [...page.querySelectorAll('button:not(:disabled)')].find(el =>
     el.getAttribute('aria-label') === label || el.textContent.trim() === label)
   const press = async label => (await until(() => button(label))).click()
@@ -312,7 +314,22 @@ test('one click retries all original groups across pages, without looping on ano
   assert.deepEqual(calls.slice(offset), ['Last.', 'Last.'])
   assert.equal(draft().items[0].taskId, taskId)
   rejected.delete('Last.')
+  const writes = () => f.writes.filter(url => url.endsWith('/translate')).length
+  const offsetWrites = writes()
+  f.app.tasks.scheduling = true
   await press('补译全部失败段')
+  await until(() => page.body.textContent.includes('可以关闭此页'))
+  assert.doesNotMatch(page.body.textContent, /请保持此页打开/)
+  const batch = f.app.records.listTasks({ docId: doc.id }).at(-1)
+  assert.equal(batch.state, 'queued')
+  assert.equal(batch.progress.total, 2)
+  initial.close()
+  f.app.tasks.scheduling = false
+  f.app.tasks.schedule()
+  assert.equal((await f.app.tasks.wait(batch.id)).state, 'succeeded')
+  assert.equal(writes(), offsetWrites + 1)
+  page = f.mount(route, { liveEvents: true }).doc
+  await press('下一页')
   await until(() => page.querySelector('[aria-label="第 51 段译文"]')?.textContent.includes('译文 Last.'))
   assert.deepEqual(calls.slice(offset + 2), ['First.', 'First.', 'Last.'])
   assert.equal(draft().coverage.failed, 1)

@@ -53,12 +53,15 @@ export const parameters = {
   unaccept: shape({ ...unit, expectedAcceptedRevisionId: lock }),
   translate: shape({ ...document, targetLang: lang, mode: z.enum(['fast', 'careful', 'direct']).default('fast'),
     unitIds: z.array(id).optional(), promptTemplateId: id.optional(), retryFailedFrom: id.optional(),
-    fillMissing: z.literal(true).optional(),
+    fillMissing: z.literal(true).optional(), retryFailedTaskIds: z.array(id).min(2).optional(),
     modelRef: modelReference.optional(),
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() })
     .refine(p => !p.fillMissing || p.mode === 'careful' && (p.unitIds === undefined ||
       !!p.retryFailedFrom && p.unitIds.length > 0 && new Set(p.unitIds).size === p.unitIds.length),
-      { message: 'Only a draft retry can select a nonempty set of failed segments' }),
+      { message: 'Only a draft retry can select a nonempty set of failed segments' })
+    .refine(p => !p.retryFailedTaskIds || p.fillMissing && !p.retryFailedFrom &&
+      new Set(p.retryFailedTaskIds).size === p.retryFailedTaskIds.length && !p.promptTemplateId && !p.modelRef && !p.timeoutMs,
+      { message: 'Batch retry requires distinct draft tasks and no overrides' }),
   ordinaryCandidate: shape({ ...document, ...unit, baseRevisionId: lock,
     mode: z.enum(['word', 'sentence']), draftText: z.string().min(1).max(32000),
     start: z.number().int().nonnegative(), end: z.number().int().positive(),
@@ -239,6 +242,7 @@ export function paginate(items, { cursor, limit = 100 }) {
 }
 
 export function taskView(task) {
-  const { mode, unitIds, checkpoints, profileId, outputs, preparedDocId, ...view } = task
+  const { mode, unitIds, checkpoints, retrySources, profileId, outputs, preparedDocId, ...view } = task
+  if (retrySources) view.batchRetry = true
   return mode === 'direct' || task.fillMissing ? { ...view, mode } : view
 }

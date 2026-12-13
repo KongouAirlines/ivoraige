@@ -187,6 +187,95 @@ test('a targeted retry is bound to the current failure, never a stale, edited or
   assert.equal((await f.render({ snapshotId: frozen.snapshotId })).md, frozen.md)
 })
 
+test('one durable retry takes a fixed selection in document order and skips edits across restart', async t => {
+  const f = await fixture(t, ['Alpha.', 'Bravo.', 'Charlie.', 'Delta.', 'Echo.'])
+  for (const text of ['Alpha.', 'Bravo.', 'Charlie.', 'Delta.']) f.rejected.add(text)
+  const original = await f.run()
+  const { items } = await f.page()
+  const [a, b, c, d] = items.map(row => row.unit.id)
+  const next = await f.run({ retryFailedFrom: original.id, unitIds: [d, b] })
+  const retryFailedTaskIds = [next.id, original.id]
+  const before = await f.render()
+  const offset = f.calls.length
+  assert.equal(inspectRetentionDomain(f.store).version, 8)
+  for (const extra of [{ retryFailedTaskIds: [] }, { retryFailedTaskIds: [original.id] },
+    { retryFailedTaskIds: [original.id, original.id] }, { retryFailedFrom: original.id }, { unitIds: [a] },
+    { mode: 'direct' }, { timeoutMs: 500 }, { promptTemplateId: 'override' },
+    { modelRef: { connectionId: 'other', model: 'other' } }])
+    await assert.rejects(f.run({ retryFailedTaskIds, ...extra }), { code: 'INVALID_ARGUMENT' })
+  await assert.rejects(f.run({ retryFailedTaskIds, targetLang: 'ja' }), { code: 'PRECONDITION_FAILED' })
+  await assert.rejects(f.run({ retryFailedTaskIds: [original.id, 'absent'] }), { code: 'NOT_FOUND' })
+  await assert.rejects(f.app.tasks.submit(f.docId, { ...fill, retryFailedTaskIds, timeoutMs: 200 }),
+    { code: 'INVALID_ARGUMENT' })
+  assert.equal(inspectRetentionDomain(f.store).version, 8, 'invalid requests do not upgrade the store')
+  assert.equal(f.calls.length, offset)
+  f.rejected.clear()
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  f.hold(async text => { if (text === 'Alpha.') { entered.resolve(); await release.promise } })
+  const { taskId } = await f.invoke('translate', { ...fill, retryFailedTaskIds })
+  await entered.promise
+  try {
+    assert.equal(inspectRetentionDomain(f.store).version, 9)
+    const read = await f.app.operations.invoke('getTask', { taskId })
+    assert.equal(read.task.batchRetry, true)
+    assert.equal(read.task.retrySources, undefined)
+    assert.equal(read.task.progress.total, 4)
+    await assert.rejects(f.run({ retryFailedTaskIds }), { code: 'CONFLICT' })
+    await assert.rejects(f.app.records.updateTask(taskId, task => ({ ...task, retrySources: [next.id] })),
+      { code: 'INVALID_ARGUMENT' })
+    await f.edit(items[0], '并发修改')
+    await f.edit(items[2], '提前填写')
+  } finally { release.resolve() }
+  const paused = await f.app.tasks.pause(taskId)
+  assert.equal(paused.cursor, 1)
+  assert.deepEqual(paused.unitIds, [a, b, c, d])
+  assert.deepEqual(paused.retrySources, [original.id, next.id, original.id, next.id])
+  await f.restart()
+  assert.equal(f.app.records.getTask(taskId).state, 'paused')
+  assert.deepEqual(f.calls.slice(offset), ['Alpha.'])
+  await f.app.tasks.resume(taskId)
+  const finished = await f.app.tasks.wait(taskId)
+  assert.equal(finished.state, 'succeeded', finished.error?.message)
+  assert.equal(finished.stats.llmCalls, 3)
+  assert.deepEqual(f.calls.slice(offset), ['Alpha.', 'Bravo.', 'Delta.'])
+  assert.deepEqual((await f.render()).json.units.map(row => row.text),
+    ['并发修改', '译：Bravo.', '提前填写', '译：Delta.', '译：Echo.'])
+  assert.deepEqual((await f.render({ snapshotId: before.snapshotId })).json, before.json)
+  await assert.rejects(f.run({ retryFailedTaskIds }), { code: 'PRECONDITION_FAILED' })
+  assert.equal(f.calls.length, offset + 3)
+})
+
+test('batch cancellation ends the entire selection and a later retry cannot pick up new failures', async t => {
+  const f = await fixture(t, ['One.', 'Two.', 'Three.'])
+  f.rejected.add('One.').add('Two.').add('Three.')
+  const first = await f.run()
+  const [one, two, three] = first.unitIds
+  const second = await f.run({ retryFailedFrom: first.id, unitIds: [two] })
+  const third = await f.run({ retryFailedFrom: first.id, unitIds: [three] })
+  const retryFailedTaskIds = [second.id, first.id]
+  const offset = f.calls.length
+  f.app.tasks.scheduling = true
+  const { taskId } = await f.invoke('translate', { ...fill, retryFailedTaskIds })
+  assert.equal((await f.app.tasks.cancel(taskId)).state, 'canceled')
+  f.app.tasks.scheduling = false
+  assert.equal(f.calls.length, offset)
+  const batch = await f.run({ retryFailedTaskIds })
+  assert.deepEqual(batch.unitIds, [one, two])
+  assert.deepEqual(f.calls.slice(offset), ['One.', 'One.', 'Two.', 'Two.'])
+  await assert.rejects(f.run({ retryFailedTaskIds }), { code: 'PRECONDITION_FAILED' })
+  const next = await f.run({ retryFailedTaskIds: [third.id, batch.id] })
+  assert.deepEqual(next.retrySources, [first.id, second.id, third.id])
+  await f.restart()
+  f.rejected.clear()
+  const repaired = await f.run({ retryFailedFrom: next.id, unitIds: [two] })
+  assert.deepEqual(repaired.unitIds, [two])
+  assert.deepEqual(repaired.retrySources, [second.id])
+  assert.deepEqual((await f.page()).retryGroups, [{ taskId: next.id, count: 2 }])
+  const rest = await f.run({ retryFailedFrom: next.id })
+  assert.deepEqual(rest.unitIds, [one, three])
+  assert.equal((await f.page()).coverage.failed, 0)
+})
+
 test('a fill in progress yields to concurrent edits and resumes from committed ordinary revisions', async t => {
   const f = await fixture(t)
   const { items } = await f.page()

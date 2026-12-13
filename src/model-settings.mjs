@@ -294,10 +294,18 @@ export class ModelSettings extends Service {
     const usesSelected = !!selected && matches(selected.provider, selected.model)
     const usesPreview = !!preview?.model && matches(preview.connectionId, preview.model)
     const records = this.ctx.get('ivoraige.records')
-    const tasks = (records?.listTasks() ?? []).filter(task => {
-      const reference = task.modelAdmission ?? task.promptSelection
-      return task.kind === 'translate' && reference && matches(reference.provider, reference.model)
-    })
+    const translations = (records?.listTasks() ?? []).filter(task => task.kind === 'translate')
+    const references = new Map(translations.map(task => [task.id, task.modelAdmission ?? task.promptSelection]))
+    const tasks = []
+    for (const task of translations) {
+      // A batch may pin several models. Count it once for each impact query.
+      for (const id of new Set(task.retrySources ?? [task.id])) {
+        const ref = references.get(id)
+        if (!ref || !matches(ref.provider, ref.model)) continue
+        tasks.push({ id: task.id, model: ref.model, state: task.state })
+        break
+      }
+    }
     const taskCount = tasks.length
     const resumableCount = tasks.filter(task => ['queued', 'running', 'paused', 'failed'].includes(task.state)).length
     const blockers = []
@@ -318,8 +326,7 @@ export class ModelSettings extends Service {
       connectionId, ...(model === undefined ? {} : { model }), models,
       formalModel: usesSelected ? selected.model : null, previewModel: usesPreview ? preview.model : null,
       taskCount, resumableCount,
-      tasks: tasks.slice(0, 25).map(task => ({ id: task.id, model: (task.modelAdmission ?? task.promptSelection).model,
-        state: task.state })),
+      tasks: tasks.slice(0, 25),
       taskReferencesAvailable: !!records, blockers, ...(candidateBaseURL === undefined ? {} : { destination }),
       revisions: { routes: routeForm.revision, selected: modelForm.revision },
     }

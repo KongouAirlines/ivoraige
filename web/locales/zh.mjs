@@ -147,6 +147,8 @@ export const zh = {
   'Check original values kept at {cells}. Count the header as row 1.': '已保留原值，请核对{cells}。表头算第 1 行。',
   'Retry segment {number}': '补译第 {number} 段',
   'Only unresolved segments from this task can be retried': '所选段落已修复或属于其他任务，请刷新后再试。',
+  'All failed segments will run as one background task. Each keeps its original model, prompt and terminology. Charges may apply.': '全部失败段将交给一个后台任务补译。每段沿用原来的模型、提示词和术语，可能产生费用。',
+  'You can close this page. All selected segments will continue in the background while the service runs.': '可以关闭此页。只要后台服务仍在运行，本批所有段落都会继续补译。',
   'Keep this page open to start each remaining group. Closing it does not stop the active task.': '多组补译按顺序启动。请保持此页打开，关闭后已启动的任务会继续。',
   'Review outdated translations and finish untranslated segments before export': '请先核对翻译条件已变化的段落，并补齐未译段落。',
   'There are no untranslated segments to fill': '没有需要补齐的未译段落。',
