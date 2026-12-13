@@ -90,7 +90,7 @@ def parse(params):
     projection = {**project(middle), "pagePlan": report}
     (Path(output) / "projection.json").write_text(json.dumps(projection, ensure_ascii=False), encoding="utf-8")
     return {"doc": {"engineVersion": PIN, "schema": middle["schema"],
-                    "projectionVersion": 3,
+                    "projectionVersion": projection["version"],
                     "schemaVersion": middle["schema_version"], "pagePlan": report}}
 
 
@@ -145,22 +145,34 @@ def rebuild(params):
     if middle.get("schema") != "docvortex.middle" or middle.get("schema_version") != "2.0" or middle.get("metadata", {}).get("producer", {}).get("version") != PIN:
         raise SidecarError(-32001, "MinerU MiddleJson version is incompatible")
     projection = params.get("projectionVersion", 1)
-    if type(projection) is not int or projection not in (1, 2, 3) or (projection == 3) != ("projection.json" in recorded):
+    if type(projection) is not int or projection not in (1, 2, 3, 4) or (projection >= 3) != ("projection.json" in recorded):
         raise SidecarError(-32001, "MinerU replay projection is incompatible")
-    if projection == 3:
+    if projection >= 3:
         plan = saved_projection.get("pagePlan", {})
-        if (saved_projection.get("version") != 3 or plan.get("rotations") != params.get("rotations") or
+        if (saved_projection.get("version") != projection or plan.get("rotations") != params.get("rotations") or
                 plan.get("repaired") is not (repaired_source is not None)):
             raise SidecarError(-32001, "MinerU replay page plan changed")
+    if projection == 4:
+        # A joined revision replaces every physical piece or none at all.
+        joined = saved_projection.get("tableJoins")
+        selected = {f"{row.get('pageIndex')}/{row.get('blockIndex')}" for row in replacements
+                    if isinstance(row, dict) and row.get("grid") is True and row.get("part") is None}
+        if (not isinstance(joined, list) or not joined or any(
+                not isinstance(link, dict) or not isinstance(link.get("from"), str) or
+                not isinstance(link.get("to"), str) or (link["from"] in selected) != (link["to"] in selected)
+                for link in joined)):
+            raise SidecarError(-32001, "MinerU table continuation is incomplete")
     seen = set()
+    translated_grids = {}
     for row in replacements:
         if (not isinstance(row, dict) or type(row.get("pageIndex")) is not int or row["pageIndex"] < 0 or
                 type(row.get("blockIndex")) is not int or row["blockIndex"] < 0 or
+                ("grid" in row and row["grid"] is not True) or
                 not isinstance(row.get("text"), str) or not row["text"].strip()):
             raise SidecarError(-32001, "MinerU frozen text is invalid")
         page_index, block_index = row["pageIndex"], row["blockIndex"]
         part = row.get("part")
-        if part is not None and part not in {"caption", "footnote"} and not (projection == 3 and part == "item"):
+        if part is not None and part not in {"caption", "footnote"} and not (projection >= 3 and part == "item"):
             raise SidecarError(-32001, "MinerU frozen text part is invalid")
         item_path = row.get("itemPath", [])
         if (not isinstance(item_path, list) or len(item_path) > 32 or (part == "item") != bool(item_path) or
@@ -181,7 +193,7 @@ def rebuild(params):
         target = block
         if part is None:
             supported = {"text", "doc_title", "paragraph_title", "title", "paragraph", "caption", "list_item", "list-item", "footnote"}
-            if projection == 3:
+            if projection >= 3:
                 supported.update({"table", "page_footnote"})
             if block.get("type") not in supported:
                 raise SidecarError(-32001, "MinerU frozen block type is incompatible")
@@ -220,9 +232,15 @@ def rebuild(params):
                                             item[1].get("index") or 0, item[0]))
             if row["itemIndex"] >= len(matching) or matching[row["itemIndex"]][1] is not target:
                 raise SidecarError(-32001, "MinerU frozen annotation order is incompatible")
-        if projection == 3:
+        if projection >= 3:
             from pdf_content import replace_content
             try:
+                if row.get("grid") is True and target["type"] == "table":
+                    # A translated body drops its image to prevent stale text
+                    # fallback. Keep verified bytes only for measuring rules.
+                    path = next((c.get("image_path") for c in target["content"]
+                                 if c.get("type") == "table_body"), None)
+                    translated_grids[page_index, block_index] = verified_images.get(path)
                 replace_content(target, row, block["type"] if part == "item" else None)
             except (ValueError, KeyError, TypeError, IndexError) as exc:
                 raise SidecarError(-32001, "MinerU frozen rich text is incompatible") from exc
@@ -231,7 +249,7 @@ def rebuild(params):
         if not isinstance(spans, list) or len(spans) != 1 or not isinstance(spans[0], dict) or spans[0].get("type") != "text" or spans[0].get("content") != row.get("sourceText"):
             raise SidecarError(-32001, "MinerU complex inline text needs manual review")
         spans[0]["content"] = row["text"]
-    if projection == 3:
+    if projection >= 3:
         # A rejected grid must not leak unstable OCR cell positions into the
         # output. Ask DocVortex for its source-image fallback, retaining edits
         # to independently bound captions and footnotes.
@@ -257,16 +275,15 @@ def rebuild(params):
             return verified_images[relative]
         warnings = set()
         with collect_pdf_diagnostics() as diagnostics:
-            if projection == 3:
+            if projection >= 3:
                 from pdf_render import render_original
-                grids = {(row["pageIndex"], row["blockIndex"]) for row in replacements if row.get("grid")}
-                rendered = render_original(document, asset_resolver, warnings, grids)
+                rendered = render_original(document, asset_resolver, warnings, translated_grids)
             else:
                 rendered = render_pdf(document, asset_resolver=asset_resolver, layout=PdfLayout.ORIGINAL)
     if missing_assets or any(item.code == "pdf_image_unavailable" for item in diagnostics):
         raise SidecarError(-32001, "MinerU PDF image could not be replayed")
     warning_pages = {}
-    if projection == 3:
+    if projection >= 3:
         from pdf_render import restore_line_art
         rotations = params.get("rotations", [])
         if (not isinstance(rotations, list) or any(not isinstance(pair, list) or len(pair) != 2 or

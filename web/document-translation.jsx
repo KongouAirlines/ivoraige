@@ -8,6 +8,7 @@ import { Button, ErrorBox, Icon, Select, status, useRemote } from './ui.jsx'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import { translationLanguages } from '../src/translation-languages.mjs'
 import { DocumentSegment } from './document-segment.jsx'
+import { continuedTable, DocumentTable } from './document-table.jsx'
 import { Workbench } from './project-document-review.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
 import './document-translation.css'
@@ -64,16 +65,32 @@ const failureReasons = {
   'context-echo': 'The model repeated context instead of translating this segment.',
 }
 const isFailed = decision => decision?.type === 'keepOriginal' && !!decision.reason && decision.reason !== 'not-needed'
-function SegmentWarning({ row }) {
+function SegmentWarning({ row, table }) {
   const { t, number, lang } = useLocale()
+  const next = useRef(0)
+  function locate(event) {
+    const cells = event.currentTarget.closest('article').querySelectorAll('.document-table-kept')
+    if (!cells.length) return
+    const cell = cells[next.current++ % cells.length]
+    cell.focus({ preventScroll: true })
+    cell.scrollIntoView?.({ block: 'center', inline: 'center' })
+  }
   const cells = /^Table cells kept the original text: (.+)$/.exec(row.warning)
   const page = row.unit.locator?.pageIndex
-  const locations = cells?.[1].replace(/R(\d+)C(\d+)/g, (_, r, c) =>
-    t('row {row}, column {column}', { row: number(Number(r)), column: number(Number(c)) }))
+  const paged = cells?.[1].startsWith('P')
+  const locations = cells?.[1].replace(/(?:P(\d+))?R(\d+)C(\d+)/g, (_, p, r, c) => {
+    const pos = { row: number(Number(r)), column: number(Number(c)) }
+    return p ? t('page {page}, row {row}, column {column}', { ...pos, page: number(Number(p)) })
+      : t('row {row}, column {column}', pos)
+  })
   const note = cells ? t('Check original values kept at {cells}. Count the header as row 1.',
     { cells: lang === 'zh-CN' ? locations.replaceAll(', ', '、') : locations }) : t(row.warning)
-  return <p className="direct-result-failure">{Number.isInteger(page) ?
-    t('Page {pages} · {note}', { pages: number(page + 1), note }) : note}</p>
+  return <p className="direct-result-failure">{Number.isInteger(page) && !paged ?
+    t('Page {pages} · {note}', { pages: number(page + 1), note }) : note}
+    {table?.kept.size > 0 && <Button variant="quiet" onClick={locate}>
+      {table.kept.size > 1 ? t('Find next kept value') : t('Find kept value')}
+    </Button>}
+  </p>
 }
 function chineseScript(code) {
   try {
@@ -342,7 +359,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     const article = [...(documentView.current?.querySelectorAll('article') ?? [])]
       .find(el => el.dataset.unitId === aroundUnitId) ?? documentView.current?.firstElementChild
     article?.scrollIntoView?.({ block: aroundUnitId ? 'center' : 'start' })
-    article?.querySelector('button.draft-text')?.focus({ preventScroll: true })
+    article?.querySelector('button.draft-text, .draft-table .draft-row-tools button')?.focus({ preventScroll: true })
   }, [page, shown, aroundUnitId, firstFailureOnPage, resultId, review])
   function focusFailure() {
     const segment = documentView.current?.querySelector('.direct-result-failed')
@@ -533,9 +550,10 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
         <div className="direct-result-table" ref={documentView}>
           {shown.items.map(row => {
             const { unit, text, decision, sourceText, readableText } = row
+            const table = editing === unit.id ? undefined : continuedTable(row)
             return <article key={unit.id}
             data-unit-id={unit.id} tabIndex={isFailed(decision) ? -1 : undefined} className={isFailed(decision) ? 'direct-result-failed' : undefined}>
-            {row.warning && <SegmentWarning row={row} />}
+            {row.warning && <SegmentWarning row={row} table={table} />}
             {isFailed(decision) && <div className="direct-result-failure">
               <span>{t('Segment {number} needs review', { number: number(unit.order + 1) })}
                 {' · '}{t(failureReasons[decision.reason] ?? 'Translation failed for this segment.')}</span>
@@ -544,16 +562,16 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
                 <Button variant="secondary" disabled={!canRetry} aria-label={t('Retry segment {number}', { number: number(unit.order + 1) })}
                   onClick={() => start(row.taskId, unit.id)}>{t('Retry this segment')}</Button>}
             </div>}
-            <pre data-label={t('Source')}
-              aria-label={t('Segment {number} source', { number: number(unit.order + 1) })}><span lang={document.language}>{sourceText ?? unit.sourceText}</span></pre>
-            {currentView ? <DocumentSegment row={row} targetLang={targetLang} sourceLang={document.language}
+            {!table && <pre data-label={t('Source')}
+              aria-label={t('Segment {number} source', { number: number(unit.order + 1) })}><span lang={document.language}>{sourceText ?? unit.sourceText}</span></pre>}
+            {currentView ? <DocumentSegment row={row} targetLang={targetLang} sourceLang={document.language} table={table}
               pdf={document.format === 'pdf'} editing={editing} canEdit={has('writeRevision')} onReview={openReview}
               onWorkspaceDirtyChange={onWorkspaceDirtyChange} onEdit={id => { rememberLanguage(targetLang); setEditing(id); setNotice(null) }}
               onClose={revision => {
                 setEditing(null)
                 if (revision) { setNotice({ saved: unit.order + 1 }); setExportTaskId('') }
                 retry()
-              }} /> :
+              }} /> : table ? <DocumentTable table={table} sourceLang={document.language} targetLang={targetLang} /> :
             <pre data-label={t('Translation')} aria-label={t('Segment {number} translation', { number: number(unit.order + 1) })}>
               <span lang={decision.type === 'keepOriginal' ? document.language : job.targetLang}>{readableText ?? text}</span>{decision.type === 'keepOriginal' &&
                 <span className="hint" lang={lang}>{decision.reason === 'not-needed' ? t(' (no translation needed)') : t(' (original kept)')}</span>}</pre>}
