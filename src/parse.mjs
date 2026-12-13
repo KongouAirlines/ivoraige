@@ -76,6 +76,10 @@ export class Parse extends Service {
       throw new KernelError('INVALID_ARGUMENT', 'Source adapter inputKinds must list supported input kinds')
     if (adapter.validateSourceLanguage !== undefined && typeof adapter.validateSourceLanguage !== 'function')
       throw new KernelError('INVALID_ARGUMENT', 'Source adapter validateSourceLanguage must be a function')
+    for (const method of ['reviewSource', 'inspectSourcePage']) {
+      if (adapter[method] !== undefined && typeof adapter[method] !== 'function')
+        throw new KernelError('INVALID_ARGUMENT', 'Source review hooks must be functions')
+    }
     if (adapter.shouldKeepOriginal !== undefined && typeof adapter.shouldKeepOriginal !== 'function')
       throw new KernelError('INVALID_ARGUMENT', 'Source adapter shouldKeepOriginal must be a function')
     if (adapter.recoverCandidate !== undefined && (typeof adapter.recoverCandidate !== 'function' ||
@@ -133,6 +137,21 @@ export class Parse extends Service {
     if (adapter.validateTranslation)
       revisionHook(adapter, 'validateTranslation', [binding, unit, recovery?.text ?? text])
     return recovery
+  }
+
+  reviewSource(binding, provenance, units) {
+    const empty = { issues: [], pageCount: 0, canInspect: false }
+    if (!this.adapters.has(binding.adapterId)) return empty
+    const adapter = this.validationAdapter(binding, provenance)
+    if (!adapter.reviewSource) return empty
+    const review = revisionHook(adapter, 'reviewSource', [binding, units, provenance.sourceCoverage])
+    return { ...review, canInspect: Boolean(adapter.inspectSourcePage && review.pageCount) }
+  }
+
+  async inspectSourcePage(binding, provenance, { page, region }, signal) {
+    const adapter = this.validationAdapter(binding, provenance)
+    if (!adapter.inspectSourcePage) throw new KernelError('COMPONENT_MISSING', 'Source page preview is unavailable')
+    return callAdapter(adapter, 'inspectSourcePage', [binding, { page, region, signal }])
   }
 
   shouldKeepOriginal(binding, unit, provenance = {}) {

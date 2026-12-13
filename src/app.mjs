@@ -16,6 +16,7 @@ import { Tasks } from './tasks.mjs'
 import { ProjectWorkflowHost } from './project-workflow-host.mjs'
 import { ProjectOperations } from './project-operations.mjs'
 import { ProjectTerms } from './project-terms.mjs'
+import { DocumentChecks } from './document-checks.mjs'
 import { ProjectTermsOperations } from './project-terms-operations.mjs'
 import { ProjectPdfOperations } from './project-pdf-operations.mjs'
 import { ProjectPdfTools } from './project-pdf-tools.mjs'
@@ -169,6 +170,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       await ctx.plugin(ProjectWorkflowHost)
       await ctx.plugin(ProjectOperations)
       await ctx.plugin(ProjectTermsOperations)
+      await ctx.plugin(DocumentChecks)
       if (pdfTools) {
         await ctx.plugin(ProjectPdfTools, pdfTools)
         await ctx.plugin(ProjectPdfOperations)

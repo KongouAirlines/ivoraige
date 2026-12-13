@@ -48,6 +48,12 @@ const send = result => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:req
 if (request.method === 'handshake') {send({protocolVersion:1,capabilities:{parse:['pdf'],rebuild:['pdf']}});continue;}
 if (request.method === 'configure') {send({});continue;}
 if (request.method === 'shutdown') {send(null);break;}
+if (request.method === 'inspectPage') {
+ const {page,region}=request.params;
+ send({png:page===2?'bad-data':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+   width:1,height:1,...(region ? {text:'42'} : {}),privatePath:request.params.path});
+ continue;
+}
 if (request.method === 'rebuild') {
  const output=Buffer.from('%PDF-1.4\\n'+request.params.replacements.map(row=>row.text).join('|')+'\\n%%EOF\\n');
  await writeFile(request.params.outputPath,output,{flag:'wx'});
@@ -974,6 +980,26 @@ function continuedPdf() {
     ],
   } }
 }
+
+test('MinerU review follows physical pages and never exposes storage paths or trusts changed resources', async t => {
+  const { app, docId, targetLang, table, calls } = await gridFixture(t, continuedPdf())
+  const { projectId } = app.records.getDocument(docId)
+  const ref = { docId, projectId }
+  const report = await app.operations.invoke('checkDocument', { ...ref, targetLang })
+  assert.equal(report.pageCount, 3)
+  assert.equal(report.canInspect, true)
+  const [issue] = report.items
+  assert.equal(issue.unitId, table.id)
+  assert.deepEqual(issue.region, [.1, .1, .9, .9])
+  assert.deepEqual(issue.more.map(({ page }) => page), [2, 3])
+  const inspect = (page, region) => app.operations.invoke('inspectSourcePage', { ...ref, page, region })
+  assert.deepEqual(Object.keys(await inspect(1)).sort(), ['apiVersion', 'height', 'png', 'width'])
+  assert.equal((await inspect(3, issue.region)).text, '42')
+  await assert.rejects(inspect(2), { code: 'UPSTREAM_FAILURE' })
+  await writeFile(app.records.record(docId).sourceBinding.sourcePath, 'modified test copy')
+  await assert.rejects(inspect(1), { code: 'PRECONDITION_FAILED' })
+  assert.deepEqual(calls, [])
+})
 
 test('MinerU v4 requires a chain of matching physical tables and lossless row joins', () => {
   const read = ({ pages, views, projection }) => projectStructured({

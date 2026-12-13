@@ -227,6 +227,12 @@ interface RagChunk {
 - 当前译稿和直接结果的单元列表可带 `warning`。提示与产生修订的任务检查点对应。表格可恢复时先保留不合格单元格的原值，重新校验通过再提交修订和任务提示。导出只读冻结文本，人工写入仍须直接通过校验。
 - `applyDirectTranslation` 检查所选项目、文档、成功的直接翻译任务及目标语言，只为没有普通修订且仍适用的译文建立机器草稿。保留 `copiedFromRevisionId`，不改变原任务和接受映射，不调用模型。重复应用不会重复新增修订。
 
+**译稿检查**　通过操作目录的 `POST /api/operations/{id}` 供所有者使用，均需 `projectId,docId`。不向 MCP 注册，不改已有任务、SSE、快照或导出参数。
+
+- `checkDocument` 再传 `targetLang,category?,cursor?,limit?`，默认 25、最多 100。返回 `total,counts,pageCount,canInspect,items,nextCursor?`。总数按提示项计，每项可含多个 `codes`。按类别码过滤，`segments` 可浏览全部可译段。单元项可带 `unitId,order,excerpt,translation?,values?,baseRevisionId,basisKey`。页项可有 `page,region?,more?`。页从 1 起，选区为原页左上角起的归一化 `[left,top,right,bottom]`。未提供适配器时文字检查独立可用，缺少精确定位时省略区域。
+- `inspectSourcePage` 再传 `page,region?`，返回 `png,width,height`。只有带选区时执行本机 OCR 并附 `text`。不接收客户端文件路径。无查看能力返回 `COMPONENT_MISSING`。
+- `suggestSegmentTranslation` 和 `saveSegmentCorrection` 再传 `unitId,targetLang,baseRevisionId,basisKey`，无普通修订时基准为 null。前者可带 `modelRef` 和代表整段的 `reading`，返回 `{text}`，不自动持久化。后者另传 `text`，按来源结构校验并返回 `{revision}`。基准修订或适用条件摘要不符时报 `CONFLICT`。保存沿用普通修订锁，不更新接受映射。
+
 **直接翻译的补译与覆盖**　使用相同文档、`targetLang`、`mode: "direct"` 和 `retryFailedFrom` 指向已完成且存在失败段的直接任务。创建新任务时沿用原模型、超时、提示词和术语，拒绝覆盖这些参数。CLI 为 `translate DOC --target-lang LANG --mode direct --retry-failed-from TASK`。MCP 使用 `translate` 和 `direct_translation_units_list`。补译的进度只计入本次处理段，结果包含沿用的成功段。
 
 - `coverage.total` 是已捕获单元总数，等于 `translated`（有译文）、`unchanged`（无需翻译）、`failed`（失败保留原文）、`excluded`（范围外非空）与 `empty`（空结构）之和。存在失败时可用 `firstFailureCursor` 和可选的 `nextFailureCursor` 跳到相应页，翻页保持相同的 `limit`。
@@ -434,6 +440,8 @@ resources：`ivoraige://docs/{docId}`、`ivoraige://docs/{docId}/units/{unitId}?
 通知：`{"method":"progress","params":{"stage","done","total"}}` → 映射为 `task.progress` 事件。
 
 MinerU 插件沿用协议版本 1 的 `handshake → configure → parse/rebuild → shutdown` 与同一进程/取消边界。`handshake.capabilities` 声明 `parse:["pdf"]` 和 `rebuild:["pdf"]`；`configure` 核对本地 MinerU 4.0.10 与决定保存结构的 DocVortex 0.6.21，设置 Hugging Face/Transformers 离线开关并在 Python 层拦截常用 socket 入口，不自动安装或下载权重；这些措施不保证阻断所有网络路径，也不是操作系统级网络沙箱。其 `parse` 使用 `options:{outputDir,tier,ocrMode,ocrTier?}`，`outputDir` 是宿主为单次导入创建的临时目录。响应中的 `doc:{engineVersion,schema,schemaVersion,projectionVersion?,pagePlan?}` 是**该插件的私有已保存结果引用确认**，不是 BabelDOC 的 `ParsedDoc`，也不能直接作为通用 IR；Node 来源插件核对响应与已保存 MiddleJson 的 producer 版本后读取 `outputDir` 的完整 `middle_json.json`、`structured_content.json`、`markdown.md`、原件与 `images/`，检查块身份，再投影通用 units 和资源清单。成功持久化后，插件将其转入按 store 隔离的受管目录；失败/取消只在 sidecar 子进程确认退出后清理本次临时目录。资源完整性与受管路径在来源插件边界校验。
+
+**MinerU 原页检查**　同一配置后的私有方法 `inspectPage({path,sha256,page,rotation?,region?})` 从经验证的来源目录读取 source.pdf 或 repaired.pdf。旋转按已保存的页计划。校对区两边至少占页面 0.5%。返回不含路径的 PNG Base64、像素宽高（最长边 1350）及可选的选区文本（最多 32768 个字符）。校对图禁用批注。导出适配器在生成成品后可附加 `pdf_layout_small_text`、`pdf_layout_text_overlap`、`pdf_layout_image_text`、`pdf_layout_outside_page`、`pdf_inspection_partial`，沿用零基 warningPages。诊断不可用不改变已生成文件。
 
 **MinerU 新导入**　可选的 `ocrTier:"basic"` 只用于显式 OCR 或按页选定的 OCR 路径，省略时沿用 `tier`。插件生成投影 3 或 4 时，响应同时声明对应的 `projectionVersion` 和 `pagePlan`，存档的 `projection.json` 保存同一计划与按源页、块、子项物理位置索引的可编辑内容。计划使用零起始页号，包含 `ocr`、`uncertain`、`scripts`、可选的 `deskewed`、`unconfirmed`、`tagged`、`overlap`、`rotations:[[pageIndex,absoluteDegrees],...]`、`normalized`、`repaired`。`rotations` 的绝对角度取 0、90、180、270。`deskewed` 是 `ocr` 的子集，表示导入时已在临时副本中纠偏的纯扫描页。排版读取保存的块和插图，不再次校正。`unconfirmed` 表示大图内可能有正文，补识别无法确认时保留首次解析的页号，与 `ocr` 不相交。`tagged` 表示对照带标签原件调整了分栏或插图的页，`overlap` 表示仍有疑似跨栏重叠的页。二者可同时标记同一页，均与 `ocr` 不相交。插件确认页号范围、唯一性、受管文件清单和计划的一致性。结构修复副本 `repaired.pdf` 仅在 `repaired` 为真时存在。原件始终为 `source.pdf`。按页策略用 `parseOptions.preparation` 区分缓存。新导入默认 `pages-v2`，有 `tagged` 或 `overlap` 页时使用 `pages-v3`。选项另存非空的 `unconfirmed`、`tagged`、`overlap` 列表，避免后续成功补识别或调整分栏时复用不完整的缓存。包括 `pages-v1` 在内的旧来源不重写。无法读取的加密件、无法确认页树的损坏件及缺少修复组件分别传递固定原因 `locked`、`damaged`、`repair-unavailable`。
 
