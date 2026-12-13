@@ -240,7 +240,7 @@ test('reading, editing, review, selective retry and download share one saved tra
   const second = () => page.doc.querySelector('button[aria-label="第 2 段译文"]')
   await until(() => second()?.textContent.includes('点击填写译文'))
   await press('翻译全文')
-  await until(() => find('仅重试失败段'))
+  await until(() => find('补译全部失败段'))
   assert.deepEqual(calls, ['Wind.', 'Rain.', 'Rain.', 'Snow.'])
   const first = () => page.doc.querySelector('button[aria-label="第 1 段译文"]')
   first().click()
@@ -249,10 +249,11 @@ test('reading, editing, review, selective retry and download share one saved tra
   Object.getOwnPropertyDescriptor(page.window.HTMLTextAreaElement.prototype, 'value').set.call(editor, '起风了。')
   editor.dispatchEvent(new page.window.Event('input', { bubbles: true }))
   assert.equal(find('导出当前译稿').disabled, true)
-  assert.equal(find('仅重试失败段').disabled, true)
+  assert.equal(find('补译全部失败段').disabled, true)
+  assert.equal(find('补译这一段').disabled, true)
   await press('保存')
   await until(() => first()?.textContent.includes('起风了。'))
-  await press('仅重试失败段')
+  await press('补译全部失败段')
   await until(() => second()?.textContent.includes('译文 Rain.'))
   assert.deepEqual(calls, ['Wind.', 'Rain.', 'Rain.', 'Snow.', 'Rain.'])
   const url = page.window.location.hash
@@ -276,6 +277,49 @@ test('reading, editing, review, selective retry and download share one saved tra
   await until(() => reopened.doc.querySelector('.draft-text')?.textContent.includes('起风了。'))
   assert.equal(calls.length, 5)
   assert.ok(!reopened.reads.some(url => url.includes('direct-translations')))
+})
+
+test('one click retries all original groups across pages, without looping on another rejection', async t => {
+  const f = await fixture(t)
+  const calls = [], rejected = new Set(['First.', 'Last.'])
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    translate({ basis: { sourceText } }) {
+      calls.push(sourceText)
+      if (rejected.has(sourceText))
+        throw new KernelError('UPSTREAM_FAILURE', 'Echo', { stage: 'model', diagnostic: 'context-echo' })
+      return { text: '译文 ' + sourceText, modelId: 'local-test' }
+    }
+  }
+  await f.app.ctx.plugin(Model)
+  const { id: projectId } = await f.app.records.createProject('Retries')
+  const lines = ['First.', ...Array.from({ length: 49 }, (_, i) => 'Other paragraph ' + i), 'Last.']
+  const { document: doc } = await f.app.records.importDocument({ format: 'txt', content: lines.join('\n\n') },
+    { projectId, language: 'en' })
+  const params = { docId: doc.id, mode: 'careful', targetLang: 'zh-CN', fillMissing: true }
+  const { taskId } = await f.app.operations.invoke('translate', params)
+  await f.app.tasks.wait(taskId)
+  const offset = calls.length
+  await pair(f)
+  const { doc: page } = f.mount('#/projects/' + projectId + '/documents/' + doc.id, { liveEvents: true })
+  const button = label => [...page.querySelectorAll('button:not(:disabled)')].find(el =>
+    el.getAttribute('aria-label') === label || el.textContent.trim() === label)
+  const press = async label => (await until(() => button(label))).click()
+  const draft = () => f.app.records.getCurrentTranslation(doc.id, { targetLang: params.targetLang })
+  await press('下一页')
+  await press('补译第 51 段')
+  await until(() => draft().retryGroups.length === 2 && button('补译全部失败段'))
+  assert.deepEqual(calls.slice(offset), ['Last.', 'Last.'])
+  assert.equal(draft().items[0].taskId, taskId)
+  rejected.delete('Last.')
+  await press('补译全部失败段')
+  await until(() => page.querySelector('[aria-label="第 51 段译文"]')?.textContent.includes('译文 Last.'))
+  assert.deepEqual(calls.slice(offset + 2), ['First.', 'First.', 'Last.'])
+  assert.equal(draft().coverage.failed, 1)
+  rejected.clear()
+  await press('补译全部失败段')
+  await until(() => draft().coverage.failed === 0 && !page.querySelector('.direct-coverage-failed'))
+  assert.deepEqual(calls.slice(offset + 5), ['First.'])
 })
 
 test('real project documents keep ownership and data while retired routes serve no workbench', async t => {

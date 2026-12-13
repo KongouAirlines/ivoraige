@@ -294,8 +294,15 @@ class ContentTest(unittest.TestCase):
     def test_table_checks(self):
         self.assertTrue(same_cell("29 Oct", "10月29日"))
         self.assertTrue(same_cell("7 January 2025", "2025 年 1 月 7 日"))
+        self.assertTrue(same_cell("6 February 2026", "2026-02-06"))
+        self.assertTrue(same_cell("6 Feb 2026", "2026/2/6"))
+        self.assertTrue(same_cell("2024-02-29", "2024年2月29日"))
+        self.assertTrue(same_cell("2024年2月29日", "29 February 2024"))
         self.assertTrue(same_cell("Level −0.30", "水位 −0.30"))
         for before, after in (("29 Oct", "11月29日"), ("29 Oct 2024", "10月29日"), ("007", "7"),
+                              ("6 February 2026", "02/06/2026"), ("6 Feb 2026", "2026-06-02"),
+                              ("6 Feb 2026", "2026-02/06"), ("29 Feb 2025", "2025-02-29"),
+                              ("6 Feb", "2026-02-06"), ("1.460", "1.46"), ("1.460 m", "1.46 m"),
                               ("−0.30 m", "0.30 米"), ("A-1", "站-1"), ("A", "乙"), ("", "0"), ("", "插入"),
                               ("Header", ""), ("---", "--"), ("1:06", "01:06")):
             self.assertFalse(same_cell(before, after))

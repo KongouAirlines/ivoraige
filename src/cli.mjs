@@ -20,7 +20,7 @@ MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is
 Host: host state|drain|exit|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
 Components: status, catalog, install, local --path MANIFEST, task ID, cancel ID
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
-Fill a document draft: translate DOC --target-lang LANG --mode careful --fill-missing [--retry-failed-from TASK]
+Fill a document draft: translate DOC --target-lang LANG --mode careful --fill-missing [--retry-failed-from TASK [--units ID,...]]
 Read saved translations: units DOC --target-lang LANG --view current
 Frozen task result: translate DOC --target-lang LANG --mode direct
 Retry only failed segments: translate DOC --target-lang LANG --mode direct --retry-failed-from TASK

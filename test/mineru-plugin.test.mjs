@@ -897,6 +897,121 @@ test('MinerU v3 validates editable spans and table cells before persistence and 
   }), { code: 'PRECONDITION_FAILED' })
 })
 
+const grid = rows => [rows[0], rows[0].map(() => '---'), ...rows.slice(1)]
+  .map(row => '| ' + row.join(' | ') + ' |').join('\n')
+
+async function gridFixture(t) {
+  const dir = await fixture(t), rich = complexPdf()
+  const rows = [['Date', 'Count', 'Level', 'Status'], ['6 February 2026', '007', '1.460 m', 'Clear'],
+    ['29 Oct', '008', '2.750 m', 'Check']]
+  rich.pages[0].blocks[3].content[0].content = '<table>' +
+    rows.map(row => '<tr>' + row.map(cell => '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</table>'
+  rich.projection.items['0/3'].text = grid(rows)
+  const store = join(dir, 'db.sqlite')
+  const config = { directory: join(dir, 'mineru-data'), command: process.execPath,
+    runner: await fakeRunner(dir, { rich }), ocrTier: 'basic' }
+  async function open() {
+    const app = await createFixtureApp(t, { store })
+    await app.ctx.plugin(MinerUSource, config)
+    return app
+  }
+  const app = await open()
+  const calls = []
+  let answer
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    translate({ basis: { sourceText } }) {
+      if (sourceText !== grid(rows)) return { text: '译' + sourceText }
+      calls.push(sourceText)
+      return { text: answer }
+    }
+  }
+  await app.ctx.plugin(Model)
+  const { id: projectId } = await app.records.createProject('Tables')
+  const imported = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
+    contentBase64: pdf.toString('base64'), language: 'en', projectId })
+  const { id: docId } = (await app.tasks.wait(imported.taskId)).result.document
+  const targetLang = 'zh-CN'
+  const table = app.records.listUnits(docId, { targetLang }).find(unit => unit.locator.grid)
+  const translated = grid([['日期', '数量', '水位', '状态'], ['2026-02-06', '007', '1.460 m', '正常'],
+    ['10月29日', '008', '2.750 m', '核对']])
+  const run = async (text, options = { mode: 'careful', fillMissing: true }) => {
+    answer = text
+    const { taskId } = await app.operations.invoke('translate', { docId, targetLang, ...options })
+    const task = await app.tasks.wait(taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    return task
+  }
+  const read = async (owner = app) => (await owner.operations.invoke('listUnits', {
+    docId, targetLang, view: 'current',
+  })).items.find(item => item.unit.id === table.id)
+  return { app, open, calls, docId, targetLang, table, run, read, translated }
+}
+
+test('MinerU recovers invalid cells before freezing the draft and exposes their positions', async t => {
+  const { app, open, calls, docId, targetLang, table, run, read, translated } = await gridFixture(t)
+  const wrong = translated.replace('007', '7').replace('1.460 m', '1.46 m').replace('2.750 m', '2.750 km')
+  const task = await run(wrong)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(task.warnings, ['Segment 3: Table cells kept the original text: R2C2, R2C3, R3C3'])
+  const draft = await read()
+  assert.equal(draft.text, translated)
+  assert.equal(draft.decision.status, 'draft')
+  assert.match(draft.warning, /R2C2, R2C3, R3C3/)
+  assert.equal(app.records.listRevisions(table.id, { targetLang }).length, 1)
+  assert.equal(app.records.getCurrentTranslation(docId, { targetLang }).coverage.failed, 0)
+  const options = { contentMode: 'current-translation', targetLang, outputs: ['pdf', 'md', 'json'].map(format => ({ format })) }
+  const { taskId, snapshotId } = await app.tasks.exportDocument(docId, options)
+  const result = await app.tasks.wait(taskId)
+  assert.equal(result.state, 'succeeded', result.error?.message)
+  assert.equal(result.stats.llmCalls, 0)
+  assert.equal(result.artifacts.length, 3)
+  for (const item of result.artifacts) {
+    assert.equal(item.snapshotId, snapshotId)
+    const file = await readFile(item.path, 'utf8')
+    assert.match(file, /2026-02-06 \| 007 \| 1\.460 m \| 正常/)
+    assert.match(file, /10月29日 \| 008 \| 2\.750 m \| 核对/)
+    assert.doesNotMatch(file, /2\.750 km/)
+  }
+  await app.dispose()
+  const reopened = await open()
+  assert.equal((await read(reopened)).warning, draft.warning)
+  const put = text => reopened.records.writeRevision(table.id, { targetLang, text, baseRevisionId: draft.decision.revisionId })
+  for (const text of [wrong, translated.replace('2026-02-06', '02/06/2026'),
+    translated.replace('2026-02-06', '2026-06-02'), translated.replace('2026-02-06', '2026-02/06')]) {
+    await assert.rejects(put(text), { code: 'PRECONDITION_FAILED' })
+  }
+  await put(translated.replace('正常', '已检查'))
+  assert.equal((await read(reopened)).warning, undefined)
+  const replay = await reopened.exporter.exportDocument(docId, { ...options, snapshotId })
+  assert.match(await readFile(replay.artifacts.find(item => item.format === 'pdf').path, 'utf8'), /正常/)
+  assert.equal(calls.length, 1)
+})
+
+test('MinerU retains unsafe grids, rejects shifted values and preserves unambiguous dates', async t => {
+  const { app, calls, docId, targetLang, table, run, translated } = await gridFixture(t)
+  const direct = { mode: 'direct' }
+  for (const invalid of [translated.replace('日期', '日期 | 年'), translated.replace('---', '--'),
+    translated.replace('007', '008').replace('10月29日 | 008', '10月29日 | 007'),
+    translated.replace('2026-02-06', '10月29日').replace('10月29日 | 008', '2026年2月6日 | 008'),
+    translated.replace('日期 | 数量', 'Count | Date'),
+    translated.replace('正常', '<f1>正常'), translated.split('\n').slice(0, -1).join('\n')]) {
+    const offset = calls.length
+    const task = await run(invalid, direct)
+    assert.equal(calls.length - offset, 2)
+    const row = app.records.getDirectTranslation(docId, task.id).items.find(item => item.unit.id === table.id)
+    assert.equal(row.decision.reason, 'placeholder-mismatch')
+    assert.equal(row.text, table.sourceText)
+  }
+  const task = await run(translated.replace('2026-02-06', '2026-06-02'), direct)
+  const row = app.records.getDirectTranslation(docId, task.id).items.find(item => item.unit.id === table.id)
+  assert.equal(row.text, translated.replace('2026-02-06', '6 February 2026'))
+  assert.equal(row.warning, 'Table cells kept the original text: R2C1')
+  const good = await run(translated)
+  assert.equal(good.warnings, undefined)
+  assert.equal(app.records.getCurrentTranslation(docId, { targetLang }).items[table.order].text, translated)
+})
+
 test('MinerU v3 rejects invalid page positions, inconsistent OCR and plan disagreement', async t => {
   for (const mismatch of ['disagreement', 'range', 'duplicate', 'unscanned', 'tagged', 'overlap']) {
     const dir = await fixture(t)

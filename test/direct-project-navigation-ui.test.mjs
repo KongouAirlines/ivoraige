@@ -18,7 +18,7 @@ async function until(read) {
   assert.fail('Project direct-translation state was not reached')
 }
 function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLanguage = 'en', historicalFormat, directHistory = [],
-  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage } = {}) {
+  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage, taskDetails } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -89,7 +89,10 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
         unit: reviewUnits[0], text: '旧的冻结译文。', decision: { type: 'replace' },
       }],
     })
-    if (path === '/api/projects/project.a/tasks/translation.1') return reply({ task: { ...run, state } })
+    if (path === '/api/projects/project.a/tasks/translation.1') {
+      if (taskDetails) await taskDetails
+      return reply({ task: { ...run, state } })
+    }
     if (path === '/api/tasks/translation.1/resume') { state = 'succeeded'; return reply({}) }
     if (path === '/api/documents/book/direct-translations/translation.1/units' && directPage)
       return reply(directPage(new URL(String(url), 'http://localhost').searchParams))
@@ -363,6 +366,20 @@ for (const targetLanguage of ['ja', 'zh-CN']) {
   })
 }
 
+test('the top review link retains a historical selection while details are pending', async t => {
+  const gate = Promise.withResolvers()
+  const run = { ...translation, targetLang: 'ja' }
+  const { doc, writes, reads } = mount(t, prefix, 'succeeded', { run, directHistory: [run], taskDetails: gate.promise })
+  try {
+    await until(() => reads.includes('/api/projects/project.a/tasks/translation.1'))
+    const link = doc.querySelector('.project-document-links a[href*="/review"]')
+    assert.equal(link.hash, prefix + '/review?task=translation.1')
+    link.click()
+  } finally { gate.resolve() }
+  await until(() => doc.querySelector('textarea[aria-label="译文编辑"]')?.lang === 'ja')
+  assert.deepEqual(writes, [])
+})
+
 test('both review links and legacy bookmarks use the project task language even with a stale target', async t => {
   const run = { ...translation, targetLang: 'ja' }
   const { doc, writes, window } = mount(t, prefix, 'succeeded', { run, directHistory: [run] })
@@ -370,7 +387,8 @@ test('both review links and legacy bookmarks use the project task language even 
   assert.equal(doc.querySelector('.direct-document-identity h1').textContent, document.title)
   await until(() => doc.querySelector('.direct-result-table article pre'))
   const pair = [...doc.querySelectorAll('.direct-result-table article:first-child pre')]
-  assert.deepEqual(pair.map(el => el.lang), ['en', 'ja'])
+  assert.deepEqual(pair.map(el => el.lang), ['', ''])
+  assert.deepEqual(pair.map(el => el.querySelector('span').lang), ['en', 'ja'])
   assert.deepEqual(pair.map(el => el.dataset.label), ['原文', '译文'])
   const header = doc.querySelector('.project-document-links a[href*="/review"]')
   assert.equal(header.hash, prefix + '/review?task=translation.1&target=ja')
@@ -495,6 +513,8 @@ test('older keepOriginal decisions without reasons retain the original-kept labe
   }) })
   await until(() => doc.querySelector('[aria-label="第 1 段译文"]'))
   assert.match(doc.querySelector('[aria-label="第 1 段译文"]').textContent, /保留原文/)
+  assert.equal(doc.querySelector('[aria-label="第 1 段译文"] span').lang, 'en')
+  assert.equal(doc.querySelector('[aria-label="第 1 段译文"] .hint').lang, 'zh-CN')
   assert.equal(doc.querySelector('.direct-result-failure'), null)
   assert.equal(doc.querySelector('.direct-coverage'), null)
 })

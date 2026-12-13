@@ -27,3 +27,13 @@
 - `npm run check:ui` 通过 37 项，属于上述测试的子集。`python3 -m unittest discover -s sidecars/babeldoc -p test_server.py` 通过 44 项。
 - `npm run smoke:package` 通过独立安装、数据备份和重装、持久化、冻结输出、MCP 与静态界面检查。强制离线运行时临时 npm 缓存为空，改用正常的隔离安装后通过。
 - 真实模型小样只确认连接和读写流程。长文质量、真实 PDF 排版、跨平台桌面体验及进程崩溃时远程请求是否已执行仍未验证。已保存译稿可恢复，尚未保存的输入不具备崩溃恢复保证。
+
+## 按段补译与跨页恢复
+
+2026-12-14 在 macOS arm64、Node 26.13.0、npm 11.21.3 和 Chrome 158 上检查 [#119](https://github.com/KongouAirlines/ivoraige/pull/119) 的 `codex/0.1.x-unattended-translation` 分支。沿用 W02 项目修订和任务，不改变历史直接任务的整组补译语义。接口见[翻译与编辑](../../../requirements/v2.0/03_API-protocol_v2.0.md#32-翻译与编辑)。
+
+- [内核](../../../../test/current-translation.test.mjs)使用临时 SQLite 和受控模型。A、B 同时失败，选 B 只向模型发送 B。第二次失败后沿用旧任务选 B 会在受理前被拒绝。重新打开后选新任务可以只补 B。成功修订、人工修改及原快照保持不变。
+- [真实宿主的界面测试](../../../../test/project-recovery-ui.test.mjs)让第 1 和 51 段失败，单独补末段又失败。点击一次批量补译，按两组原任务依次处理，第 1 段再次失败时没有循环。页面按点击时的任务编号提交各组。离开页面后只继续已启动的任务。
+- Chrome 158 在中英文、明暗主题和 390、760、761、1440 CSS px 下，补译操作高度 44 px，页面和阅读区没有横向溢出。另测 390 px 强制颜色及减少动态。编辑时两个补译按钮禁用。用键盘触发第 2 段补译，再补全部失败段，保留第 4 段手改和第 3 段机译，导出时请求数不变。中英文 390 与 1440 px 下均能看到[表格修复提示](mineru-complex-pdf-0.1.x.md#单元格恢复与日期)。
+- [历史任务回归](../../../../test/direct-project-navigation-ui.test.mjs)延迟任务详情后，从顶部进入审阅仍定位到日语译文，未写入修订。界面标签与正文分别声明语言。没有实测读屏器播报和原生桌面控件。
+- 加入插件恢复边界用例后，`npm test` 通过 1,087 项，跳过 21 项，失败 0 项。`npm run check:ui` 通过 38 项，属于完整回归子集。`npm run smoke:package` 通过独立安装、备份重装、设置、快照、MCP 与静态视图检查。

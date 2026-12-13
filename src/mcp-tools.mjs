@@ -15,7 +15,7 @@ const aliases = {
   writeRevision: ['unit_update', 'Save a human revision using its baseRevisionId.'],
   acceptRevision: ['revision_accept', 'Accept a revision using expectedAcceptedRevisionId.'],
   unaccept: ['unit_unaccept', 'Remove acceptance using expectedAcceptedRevisionId.'],
-  translate: ['translate', 'Use mode careful with fillMissing true to translate only empty segments into editable drafts. This and direct mode retry rejected segments once before keeping source text. Set retryFailedFrom to retry only unresolved failures. May incur model usage.'],
+  translate: ['translate', 'Use mode careful with fillMissing true to translate only empty segments into editable drafts. This and direct mode retry rejected segments once before keeping source text. Set retryFailedFrom to retry unresolved failures of one task. For draft retries only, pass unitIds to select specific failed segments. May incur model usage.'],
   exportDocument: ['export', 'Export source (no targetLang), current-translation (saved drafts and edits), accepted-translation (accepted only) or direct-translation (pinned translationTaskId). Translations require targetLang. Reuse a matching snapshotId for exact replay. No model calls.'],
   listArtifacts: ['artifacts_list', 'List saved artifacts.'],
   listArtifactCleanup: ['artifact_cleanup_list', 'List pending or failed managed-file cleanups.'],

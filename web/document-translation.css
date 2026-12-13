@@ -27,7 +27,10 @@
 .direct-result-table article { display: grid; grid-template-columns: minmax(0, 1fr); border-bottom: 1px solid var(--border); }
 .direct-result-table article.direct-result-failed { border-inline-start: 3px solid var(--danger); padding-inline-start: 12px; }
 .direct-result-table article:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
-.direct-result-failure { grid-column: 1 / -1; color: var(--danger); margin: 12px 0 0; font: 500 var(--ui-small-label)/1.45 var(--ui); }
+.direct-result-failure {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
+  gap: 6px 12px; flex-wrap: wrap; color: var(--danger); margin: 12px 0 0; font: 500 var(--ui-small-label)/1.45 var(--ui);
+}
 .direct-result-table pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

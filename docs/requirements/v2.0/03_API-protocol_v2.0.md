@@ -221,8 +221,10 @@ interface RagChunk {
 **当前译稿**　能力 `current-translation` 启用以下增量。无 `view` 的单位列表、既有任务、修订锁、SSE 事件形状及默认导出模式保持原义。
 
 - `listUnits` 的 `view: "current"` 返回当前语言的最新普通修订，必要时回退到已接受修订。每项带 `unit`、可编辑的 `text`、`decision`，按需返回 `origin`、`outdated`、保留原文的 `taskId` 和来源适配器提供的 `sourceText`、`readableText`。未翻译项标为 `{type:"missing"}`，其原文仅供阅读。覆盖总数在下述五项外另计 `missing` 与 `outdated`，失效修订不重复计入 `translated`。指定 `aroundUnitId` 时返回该段所在页，不允许同时提供游标。未知段落返回 `NOT_FOUND`。
-- `mode: "careful", fillMissing: true` 禁止传 `unitIds`。只选择空白段以及未完成任务遗留、没有单独补译入口的失败段。并发保存时优先保留仍适用的同段修订。任务检查点与普通草稿一起写入，接受映射不变。对不合格响应沿用直接翻译的一次额外尝试和原文保留规则。凭据或传输失败仍会中止任务。
+- `mode: "careful", fillMissing: true` 在没有 `retryFailedFrom` 时禁止传 `unitIds`。只选择空白段以及未完成任务遗留、没有单独补译入口的失败段。并发保存时优先保留仍适用的同段修订。任务检查点与普通草稿一起写入，接受映射不变。对不合格响应沿用直接翻译的一次额外尝试和原文保留规则。凭据或传输失败仍会中止任务。
 - `retryGroups` 按已完成的补空白任务返回 `{taskId,count}`。补译时将 `retryFailedFrom` 设为该编号，传相同模式、标记和语言，沿用原模型、提示词及术语，跳过已经手改或成功补译的段落。没有可处理的段落返回 `PRECONDITION_FAILED`。
+- 宿主声明 `draft-segment-retry` 时，补空白任务的补译请求可再传 `unitIds`（非空、无重复）。受理时每一项必须仍是该文档、目标语言和原任务的未修复失败段。任一不符即整体拒绝，返回 `PRECONDITION_FAILED`，不发模型请求。省略时处理该组全部剩余失败段。CLI 可用 `translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-from TASK --units ID`，MCP 使用相同的 `unitIds`。直接翻译继续拒绝选段。
+- 当前译稿和直接结果的单元列表可带 `warning`。提示与产生修订的任务检查点对应。表格可恢复时先保留不合格单元格的原值，重新校验通过再提交修订和任务提示。导出只读冻结文本，人工写入仍须直接通过校验。
 - `applyDirectTranslation` 检查所选项目、文档、成功的直接翻译任务及目标语言，只为没有普通修订且仍适用的译文建立机器草稿。保留 `copiedFromRevisionId`，不改变原任务和接受映射，不调用模型。重复应用不会重复新增修订。
 
 **直接翻译的补译与覆盖**　使用相同文档、`targetLang`、`mode: "direct"` 和 `retryFailedFrom` 指向已完成且存在失败段的直接任务。创建新任务时沿用原模型、超时、提示词和术语，拒绝覆盖这些参数。CLI 为 `translate DOC --target-lang LANG --mode direct --retry-failed-from TASK`。MCP 使用 `translate` 和 `direct_translation_units_list`。补译的进度只计入本次处理段，结果包含沿用的成功段。

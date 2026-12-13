@@ -110,7 +110,7 @@ export class Tasks extends Service {
       let modelAdmission
       if (options.retryFailedFrom !== undefined) {
         if (!(options.mode === 'direct' || options.mode === 'careful' && options.fillMissing) ||
-            modelRef !== undefined || timeoutMs !== undefined || options.unitIds !== undefined ||
+            modelRef !== undefined || timeoutMs !== undefined || (options.unitIds !== undefined && !options.fillMissing) ||
             options.promptTemplateId !== undefined || workflowAttempt !== undefined)
           throw new KernelError('INVALID_ARGUMENT', 'Retry uses the original run without overrides')
         const parent = this.records.getTask(options.retryFailedFrom)

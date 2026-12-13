@@ -101,6 +101,10 @@ P02 首次启用该区分：省略 `contentMode` 的旧快照按 `accepted-trans
 
 W02 项目文档在宿主声明 `current-translation` 后，默认展示同一文档和目标语言的最新普通修订，缺少最新修订时取已接受修订。阅读、审校、补空白与导出共享同一份译文。使用 `mode: careful` 和 `fillMissing: true` 只翻译空白段。已有修订留在原处，任务受理后并发保存的修订优先。机器草稿可以导出，只有已接受且经适用性检查的修订才参与跨段复用。读取覆盖数和按段保存仍分别使用 `listUnits` 和 `writeRevision`，后者继续校验 `baseRevisionId`。
 
+在声明 `draft-segment-retry` 的宿主，`careful + fillMissing + retryFailedFrom` 可选传非空且无重复的 `unitIds`，限定本次补译范围。受理事务以当前失败记录核对归属，不能覆盖原任务的模型、提示词和术语。批量操作按最初选中的任务组依次提交，不追踪本轮新产生的失败。
+
+来源插件可选提供同步 `recoverCandidate(binding, unit, text)`。仅在补空白或直接任务生成候选后调用。无修复时返回 `undefined`，修复后返回 `{ text, warning }`。宿主按原绑定执行 `validateTranslation`，通过后把修订与已有任务警告一起提交。警告只给出位置，不记录被拒绝的内容。人工编辑、接受、复用和冻结回放不执行候选修复。缺少该钩子的插件保持原校验路径。
+
 `contentMode: current-translation` 冻结每段修订编号及当时的草稿或采纳状态，已明确保留原文的段落按原文回放。尚未翻译或条件变化的段落阻止创建快照。省略模式的旧调用继续按已接受版本导出。历史直接翻译需要带项目、文档、任务和语言的显式 `applyDirectTranslation` 才会复制成普通草稿，且只补空白段。写入新任务、复制来源或新快照前启用 [Records v8](../../plan/0.1.x/migration-distribution.md)。服务未声明此能力时，项目文档页保留原有直接翻译入口。
 
 直接翻译 `mode: direct` 生成与任务绑定的全文结果，不更新草稿或接受映射。每个可译单元都要有本次修订或明确的原文保留决定。来源适配器可通过同步的 `shouldKeepOriginal(binding, unit)` 判断有充分依据的数值和公式。当前译稿也用同一判断识别无需翻译的内容，手工填写或从旧结果填空后无需再为数值和公式启动任务。没有该能力、缺少旧绑定版本信息或已有适用术语时不自动跳过。来源绑定校验始终有效。

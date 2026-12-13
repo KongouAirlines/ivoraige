@@ -148,6 +148,45 @@ test('gap filling preserves edits and accepted units, tolerates bad candidates a
   assert.equal(f.calls.length, 6)
 })
 
+test('a targeted retry is bound to the current failure, never a stale, edited or unrelated segment', async t => {
+  const f = await fixture(t, ['Alpha.', 'Beta.', 'Good.', 'Edited.'])
+  f.rejected.add('Alpha.').add('Beta.')
+  const task = await f.run()
+  const { items } = await f.page()
+  const [a, b, good, edited] = items.map(row => row.unit.id)
+  await f.edit(items[3], '人工修改')
+  const frozen = await f.render()
+  const retry = { retryFailedFrom: task.id, unitIds: [b] }
+  const start = f.calls.length
+  for (const unitIds of [[], [b, b]]) {
+    await assert.rejects(f.run({ ...retry, unitIds }), { code: 'INVALID_ARGUMENT' })
+  }
+  for (const unitIds of [[good], [edited], [a, good], ['elsewhere']]) {
+    await assert.rejects(f.run({ ...retry, unitIds }), { code: 'PRECONDITION_FAILED' })
+  }
+  await assert.rejects(f.run({ unitIds: [b] }), { code: 'INVALID_ARGUMENT' })
+  await assert.rejects(f.run({ ...retry, targetLang: 'ja' }), { code: 'PRECONDITION_FAILED' })
+  await assert.rejects(f.run({ ...retry, promptTemplateId: 'override' }), { code: 'INVALID_ARGUMENT' })
+  assert.equal(f.calls.length, start)
+  const rejected = await f.run(retry)
+  assert.deepEqual(rejected.unitIds, [b])
+  assert.deepEqual(f.calls.slice(start), ['Beta.', 'Beta.'])
+  assert.deepEqual((await f.page()).retryGroups, [{ taskId: task.id, count: 1 }, { taskId: rejected.id, count: 1 }])
+  await assert.rejects(f.run(retry), { code: 'PRECONDITION_FAILED' })
+  await f.restart()
+  f.rejected.clear()
+  const retried = await f.run({ retryFailedFrom: rejected.id, unitIds: [b] })
+  assert.equal(retried.progress.total, 1)
+  assert.equal(retried.stats.llmCalls, 1)
+  const page = await f.page()
+  assert.deepEqual(page.items.map(row => row.text), ['Alpha.', '译：Beta.', '译：Good.', '人工修改'])
+  assert.equal(page.items[2].decision.revisionId, items[2].decision.revisionId)
+  await f.edit(page.items[0], '手改 A')
+  await assert.rejects(f.run({ retryFailedFrom: task.id, unitIds: [a] }), { code: 'PRECONDITION_FAILED' })
+  assert.deepEqual(f.calls.slice(start), ['Beta.', 'Beta.', 'Beta.'])
+  assert.equal((await f.render({ snapshotId: frozen.snapshotId })).md, frozen.md)
+})
+
 test('a fill in progress yields to concurrent edits and resumes from committed ordinary revisions', async t => {
   const f = await fixture(t)
   const { items } = await f.page()

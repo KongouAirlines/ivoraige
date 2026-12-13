@@ -43,19 +43,31 @@ const bundleOf = (root, storePath, sourceDigest, parseOptions) =>
     ...parseOptions, engineVersion: ENGINE_VERSION }))}`)
 const fail = (code, message) => { throw new KernelError(code, message) }
 const months = 'January February March April May June July August September October November December'.toLowerCase().split(' ')
+// Accept only year-first numeric dates. In particular, never infer whether
+// 02/06/2026 means 2 June or 6 February from the requested language.
+function cellDate(value) {
+  const en = /^(\d{1,2})\s+([A-Za-z]{3,9})(?:\s+(\d{4}))?$/.exec(value)
+  if (en) {
+    const name = en[2].toLowerCase()
+    const month = months.findIndex(m => m === name || m.slice(0, 3) === name) + 1
+    if (month) return [en[3], month, Number(en[1])]
+  }
+  const zh = /^(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]$/u.exec(value)
+  if (zh) return [zh[1], Number(zh[2]), Number(zh[3])]
+  const iso = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/.exec(value)
+  if (iso) return [iso[1], Number(iso[3]), Number(iso[4])]
+}
+function validDate([year, month, day]) {
+  const y = Number(year ?? 2000)
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)
+  return y > 0 && day >= 1 && day <= [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month]
+}
+const numbers = value => (value.match(/[+−-]?\d+(?:[.:,]\d+)*/g) ?? []).join(' ')
 function sameCell(source, target) {
   if (source === target) return true
+  const date = cellDate(source)
+  if (date) return validDate(date) && isDeepStrictEqual(date, cellDate(target))
   if (!target || !/\p{L}/u.test(source) || /^[A-Za-z](?:[A-Za-z]{0,2}[-.]\d+)?$/.test(source)) return false
-  const date = /^(\d{1,2})\s+([A-Za-z]{3,9})(?:\s+(\d{4}))?$/.exec(source)
-  if (date) {
-    const name = date[2].toLowerCase()
-    const month = months.findIndex(m => m === name || m.slice(0, 3) === name) + 1
-    if (month) {
-      const zh = /^(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]$/u.exec(target)
-      return !!zh && zh[1] === date[3] && Number(zh[2]) === month && Number(zh[3]) === Number(date[1])
-    }
-  }
-  const numbers = value => (value.match(/[+−-]?\d+(?:[.:,]\d+)*/g) ?? []).join(' ')
   return numbers(source) === numbers(target)
 }
 const validPages = (indices, count) => Array.isArray(indices) && indices.length <= count &&
@@ -74,13 +86,70 @@ function pageNotice(label, indices) {
   return label + ': ' + groups.slice(0, 20).join(', ') + (groups.length > 20 ? ' … (' + pages.length + ')' : '')
 }
 const tokens = text => text.match(/<\/?[biuslf]\d+>/g) ?? []
+function rejectText(unit) {
+  throw new KernelError('PRECONDITION_FAILED', 'Keep the original MinerU markers, table cells and numbers',
+    { unitId: unit.id, diagnostic: 'placeholder-mismatch' })
+}
+function gridRows(unit, text) {
+  return text.trim().split(/\r?\n/).map(line => {
+    if (/[\r\v\f\u001c-\u001e\u0085\u2028\u2029]/.test(line)) rejectText(unit)
+    const split = line.trim().split('|')
+    if (split[0] !== '' || split.at(-1) !== '' || split.length < 3) rejectText(unit)
+    return split.slice(1, -1).map(cell => cell.trim())
+  })
+}
+function alignedRows(unit, text) {
+  const source = gridRows(unit, unit.sourceText), translated = gridRows(unit, text)
+  if (source.length < 2 || source.length !== translated.length ||
+      source.some((row, i) => row.length !== source[0].length || row.length !== translated[i].length) ||
+      source[1].some(cell => cell !== '---') || !isDeepStrictEqual(source[1], translated[1])) rejectText(unit)
+  return { source, translated }
+}
+
+// A generated measurement must retain the unit as well as its value. This
+// additional guard does not reinterpret existing or manually edited drafts.
+const measurement = /^[+−-]?\d+(?:[.,]\d+)*\s*([a-zA-Zµμ°%‰Ω]+(?:[·/][a-zA-Zµμ°%‰Ω]+)*[²³]?)$/u
+const anchor = value => cellDate(value)?.join('-') ?? value
+function recoverCandidate(binding, unit, text) {
+  if (binding?.projectionVersion !== 3 || !unit.locator.grid) return
+  if (tokens(text).length) rejectText(unit)
+  const { source, translated } = alignedRows(unit, text)
+  const kept = [], displaced = new Set(), replacements = new Set()
+  let changed = false
+  for (const [i, row] of source.entries()) {
+    if (i === 1) continue
+    for (const [j, before] of row.entries()) {
+      const after = translated[i][j]
+      if (before === after) continue
+      // A recognizable value moved from a different position can indicate
+      // reordering even if the translated dates use another notation.
+      const from = anchor(before), to = anchor(after)
+      if (from !== to) {
+        if (from) displaced.add(from)
+        if (to) replacements.add(to)
+      }
+      const symbol = !cellDate(before) && measurement.exec(before)?.[1]
+      if (sameCell(before, after) && (!symbol || symbol === measurement.exec(after)?.[1])) {
+        changed = true
+        continue
+      }
+      translated[i][j] = before
+      kept.push('R' + (i || 1) + 'C' + (j + 1))
+    }
+  }
+  if ([...displaced].some(value => replacements.has(value))) rejectText(unit)
+  if (!kept.length) return
+  if (!changed) rejectText(unit)
+  const locations = kept.slice(0, 20).join(', ') + (kept.length > 20 ? ' … (' + kept.length + ')' : '')
+  return {
+    text: translated.map(row => '| ' + row.join(' | ') + ' |').join('\n'),
+    warning: 'Table cells kept the original text: ' + locations,
+  }
+}
 function checkedText(binding, unit, text) {
   if (binding?.projectionVersion !== 3) return text
   const { markers, grid } = unit.locator
-  const reject = () => {
-    throw new KernelError('PRECONDITION_FAILED', 'Keep the original MinerU markers, table cells and numbers',
-      { unitId: unit.id, diagnostic: 'placeholder-mismatch' })
-  }
+  const reject = () => rejectText(unit)
   const actual = tokens(text)
   if (actual.length !== (markers?.length ?? 0) || actual.some((value, i) => value !== markers[i][0])) reject()
   if (markers) {
@@ -90,15 +159,8 @@ function checkedText(binding, unit, text) {
     }
   }
   if (grid) {
-    const rows = value => value.trim().split(/\r?\n/).map(line => {
-      if (/[\r\v\f\u001c-\u001e\u0085\u2028\u2029]/.test(line)) reject()
-      const split = line.trim().split('|')
-      if (split[0] !== '' || split.at(-1) !== '' || split.length < 3) reject()
-      return split.slice(1, -1).map(cell => cell.trim())
-    })
-    const source = rows(unit.sourceText), translated = rows(text)
-    if (source.length !== translated.length || source.some((row, i) => row.length !== translated[i].length ||
-        row.some((cell, j) => !sameCell(cell, translated[i][j])))) reject()
+    const { source, translated } = alignedRows(unit, text)
+    if (source.some((row, i) => row.some((cell, j) => !sameCell(cell, translated[i][j])))) reject()
   }
   return text
 }
@@ -627,6 +689,7 @@ export function MinerUSource(ctx, config = {}) {
     parse: () => fail('PRECONDITION_FAILED', 'Use document import to retain MinerU resources'),
     import: (file, persist, isReferenced) => parse(file, persist, isReferenced),
     validateTranslation: checkedText,
+    recoverCandidate,
     readableText,
   }))
   ctx.effect(() => ctx.get('ivoraige.outputs').register({

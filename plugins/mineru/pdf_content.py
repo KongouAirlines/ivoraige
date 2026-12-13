@@ -4,6 +4,7 @@
 The saved MiddleJson remains authoritative. Projection and replay use the same
 function so a replacement cannot create formatting, links, formulas or cells.
 """
+from datetime import date
 import re
 
 TOKEN = re.compile(r"</?[biuslf][0-9]+>")
@@ -113,17 +114,32 @@ def inline(target, translated=None):
 MONTHS = "January February March April May June July August September October November December".lower().split()
 
 
+def cell_date(value):
+    en = re.fullmatch(r"([0-9]{1,2})\s+([A-Za-z]{3,9})(?:\s+([0-9]{4}))?", value)
+    if en:
+        month = next((i for i, full in enumerate(MONTHS, 1) if en[2].lower() in (full, full[:3])), None)
+        if month:
+            return en[3], month, int(en[1])
+    zh = re.fullmatch(r"(?:([0-9]{4})\s*年\s*)?([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*[日号]", value)
+    if zh:
+        return zh[1], int(zh[2]), int(zh[3])
+    iso = re.fullmatch(r"([0-9]{4})([-/.])([0-9]{1,2})\2([0-9]{1,2})", value)
+    if iso:
+        return iso[1], int(iso[3]), int(iso[4])
+
+
 def same_cell(source, target):
     if source == target:
         return True
+    if parts := cell_date(source):
+        year, month, day = parts
+        try:
+            date(int(year or 2000), month, day)
+        except ValueError:
+            return False
+        return parts == cell_date(target)
     if not target or not any(c.isalpha() for c in source) or re.fullmatch(r"[A-Za-z](?:[A-Za-z]{0,2}[-.][0-9]+)?", source):
         return False
-    date = re.fullmatch(r"([0-9]{1,2})\s+([A-Za-z]{3,9})(?:\s+([0-9]{4}))?", source)
-    if date:
-        month = next((i for i, full in enumerate(MONTHS, 1) if date[2].lower() in (full, full[:3])), None)
-        if month:
-            zh = re.fullmatch(r"(?:([0-9]{4})\s*年\s*)?([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*[日号]", target)
-            return bool(zh and zh[1] == date[3] and int(zh[2]) == month and int(zh[3]) == int(date[1]))
     numbers = r"[+−-]?[0-9]+(?:[.:,][0-9]+)*"
     return re.findall(numbers, source) == re.findall(numbers, target)
 
