@@ -1,10 +1,23 @@
 import { z } from '../dist/dsh.mjs'
+import { inspectTerms } from './document-terms.mjs'
+import { paginate } from './protocol.mjs'
 
 const id = z.string().min(1).max(240)
 const object = z.record(z.string(), z.unknown())
 const p = { projectId: id }
 const wrap = key => z.object({ [key]: object }).strict()
+const doc = { ...p, docId: id, targetLang: z.string().regex(/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/).refine(s => s !== 'auto') }
 const operations = {
+  inspectDocumentTerms: [{ ...doc, cursor: z.string().optional(), limit: z.number().int().min(1).max(50).default(12) },
+    z.object({ items: z.array(object), total: z.number(), flagged: z.number(), partial: z.boolean(),
+      canSetContext: z.boolean(), chapters: z.number(), reviewKey: id, refresh: object, nextCursor: z.string().optional() }),
+    (terms, input) => {
+      const report = inspectTerms(terms, input)
+      return { ...report, ...paginate(report.items, input) }
+    }],
+  confirmDocumentTerm: [{ ...doc, reviewKey: id, source: id, target: z.string().trim().min(1).max(240),
+    scope: z.enum(['source', 'project']) }, z.object({ libraryId: id, revisionId: id, entryId: id }),
+    (terms, input) => terms.confirmDocumentTerm(input)],
   listProjectTermLibraries: [{}, z.object({ libraries: z.array(object) }),
     terms => ({ libraries: terms.listLibraries() })],
   getProjectTermLibrary: [{ libraryId: id, revisionId: id.optional() }, wrap('library'),

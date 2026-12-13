@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { Service, StorageDomain, z } from '../dist/dsh.mjs'
 import { digest } from './basis.mjs'
+import { inspectTerms, projectDocument } from './document-terms.mjs'
 import { KernelError } from './errors.mjs'
 
 const str = z.string().trim().min(1)
@@ -143,15 +144,17 @@ export class ProjectTerms {
     const terms = entries.map(normalizedEntry)
     if (new Set(terms.map(item => item.id)).size !== terms.length)
       throw new KernelError('INVALID_ARGUMENT', 'Duplicate term entry identity')
-    return this.#write(async () => {
-      const current = libraryId ? this.#library(libraryId) : null
-      if (current && current.latest !== expectedRevisionId)
-        throw new KernelError('CONFLICT', 'Term library changed; reload before saving', { revisionId: current.latest })
-      const version = { libraryId: libraryId ?? id('termlib'), revisionId: id('termrev'),
-        previousRevisionId: current?.latest ?? null, name, entries: terms, createdAt: new Date().toISOString() }
-      await this.libraries.put(version.libraryId, { latest: version.revisionId, versions: [...(current?.versions ?? []), version] })
-      return clone(version)
-    })
+    return this.#write(() => this.#storeRevision(libraryId ?? id('termlib'), expectedRevisionId, name, terms, !libraryId))
+  }
+
+  async #storeRevision(libraryId, expectedRevisionId, name, entries, create) {
+    const current = create ? null : this.#library(libraryId)
+    if (current && current.latest !== expectedRevisionId)
+      throw new KernelError('CONFLICT', 'Term library changed; reload before saving', { revisionId: current.latest })
+    const version = { libraryId, revisionId: id('termrev'), previousRevisionId: current?.latest ?? null,
+      name, entries, createdAt: new Date().toISOString() }
+    await this.libraries.put(libraryId, { latest: version.revisionId, versions: [...(current?.versions ?? []), version] })
+    return clone(version)
   }
 
   getProjectTerms({ projectId }) {
@@ -223,6 +226,62 @@ export class ProjectTerms {
     const effective = terms.map(({ revisionId: _unused, ...term }) => term)
     const termConstraintSetId = effective.length ? `termset.${digest(effective)}` : 'none'
     return { terms, conflicts, termConstraintSetId }
+  }
+
+  containsTarget(text, target) {
+    return compile(target, false).test(normalized(text))
+  }
+
+  #documentPrefix(projectId, from, to) {
+    return 'termlib.document.' + digest([projectId, folded(from), folded(to)]) + '.'
+  }
+
+  documentLibrary(frozen, from, to) {
+    const prefix = this.#documentPrefix(frozen.projectId, from, to)
+    const reference = frozen.libraries.find(row => row.libraryId.startsWith(prefix))
+    if (reference) return this.#version(reference)
+  }
+
+  confirmDocumentTerm(input) {
+    return this.#write(async () => {
+      const { projectId, source, targetLang, target, scope, reviewKey } = input
+      const { document } = projectDocument(this.records, input)
+      const report = inspectTerms(this, input)
+      const term = report.items.find(row => row.source === source)
+      if (report.reviewKey !== reviewKey || !term?.editable || term.entryId && scope !== term.scope)
+        throw new KernelError('CONFLICT', 'The term or project library changed. Refresh the term check.')
+      const frozen = this.freezeProject({ projectId })
+      const current = this.documentLibrary(frozen, document.language, targetLang)
+      if (!current && frozen.libraries.length >= 100 || !term.entryId && current?.entries.length >= 4000)
+        throw new KernelError('PRECONDITION_FAILED', 'The project or its term library is full')
+      const previous = current?.entries.find(entry => entry.id === term.entryId)
+      const entry = normalizedEntry(parse(entrySchema, previous ? { ...previous, target } : {
+        source, target, sourceLanguage: document.language, targetLanguage: targetLang,
+        category: 'specialized', status: 'confirmed', caseSensitive: term.kind === 'name' || term.kind === 'place',
+        scope: { projectId, ...(scope === 'source' ? { sourceId: document.sourceId } : {}) },
+        evidence: { sourceId: document.sourceId, excerpt: term.examples[0].source },
+      }))
+      const entries = previous ? current.entries.map(row => row.id === previous.id ? entry : row) :
+        [...(current?.entries ?? []), entry]
+      const name = current?.name ?? (this.records.getProject(projectId).title.slice(0, 90).toWellFormed() +
+        ' · ' + document.language + ' → ' + targetLang).slice(0, 160)
+      const libraryId = current?.libraryId ?? this.#documentPrefix(projectId, document.language, targetLang) + randomUUID()
+      // Keep the selection and library writes under the same owner queue.
+      // A detached library is never silently selected again.
+      if (!current) this.records.activateProjectTerms()
+      const revision = await this.#storeRevision(libraryId, current?.revisionId, name, entries, !current)
+      if (!current) {
+        const libraryIds = [...frozen.libraries.map(row => row.libraryId), libraryId]
+        try {
+          await this.projects.put(projectId, { selectionId: id('termselection'), libraryIds })
+        } catch (error) {
+          // Only this operation could have written the unattached first version.
+          await this.libraries.delete(libraryId)
+          throw error
+        }
+      }
+      return { libraryId, revisionId: revision.revisionId, entryId: entry.id }
+    })
   }
 
   buildCandidates(input) {

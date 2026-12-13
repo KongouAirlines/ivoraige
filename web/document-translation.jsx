@@ -1,6 +1,7 @@
 import { useLocale } from './interface-locale.jsx'
 import { projectWorkflowPath } from './project-workflow-state.mjs'
 import { ProjectPdfTools } from './project-pdf-tools.jsx'
+import { DocumentTerms, useDocumentTerms } from './document-terms.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { allPages, api, query } from './client.mjs'
 import { projectDocumentPath, projectPath, projectTaskPath } from './navigation.mjs'
@@ -14,6 +15,7 @@ import { Workbench } from './project-document-review.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
 import './document-translation.css'
 
+const termEditor = Symbol('termEditor')
 const enc = encodeURIComponent
 const languages = translationLanguages.map(([code]) => code)
 const pageSize = 50
@@ -167,6 +169,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
   })
   const [started, setStarted] = useState(null)
   const [legacyBatch, setLegacyBatch] = useState(null)
+  const [withContext, setWithContext] = useState(true)
   const [editing, setEditing] = useState(null)
   const [review, setReview] = useState(null)
   const [notice, setNotice] = useState(null)
@@ -189,11 +192,11 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     .map(row => [row.id, row.state]))
   const history = useRemote(() => owned && has('listTasks')
     ? allPages('/tasks', { docId, kind: 'translate' }).then(list => list.filter(task =>
-      task.docId === docId && (!task.projectId || task.projectId === projectId) && (task.mode === 'direct' || task.fillMissing)))
+      task.docId === docId && (!task.projectId || task.projectId === projectId) && (task.mode === 'direct' || task.fillMissing || task.termRefresh)))
     : Promise.resolve(owned ? [] : null), [owned, has('listTasks'), docId, tick, translationStates])
   const historical = history.value?.filter(row => row.mode === 'direct') ?? []
   const selectedTarget = target || recentTarget
-  const last = history.value?.findLast(row => !supportsCurrent || row.fillMissing &&
+  const last = history.value?.findLast(row => !supportsCurrent || (row.fillMissing || row.termRefresh) &&
     (!selectedTarget || row.targetLang === selectedTarget))
   // Follow a new task immediately, before its admission reaches task history.
   const translationTaskId = started || requestedTaskId || last?.id || ''
@@ -208,8 +211,8 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     tick, taskRevision(translationTaskId), taskStateSynchronized && !!taskState, { canResume: true })
   const job = translation.task?.id === translationTaskId && translation.task.docId === docId &&
     (!translation.task.projectId || translation.task.projectId === projectId) &&
-    (translation.task.mode === 'direct' || translation.task.fillMissing) ? translation.task : null
-  const currentView = supportsCurrent && (!requestedTaskId || !!started || job?.fillMissing)
+    (translation.task.mode === 'direct' || translation.task.fillMissing || translation.task.termRefresh) ? translation.task : null
+  const currentView = supportsCurrent && (!requestedTaskId || !!started || job?.fillMissing || job?.termRefresh)
   const exportJob = useTask(owned && exportTaskId ? projectTask(exportTaskId) : null,
     tick, taskRevision(exportTaskId), taskStateSynchronized && !!taskState)
   const waiting = !!legacyBatch || !!translationTaskId && (!translation.task && !translation.error || !!job && (active.has(job.state) || job.state === 'paused'))
@@ -265,11 +268,17 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     !(exportTaskId && (!exportJob.task || active.has(exportJob.task.state)) && !exportJob.error)
   const groups = shown?.retryGroups ?? []
   const gaps = coverage && coverage.missing + coverage.failed - groups.reduce((count, group) => count + group.count, 0)
-  const showStart = !(waiting && job?.batchRetry) && (!currentView || !coverage || gaps > 0 || waiting)
+  const showStart = !(waiting && (job?.batchRetry || job?.termRefresh)) && (!currentView || !coverage || gaps > 0 || waiting)
+  const includeTerms = currentView && !!resultId && has('inspectDocumentTerms') && !review
+  const terms = useDocumentTerms({ projectId, docId, targetLang, enabled: includeTerms, waiting,
+    revision: JSON.stringify([tick, job?.id, job?.state, translationStates]) })
+  const canSetContext = capabilities?.features?.includes('document-context') && document?.translatableCount >= 3
+  const refreshable = terms.report?.refresh.count > 0 && capabilities?.features?.includes('document-term-refresh')
   const canRetry = !busy && !editing && !waiting && !result.loading && !result.error
   const prior = currentView && gaps > 0 && !notice?.applied && !waiting && has('applyDirectTranslation') &&
     historical.findLast(row => row.targetLang === targetLang && row.state === 'succeeded')
   const canStart = owned && !loadingHistory && !waiting && !busy && !editing && targetLang && !sameLanguage &&
+    !(includeTerms && canSetContext && withContext && terms.loading) &&
     document.translatableCount > 0 && has('translate') && (currentView ? gaps > 0 && !result.error :
       !supportsCurrent && has('listDirectTranslationUnits')) &&
     (!canUseOverrides || !!chosenService) && !(has('getSettings') && (settings?.loading || settings?.error || settings?.value && !chosenService))
@@ -293,15 +302,18 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     catch (failure) { if (current()) setComplaint(failure.message) }
     finally { running.current = false; if (alive.current) setBusy(false) }
   }
-  function start(retryFailedFrom, unitId, remaining = [], confirmedUnitIds) {
+  function start(retryFailedFrom, unitId, remaining = [], termPreviewKey, confirmedUnitIds) {
     const background = supportsBatch && remaining.length > 0
-    if (prior && !retryFailedFrom && !window.confirm(t('Translate without using the previous result? This may incur charges for text you have already translated.'))) return
+    if (prior && !retryFailedFrom && !termPreviewKey && !window.confirm(t('Translate without using the previous result? This may incur charges for text you have already translated.'))) return
     setBlockedRetry(null)
     void perform(async current => {
       let taskId
       try { ({ taskId } = await post(path + '/translate', {
         targetLang: currentView ? targetLang : job?.targetLang ?? targetLang,
-        ...(currentView ? { mode: 'careful', fillMissing: true } : { mode: 'direct' }),
+        ...(termPreviewKey ? { mode: 'careful', termPreviewKey } :
+          currentView ? { mode: 'careful', fillMissing: true } : { mode: 'direct' }),
+        ...(!termPreviewKey && !retryFailedFrom && canSetContext && withContext && terms.report?.canSetContext
+          ? { documentContext: true } : {}),
         ...(background ? { retryFailedTaskIds: [retryFailedFrom, ...remaining] } :
           retryFailedFrom ? { retryFailedFrom, ...(unitId ? { unitIds: [unitId] } : {}) } :
           canUseOverrides && chosenService ? { modelRef: modelReference(chosenService) } : {}),
@@ -440,7 +452,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
         {[...new Set([...languages, ...savedTargets, targetLang])].filter(Boolean).map(code =>
           <option key={code} value={code}>{languageName(code)}</option>)}
       </Select></label>
-      {canUseOverrides && showStart && <label>{t('Translation service')} <Select value={choice ?? ''}
+      {canUseOverrides && (showStart || refreshable) && <label>{t('Translation service')} <Select value={choice ?? ''}
         title={chosenService ? translationServiceLabel(settings?.value, chosenService) : undefined} disabled={waiting || busy || !!editing || !serviceChoices.length}
         onChange={event => {
           const next = serviceChoices.find(item => item.key === event.target.value)
@@ -460,6 +472,13 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
       {job && (active.has(job.state) || job.state === 'paused') && has('cancelTask') && <Button variant="secondary" disabled={busy} onClick={() => control('cancel')}>{t('Cancel')}</Button>}
       {job && !job.workflowAttempt && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
     </div>
+    {includeTerms && <DocumentTerms key={targetLang} state={terms} projectId={projectId} docId={docId}
+      sourceLang={document.language} targetLang={targetLang} disabled={busy || waiting || !!editing && editing !== termEditor}
+      canConfirm={has('confirmDocumentTerm')} canSetContext={canSetContext} useContext={withContext} setUseContext={setWithContext}
+      canRefresh={refreshable && canRetry && has('translate') && (!has('getSettings') || !!chosenService)}
+      onRefresh={key => start(null, null, [], key)} onToggle={active => setEditing(active ? termEditor : null)}
+      onDirtyChange={onWorkspaceDirtyChange} onChange={retry}
+      onLocate={aroundUnitId => setPage({ taskId: resultId, aroundUnitId, cursors: [] })} />}
     <DocumentNotes warnings={document.warnings} />
     {prior && <div className="notice">
       <p>{t('A previous translation is available for this language. Use it without calling the model or replacing your edits.')}</p>
@@ -472,7 +491,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     {job?.workflowAttempt && <p><a data-ui="text-link" href={`#${projectWorkflowPath(projectId,
       { runId: job.workflowAttempt.runId })}`}>{t('Open workflow run')}</a></p>}
     {document.format === 'pdf' && has('getProjectPdfTools') && <ProjectPdfTools projectId={projectId} docId={docId} available />}
-    {(!supportsCurrent || currentView && gaps > 0) && !chosenService && has('getSettings') && !settings?.loading && <p className="hint"><a href="#/services" data-ui="text-link">{t('Set up a translation service in Services first.')}</a></p>}
+    {(!supportsCurrent || currentView && (gaps > 0 || refreshable)) && !chosenService && has('getSettings') && !settings?.loading && <p className="hint"><a href="#/services" data-ui="text-link">{t('Set up a translation service in Services first.')}</a></p>}
     {sameLanguage && <p className="hint">{t('Target language must differ from the source.')}</p>}
     {document.translatableCount === 0 && <p className="hint">{t('This document has no translatable body text.')}</p>}
     {currentView && notice?.saved && <p className="hint" role="status">{t('Segment {number} saved', { number: number(notice.saved) })}</p>}
@@ -559,7 +578,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
               {[group.provider, group.model, group.configurationTag].filter(Boolean).join(' / ') || t('Original service unavailable')}: {group.segments.map(segment => number(segment.number)).join(', ')}
             </li>)}</ul>
             {blockedRetry.availableUnitIds.length > 0 && <Button variant="secondary" disabled={!canRetry}
-              onClick={() => start(blockedRetry.retryFailedFrom, undefined, blockedRetry.remaining, blockedRetry.availableUnitIds)}>
+              onClick={() => start(blockedRetry.retryFailedFrom, undefined, blockedRetry.remaining, undefined, blockedRetry.availableUnitIds)}>
               {t('Retry only the {count} available segments', { count: number(blockedRetry.availableUnitIds.length) })}
             </Button>}
           </div>}

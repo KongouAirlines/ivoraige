@@ -874,3 +874,17 @@ test('pausing a rejected result checkpoints its reason without issuing an automa
   assert.equal(task.stats.llmCalls, 2)
   assert.deepEqual(f.requests.map(request => JSON.parse(request.body.messages[1].content).sourceText), ['Label', 'Next.'])
 })
+
+test('section windows stay in reference material and a verbatim second neighbor is rejected', async t => {
+  const context = { ...basis.effectiveContext, earlier: 'At dawn the tide came in.',
+    later: 'The gate closed after dark.', sectionTitle: 'The harbor register' }
+  const f = await fixture(t, [{ text: '细胞分裂。' }, ...[context.earlier, context.later, context.sectionTitle]
+    .map(text => ({ text: '细胞分裂。' + text }))])
+  const input = { basis: { ...basis, effectiveContext: context } }
+  assert.equal((await f.model.translate(input)).text, '细胞分裂。')
+  const [system, user] = f.requests[0].body.messages
+  assert.match(system.content, /sectionTitle, earlier and later/)
+  assert.deepEqual(JSON.parse(user.content).effectiveContext, context)
+  for (let i = 0; i < 3; i++) await assert.rejects(f.model.translate(input), { code: 'UPSTREAM_FAILURE',
+    details: { diagnostic: 'context-echo', stage: 'model' } })
+})

@@ -8,7 +8,7 @@ import { KernelError } from './errors.mjs'
 import { documentRequiresRetention, importRequiresRetention } from './retention-payload.mjs'
 
 const unitName = 'ivoraige_records'
-const supportedVersions = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9])
+const supportedVersions = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 // This small adapter touches the private layout of exactly this DSH build.
 const supportedPin = '639ed015397290b3745d163aafe02ffee4aa3f84'
 
@@ -172,5 +172,6 @@ function activationGate(storePath, version) {
     activateDirectRecovery: activate(7),
     activateCurrentTranslation: activate(8),
     activateDraftBatchRetry: activate(9),
+    activateTermRefresh: activate(10),
   }
 }

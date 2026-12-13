@@ -446,3 +446,60 @@ test('reopening a project finds ordinary drafts even without local preferences o
   await until(() => text() === 'La luce si è spenta.')
   assert.equal(f.writes.some(url => url.endsWith('/translate')), false)
 })
+
+test('document term review uses the owning project, previews only changed machine drafts and locates them across pages', async t => {
+  const f = await fixture(t)
+  const calls = []
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    supportsTerms = true
+    async translate({ basis }) {
+      calls.push(basis)
+      const name = basis.effectiveTerms?.[0]?.target ?? (basis.sourceText.endsWith('dusk.') ? '玛拉·韦尔' : '玛拉·维尔')
+      return { text: basis.sourceText.startsWith('Mara Vale') ? name + '站在码头。' : '潮位正常。', modelId: 'local-test' }
+    }
+  }
+  await f.app.ctx.plugin(Model)
+  const { id: projectId } = await f.app.records.createProject('Harbor')
+  const content = ['# Sunrise', 'Mara Vale arrived at dawn.', 'Mara Vale opened the gate.',
+    ...Array.from({ length: 46 }, (_, i) => 'Record ' + i + ' is in the log.'),
+    '# Sunset', 'Mara Vale returned at dusk.'].join('\n\n')
+  const { document: doc } = await f.app.records.importDocument({ format: 'md', content }, { projectId, language: 'en' })
+  const options = { docId: doc.id, targetLang: 'zh-CN', mode: 'careful', documentContext: true, fillMissing: true }
+  const initial = await f.app.operations.invoke('translate', options)
+  assert.equal((await f.app.tasks.wait(initial.taskId)).state, 'succeeded')
+  const rows = () => f.app.records.getCurrentTranslation(doc.id, { targetLang: 'zh-CN' }).items
+  const manual = rows()[2]
+  await f.app.records.writeRevision(manual.unit.id, { targetLang: 'zh-CN', text: '玛拉·维尔打开门。',
+    baseRevisionId: manual.decision.revisionId })
+  calls.length = 0
+  await pair(f)
+  const { doc: page, window } = f.mount('#/projects/' + projectId + '/documents/' + doc.id, { liveEvents: true })
+  const find = label => [...page.querySelectorAll('.document-terms button:not(:disabled)')].find(
+    el => el.textContent.trim() === label)
+  const click = async label => (await until(() => find(label))).click()
+  const terms = await until(() => page.querySelector('.document-terms button[aria-expanded]'))
+  terms.click()
+  await until(() => page.querySelector('.term-variants')?.textContent.includes('玛拉·韦尔'))
+  await click('指定译名')
+  const input = await until(() => page.querySelector('.term-editor input'))
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, '玛拉·维尔')
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  await click('确认并启用')
+  await until(() => find('只重译受影响的 2 段'))
+  const preview = page.querySelector('.term-refresh').textContent
+  assert.match(preview, /第 2, 51 段/)
+  assert.match(preview, /可能产生费用/)
+  assert.match(preview, /第 3 段/)
+  assert.equal(calls.length, 0)
+  await click('只重译受影响的 2 段')
+  await until(() => calls.length === 2 && !find('只重译受影响的 2 段') && find('定位第 51 段'))
+  await click('定位第 51 段')
+  await until(() => page.querySelector('[aria-label="第 51 段译文"]')?.textContent.includes('玛拉·维尔站在码头。'))
+  assert.equal(calls[1].effectiveContext.before, 'Sunset')
+  assert.equal(calls[1].effectiveContext.earlier, null)
+  assert.equal(rows()[2].text, '玛拉·维尔打开门。')
+  await click('查看首个保留段落')
+  await until(() => page.querySelector('[aria-label="第 3 段译文"]')?.textContent.includes('玛拉·维尔打开门。'))
+  assert.equal(calls.length, 2)
+})
