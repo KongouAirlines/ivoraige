@@ -131,18 +131,21 @@
   .document-table-scroll :is(th, td) { padding: 6px 8px; }
 }
 @container (max-width: 500px) {
-  .document-table-scroll :is(table, tbody) { display: block; }
-  .document-table-scroll thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-  .document-table-scroll tbody tr {
+  .document-table-scroll:not(.has-body-spans) :is(table, tbody) { display: block; }
+  .document-table-scroll:not(.has-body-spans) thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .document-table-scroll:not(.has-body-spans) tbody tr {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-block-start: 1px solid var(--border);
     padding-bottom: 6px;
   }
-  .document-table-scroll tbody td { border: 0; min-width: 0; }
-  .document-table-scroll tbody td:last-child:nth-child(even) { grid-column: 1 / -1; }
-  .document-table-scroll td::before {
+  .document-table-scroll:not(.has-body-spans) tbody td { border: 0; min-width: 0; }
+  .document-table-scroll:not(.has-body-spans) tbody tr:has(.document-table-page) td:last-child:nth-child(even),
+  .document-table-scroll:not(.has-body-spans) tbody tr:not(:has(.document-table-page)) td:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .document-table-scroll:not(.has-body-spans) td::before {
     content: attr(data-column); display: block; color: var(--muted); font: 600 var(--ui-small-label)/1.45 var(--ui);
   }
-  .document-table-scroll .document-table-page {
+  .document-table-scroll:not(.has-body-spans) .document-table-page {
     grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px;
     background: var(--soft); font: 600 var(--ui-small-label)/1.45 var(--ui);
   }

@@ -299,7 +299,7 @@ test('MinerU PDF output replays frozen accepted text without a translation call'
   future.sourceBinding.projectionVersion = 3
   await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
     { code: 'PRECONDITION_FAILED', message: 'MinerU translation projection does not match source' })
-  future.sourceBinding.projectionVersion = 5
+  future.sourceBinding.projectionVersion = 6
   await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
     { code: 'PRECONDITION_FAILED', message: 'MinerU text projection version is unsupported' })
   future.sourceBinding.projectionVersion = '2'
@@ -713,7 +713,8 @@ test('Python runner checks the saved MiddleJson producer, not only its response 
     `middle={'schema':'docvortex.middle','schema_version':'2.0','metadata':{'producer':{'version':'4.0.9'}}}\n` +
     `parser.parse=lambda path,tier,ocr_mode: types.SimpleNamespace(save=lambda output: Path(output,'middle_json.json').write_text(json.dumps(middle)))\n` +
     `pages=types.ModuleType('pdf_pages');pages.PdfInputError=ValueError;pages.parse_pages=lambda path,work,tier,mode,ocr_tier: (parser.parse(path,tier,mode),{})\n` +
-    `sys.modules.update({'mineru':types.ModuleType('mineru'),'mineru.parser':parser,'mineru.parser.writer':writer,'pdf_pages':pages})\n` +
+    `recovery=types.ModuleType('pdf_recovery');recovery.recover_layout=lambda result,plan,ocr: {}\n` +
+    `sys.modules.update({'mineru':types.ModuleType('mineru'),'mineru.parser':parser,'mineru.parser.writer':writer,'pdf_pages':pages,'pdf_recovery':recovery})\n` +
     `with tempfile.TemporaryDirectory() as directory:\n` +
     `    source=Path(directory,'source.pdf');source.write_bytes(b'%PDF-1.4')\n` +
     `    try: module.parse({'path':str(source),'options':{'outputDir':directory,'tier':'flash','ocrMode':'auto'}})\n` +
@@ -1198,4 +1199,81 @@ test('MinerU page confidence, range merging and editable projection work without
   const script = fileURLToPath(new URL('./mineru-pdf-guards.py', import.meta.url))
   const result = spawnSync(python, ['-B', script], { encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
+})
+
+function layoutPdf() {
+  const a = 'Please read the field guide and verify that'
+  const b = 'the mark is visible again before recording.'
+  const image = { type: 'image', index: 0, bbox: [.1, .1, .9, .4], content: [{
+    type: 'image_body', image_path: 'images/page_0_image_1.png', bbox: [.1, .1, .9, .4],
+  }] }
+  const prose = (index, text, y) => ({ type: 'text', index, bbox: [.1, y, .9, y + .1],
+    content: [{ type: 'text', content: text }] })
+  const table = { type: 'table', index: 1, bbox: [.1, .3, .9, .5],
+    content: [{ type: 'table_body', content: '<table><tr><td>Site</td><td>Days</td></tr>' +
+      '<tr><td rowspan="2">Coast</td><td>42</td></tr><tr><td>38</td></tr></table>' }] }
+  const pages = [{ page_idx: 0, blocks: [image, prose(1, a, .8)] }, { page_idx: 1, blocks: [prose(0, b, .05), table] }]
+  const views = pages.map(({ page_idx, blocks }) => ({ page_idx,
+    blocks: blocks.map(({ type, bbox, content }) => ({ type, bbox, content: type === 'text' ? content[0].content : '' })) }))
+  const projection = { version: 5, tableJoins: [], textJoins: [{ from: '0/1', to: '1/0' }],
+    figureLabels: { '0/0/0': [{ text: 'Level 5%', box: [.25, .25, .75, .5], fill: [240, 250, 241] }] },
+    pagePlan: { ocr: [1], rotations: [], deskewed: [], scripts: [], uncertain: [], repaired: false,
+      normalized: false, recoveredTables: [1] },
+    items: {
+      '0/1': { text: a, editable: true }, '1/0': { text: b, editable: true },
+      '1/1': { grid: true, editable: true, layout: { headers: 1, spans: [[1, 0, 2, 1]] },
+        text: grid([['Site', 'Days'], ['Coast', '42'], ['', '38']]) },
+    } }
+  return { pages, views, projection }
+}
+
+test('MinerU v5 rejects orphan or overlapping image masks, shifted spans and ambiguous page joins', () => {
+  const read = ({ pages, views, projection }) => projectStructured({
+    schema: 'docvortex.middle', schema_version: '2.0', pages,
+  }, { pages: views }, 'bundle', [], { projectionVersion: projection.version, projection })
+  const { units } = read(layoutPdf())
+  assert.deepEqual(units.map(u => u.order), [0, 1, 2, 3])
+  assert.equal(units[1].locator.part, 'label')
+  assert.deepEqual(units[1].locator.childBbox.map(x => x.toFixed(3)), ['0.300', '0.175', '0.700', '0.250'])
+  assert.equal(units[2].locator.nextPage.blockIndex, 0)
+  assert.match(units[2].sourceText, /that<f0>the mark/)
+  assert.deepEqual(units[3].locator.gridLayout, { headers: 1, spans: [[1, 0, 2, 1]] })
+  for (const alter of [
+    p => { p.version = 4 },
+    p => { delete p.figureLabels },
+    p => { p.figureLabels['1/0/0'] = p.figureLabels['0/0/0'] },
+    p => { p.figureLabels['0/0/0'].push(p.figureLabels['0/0/0'][0]) },
+    p => { p.figureLabels['0/0/0'][0].box[0] = -1 },
+    p => { p.figureLabels['0/0/0'][0].fill[1] = 0 },
+    p => { p.figureLabels['0/0/0'][0].text = '<f0>' },
+    p => { p.items['1/1'].layout.spans[0][1] = 1 },
+    p => { p.items['1/1'].layout.headers = 2 },
+    p => { p.textJoins.push(p.textJoins[0]) },
+    p => { p.textJoins[0].to = '1/1' },
+    p => { p.textJoins[0] = { from: '1/0', to: '0/1' } },
+  ]) {
+    const bad = layoutPdf()
+    alter(bad.projection)
+    assert.throws(() => read(bad), { code: 'UPSTREAM_FAILURE' })
+  }
+})
+
+test('MinerU v5 checks edits and renders one prose revision back to two pages', async t => {
+  const { app, docId, targetLang, table, run } = await gridFixture(t, layoutPdf())
+  const header = app.records.record(docId).sourceBinding
+  assert.equal(header.parseOptions.layoutProjection, 5)
+  await run(table.sourceText.replace('Site', '地区').replace('Days', '日数').replace('Coast', '海岸'))
+  const units = app.records.listUnits(docId, { targetLang })
+  const edit = (u, text) => app.records.writeRevision(u.id, { targetLang, text, baseRevisionId: u.draftRevisionId })
+  for (const bad of ['水位 6%', '水位 5', '水\n位 5%', '水位 <f1> 5%'])
+    await assert.rejects(edit(units[1], bad), { code: 'PRECONDITION_FAILED' })
+  for (const bad of ['请检查标记', '请检查<f0>', ' <f0>标记', '请<f0>检查<f0>标记'])
+    await assert.rejects(edit(units[2], bad), { code: 'PRECONDITION_FAILED' })
+  await edit(units[1], '水位 5%')
+  await edit(units[2], '请检查<f0>标记是否清晰。')
+  const result = await app.exporter.exportDocument(docId, { contentMode: 'current-translation',
+    targetLang, outputs: [{ format: 'pdf' }, { format: 'md' }] })
+  const read = format => readFile(result.artifacts.find(a => a.format === format).path, 'utf8')
+  assert.match(await read('pdf'), /水位 5%\|请检查\|标记是否清晰。/)
+  assert.match(await read('md'), /请检查标记是否清晰。/)
 })

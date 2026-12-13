@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "mineru"))
 from pdf_content import (inconsistent_columns, index_entry, inline, is_prose, project,
                          replace_content, same_cell, split_evidence, table_joins)
+from pdf_recovery import bound_label, check_columns, reading_order
 from pdf_render import fit_table_rows, header_spans, rule_fractions, space_columns, wrap_prose
 from pdf_tagged import conflicts, isolated, recover_columns, split_columns
 from pdf_pages import (hidden_prose, merge_ranges, prefer_ocr, recover_insets, rotation_from_lines,
@@ -304,6 +305,14 @@ class TableLayoutTest(unittest.TestCase):
         self.base.repeatRows = 1
         self.assertIsNone(header_spans(self.base))
 
+    def test_frozen_body_span_must_match_engine_and_fit_the_grid(self):
+        self.base._spanCmds = [("SPAN", (0, 2), (0, 3))]
+        self.assertEqual(header_spans(self.base, [[2, 0, 2, 1]]), [((0, 2), (0, 3))])
+        for spans in (None, [], [[2, 0, 3, 1]], [[1, 1, 2, 1]]):
+            self.assertIsNone(header_spans(self.base, spans))
+        self.base._spanCmds.append(("SPAN", (0, 3), (1, 3)))
+        self.assertIsNone(header_spans(self.base, [[2, 0, 2, 1], [3, 0, 1, 2]]))
+
     def test_recognized_rules_only_shift_columns_with_enough_space(self):
         profile = [0] * 200
         profile[39:41] = [210, 220]
@@ -377,6 +386,92 @@ class TableLayoutTest(unittest.TestCase):
             with patch.object(self.flow, "build", return_value=[table]):
                 self.assertIs(fit_table_rows(self.item, []), self.item)
         self.assertEqual(self.validated, [])
+
+
+class RecoveryTest(unittest.TestCase):
+    def test_local_ocr_must_preserve_row_values_and_support_every_column(self):
+        raw = [["Station Nights", "Records", "Peaks"], ["North Cut 42", "38", "11"],
+               ["42 Reed Bank", "38", "6"], ["Either site", "42 38", "13"]]
+        expected = [["Station", "Nights", "Records", "Peaks"], ["North Cut", "42", "38", "11"],
+                    ["Reed Bank", "42", "38", "6"], ["Either site", "42", "38", "13"]]
+        boxes = [(label, 0.98, (j*90, i*30, j*90+60, i*30+14)) for i, row in enumerate(expected)
+                 for j, label in enumerate(row)]
+        self.assertEqual(check_columns(raw, boxes[::-1]), expected)
+        self.assertEqual(check_columns([*raw[:3], ["Either site", "4238", "13"]], boxes), expected)
+        for wrong in ("42.38", "42 -38", "42 38%", "38 42", "42 39"):
+            self.assertIsNone(check_columns([*raw[:3], ["Either site", wrong, "13"]], boxes))
+        self.assertIsNone(check_columns(expected, boxes))
+        self.assertIsNone(check_columns(raw, boxes[:-1]))
+        for replacement in (("Cut North", .98, boxes[4][2]), ("North Cut", .71, boxes[4][2]),
+                            ("North Cut", .98, (18, 30, 78, 44)), ("North Cut", .98, (0, 40, 60, 54))):
+            self.assertIsNone(check_columns(raw, boxes[:4] + [replacement] + boxes[5:]))
+
+    def test_prose_columns_preserve_physical_indices_and_stop_at_anchors(self):
+        class Block(Struct):
+            def model_copy(self, *, update):
+                return Block(**{**vars(self), **update})
+
+        def page(columns):
+            return Struct(blocks=[Block(index=row*columns+col, type="text", anchor=None, continues_prev=False,
+                                 bbox=[.03+.32*col, y, .29+.32*col, y+.15],
+                                 content=[Struct(type="text", content="A lengthy observation about the old port lane.")],
+                                 origin=(col, row)) for row, y in enumerate((.1, .5)) for col in range(columns)])
+        for n in (2, 3):
+            target = page(n)
+            self.assertTrue(reading_order(target))
+            self.assertEqual([b.origin for b in target.blocks], [(c, r) for c in range(n) for r in range(2)])
+            self.assertEqual([b.index for b in target.blocks], list(range(2*n)))
+            self.assertFalse(reading_order(target))
+        bilingual = page(2)
+        for block in bilingual.blocks[1::2]:
+            block.content[0].content = "下班之前请确认夜间收集的所有读数已经记下。" * 3
+        self.assertFalse(reading_order(bilingual))
+        for key, value in (("anchor", "a"), ("type", "image"), ("continues_prev", True),
+                           ("bbox", [.01, .05, .95, .18]), ("bbox", [.22, .1, .6, .25])):
+            target = page(2)
+            setattr(target.blocks[1], key, value)
+            self.assertFalse(reading_order(target))
+
+    def test_one_cross_page_sentence_excludes_titles_markers_and_finished_paragraphs(self):
+        a = text([text("Before you leave the quay, please confirm that")], bbox=[.1, .71, .9, .9])
+        b = text([text("the lower mark is legible again.")], bbox=[.1, .1, .9, .2])
+        def joins(left, right):
+            return project({"pages": [{"page_idx": 0, "blocks": [left, {"type": "page_number"}]},
+                                      {"page_idx": 1, "blocks": [right]}]}, layout=True)["textJoins"]
+        self.assertEqual(joins(a, b), [{"from": "0/0", "to": "1/0"}])
+        for update in ({"type": "paragraph_title"}, {"bbox": [.1, .3, .9, .45]},
+                       {"content": [text("The crew recorded a later observation.")]},
+                       {"content": [*b["content"], {"type": "equation_inline", "content": "h"}]}):
+            self.assertFalse(joins(a, {**b, **update}))
+        self.assertFalse(joins({**a, "content": [text("Before you leave, make a note.")]}, b))
+
+    def test_label_replay_is_bound_to_the_frozen_image_and_numbers(self):
+        label = {"text": "Gauge 2%", "box": [.25, .25, .75, .5], "fill": [245, 250, 248]}
+        projection = {"figureLabels": {"0/1/0": [label]}}
+        block = {"type": "image", "content": [{"type": "image_body", "image_path": "images/a.jpg",
+                                                "bbox": [.1, .2, .9, .8]}]}
+        row = {"pageIndex": 0, "blockIndex": 1, "itemIndex": 0, "childOrder": 0, "sourceText": label["text"],
+               "text": "水尺 2%", "childBbox": [.3, .35, .7, .5]}
+        self.assertEqual(bound_label(projection, block, row), {**label, "text": row["text"]})
+        for change in ({"text": "水尺 2"}, {"text": "<f1> 2%"}, {"text": "水尺\n2%"}, {"sourceText": "Other 2%"},
+                       {"childBbox": [.1, .2, .9, .8]}, {"itemIndex": -1}, {"childOrder": False}):
+            with self.assertRaises(ValueError):
+                bound_label(projection, block, {**row, **change})
+
+    def test_typed_scripts_form_an_immutable_expression_without_changing_v4(self):
+        raw = text([text("Observe x"), text("12", styles=["subscript"]), text(" = y"),
+                    text("2", styles=["superscript"]), text(" + z"), text("3", styles=["subscript"]),
+                    text(" before recording the level.")])
+        entry = inline(raw, protect_scripts=True)
+        self.assertEqual(entry["markers"], [["<f1>", "x₁₂ = y² + z₃"]])
+        self.assertEqual(len(inline(raw)["markers"]), 3)
+        row = {"sourceText": entry["text"], "markers": entry["markers"], "text": "记录前观察 <f1>。"}
+        with self.assertRaises(ValueError):
+            replace_content(copy.deepcopy(raw), {**row, "text": "记录前观察。"}, protect_scripts=True)
+        replace_content(raw, row, protect_scripts=True)
+        self.assertEqual("".join(v["content"] for v in raw["content"]), "记录前观察 x12 = y2 + z3。")
+        self.assertEqual([s["styles"][0] for s in raw["content"] if s.get("styles")],
+                         ["subscript", "superscript", "subscript"])
 
 
 class ContentTest(unittest.TestCase):

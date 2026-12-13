@@ -60,8 +60,8 @@ def wrap_prose(measure, widths, em):
     return original
 
 
-def header_spans(table):
-    """Accept only intact merged headings. Leave spans in body rows to DocVortex."""
+def header_spans(table, verified=None):
+    """Older captures support headings only. New grids must match every span."""
     declared = getattr(table, "repeatRows", 0)
     occupied = set()
     spans = []
@@ -69,14 +69,17 @@ def header_spans(table):
         x0, y0 = start
         x1, y1 = end
         if (command != "SPAN" or not all(type(n) is int for n in (*start, *end)) or
-                not 0 <= x0 <= x1 < table._ncols or not 0 <= y0 <= y1 < table._nrows - 1 or
-                start == end or (declared and y1 >= declared)):
+                not 0 <= x0 <= x1 < table._ncols or not 0 <= y0 <= y1 < table._nrows or
+                start == end or (verified is None and (y1 >= table._nrows - 1 or declared and y1 >= declared))):
             return None
         slots = {(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)}
         if slots & occupied:
             return None
         occupied.update(slots)
         spans.append((start, end))
+    if verified is not None:
+        actual = sorted([y, x, ey - y + 1, ex - x + 1] for (x, y), (ex, ey) in spans)
+        return spans if actual == sorted(verified) else None
     # MinerU often emits td instead of th. Lower groups must then sit
     # beneath a wider parent heading, not an unrelated vertical body span.
     for (x0, y0), (x1, _) in spans:
@@ -147,7 +150,7 @@ def span_fits(table, start, end):
             isclose(height, sum(table._rowHeights[start[1]:end[1] + 1]), abs_tol=.001))
 
 
-def fit_table_rows(item, peers, image=None):
+def fit_table_rows(item, peers, image=None, verified=None):
     """Try a more readable grid inside the source box. Keep the validated fit on failure."""
     fit = item.fit
     if (len(fit.measurements) != 1 or fit.scale != 1 or not item.draw_rect or
@@ -175,7 +178,7 @@ def fit_table_rows(item, peers, image=None):
 
     try:
         base = flow.tables[0]
-        spans = header_spans(base)
+        spans = header_spans(base, verified)
         if spans is None or base._nrows < 2 or base._ncols < 2:
             return item
         fractions, heights = grid_fractions(image, base._ncols, base._nrows) if spans else (None, None)
@@ -235,7 +238,48 @@ def fit_table_rows(item, peers, image=None):
     return item
 
 
-def render_original(document, resolver, warnings, translated_grids):
+def draw_figure_labels(renderer, canvas, item, labels, drawn):
+    """Overlay only approved label boxes on the actual fitted, unrotated image."""
+    from docvortex.schema import TextSpan
+    from reportlab.lib.enums import TA_CENTER
+    from statistics import median
+
+    if len(item.fit.measurements) != 1:
+        raise ValueError("Unexpected label host")
+    image, width, height, gap = item.fit.measurements[0]
+    if getattr(image, "angle", None) != 0:
+        raise ValueError("Figure no longer matches its label orientation")
+    left, top, _, _ = item.draw_rect or item.original_rect
+    k = item.fit.scale
+    top_y = item.page_height - top - gap * k
+    typical = median((entry["box"][3] - entry["box"][1]) * height * k for entry in labels)
+    for label in labels:
+        x, y, r, b = label["box"]
+        w, h = (r - x) * width * k, (b - y) * height * k
+        x0, y0 = left + x * width * k, top_y - b * height * k
+        size = min(16.0, h * 0.85, typical * 0.77)
+        style = renderer.styles.body.clone("figure-label", fontSize=size, leading=size * 1.15,
+                                           alignment=TA_CENTER, firstLineIndent=0, spaceBefore=0, spaceAfter=0)
+        paragraph = renderer._paragraph([TextSpan(type="text", content=label["text"])],
+                                        style, item.page_idx, item.block, max_width=w)
+        fit = renderer._fit_block(canvas, [paragraph], w, h)
+        canvas.saveState()
+        try:
+            canvas.translate(x0, y0)
+            canvas.setFillColorRGB(*(v / 255 for v in label["fill"]))
+            canvas.rect(0, 0, w, h, stroke=0, fill=1)
+            mask = canvas.beginPath()
+            mask.rect(0, 0, w, h)
+            canvas.clipPath(mask, stroke=0, fill=0)
+            canvas.translate(0, (h - fit.height) / 2)
+            canvas.scale(fit.scale, fit.scale)
+            paragraph.drawOn(canvas, 0, 0)
+        finally:
+            canvas.restoreState()
+        drawn.setdefault(item.page_idx, []).append((x0, y0, x0 + w, y0 + h))
+
+
+def render_original(document, resolver, warnings, translated_grids, translated_labels=None, drawn_labels=None):
     """Use the pinned engine's own paragraph, fitting, table and formula layout."""
     from docvortex.document.pdf.layout import read_layout_geometry
     from docvortex.render._internal.pdf.original import OriginalPdfRenderer
@@ -274,6 +318,9 @@ def render_original(document, resolver, warnings, translated_grids):
               if (page.page_idx, pos) in translated_grids and block.type == "table"
               for child in block.content if child.type == "table_body"}
     peers = {page: [] for page, _ in translated_grids}
+    translated_labels = translated_labels or {}
+    figures = {id(document.pages[p].blocks[n].content[j]): labels
+               for (p, n, j), labels in translated_labels.items()}
 
     class LocalRenderer(OriginalPdfRenderer):
         def _prepare_block(self, block, page_idx, *args, **kwargs):
@@ -284,8 +331,11 @@ def render_original(document, resolver, warnings, translated_grids):
 
         def _draw_fitted(self, canvas, item):
             if id(item.block) in bodies:
-                item = fit_table_rows(item, peers[item.page_idx], bodies[id(item.block)])
+                image, spans = bodies[id(item.block)]
+                item = fit_table_rows(item, peers[item.page_idx], image, spans)
             super()._draw_fitted(canvas, item)
+            if id(item.block) in figures:
+                draw_figure_labels(self, canvas, item, figures.pop(id(item.block)), drawn_labels)
 
         def _paragraph(self, spans, style, page_idx, block, **kwargs):
             paragraph = super()._paragraph(spans, style, page_idx, block, **kwargs)
@@ -317,7 +367,10 @@ def render_original(document, resolver, warnings, translated_grids):
         pdfmetrics.registerFont(regular)
         renderer.styles.body.fontSize = 11.5
         renderer.styles.body.leading = 17.5
-    return renderer.render()
+    payload = renderer.render()
+    if figures:
+        raise ValueError("MinerU figure label was not drawn")
+    return payload
 
 
 def line_art(page, blocks, dimensions, native):
@@ -368,7 +421,7 @@ def line_art(page, blocks, dimensions, native):
     return None
 
 
-def layout_warnings(data, warning_pages):
+def layout_warnings(data, warning_pages, drawn_labels=None):
     """Inspect the actual output. Findings are page-level review aids, never edits."""
     from math import hypot
     import pypdfium2 as pdfium
@@ -404,16 +457,18 @@ def layout_warnings(data, warning_pages):
                             flag("pdf_layout_small_text")
                         if x < left - 1 or y < bottom - 1 or r > right + 1 or t > top + 1:
                             flag("pdf_layout_outside_page")
-                    rectangles.append((y, t, x, r, picture, w * h))
+                    label = not picture and any(x >= x0 - 1 and y >= y0 - 1 and r <= x1 + 1 and t <= y1 + 1
+                                                for x0, y0, x1, y1 in (drawn_labels or {}).get(idx, []))
+                    rectangles.append((y, t, x, r, picture, w * h, label))
                 active = []
                 for box in sorted(rectangles):
-                    y, t, x, r, picture, size = box
+                    y, t, x, r, picture, size, label = box
                     active = [a for a in active if a[1] > y + 1]
                     if len(active) > 512:
                         flag("pdf_inspection_partial")
                         break
-                    for _, other_top, other_x, other_r, other_picture, other_area in active:
-                        if picture and other_picture:
+                    for _, other_top, other_x, other_r, other_picture, other_area, other_label in active:
+                        if (picture and (other_picture or other_label)) or (other_picture and label):
                             continue
                         width = min(r, other_r) - max(x, other_x)
                         if width < 1.5:

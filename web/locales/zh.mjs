@@ -1,4 +1,13 @@
 export const zh = {
+  'Table on page {page}': '表格 · 第 {page} 页',
+  'Figure label on page {page}': '图内文字 · 第 {page} 页',
+  'Sentence across pages {first}–{last}': '跨页正文 · 第 {first}–{last} 页',
+  'Recognized figure label': '图内文字',
+  'Recovered table columns': '已恢复的表格列',
+  'MinerU recovered scanned columns, check values': '已按图像位置恢复扫描表格列，请核对数值',
+  'MinerU adjusted column order': '已根据版面调整分栏顺序',
+  'Some visual regions could not be checked': '部分图表无法自动核对，请对照原图',
+  'MinerU recognized figure labels, check the original': '已识别图内文字，请对照原图',
   'Save suggestion as draft': '保存为草稿',
   '1 item to check': '1 处提示',
   'Check values': '待核对数值',

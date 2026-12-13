@@ -11,6 +11,7 @@ const labels = {
   failed: 'Failed translation', missing: 'Missing translation', 'image-text': 'Possible text in image',
   'no-text': 'No text recognized', image: 'Image to check', 'table-image': 'Original table image',
   orientation: 'Page orientation', columns: 'Column order', ocr: 'Scanned text',
+  'figure-label': 'Recognized figure label', 'recovered-table': 'Recovered table columns',
 }
 const post = (name, body) => api('/operations/' + name, { method: 'POST', body, timeout: 120000 })
 const valid = box => box && box[2] - box[0] >= 0.005 && box[3] - box[1] >= 0.005

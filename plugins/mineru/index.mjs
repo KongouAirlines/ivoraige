@@ -106,7 +106,7 @@ function alignedRows(unit, text) {
   return { source, translated }
 }
 
-const richProjection = version => version === 3 || version === 4
+const richProjection = version => [3, 4, 5].includes(version)
 const tableKey = loc => loc.pageIndex + '/' + loc.blockIndex
 const gridText = rows => rows.map(row => '| ' + row.join(' | ') + ' |').join('\n')
 
@@ -316,10 +316,83 @@ function recoverCandidate(binding, unit, text) {
     warning: 'Table cells kept the original text: ' + locations,
   }
 }
+function attachGrid(unit, slot) {
+  const { headers, spans } = slot.layout ?? {}
+  const rows = gridRows(unit, slot.text)
+  const width = rows[0].length
+  if (!Number.isInteger(headers) || headers < 1 || headers >= rows.length || rows.length < 2 ||
+      rows.some(row => row.length !== width) || rows[1].some(s => s !== '---') ||
+      (rows.length - 1) * width > 2500 || !validSpans(spans, rows, rows.length - 1, width) ||
+      spans.some(([r, , h]) => r < headers && r + h > headers))
+    fail('UPSTREAM_FAILURE', 'MinerU table spans are invalid')
+  unit.locator.gridLayout = { headers, spans }
+}
+
+function addFigureLabels(units, block, parent, labels) {
+  const bad = () => fail('UPSTREAM_FAILURE', 'MinerU figure label does not align with its image')
+  if (!['image', 'chart'].includes(block.type) || !Array.isArray(block.content)) return
+  for (const [childOrder, child] of block.content.entries()) {
+    const key = tableKey(parent) + '/' + childOrder
+    if (!labels.has(key)) continue
+    const group = labels.get(key)
+    labels.delete(key)
+    const rectangle = box => Array.isArray(box) && box.length === 4 &&
+      box.every(n => Number.isFinite(n) && n >= 0 && n <= 1) && box[0] < box[2] && box[1] < box[3]
+    if (child.type !== block.type + '_body' || !child.image_path || !rectangle(child.bbox) ||
+        !Array.isArray(group) || !group.length || group.length > 60) bad()
+    const [x, y, r, b] = child.bbox
+    const seen = []
+    for (const [itemIndex, label] of group.entries()) {
+      const { text, box, fill } = label ?? {}
+      if (!rectangle(box) || typeof text !== 'string' || !text.trim() || text.length > 144 ||
+          /[\n\r]/.test(text) || tokens(text).length || !Array.isArray(fill) || fill.length !== 3 ||
+          !fill.every(c => Number.isInteger(c) && c >= 170 && c <= 255) ||
+          seen.some(a => a[0] < box[2] && a[2] > box[0] && a[1] < box[3] && a[3] > box[1])) bad()
+      seen.push(box)
+      const childBbox = [x + (r - x) * box[0], y + (b - y) * box[1], x + (r - x) * box[2], y + (b - y) * box[3]]
+      units.push({ order: units.length, kind: 'caption', sourceText: text, translatable: true,
+        locator: { ...parent, part: 'label', childOrder, itemIndex, childBbox } })
+    }
+  }
+}
+
+// A single revision covers the sentence. Its protected break must keep
+// nonempty content for each physical page, even after a manual edit.
+function joinPassages(units, middle, links) {
+  const index = new Map(units.filter(u => !u.locator.part && u.translatable && !u.locator.markers &&
+    !u.locator.grid && u.kind === 'body').map(u => [tableKey(u.locator), u]))
+  const consumed = new Set(), tails = new Set()
+  for (const pair of links) {
+    const a = index.get(pair?.from), b = index.get(pair?.to)
+    const edge = (unit, start) => {
+      const blocks = middle.pages[unit.locator.pageIndex].blocks
+      const prose = row => !['page_number', 'header', 'footer', 'page_footnote'].includes(row.type)
+      return unit.locator.blockIndex === (start ? blocks.findIndex(prose) : blocks.findLastIndex(prose)) &&
+        blocks[unit.locator.blockIndex].type === 'text'
+    }
+    if (!a || !b || !a.locator.bbox || !b.locator.bbox || a.locator.pageIndex + 1 !== b.locator.pageIndex || !edge(a, false) || !edge(b, true) ||
+        consumed.has(a) || consumed.has(b) || a.locator.bbox[3] < 0.78 || b.locator.bbox[1] > 0.18)
+      fail('UPSTREAM_FAILURE', 'MinerU prose continuation does not match the source')
+    consumed.add(a)
+    consumed.add(b)
+    tails.add(b)
+    a.locator.nextPage = b.locator
+    a.locator.markers = [['<f0>', ' ']]
+    a.sourceText = a.sourceText.trimEnd() + '<f0>' + b.sourceText.trimStart()
+  }
+  return units.filter(u => !tails.has(u)).map((u, order) => ({ ...u, order }))
+}
+
 function checkedText(binding, unit, text) {
   if (!richProjection(binding?.projectionVersion)) return text
   const { markers, grid } = unit.locator
   const reject = () => rejectText(unit)
+  if (unit.locator.nextPage && text.split('<f0>').some(part => !part.trim())) reject()
+  if (unit.locator.part === 'label') {
+    const values = value => (value.match(/[+−-]?\p{Nd}+(?:[.,]\p{Nd}+)?%?/gu) ?? []).join(' ')
+    if (text.length > 288 || /[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/.test(text) ||
+        values(text) !== values(unit.sourceText)) reject()
+  }
   const actual = tokens(text)
   if (actual.length !== (markers?.length ?? 0) || actual.some((value, i) => value !== markers[i][0])) reject()
   if (markers) {
@@ -337,6 +410,8 @@ function checkedText(binding, unit, text) {
 function readableText(binding, unit, text) {
   if (!richProjection(binding.projectionVersion)) return text
   const { markers, affixes } = unit.locator
+  if (unit.locator.nextPage) return text.replace(/\s*<f0>\s*/g, (match, offset) =>
+    /\p{Script=Han}$/u.test(text.slice(0, offset)) && /^\p{Script=Han}/u.test(text.slice(offset + match.length)) ? '' : ' ')
   if (affixes) return affixes[0] + text + affixes[1]
   if (!markers) return text
   const labels = new Map(markers)
@@ -378,7 +453,7 @@ function unavailableMessage(error) {
 // The middle JSON and assets remain opaque to the host. Structured content is
 // only a source projection; it is not a replacement for the saved MiddleJson.
 export function projectStructured(middle, structured, bundle, files, { projectionVersion = 2, projection } = {}) {
-  if (![1, 2, 3, 4].includes(projectionVersion))
+  if (![1, 2, 3, 4, 5].includes(projectionVersion))
     fail('PRECONDITION_FAILED', 'MinerU text projection version is unsupported')
   if (middle?.schema !== 'docvortex.middle' || middle.schema_version !== '2.0' ||
       !Array.isArray(middle.pages) || !Array.isArray(structured?.pages))
@@ -388,6 +463,12 @@ export function projectStructured(middle, structured, bundle, files, { projectio
     fail('UPSTREAM_FAILURE', 'MinerU translation projection is missing')
   if (projectionVersion === 3 && projection.tableJoins !== undefined)
     fail('UPSTREAM_FAILURE', 'MinerU table continuation requires projection 4')
+  if (projectionVersion === 5 && (!projection.figureLabels || typeof projection.figureLabels !== 'object' ||
+      Array.isArray(projection.figureLabels) || !Array.isArray(projection.tableJoins) || !Array.isArray(projection.textJoins)))
+    fail('UPSTREAM_FAILURE', 'MinerU layout projection is missing')
+  if (projectionVersion !== 5 && (projection?.figureLabels !== undefined || projection?.textJoins !== undefined))
+    fail('UPSTREAM_FAILURE', 'MinerU layout requires projection 5')
+  const labels = new Map(Object.entries(projection?.figureLabels ?? {}))
   const slots = new Map(richProjection(projectionVersion) ? Object.entries(projection.items) : [])
   let units = []
   const add = unit => {
@@ -415,6 +496,7 @@ export function projectStructured(middle, structured, bundle, files, { projectio
         unit.translatable = slot.editable
         if (slot.markers) loc.markers = slot.markers
         if (slot.grid) loc.grid = true
+        if (slot.grid && projectionVersion === 5) attachGrid(unit, slot)
         if (slot.affixes) loc.affixes = slot.affixes
       } else if (unit.translatable) {
         fail('UPSTREAM_FAILURE', 'MinerU translation slot is missing')
@@ -530,12 +612,17 @@ export function projectStructured(middle, structured, bundle, files, { projectio
       if (projectionVersion >= 2)
         for (const annotation of annotations('caption', 'captions')) add(annotation)
       add({ kind: unitKind(block.type), sourceText, translatable, locator: { ...parentLocator } })
+      if (labels.size) addFigureLabels(units, block, parentLocator, labels)
       if (projectionVersion >= 2)
         for (const annotation of annotations('footnote', 'footnotes')) add(annotation)
     }
   }
   if (slots.size) fail('UPSTREAM_FAILURE', 'MinerU translation slot has no matching block')
-  if (projectionVersion === 4) units = joinTables(units, middle, projection.tableJoins)
+  if (labels.size) fail('UPSTREAM_FAILURE', 'MinerU label has no image')
+  if (projectionVersion === 4 || (projectionVersion === 5 && projection.tableJoins.length))
+    units = joinTables(units, middle, projection.tableJoins)
+  if (projectionVersion === 5 && projection.textJoins.length)
+    units = joinPassages(units, middle, projection.textJoins)
   if (!units.length) fail('PRECONDITION_FAILED', 'MinerU found no document blocks. Check for blank or unreadable pages.')
   const resources = files.filter(file => file.path.startsWith('images/')).map(file => ({
     id: file.path, mediaType: mediaType(file.path), contentDigest: file.sha256, version: 'mineru-assets@1',
@@ -608,6 +695,8 @@ function reviewSource(binding, units, coverage) {
     const loc = unit.locator
     const place = position(loc)
     if (loc.continuations) place.more = loc.continuations.map(position)
+    if (loc.nextPage) place.more = [position(loc.nextPage)]
+    if (loc.part === 'label') issues.push({ unitId: unit.id, codes: ['figure-label'] })
     positions.set(unit.id, place)
     if (unit.translatable || loc.part) continue
     if (unit.sourceText === '[table]') issues.push({ unitId: unit.id, codes: ['table-image'] })
@@ -615,7 +704,8 @@ function reviewSource(binding, units, coverage) {
       issues.push({ unitId: unit.id, codes: ['image'] })
   }
   for (const [key, code] of [['uncertain', 'orientation'], ['unconfirmed', 'image-text'],
-    ['overlap', 'columns'], ['ocr', 'ocr']]) {
+    ['overlap', 'columns'], ['ocr', 'ocr'], ['recoveredTables', 'recovered-table'],
+    ['layoutSkipped', 'image-text'], ['readingOrder', 'columns']]) {
     for (const index of plan[key] ?? []) {
       pageCount = Math.max(pageCount, index + 1)
       issues.push({ page: index + 1, codes: [code] })
@@ -663,7 +753,7 @@ export function MinerUSource(ctx, config = {}) {
         return bytes
       }
       const projectionVersion = Object.hasOwn(binding, 'projectionVersion') ? binding.projectionVersion : 1
-      if (![1, 2, 3, 4].includes(projectionVersion))
+      if (![1, 2, 3, 4, 5].includes(projectionVersion))
         fail('PRECONDITION_FAILED', 'MinerU text projection version is unsupported')
       if (frozen.snapshot.contentMode === 'source') return await originalPdf()
       if (!['accepted-translation', 'direct-translation', 'current-translation'].includes(frozen.snapshot.contentMode))
@@ -692,7 +782,12 @@ export function MinerUSource(ctx, config = {}) {
           if (!unit.translatable || typeof text !== 'string' || !text.trim())
             fail('PRECONDITION_FAILED', 'MinerU frozen translation text is invalid')
           checkedText(binding, unit, text)
-          if (original.locator.continuations) replacements.push(...physicalTables(original, text, projection))
+          if (original.locator.nextPage) {
+            const { nextPage, markers, ...first } = original.locator
+            const [a, b] = text.split('<f0>')
+            replacements.push({ ...first, sourceText: projection.items[tableKey(first)].text, text: a.trimEnd() },
+              { ...nextPage, sourceText: projection.items[tableKey(nextPage)].text, text: b.trimStart() })
+          } else if (original.locator.continuations) replacements.push(...physicalTables(original, text, projection))
           else replacements.push({ ...original.locator, sourceText: original.sourceText, text })
         }
       }
@@ -783,6 +878,7 @@ export function MinerUSource(ctx, config = {}) {
         ...(plan?.tagged?.length ? { tagged: plan.tagged } : {}),
         ...(plan?.overlap?.length ? { overlap: plan.overlap } : {}) }
       if (version === 4) parseOptions.tableProjection = 4
+      if (version === 5) parseOptions.layoutProjection = 5
       const bundlePath = bundleOf(root, storePath, sourceDigest, parseOptions)
       if (version !== undefined && !richProjection(version) || richProjection(version) !== files.some(file => file.path === 'projection.json'))
         fail('UPSTREAM_FAILURE', 'MinerU translation projection is incompatible')
@@ -803,6 +899,8 @@ export function MinerUSource(ctx, config = {}) {
             plan.repaired !== files.some(file => file.path === 'repaired.pdf') ||
             !checkPages(plan.tagged ?? []) || plan.tagged?.some(i => plan.ocr.includes(i)) ||
             !checkPages(plan.overlap ?? []) || plan.overlap?.some(i => plan.ocr.includes(i)) ||
+            !checkPages(plan.recoveredTables ?? []) || plan.recoveredTables?.some(i => !plan.ocr.includes(i)) ||
+            !checkPages(plan.readingOrder ?? []) || !checkPages(plan.layoutSkipped ?? []) ||
             !checkPages(plan.scripts ?? []) || !Array.isArray(plan.rotations) ||
             plan.rotations.some(pair => !Array.isArray(pair) || pair.length !== 2 || ![0, 90, 180, 270].includes(pair[1])) ||
             !checkPages(plan.rotations.map(pair => pair[0])))
@@ -820,11 +918,17 @@ export function MinerUSource(ctx, config = {}) {
         report('MinerU adjusted tagged figures or columns', plan.tagged ?? [])
         report('MinerU detected possible overlapping columns', plan.overlap ?? [])
         report('MinerU restored script positions, check formulas', plan.scripts ?? [])
+        report('MinerU recovered scanned columns, check values', plan.recoveredTables ?? [])
+        report('MinerU adjusted column order', plan.readingOrder ?? [])
+        report('Some visual regions could not be checked', plan.layoutSkipped ?? [])
+        report('MinerU recognized figure labels, check the original', [...new Set(result.units
+          .filter(u => u.locator.part === 'label').map(u => u.locator.pageIndex))])
         const keptTables = new Set(result.units.filter(unit => !unit.locator.part && !unit.locator.grid &&
           middle.pages[unit.locator.pageIndex].blocks[unit.locator.blockIndex].type === 'table').map(u => u.locator.pageIndex))
         report('MinerU retained original tables, check these pages', [...keptTables])
         const translatedPages = new Set(result.units.filter(unit => unit.translatable).map(unit => unit.locator.pageIndex))
         for (const unit of result.units) {
+          if (unit.locator.nextPage) translatedPages.add(unit.locator.nextPage.pageIndex)
           for (const page of unit.locator.continuations ?? []) translatedPages.add(page.pageIndex)
         }
         const pagesWithoutText = middle.pages.map(p => p.page_idx).filter(i => !translatedPages.has(i))
