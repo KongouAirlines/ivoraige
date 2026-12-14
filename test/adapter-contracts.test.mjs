@@ -251,6 +251,35 @@ test('wire import scheduling follows the selected source while jobs quota is occ
   assert.equal(parses, 4)
 })
 
+test('candidate recovery is opt-in, synchronous and subject to the original validator', async t => {
+  const { app } = await fixture(t)
+  for (const hooks of [{ recoverCandidate: true }, { recoverCandidate: () => {} }])
+    assert.throws(() => app.parse.register({ ...source('missing-validator'), ...hooks }), { code: 'INVALID_ARGUMENT' })
+  let repair, invoked = 0
+  const validateTranslation = (_binding, _unit, text) => {
+    if (text === 'async') return Promise.reject(new Error('too late'))
+    if (text !== 'valid') throw new Error('invalid candidate')
+  }
+  const unregister = app.parse.register({ ...source('guard', { validateTranslation }),
+    recoverCandidate: () => { invoked++; return repair() } })
+  const { document } = await app.records.importDocument({ format: 'fixture', adapterId: 'guard', content: 'A' }, metadata)
+  const unit = app.records.listUnits(document.id, { targetLang: 'zh' })[0]
+  const check = () => app.parse.validateTranslation({ adapterId: 'guard' }, unit, 'invalid', document, { recover: true })
+  await assert.rejects(app.records.writeRevision(unit.id, { targetLang: 'zh', text: 'invalid', baseRevisionId: null }),
+    /invalid candidate/)
+  assert.equal(invoked, 0)
+  for (repair of [() => null, () => ({ text: 'valid' }), () => ({ text: ' ', warning: 'empty' }),
+    () => ({ text: 'valid', warning: 'multiple\nlines' }), () => Promise.reject(new Error('rejected')),
+    () => ({ text: 'async', warning: 'invalid' })]) assert.throws(check, { code: 'INTERNAL' })
+  repair = () => ({ text: 'wrong', warning: 'invalid' })
+  assert.throws(check, /invalid candidate/)
+  repair = () => ({ text: 'valid', warning: 'repaired' })
+  assert.deepEqual(check(), { text: 'valid', warning: 'repaired' })
+  assert.deepEqual(app.records.listRevisions(unit.id, { targetLang: 'zh' }), [])
+  unregister()
+  assert.throws(check, { code: 'COMPONENT_MISSING' })
+})
+
 test('source validator pins implementation version on human edits and old-revision acceptance', async t => {
   const { app } = await fixture(t)
   const unregister = app.parse.register(source('validator', { validateTranslation: (_binding, _unit, text) => {

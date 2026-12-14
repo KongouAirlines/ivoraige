@@ -14,7 +14,7 @@ export function SettingRow({ label, note, children }) {
 }
 
 export function SettingSwitch({ checked, disabled, onChange, ...attrs }) {
-  return <button {...attrs} type="button" role="switch" className="setting-switch"
+  return <button {...attrs} type="button" role="switch" data-ui="switch" className="setting-switch"
     aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)}>
     <span aria-hidden="true" />
   </button>

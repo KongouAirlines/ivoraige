@@ -114,8 +114,8 @@
 .ordinary-selection { display: grid; gap: .5rem; margin-top: .35rem; }
 .ordinary-selection input { width: 100%; }
 .ordinary-diff del, .ordinary-diff ins { padding: .04em .15em; border-radius: .14em; }
-.ordinary-diff del { background: color-mix(in srgb, #dc504b 22%, transparent); }
-.ordinary-diff ins { background: color-mix(in srgb, #5a9a67 22%, transparent); }
+.ordinary-diff del { background: color-mix(in srgb, var(--diff-removed) 22%, transparent); }
+.ordinary-diff ins { background: color-mix(in srgb, var(--diff-added) 22%, transparent); }
 .ordinary-history dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

@@ -117,13 +117,24 @@ test('BabelDOC direct translation exports installed PDF replay only for the task
   assert.equal(exported.state, 'succeeded', exported.error?.message)
   assert.equal(exported.artifacts[0].translationTaskId, chinese.taskId)
   assert.match(await readFile(exported.artifacts[0].path, 'utf8'), /译文：/)
+  const current = await app.operations.invoke('translate', { docId: doc.id,
+    mode: 'careful', fillMissing: true, targetLang: 'zh-CN' })
+  assert.equal((await app.tasks.wait(current.taskId)).state, 'succeeded')
+  const page = await app.operations.invoke('listUnits', { docId: doc.id, view: 'current', targetLang: 'zh-CN' })
+  assert.deepEqual([...page.outputFormats].sort(), ['json', 'md', 'pdf'])
+  assert.match(page.items[0].readableText, /E = mc²/)
+  assert.match(page.items[0].text, /<b1>/)
+  const draftOutput = await app.exporter.exportDocument(doc.id, {
+    contentMode: 'current-translation', targetLang: 'zh-CN', outputs: [{ format: 'pdf' }],
+  })
+  assert.match(await readFile(draftOutput.artifacts[0].path, 'utf8'), /译文：/)
   assert.ok(app.records.listUnits(doc.id, { targetLang: 'zh-CN' }).every(unit => !unit.acceptedRevisionId))
   const french = await run('fr')
   assert.deepEqual([...french.result.outputFormats].sort(), ['json', 'md'])
   await assert.rejects(request(french, 'fr', 'pdf'), { code: 'PRECONDITION_FAILED', message: /Translated PDF replay supports only/ })
   const text = await request(french, 'fr', 'md')
   assert.equal((await app.tasks.wait(text.taskId)).state, 'succeeded')
-  assert.equal(calls, doc.translatableCount * 2)
+  assert.equal(calls, doc.translatableCount * 3)
 })
 
 test('BabelDOC source absence and missing runtime leave stored records and TXT usable', async t => {

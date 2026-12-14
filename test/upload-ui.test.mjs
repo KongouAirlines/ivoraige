@@ -87,3 +87,73 @@ test('Chinese PDF selection uploads its declared language and can be selected ag
   assert.equal(imports.length, 3)
   assert.equal(input.value, '', 'early validation must release native picker value')
 })
+
+test('two PDF sources use the preferred parser or the explicit choice, and large files use the binary transport', async t => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true })
+  t.after(() => dom.window.close())
+  const { window } = dom, imports = []
+  window.structuredClone = structuredClone
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  window.EventSource = class { addEventListener() {} close() {} }
+  window.fetch = async (url, options) => {
+    const path = String(url).replace(/^\/api/, '').split('?')[0]
+    if (path === '/documents/import') {
+      imports.push(options)
+      return { ok: false, status: 503, json: async () => ({ error: { message: 'Observed' } }) }
+    }
+    const data = path === '/capabilities' ? {
+      features: ['documents', 'tasks', 'projects'], settingsPages: [], inputFormats: ['pdf', 'txt'],
+      resourceLimits: { binaryImportBytes: 9 * 1024 * 1024 },
+      plugins: [
+        { id: 'other', category: 'PDF', label: 'Other', enabled: true, readiness: 'unavailable' },
+        { id: 'babeldoc', category: 'PDF', label: 'BabelDOC', enabled: true, readiness: 'ready' },
+        { id: 'mineru', category: 'PDF', label: 'MinerU', enabled: true, readiness: 'unchecked', preferredForImport: true },
+      ],
+    } : { items: path === '/projects' ? [{ id: 'project-a', title: 'Archive', updatedAt: '2026-12-01T00:00:00Z' }] : [] }
+    return { ok: true, status: 200, json: async () => data }
+  }
+  mockOwnerSession(window)
+  window.eval(bundle)
+  const find = selector => window.document.querySelector(selector)
+  await until(() => find('input[type=file]'))
+  const choose = async (file, pick) => {
+    const input = find('input[type=file]')
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+    input.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => find('.upload-pending-file')?.textContent === file.name)
+    const source = find('.upload-parser select')
+    if (file.name.endsWith('.pdf')) {
+      assert.equal(source.options.length, 2)
+      if (pick) {
+        source.value = pick
+        source.dispatchEvent(new window.Event('change', { bubbles: true }))
+      } else assert.equal(source.value, 'mineru')
+    } else assert.equal(source, null)
+    const project = find('option[value=project-a]').parentNode
+    project.value = 'project-a'
+    project.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => !find('.upload-confirm button').disabled)
+    find('.upload-confirm button').click()
+    if (file.size <= 9 * 1024 * 1024) await until(() => window.document.body.textContent.includes('Observed'))
+  }
+  const large = new window.File([new Uint8Array(8 * 1024 * 1024)], '潮位表.pdf')
+  await choose(large)
+  await until(() => imports.length === 1)
+  const upload = imports[0]
+  assert.equal(upload.body, large)
+  assert.equal(upload.headers.get('Content-Type'), 'application/octet-stream')
+  const metadata = JSON.parse(decodeURIComponent(upload.headers.get('X-Ivoraige-Import')))
+  assert.equal(metadata.title, large.name)
+  assert.equal(metadata.adapterId, 'mineru')
+  assert.equal(metadata.projectId, 'project-a')
+  assert.ok(!('contentBase64' in metadata))
+  await choose(new window.File(['%PDF-synthetic'], 'alternate.pdf'), 'babeldoc')
+  await until(() => imports.length === 2)
+  assert.equal(JSON.parse(imports[1].body).adapterId, 'babeldoc')
+  await choose(new window.File(['hello'], 'plain.txt'))
+  await until(() => imports.length === 3)
+  assert.ok(!('adapterId' in JSON.parse(imports[2].body)))
+  await choose(new window.File([new Uint8Array(9 * 1024 * 1024 + 1)], 'beyond.pdf'), 'mineru')
+  await until(() => window.document.body.textContent.includes('9 MiB 上传上限'))
+  assert.equal(imports.length, 3)
+})

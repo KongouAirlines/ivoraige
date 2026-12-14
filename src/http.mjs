@@ -108,6 +108,29 @@ function send(res, status, body, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers })
   res.end(serialize(body))
 }
+// Keep large file bytes out of browser JSON. This encoding is exclusive to
+// authenticated document import. All metadata still goes through its schema.
+async function readBinaryImport(req, url) {
+  const limit = resourcePolicy.binaryImportBytes
+  const length = Number(req.headers['content-length'])
+  if (!Number.isSafeInteger(length) || length < 1 || length > limit)
+    throw new KernelError('INVALID_ARGUMENT', 'Binary import requires a file length from 1 byte to 64 MiB')
+  let metadata
+  try { metadata = JSON.parse(decodeURIComponent(req.headers['x-ivoraige-import'])) } catch {}
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || url.search ||
+      ['path', 'content', 'contentBase64'].some(key => Object.hasOwn(metadata, key)))
+    throw new KernelError('INVALID_ARGUMENT', 'Binary import requires file metadata without a second source')
+  const chunks = []
+  let bytes = 0
+  for await (const chunk of req) {
+    bytes += chunk.length
+    if (bytes > length) throw new KernelError('INVALID_ARGUMENT', 'Binary import exceeds the declared length')
+    chunks.push(chunk)
+  }
+  if (bytes !== length) throw new KernelError('INVALID_ARGUMENT', 'Incomplete binary import')
+  return { ...metadata, contentBase64: Buffer.concat(chunks, bytes).toString('base64') }
+}
+
 async function readBody(req) {
   const limit = resourcePolicy.requestJsonBytes
   let size = 0
@@ -430,7 +453,9 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         const match = method === req.method && pattern.exec(pathname)
         if (!match) continue
         const ids = Object.fromEntries(keys.map((key, index) => [key, decodePath(match[index + 1])]))
-        const body = ['POST', 'PATCH', 'PUT'].includes(method) ? await readBody(req) : {}
+        const binary = operation === 'importDocument' && req.headers['content-type'] === 'application/octet-stream'
+        const body = binary ? await readBinaryImport(req, url) :
+          ['POST', 'PATCH', 'PUT'].includes(method) ? await readBody(req) : {}
         const result = await app.operations.invoke(operation, { ...queryParams(url.searchParams), ...body, ...ids }, { signal })
         send(res, 200, result)
         return

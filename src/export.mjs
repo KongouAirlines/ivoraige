@@ -29,7 +29,7 @@ export class Exporter extends Service {
   // Kernel rendering primitive used by the durable export task queue.
   async exportDocument(docId, { contentMode = 'accepted-translation', targetLang, outputs, snapshotId,
     onMissingAccepted, translationTaskId, taskId, outputIndex, signal } = {}) {
-    if (!['source', 'accepted-translation', 'direct-translation'].includes(contentMode) ||
+    if (!['source', 'accepted-translation', 'direct-translation', 'current-translation'].includes(contentMode) ||
         (contentMode === 'source' ? targetLang !== undefined : typeof targetLang !== 'string' || !targetLang.trim()) ||
         !Array.isArray(outputs) || !outputs.length || outputs.some(output =>
           !output || typeof output.format !== 'string' || !/^[a-z][a-z0-9-]*$/.test(output.format) ||

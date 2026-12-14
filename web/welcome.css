@@ -63,7 +63,7 @@
   gap: 8px;
   margin-bottom: 16px;
 }
-.ripple { position: absolute; color: var(--text); font: 14px/1 Georgia, serif; letter-spacing: .35em; opacity: .5;
+.ripple { position: absolute; color: var(--text); font: 14px/1 var(--serif); letter-spacing: .35em; opacity: .5;
   animation: bridge-ripple 6s ease-in-out infinite alternate; }
 .ripple-one { left: 53%; top: 78%; }
 .ripple-two { left: 62%; top: 70%; animation-delay: -3s; }

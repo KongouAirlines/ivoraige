@@ -7,7 +7,8 @@ import { constants } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { SidecarClient } from '../sidecar.mjs'
 import { KernelError } from '../errors.mjs'
-import { readablePdfText, renderPdfMarkdown, validatePdfTranslation } from './pdf-text.mjs'
+import { readablePdfText, renderPdfMarkdown, validatePdfTranslation,
+  shouldKeepPdfOriginal, pdfReplaySnapshot } from './pdf-text.mjs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const fail = message => { throw new KernelError('PRECONDITION_FAILED', message) }
@@ -270,7 +271,7 @@ class PdfRuntime {
       const revisionsRef = join(temporary, 'snapshot.json')
       const out = join(temporary, 'result.pdf')
       await writeFile(docRef, JSON.stringify({ document: frozen.document, sourceBinding: effectiveBinding }))
-      await writeFile(revisionsRef, JSON.stringify({ ...frozen, sourceBinding: effectiveBinding }))
+      await writeFile(revisionsRef, JSON.stringify(pdfReplaySnapshot({ ...frozen, sourceBinding: effectiveBinding })))
       const result = await this.request('rebuild', { docRef, revisionsRef, out, format: 'pdf' }, { signal })
       if (result?.path !== out) fail('PDF component returned an unexpected output path')
       const content = await readFile(out)
@@ -299,6 +300,7 @@ export function Pdf(ctx, config) {
     import: (file, persist, isReferenced) => runtime.import(file, persist, isReferenced),
     validateSourceLanguage,
     validateTranslation: validatePdfTranslation,
+    shouldKeepOriginal: shouldKeepPdfOriginal,
     readableText: readablePdfText,
     renderMarkdown: renderPdfMarkdown,
   }))

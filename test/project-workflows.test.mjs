@@ -211,14 +211,18 @@ test('rerunning one failed branch leaves another failed branch and its unstarted
   const wf = await service.save('proj.1', { name: 'Two output branches', definition: branches })
   const run = await service.createRun('proj.1', { workflowId: wf.id, inputs: { source: ref('document', 'doc.1') } })
   await succeed(service, run, 'parse', { parsed: ref('structure', 's.1') })
-  for (const stepId of ['fast', 'careful']) {
-    const { attempt } = await service.beginStep('proj.1', run.id, { stepId, confirmedExternal: true })
-    await service.finishStep('proj.1', run.id, { stepId, attemptId: attempt.id, state: 'unknown' })
-  }
-  const before = await service.getRun('proj.1', run.id)
-  const retry = await service.retryStep('proj.1', run.id, {
+  const retryFast = () => service.retryStep('proj.1', run.id, {
     stepId: 'fast', confirmedExternal: true, idempotencyKey: 'just-fast',
   })
+  for (const stepId of ['fast', 'careful']) {
+    const { attempt } = await service.beginStep('proj.1', run.id, { stepId, confirmedExternal: true })
+    if (stepId === 'careful') await assert.rejects(retryFast(), /retained steps must first settle/)
+    await service.finishStep('proj.1', run.id, { stepId, attemptId: attempt.id, state: 'unknown' })
+    if (stepId === 'fast') await assert.rejects(retryFast(), /retained steps must first settle/)
+  }
+  const before = await service.getRun('proj.1', run.id)
+  const retry = await retryFast()
+  assert.equal((await retryFast()).id, retry.id)
   assert.deepEqual(retry.actions.map(x => x.stepId), ['fast'])
   assert.equal(retry.attempts.outputCareful, undefined)
   assert.deepEqual(retry.attempts.careful[0], { ...before.attempts.careful[0], reusedFromRunId: before.id })

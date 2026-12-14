@@ -82,3 +82,15 @@ test('Cordis plugin lifecycle releases TXT and no legacy business services are l
   assert.equal(app.ctx.get('ivoraige.parse'), undefined)
   assert.deepEqual(app.parse.listAdapters(), [])
 })
+
+test('binary imports validate large base64 without exhausting the regexp stack', async t => {
+  const app = await createApp()
+  t.after(() => app.dispose())
+  const input = Buffer.alloc(7 * 1024 * 1024, 0xfa)
+  const encoded = input.toString('base64')
+  const parse = contentBase64 => app.parse.prepareInput({ format: 'pdf', contentBase64 })
+  assert.deepEqual(parse(encoded).bytes, input)
+  for (const value of ['Zg==', 'Zm8=', 'Zm9v', 'AA+/']) assert.deepEqual(parse(value).bytes, Buffer.from(value, 'base64'))
+  for (const value of [null, 'AQ', '====', 'A===', 'AA=A', 'a b/', 'a_a-', 'AQ==\n', encoded.slice(0, -2) + '*='])
+    assert.throws(() => parse(value), { code: 'INVALID_ARGUMENT' })
+})

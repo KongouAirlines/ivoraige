@@ -1,6 +1,8 @@
 /* The shared WebUI and desktop window load this finish over the v1.3 control kit. */
 :root {
   --watercolor-strength: .80;
+  --watercolor-glaze: linear-gradient(111deg, rgb(245 249 235 / 12%), transparent 30%,
+    rgb(28 57 38 / 10%) 52%, transparent 76%, rgb(245 249 235 / 15%));
   --watercolor-primary-opacity: .96;
   --watercolor-wash: #dfe8d9;
   --watercolor-hover: #d0dfc5;
@@ -44,6 +46,7 @@ details > summary:focus-visible { outline: var(--ui-ring) solid var(--focus); ou
     color: var(--rail-ink);
   }
   .unit-list, .unit-list[data-ui="drawer"] { --paper-tint: 82%; }
+  :root[data-theme="day"] :is(.sidebar, .unit-list) { --paper-tint: 88%; }
   .option, [data-ui="drop"], [data-ui="brand"], details > summary { position: relative; isolation: isolate; }
 
   /* Paint only the layer behind a control. Its label, glyph and focus ring use solid ink. */
@@ -63,8 +66,7 @@ details > summary:focus-visible { outline: var(--ui-ring) solid var(--focus); ou
       z-index: -1;
       pointer-events: none;
       background-color: var(--pigment);
-      background-image: linear-gradient(111deg, rgb(245 249 235 / 12%), transparent 30%,
-        rgb(28 57 38 / 10%) 52%, transparent 76%, rgb(245 249 235 / 15%)), var(--watercolor-grain);
+      background-image: var(--watercolor-glaze), var(--watercolor-grain);
       background-blend-mode: normal, soft-light;
       background-size: 100% 100%, max(100%, 170px) 100%;
       mask: var(--stroke) center / 100% 100% no-repeat;

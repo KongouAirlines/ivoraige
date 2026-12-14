@@ -3,7 +3,7 @@
 const entries = [
   { id: 'babeldoc', label: 'BabelDOC', category: 'PDF',
     description: '解析 PDF，并为译文保留原有版面。', localInstaller: true },
-  { id: 'mineru', label: 'MinerU', category: 'PDF',
+  { id: 'mineru', label: 'MinerU', category: 'PDF', preferredForImport: true,
     description: '提取文档结构、表格、图像和公式。' },
 ]
 

@@ -72,6 +72,11 @@ Use Node 26.13.0 by default (`.node-version`); the DSH bundle targets Node 26 an
 - **No scope creep.** Do the requested task. Surface additional issues once, at the end; do not fold them into the change.
 - **Keep user guidance in sync.** When behavior or setup changes, update `README.md` (English) and `README.zh-CN.md` together and the relevant user guide; put observed verification in the versioned stage record. `AGENTS.md` is for agent operations, not a substitute for user documentation or a running feature-status log.
 
+## Shared UI
+
+- For any new or changed UI, including desktop views, dialogs and plugin contributions, start with [the shared UI specification](docs/requirements/0.1.x/ui-style.md). Reuse the theme, reading roles, controls and locale catalog. Keep personal text and language choices intact.
+- Run `npm run check:ui` and the affected interaction tests. Review changed surfaces against [the acceptance matrix](docs/requirements/0.1.x/ui-style.md#交付检查). Report any untested states. Update the shared contract and its regression coverage together when changing a rule. Keep existing migration exceptions narrow.
+
 ## Follow-up tracking
 
 - Follow [the follow-up register rules](docs/plan/follow-ups/README.md). Each newly discovered out-of-scope issue lives in `docs/plan/follow-ups/<stable-id>.md`; existing milestone capabilities stay in the implementation plan. Recording an item does not authorize implementation.

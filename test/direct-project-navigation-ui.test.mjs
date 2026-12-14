@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { JSDOM } from 'jsdom'
-import { mockOwnerSession } from './fixtures/browser-owner.mjs'
+import { mockOwnerSession, setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 const project = { id: 'project.a', title: 'Book' }
@@ -18,7 +18,7 @@ async function until(read) {
   assert.fail('Project direct-translation state was not reached')
 }
 function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLanguage = 'en', historicalFormat, directHistory = [],
-  reviewDrafts = new Map(), storedReview, targetLanguage = translation.targetLang } = {}) {
+  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage, taskDetails } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -74,11 +74,14 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
       }
       const query = new URL(String(url), 'http://localhost').searchParams
       const directSuggestion = query.get('translationTaskId') === translation.id && query.get('projectId') === project.id &&
-        query.get('docId') === document.id && query.get('targetLang') === targetLanguage
+        query.get('docId') === document.id && query.get('targetLang') === run.targetLang
         ? { translationTaskId: translation.id, text: '冻结直接译文。' } : undefined
       return reply({ unit, draft: reviewDrafts.get(unit.id) || null, accepted: null, directSuggestion })
     }
-    if (path === '/api/documents/book/translate') return reply({ taskId: translation.id })
+    if (path === '/api/documents/book/translate') return reply({ taskId: JSON.parse(options.body).retryFailedFrom ? 'translation.retry' : translation.id })
+    if (path === '/api/projects/project.a/tasks/translation.retry') return reply({ task: {
+      ...run, id: 'translation.retry', state: 'queued', progress: { total: 1, done: 0 },
+    } })
     if (path === '/api/projects/project.a/tasks/translation.older')
       return reply({ task: directHistory.find(row => row.id === 'translation.older') })
     if (path === '/api/documents/book/direct-translations/translation.older/units') return reply({
@@ -86,8 +89,13 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
         unit: reviewUnits[0], text: '旧的冻结译文。', decision: { type: 'replace' },
       }],
     })
-    if (path === '/api/projects/project.a/tasks/translation.1') return reply({ task: { ...translation, targetLang: targetLanguage, state } })
+    if (path === '/api/projects/project.a/tasks/translation.1') {
+      if (taskDetails) await taskDetails
+      return reply({ task: { ...run, state } })
+    }
     if (path === '/api/tasks/translation.1/resume') { state = 'succeeded'; return reply({}) }
+    if (path === '/api/documents/book/direct-translations/translation.1/units' && directPage)
+      return reply(directPage(new URL(String(url), 'http://localhost').searchParams))
     if (path === '/api/documents/book/direct-translations/translation.1/units') return reply({ outputFormats: ['md'], items: [
       { unit: { id: 'u.1', order: 0, sourceText: 'First paragraph.' }, text: '第一段。', decision: { type: 'replace' } },
       { unit: { id: 'u.2', order: 1, sourceText: 'Second paragraph.' }, text: '第二段。', decision: { type: 'replace' } },
@@ -101,10 +109,12 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
       return reply({ task: { id: 'export.1', state: 'succeeded' } })
     }
     if (path === '/api/documents/book/artifacts') return reply({ items: exported
-      ? [{ id: 'artifact', translationTaskId: exportedTaskId, format: 'md', createdAt: '2026-12-08T00:00:00Z' }] : [] })
+      ? ['earlier', 'artifact'].map((id, i) => ({ id, translationTaskId: exportedTaskId, format: 'md',
+        warnings: ['pdf_layout_scaled: 1–3, 5', 'pdf_font_fallback: 4'],
+        snapshotId: 'one-frozen-snapshot', createdAt: '2026-12-08T0' + i + ':00:00Z' })) : [] })
     return reply({ items: [] })
   }
-  mockOwnerSession(window)
+  mockOwnerSession(window, { languages })
   window.eval(bundle)
   return { doc: window.document, window, reads, writes,
     externalState(value) {
@@ -137,6 +147,12 @@ test('project document defaults to direct translation and exports that exact tas
   const output = await until(() => button(doc, '导出译文'))
   output.click()
   await until(() => doc.querySelector('a[href="/api/artifacts/artifact/download"]'))
+  assert.equal(doc.querySelector('.direct-export-links').querySelectorAll('a').length, 1)
+  const warnings = doc.querySelector('.direct-export-links .document-notes').textContent
+  assert.match(warnings, /第 1–3、5 页/)
+  assert.match(warnings, /第 4 页/)
+  assert.doesNotMatch(warnings, /pdf_/)
+  assert.equal(doc.querySelector('a[href="/api/artifacts/earlier/download"]').closest('details').open, false)
   assert.deepEqual(writes.filter(([path]) => path.startsWith('/api/documents/')), [
     ['/api/documents/book/translate', { targetLang: 'zh-CN', mode: 'direct' }],
     ['/api/documents/book/export', { contentMode: 'direct-translation', translationTaskId: translation.id,
@@ -254,7 +270,7 @@ test('project review restores the saved segment and keeps source and accepted ex
   const reviewDrafts = new Map()
   const { doc, window, writes } = mount(t, prefix + '?task=translation.1', 'succeeded', { reviewDrafts })
   const review = await until(() => doc.querySelector('.project-document-links a[href*="/review"]'))
-  assert.match(review.href, /task=translation.1$/)
+  assert.equal(new URLSearchParams(review.hash.split('?')[1]).get('task'), translation.id)
   review.click()
   const editor = () => doc.querySelector('textarea[aria-label="译文编辑"]')
   await until(() => editor())
@@ -334,9 +350,9 @@ test('review of a particular direct run can load its unit as an unsaved edit wit
 
 for (const targetLanguage of ['ja', 'zh-CN']) {
   test(`the top review link resolves ${targetLanguage} from its exact direct task without saving`, async t => {
-    const view = mount(t, prefix + '?task=translation.1', 'succeeded', { targetLanguage })
+    const view = mount(t, prefix + '?task=translation.1', 'succeeded', { run: { ...translation, targetLang: targetLanguage } })
     const link = await until(() => view.doc.querySelector('.project-document-links a[href*="/review"]'))
-    assert.match(link.href, /task=translation.1$/)
+    assert.equal(new URLSearchParams(link.hash.split('?')[1]).get('task'), translation.id)
     link.click()
     const editor = await until(() => view.doc.querySelector('textarea[aria-label="译文编辑"]'))
     assert.equal(editor.getAttribute('lang'), targetLanguage)
@@ -349,3 +365,156 @@ for (const targetLanguage of ['ja', 'zh-CN']) {
     assert.match(view.doc.body.textContent, /尚未保存/)
   })
 }
+
+test('the top review link retains a historical selection while details are pending', async t => {
+  const gate = Promise.withResolvers()
+  const run = { ...translation, targetLang: 'ja' }
+  const { doc, writes, reads } = mount(t, prefix, 'succeeded', { run, directHistory: [run], taskDetails: gate.promise })
+  try {
+    await until(() => reads.includes('/api/projects/project.a/tasks/translation.1'))
+    const link = doc.querySelector('.project-document-links a[href*="/review"]')
+    assert.equal(link.hash, prefix + '/review?task=translation.1')
+    link.click()
+  } finally { gate.resolve() }
+  await until(() => doc.querySelector('textarea[aria-label="译文编辑"]')?.lang === 'ja')
+  assert.deepEqual(writes, [])
+})
+
+test('both review links and legacy bookmarks use the project task language even with a stale target', async t => {
+  const run = { ...translation, targetLang: 'ja' }
+  const { doc, writes, window } = mount(t, prefix, 'succeeded', { run, directHistory: [run] })
+  const result = await until(() => doc.querySelector('.direct-document-translation a[href*="/review"]'))
+  assert.equal(doc.querySelector('.direct-document-identity h1').textContent, document.title)
+  await until(() => doc.querySelector('.direct-result-table article pre'))
+  const pair = [...doc.querySelectorAll('.direct-result-table article:first-child pre')]
+  assert.deepEqual(pair.map(el => el.lang), ['', ''])
+  assert.deepEqual(pair.map(el => el.querySelector('span').lang), ['en', 'ja'])
+  assert.deepEqual(pair.map(el => el.dataset.label), ['原文', '译文'])
+  const header = doc.querySelector('.project-document-links a[href*="/review"]')
+  assert.equal(header.hash, prefix + '/review?task=translation.1&target=ja')
+  assert.equal(header.hash, result.hash)
+  header.click()
+  const editor = await until(() => doc.querySelector('.editor-section textarea'))
+  assert.equal(editor.lang, 'ja')
+  button(doc, '把直接译文载入编辑器').click()
+  await until(() => editor.value === '冻结直接译文。')
+  setBrowserLanguages(window, ['en-US'])
+  window.dispatchEvent(new window.Event('languagechange'))
+  await until(() => doc.body.textContent.includes('Direct result loaded into the editor without saving.'))
+  assert.equal(doc.querySelector('.editor-section textarea'), editor)
+  assert.equal(editor.lang, 'ja')
+  assert.equal(editor.value, '冻结直接译文。')
+  assert.ok(doc.body.textContent.includes('Not saved yet'))
+  assert.deepEqual(writes, [])
+  for (const suffix of ['', '&target=de']) {
+    const page = mount(t, prefix + '/review?task=translation.1' + suffix, 'succeeded', { run })
+    const target = await until(() => page.doc.querySelector('.editor-section textarea'))
+    assert.equal(target.lang, 'ja')
+    assert.equal(target.value, '')
+    assert.deepEqual(page.writes, [])
+  }
+})
+
+test('a foreign direct result cannot set the review language or offer to load text', async t => {
+  const { doc, writes } = mount(t, prefix + '/review?task=translation.1&target=ja', 'succeeded',
+    { run: { ...translation, docId: 'another', targetLang: 'ja' } })
+  await until(() => doc.body.textContent.includes('此文档没有可用的这次译文。'))
+  assert.equal(doc.querySelector('.editor-section textarea'), null)
+  const fallback = doc.querySelector('a[href$="/review"]')
+  assert.equal(fallback.hash, prefix + '/review')
+  fallback.click()
+  const editor = await until(() => doc.querySelector('.editor-section textarea'))
+  assert.notEqual(editor.lang, 'ja')
+  assert.ok(!button(doc, '把直接译文载入编辑器'))
+  assert.deepEqual(writes, [])
+})
+
+test('English review controls and accessible labels follow the interface locale, independent of the content', async t => {
+  const { doc } = mount(t, prefix + '/review', 'succeeded', { languages: ['en-US'] })
+  await until(() => doc.querySelector('.editor-section textarea'))
+  const root = doc.querySelector('.workbench')
+  assert.doesNotMatch(root.textContent, /\p{Script=Han}/u)
+  for (const el of root.querySelectorAll('[aria-label], [placeholder], [title]'))
+    for (const key of ['aria-label', 'placeholder', 'title']) assert.doesNotMatch(el.getAttribute(key) || '', /\p{Script=Han}/u)
+  assert.ok(button(doc, 'Save draft'))
+})
+
+test('direct result reports whole-document coverage and locates failures with opaque cursors', async t => {
+  const cursors = []
+  const coverage = { total: 104, translated: 99, unchanged: 1, failed: 2, excluded: 1, empty: 1 }
+  const directPage = params => {
+    const cursor = params.get('cursor')
+    cursors.push(cursor)
+    const base = { outputFormats: ['md'], coverage, firstFailureCursor: 'opaque-first' }
+    if (cursor === 'opaque-first') return { ...base, nextCursor: 'ordinary-after', nextFailureCursor: 'opaque-second', items: [
+      { unit: { id: 'failed.1', order: 55, sourceText: 'Formula {x}' }, text: 'Formula {x}',
+        decision: { type: 'keepOriginal', reason: 'placeholder-mismatch' } },
+    ] }
+    if (cursor === 'opaque-second') return { ...base, items: [
+      { unit: { id: 'failed.2', order: 101, sourceText: 'Last paragraph' }, text: 'Last paragraph',
+        decision: { type: 'keepOriginal', reason: 'model-failure' } },
+    ] }
+    if (cursor === 'ordinary-next') return { ...base, items: [] }
+    return { ...base, nextCursor: 'ordinary-next', items: [
+      { unit: { id: 'plain.1', order: 0, sourceText: 'Unchanged' }, text: 'Unchanged',
+        decision: { type: 'keepOriginal', reason: 'not-needed' } },
+    ] }
+  }
+  const { doc, writes } = mount(t, prefix + '?task=translation.1', 'succeeded', { directPage })
+  await until(() => doc.querySelector('.direct-coverage'))
+  assert.match(doc.querySelector('.direct-coverage').textContent, /全文翻译覆盖情况.*104.*已翻译99.*无需翻译1.*待复核2.*不在翻译范围1.*空段落1/s)
+  assert.match(doc.querySelector('[aria-label="第 1 段译文"]').textContent, /无需翻译/)
+  assert.doesNotMatch(doc.querySelector('.direct-result-table').textContent, /待复核/)
+  assert.deepEqual(writes, [])
+  button(doc, '定位失败段').click()
+  await until(() => doc.querySelector('.direct-result-failure')?.textContent.includes('第 56 段待复核'))
+  assert.match(doc.querySelector('.direct-result-failure').textContent, /占位符/)
+  assert.ok(cursors.includes('opaque-first'))
+  await until(() => doc.activeElement.dataset.unitId === 'failed.1')
+  button(doc, '定位失败段').click()
+  assert.equal(doc.activeElement.dataset.unitId, 'failed.1')
+  button(doc, '下一处失败页').click()
+  await until(() => doc.querySelector('.direct-result-failure')?.textContent.includes('第 102 段待复核'))
+  assert.ok(cursors.includes('opaque-second'))
+  await until(() => doc.activeElement.dataset.unitId === 'failed.2')
+  button(doc, '上一页').click()
+  await until(() => doc.querySelector('[aria-label="第 1 段译文"]'))
+  button(doc, '下一页').click()
+  await until(() => cursors.includes('ordinary-next'))
+  assert.deepEqual(writes, [])
+})
+
+test('failed-only retry submits the frozen source task without applying current service overrides', async t => {
+  const { doc, window, writes } = mount(t, prefix + '?task=translation.1', 'succeeded', { directPage: () => ({
+    outputFormats: ['md'], coverage: { total: 2, translated: 1, unchanged: 0, failed: 1, excluded: 0, empty: 0 },
+    firstFailureCursor: 'opaque-zero', items: [
+      { unit: { id: 'u.1', order: 0, sourceText: 'First paragraph.' }, text: '第一段。', decision: { type: 'replace' } },
+      { unit: { id: 'u.2', order: 1, sourceText: 'Second paragraph.' }, text: 'Second paragraph.',
+        decision: { type: 'keepOriginal', reason: 'context-echo' } },
+    ],
+  }) })
+  const retry = await until(() => button(doc, '仅重试失败段'))
+  assert.match(doc.querySelector('.direct-coverage').textContent, /可能产生费用/)
+  assert.deepEqual(writes, [])
+  assert.match(doc.querySelector('.direct-result-failure').textContent, /第 2 段待复核.*上下文/)
+  retry.click()
+  await until(() => window.location.hash === prefix + '?task=translation.retry')
+  assert.deepEqual(writes, [['/api/documents/book/translate', {
+    targetLang: 'zh-CN', mode: 'direct', retryFailedFrom: 'translation.1',
+  }]])
+})
+
+test('older keepOriginal decisions without reasons retain the original-kept label', async t => {
+  const { doc } = mount(t, prefix + '?task=translation.1', 'succeeded', { directPage: () => ({
+    outputFormats: ['md'], items: [
+      { unit: { id: 'u.1', order: 0, sourceText: 'First paragraph.' }, text: 'First paragraph.',
+        decision: { type: 'keepOriginal' } },
+    ],
+  }) })
+  await until(() => doc.querySelector('[aria-label="第 1 段译文"]'))
+  assert.match(doc.querySelector('[aria-label="第 1 段译文"]').textContent, /保留原文/)
+  assert.equal(doc.querySelector('[aria-label="第 1 段译文"] span').lang, 'en')
+  assert.equal(doc.querySelector('[aria-label="第 1 段译文"] .hint').lang, 'zh-CN')
+  assert.equal(doc.querySelector('.direct-result-failure'), null)
+  assert.equal(doc.querySelector('.direct-coverage'), null)
+})

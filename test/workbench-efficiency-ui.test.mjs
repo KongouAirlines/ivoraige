@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { mockOwnerSession } from './fixtures/browser-owner.mjs'
 import { JSDOM } from 'jsdom'
+import { zh } from '../web/locales/zh.mjs'
 import {
   computeWordDiff,
   extractPdfPlaceholders,
@@ -26,21 +27,23 @@ async function until(check, message = 'Workbench did not reach expected state') 
 
 test('workbench-helpers: extractPdfPlaceholders and validatePdfPlaceholders detect missing, extra, and reordered tags', () => {
   assert.deepEqual(extractPdfPlaceholders('Plain text without tags'), [])
+  assert.deepEqual(extractPdfPlaceholders('See <l3>the list</l3>'), ['<l3>', '</l3>'])
   assert.deepEqual(
     extractPdfPlaceholders('Read <b1>important</b1> formula <f1> carefully.'),
     ['<b1>', '</b1>', '<f1>']
   )
 
+  const t = (key, values) => zh[key].replace(/\{(\w+)\}/g, (_, name) => values[name])
   const valid = validatePdfPlaceholders(
     'Read <b1>important</b1> formula <f1>.',
-    '请仔细阅读 <b1>重要</b1> 公式 <f1>。'
+    '请仔细阅读 <b1>重要</b1> 公式 <f1>。', t
   )
   assert.equal(valid.valid, true)
   assert.match(valid.message, /占位符完整 \(3\/3\)/)
 
   const missing = validatePdfPlaceholders(
     'Read <b1>important</b1> formula <f1>.',
-    '请仔细阅读 <b1>重要 公式。'
+    '请仔细阅读 <b1>重要 公式。', t
   )
   assert.equal(missing.valid, false)
   assert.deepEqual(missing.missing, ['</b1>', '<f1>'])
@@ -48,7 +51,7 @@ test('workbench-helpers: extractPdfPlaceholders and validatePdfPlaceholders dete
 
   const reordered = validatePdfPlaceholders(
     'Read <b1>important</b1>.',
-    '请阅读 </b1>重要<b1>。'
+    '请阅读 </b1>重要<b1>。', t
   )
   assert.equal(reordered.valid, false)
   assert.equal(reordered.orderMismatch, true)

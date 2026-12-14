@@ -30,7 +30,7 @@ import { navigate, taskPath, projectPath, projectTaskPath, projectDocumentPath, 
 import { Button, Empty, ErrorBox, Icon, kindNames, status, useMediaQuery, useRemote } from './ui.jsx'
 import { Welcome } from './welcome.jsx'
 import { OrdinaryTranslation } from './ordinary-translation.jsx'
-import { DirectDocumentTranslation } from './direct-document-translation.jsx'
+import { DocumentTranslation } from './document-translation.jsx'
 import { ProjectDocument } from './project-document-review.jsx'
 import { projectWorkflowPath } from './project-workflow-state.mjs'
 import { Projects, ProjectDetail } from './projects.jsx'
@@ -51,6 +51,7 @@ const route = () => {
 }
 
 function PdfCoverage({ coverage, warnings = [] }) {
+  const { t } = useLocale()
   if (!coverage && !warnings.length) return null
   const summary = coverage?.summary
   const callbackCount = summary?.callbackCount ?? coverage?.called ?? '—'
@@ -58,19 +59,20 @@ function PdfCoverage({ coverage, warnings = [] }) {
   const auditOnlyLineCount = summary?.auditOnlyLineCount
   return (
     <div className="notice pdf-coverage">
-      <strong>PDF 来源覆盖</strong>
+      <strong>{t('PDF source coverage')}</strong>
       {coverage && (
         <>
           <p>
-            捕获单位 {summary?.unitCount ?? '—'} · 翻译回调 {callbackCount} · 未进入回调但保留{' '}
-            {uncalledCount} · 其中行审计补录 {auditOnlyLineCount ?? '—'} · 空文本单位{' '}
-            {summary?.emptyUnitCount ?? '—'}
+            {t('Captured {units} · Callbacks {calls} · Kept without a callback {kept} · Line audit {audit} · Empty {empty}', {
+              units: summary?.unitCount ?? '—', calls: callbackCount, kept: uncalledCount,
+              audit: auditOnlyLineCount ?? '—', empty: summary?.emptyUnitCount ?? '—',
+            })}
           </p>
           <p>
-            行审计补录与空文本单位可能属于未进入回调的单位，不应相加。任务成功不等于全文已译；仍须核对来源与输出。
+            {t('Line audit and empty units can overlap with skipped units. Do not add these counts. Check the source and output even when the task succeeds.')}
           </p>
           <details>
-            <summary>查看完整覆盖信息</summary>
+            <summary>{t('View full coverage')}</summary>
             <pre>{JSON.stringify(coverage, null, 2)}</pre>
           </details>
         </>
@@ -122,7 +124,7 @@ function TaskCard({ task, refresh, projectId = task.projectId, readOnly = false 
       </div>
       <p className="muted">
         {documentId && projectId ? (
-          <a data-ui="text-link" href={`#${projectDocumentPath(projectId, documentId, { taskId: task.mode === 'direct' ? task.id : undefined })}`}>{t('Open document →')}</a>
+          <a data-ui="text-link" href={`#${projectDocumentPath(projectId, documentId, { taskId: task.mode === 'direct' || task.fillMissing ? task.id : undefined })}`}>{t('Open document →')}</a>
         ) : documentId ? (
           <span>{t('Unassigned document')}</span>
         ) : task.kind === 'import' ? (
@@ -848,16 +850,14 @@ function App({ dataDomainRef, ownerGeneration }) {
                 entryPreviewGrant={previewEntryGrant} revokeEntryPreview={revokeEntryPreview}
                 onWorkspaceDirtyChange={onWorkspaceDirtyChange} />
             ) : projectLocation?.documentId && features.includes('projects') && features.includes('workbench') ? (
-              projectLocation.review ? <ProjectDocument key={JSON.stringify([projectLocation.projectId, projectLocation.documentId, projectLocation.directTaskId])}
+              projectLocation.review ? <ProjectDocument key={JSON.stringify([projectLocation.projectId, projectLocation.documentId, projectLocation.directTaskId, projectLocation.reviewTarget])}
                 location={projectLocation} epoch={epoch} interactive={!settingsOpen} dataDomainRef={dataDomainRef}
                 capabilities={capabilities.value} onWorkspaceDirtyChange={onWorkspaceDirtyChange} PdfCoverage={PdfCoverage} TaskCard={TaskCard}
                 requestedUnit={new URLSearchParams(path.split('?')[1]).get('unit')} /> :
               <div className="project-document-surface">
-                <div className="project-document-links">
-                  <a data-ui="text-link" href={`#${projectPath(projectLocation.projectId)}`}><Icon name="back" />{t('Back to project')}</a>
-                  <a data-ui="text-link" href={`#${projectDocumentPath(projectLocation.projectId, projectLocation.documentId, { review: true, taskId: projectLocation.directTaskId })}`}>{t('Segment review')}</a>
-                </div>
-                <DirectDocumentTranslation key={JSON.stringify([projectLocation.projectId, projectLocation.documentId])}
+                <DocumentTranslation key={JSON.stringify([projectLocation.projectId, projectLocation.documentId, projectLocation.directTaskId])}
+                  epoch={epoch} interactive={!settingsOpen} dataDomainRef={dataDomainRef}
+                  onWorkspaceDirtyChange={onWorkspaceDirtyChange} PdfCoverage={PdfCoverage} TaskCard={TaskCard}
                   projectId={projectLocation.projectId} docId={projectLocation.documentId} taskId={projectLocation.directTaskId}
                   capabilities={capabilities.value} captureRouteVisit={captureRouteVisit}
                   taskState={projectedTasks && { generation: snapshot.generation, tasks: projectedTasks }}

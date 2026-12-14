@@ -20,8 +20,65 @@ export function validatePdfTranslation(binding, unit, text) {
   const actual = placeholderTokens(text)
   if (expected.length !== actual.length || expected.some((token, index) => token !== actual[index])) {
     throw new KernelError('PRECONDITION_FAILED', 'Preserve PDF placeholders exactly, in their original order',
-      { unitId: unit.id, expected })
+      { unitId: unit.id, expected, diagnostic: 'placeholder-mismatch' })
   }
+}
+
+const mathText = (text, formula = false) => {
+  if (typeof text !== 'string' || !text.trim()) return false
+  const allowed = formula
+    ? /^[A-Za-z\p{N}\p{Sm}\s.,+\-*/×÷−=<>≤≥≈≠±∞∑∫√^_%(){}\[\]|:;]+$/u
+    : /^[\p{N}\p{Sm}\s.,+\-*/×÷−=<>≤≥≈≠±∞∑∫√^_%(){}\[\]|:;]+$/u
+  if (!allowed.test(text)) return false
+  if (!formula) return /\p{N}/u.test(text)
+  const words = [...text.matchAll(/[A-Za-z]+/g)]
+  return words.every(match => match[0].length === 1) &&
+    (words.length <= 1 || /[\p{N}\p{Sm}+\-*/×÷−=<>≤≥≈≠±∞∑∫√^_%]/u.test(text))
+}
+
+export function shouldKeepPdfOriginal(binding, unit) {
+  if (binding?.adapterId !== 'babeldoc' || !unit || unit.translatable !== true ||
+      !['body', 'formula'].includes(unit.kind) || !Number.isSafeInteger(unit.order)) return false
+  const record = binding.records?.[unit.order]
+  if (!record || record.callback !== true || record.order !== unit.order || record.requestText !== unit.sourceText ||
+      typeof unit.sourceText !== 'string') return false
+  const tokens = placeholderTokens(unit.sourceText)
+  const payloads = record.placeholderPayloads
+  if (tokens.length) {
+    if (!Array.isArray(payloads) || new Set(tokens).size !== tokens.length) return false
+    const expected = new Set(tokens)
+    const byToken = new Map()
+    if (payloads.length !== tokens.length) return false
+    for (const payload of payloads) {
+      if (payload?.type !== 'formula' || !expected.has(payload.placeholder) ||
+          byToken.has(payload.placeholder) || !mathText(payload.formula_chars, true)) return false
+      byToken.set(payload.placeholder, payload)
+    }
+    if (byToken.size !== expected.size) return false
+    if (record.placeholders !== undefined && (!Array.isArray(record.placeholders) ||
+        new Set(record.placeholders.map(item => item?.token)).size !== record.placeholders.length ||
+        record.placeholders.some(item => !expected.has(item?.token) ||
+          (item.text !== '' && !mathText(item.text, true))))) return false
+  } else if ((payloads !== undefined && (!Array.isArray(payloads) || payloads.length)) ||
+      (record.placeholders !== undefined && (!Array.isArray(record.placeholders) || record.placeholders.length))) return false
+  const outside = unit.sourceText.replace(/<\/?(?:b|i|u|s|f)\d+>/g, '').trim()
+  return outside ? mathText(outside) : tokens.length > 0
+}
+
+const replaySkipReasons = new Set(['not-needed', 'placeholder-mismatch', 'request-envelope',
+  'model-failure', 'context-echo'])
+
+export function pdfReplaySnapshot(frozen) {
+  if (!['direct-translation', 'current-translation'].includes(frozen.snapshot.contentMode)) return frozen
+  const records = frozen.sourceBinding.records
+  return { ...frozen, units: frozen.units.map(item => {
+    const record = records?.[item.unit.order]
+    return item.decision?.type === 'keepOriginal' && replaySkipReasons.has(item.decision.reason) &&
+      item.unit.translatable === true && record?.callback === true &&
+      record.order === item.unit.order && record.requestText === item.unit.sourceText &&
+      item.text === item.unit.sourceText
+      ? { ...item, decision: { type: 'skip' } } : item
+  }) }
 }
 
 export function readablePdfText(binding, unit, text) {
