@@ -32,6 +32,8 @@ export class Outputs extends Service {
       throw new KernelError('INVALID_ARGUMENT', 'Output adapter requiredViews is invalid')
     if (adapter.validateExport !== undefined && typeof adapter.validateExport !== 'function')
       throw new KernelError('INVALID_ARGUMENT', 'Output adapter validateExport must be a function')
+    if (adapter.explicitOnly !== undefined && typeof adapter.explicitOnly !== 'boolean')
+      throw new KernelError('INVALID_ARGUMENT', 'Output adapter explicitOnly must be a boolean')
     this.adapters.set(adapter.id, adapter)
     this.ctx.emit('ivoraige/capabilities-changed', { kind: 'output', id: adapter.id })
     return () => {
@@ -54,7 +56,7 @@ export class Outputs extends Service {
 
   availableAdapters(options = {}) {
     const { binding, contentMode } = options
-    return [...this.adapters.values()].filter(adapter => available(adapter, contentMode) &&
+    return [...this.adapters.values()].filter(adapter => !adapter.explicitOnly && available(adapter, contentMode) &&
       (binding === undefined || callAdapter(adapter, 'supports', [binding, contentMode])) &&
       !this.viewError(adapter, options))
   }
@@ -64,14 +66,14 @@ export class Outputs extends Service {
   listFormats(options = {}) { return [...new Set(this.availableAdapters(options)
     .flatMap(adapter => adapter.formats ?? [adapter.id]))] }
 
-  get(format, { adapterId, adapterVersion, binding, provenance, contentMode, targetLang } = {}) {
+  get(format, { adapterId, adapterVersion, binding, provenance, contentMode, targetLang, parameters, outputPath } = {}) {
     if (adapterId !== undefined && (typeof adapterId !== 'string' || !adapterId))
       throw new KernelError('INVALID_ARGUMENT', 'adapterId must be a nonempty string')
     if (adapterVersion !== undefined && (typeof adapterVersion !== 'string' || !adapterVersion.trim()))
       throw new KernelError('INVALID_ARGUMENT', 'adapterVersion must be a nonempty string')
     const candidates = [...this.adapters.values()].filter(adapter =>
       (adapter.formats ?? [adapter.id]).includes(format) &&
-      (adapterId === undefined || adapter.id === adapterId))
+      (adapterId === undefined ? !adapter.explicitOnly : adapter.id === adapterId))
     if (!candidates.length) throw new KernelError(adapterId ? 'COMPONENT_MISSING' : 'INVALID_ARGUMENT',
       `Output adapter for ${format} is not installed`, { format, adapterId })
     const compatible = candidates.filter(adapter =>
@@ -91,7 +93,9 @@ export class Outputs extends Service {
     if (binding !== undefined && contentMode !== undefined && adapter.validateExport)
       callAdapter(adapter, 'validateExport', [Object.freeze({ contentMode, targetLang,
       binding: Object.freeze(structuredClone(binding)),
-      provenance: provenance === undefined ? undefined : Object.freeze(structuredClone(provenance)) })])
+      provenance: provenance === undefined ? undefined : Object.freeze(structuredClone(provenance)),
+      ...(parameters === undefined ? {} : { parameters: Object.freeze(structuredClone(parameters)) }),
+      ...(outputPath === undefined ? {} : { outputPath }) })])
     return adapter
   }
 }

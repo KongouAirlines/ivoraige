@@ -58,7 +58,7 @@ export class OperationCatalog extends Service {
   }
 
   register({ id, inputSchema, resultSchema, requires = [], handler,
-    description = '', longRunning = false, cancellable = 'none', preflight, isAvailable }) {
+    description = '', longRunning = false, cancellable = 'none', ownerOnly = false, preflight, isAvailable }) {
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Operation catalog is closing')
     if (typeof id !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(id) ||
         typeof inputSchema?.safeParse !== 'function' ||
@@ -71,7 +71,7 @@ export class OperationCatalog extends Service {
     }
     if (this.entries.has(id)) throw new KernelError('CONFLICT', 'Operation already registered', { operation: id })
     const metadata = Object.freeze({ id, inputSchema, resultSchema, requires: Object.freeze([...requires]),
-      description, longRunning: Boolean(longRunning), cancellable })
+      description, longRunning: Boolean(longRunning), cancellable, ...(ownerOnly ? { ownerOnly: true } : {}) })
     const entry = { ...metadata, metadata, handler, preflight, isAvailable }
     this.entries.set(id, entry)
     this.changed()

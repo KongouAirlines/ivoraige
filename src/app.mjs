@@ -1,5 +1,5 @@
 import './runtime.mjs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { Context, Storage, StorageDomain, StorageSqlite, LlmRuntime, LlmPiAi,
   LocalCredentialProvider, JobsLocal } from '../dist/dsh.mjs'
 import { Parse } from './parse.mjs'
@@ -13,6 +13,12 @@ import { KernelError } from './errors.mjs'
 import { TranslationModel } from './translation-model.mjs'
 import { PromptLibrary } from './prompt-library.mjs'
 import { Tasks } from './tasks.mjs'
+import { ProjectWorkflowHost } from './project-workflow-host.mjs'
+import { ProjectOperations } from './project-operations.mjs'
+import { ProjectTerms } from './project-terms.mjs'
+import { ProjectTermsOperations } from './project-terms-operations.mjs'
+import { ProjectPdfOperations } from './project-pdf-operations.mjs'
+import { ProjectPdfTools } from './project-pdf-tools.mjs'
 import { Operations } from './operations.mjs'
 import { MarkdownSource } from './adapters/markdown-source.mjs'
 import { bootModelSettings } from './model-settings.mjs'
@@ -34,7 +40,7 @@ import { HttpEntry } from './http.mjs'
 import { McpEntry } from './mcp-entry.mjs'
 import { SidecarFactory } from './sidecar-factory.mjs'
 
-function validateAppOptions({ store, exportDir, translation, settingsDir, pdf, components, mcp = true,
+function validateAppOptions({ store, exportDir, translation, settingsDir, pdf, pdfTools, components, mcp = true,
   entries = {}, events = true, maxArtifactBytes = null } = {}) {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries) ||
       Object.entries(entries).some(([key, value]) => !['cli', 'http', 'mcp'].includes(key) || typeof value !== 'boolean') ||
@@ -45,6 +51,12 @@ function validateAppOptions({ store, exportDir, translation, settingsDir, pdf, c
   }
   if (pdf !== undefined && (!store || !pdf || typeof pdf !== 'object' || Array.isArray(pdf))) {
     throw new KernelError('INVALID_ARGUMENT', 'PDF configuration requires a store and a component configuration')
+  }
+  if (pdfTools !== undefined && (!store || !pdfTools || typeof pdfTools !== 'object' || Array.isArray(pdfTools) ||
+      typeof pdfTools.command !== 'string' || !isAbsolute(pdfTools.command) ||
+      (pdfTools.args !== undefined && (!Array.isArray(pdfTools.args) || pdfTools.args.length !== 1 ||
+        typeof pdfTools.args[0] !== 'string' || !isAbsolute(pdfTools.args[0]))))) {
+    throw new KernelError('INVALID_ARGUMENT', 'Optional PDF tools require a store and absolute local interpreter/runner paths')
   }
   if (store !== undefined && (typeof store !== 'string' || !store.trim())) {
     throw new KernelError('INVALID_ARGUMENT', 'store must be an explicit SQLite file path')
@@ -87,7 +99,7 @@ export async function startHost(options = {}, { useResidentConfig = false } = {}
 }
 
 // Composition only: business capabilities live in Cordis services.
-async function composeKernel({ store, exportDir, translation, settingsDir, pdf, components, mcp = true,
+async function composeKernel({ store, exportDir, translation, settingsDir, pdf, pdfTools, components, mcp = true,
   entries = {}, events = true, maxArtifactBytes = null } = {}, { storeLease: storeLock, generation } = {}) {
   let ctx
   try {
@@ -121,8 +133,10 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
         activateRetention: retentionDomain.activateRetention,
         activatePromptTrace: retentionDomain.activatePromptTrace,
         activateProjects: retentionDomain.activateProjects,
-        activateDirectTranslation: retentionDomain.activateDirectTranslation })
+        activateDirectTranslation: retentionDomain.activateDirectTranslation,
+        activateProjectTerms: retentionDomain.activateProjectTerms })
       await ctx.get('ivoraige.records').ready
+      await ctx.plugin(ProjectTerms)
       await ctx.plugin(ResourceAccess, { maxArtifactBytes })
       await ctx.plugin(Importer)
       await ctx.plugin(TextOutputs)
@@ -149,6 +163,15 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
     }
     await ctx.plugin(Operations, { dataDirectory: storeLock ? dirname(storeLock.path) : settingsDir })
     await ctx.plugin(CoreOperations)
+    if (store !== undefined) {
+      await ctx.plugin(ProjectWorkflowHost)
+      await ctx.plugin(ProjectOperations)
+      await ctx.plugin(ProjectTermsOperations)
+      if (pdfTools) {
+        await ctx.plugin(ProjectPdfTools, pdfTools)
+        await ctx.plugin(ProjectPdfOperations)
+      }
+    }
     if (entries.cli !== false) await ctx.plugin(CliEntry)
     if (entries.http !== false) await ctx.plugin(HttpEntry)
     if (mcp && entries.mcp !== false) {

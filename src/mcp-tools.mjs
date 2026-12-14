@@ -9,7 +9,7 @@ const aliases = {
   getDocument: ['document_get', 'Read document metadata and available output formats.'],
   listUnits: ['units_list', 'List source units, drafts and accepted revisions.'],
   listDirectTranslationUnits: ['direct_translation_units_list', 'Read a finished direct translation by document and translation task.'],
-  getUnit: ['unit_get', 'Read one unit before editing or accepting a revision.'],
+  getUnit: ['unit_get', 'Read one unit before editing or accepting a revision. An optional completed translationTaskId scoped to its projectId and docId returns the frozen direct suggestion without editing.'],
   listRevisions: ['revisions_list', 'Read revision history for a unit.'],
   writeRevision: ['unit_update', 'Save a human revision using its baseRevisionId.'],
   acceptRevision: ['revision_accept', 'Accept a revision using expectedAcceptedRevisionId.'],
@@ -54,7 +54,7 @@ export const OperationTools = {
     const operations = ctx.get('ivoraige.operations')
     const active = new Map()
     const sync = () => {
-      const wanted = new Map(catalog.list().map(entry => {
+      const wanted = new Map(catalog.list().filter(entry => !entry.ownerOnly).map(entry => {
         const [alias, description] = aliases[entry.id] ?? [`op_${entry.id}`, entry.description || `Run ${entry.id}.`]
         return [`ivoraige_${alias}`, { entry, description }]
       }))

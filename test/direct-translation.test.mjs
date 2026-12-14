@@ -146,3 +146,67 @@ test('direct task resumes its original cursor and result after owner restart', a
   const result = await translation(f.app, document.id, taskId)
   assert.deepEqual(result.items.map(item => item.text), ['初稿：One.', '初稿：Two.'])
 })
+
+
+test('project source, accepted and direct output freeze distinct content without invoking translation on export', async t => {
+  const f = await fixture(t)
+  const { project } = await f.app.operations.invoke('createProject', { title: 'Versioned output' })
+  const { document } = await f.app.records.importDocument({
+    title: 'Original', format: 'txt', content: 'Only original content.',
+  }, { language: 'en', projectId: project.id })
+  const { taskId: translationTaskId } = await f.app.operations.invoke('translate', {
+    docId: document.id, mode: 'direct', targetLang: 'zh',
+  })
+  assert.equal((await f.app.tasks.wait(translationTaskId)).state, 'succeeded')
+  const { id: unitId } = f.app.records.listUnits(document.id, { targetLang: 'zh' })[0]
+  const draft = await f.app.records.writeRevision(unitId, { targetLang: 'zh', text: '人工采纳内容', baseRevisionId: null })
+  await f.app.records.acceptRevision(draft.id, { expectedAcceptedRevisionId: null })
+  const cases = [
+    [{ contentMode: 'source' }, 'Only original content.'],
+    [{ contentMode: 'accepted-translation', targetLang: 'zh' }, '人工采纳内容'],
+    [{ contentMode: 'direct-translation', targetLang: 'zh', translationTaskId }, '初稿：Only original content.'],
+  ]
+  const snapshots = []
+  for (const [options, text] of cases) {
+    const { taskId, snapshotId } = await f.app.operations.invoke('exportDocument', {
+      docId: document.id, ...options, outputs: [{ format: 'md' }],
+    })
+    const task = await f.app.tasks.wait(taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    assert.equal((await readFile(task.artifacts[0].path, 'utf8')).trim().split('\n\n').at(-1), text)
+    assert.equal(f.app.records.resolveSnapshot(document.id, snapshotId).snapshot.contentMode, options.contentMode)
+    snapshots.push(snapshotId)
+  }
+  assert.equal(new Set(snapshots).size, 3)
+  assert.deepEqual(f.calls, ['Only original content.'])
+})
+
+
+test('one-unit review suggestions use the exact succeeded run and do not read or write other revisions', async t => {
+  const f = await fixture(t)
+  const { project } = await f.app.operations.invoke('createProject', { title: 'Review' })
+  const { project: otherProject } = await f.app.operations.invoke('createProject', { title: 'Other' })
+  const { document } = await f.app.records.importDocument({
+    format: 'txt', content: 'Only this result.\n\nAnother paragraph.'
+  }, { projectId: project.id, language: 'en' })
+  const { document: other } = await f.app.records.importDocument({
+    format: 'txt', content: 'Not this result.'
+  }, { projectId: otherProject.id, language: 'en' })
+  const { id: unitId } = f.app.records.listUnits(document.id, { targetLang: 'zh' })[0]
+  const { id: otherUnit } = f.app.records.listUnits(other.id, { targetLang: 'zh' })[0]
+  const { taskId } = await f.app.operations.invoke('translate', {
+    docId: document.id, mode: 'direct', targetLang: 'zh',
+  })
+  assert.equal((await f.app.tasks.wait(taskId)).state, 'succeeded')
+  const args = { unitId, docId: document.id, projectId: project.id, targetLang: 'zh', translationTaskId: taskId }
+  const read = options => f.app.operations.invoke('getUnit', { ...args, ...options })
+  assert.deepEqual((await read()).directSuggestion, { translationTaskId: taskId, text: '初稿：Only this result.' })
+  assert.deepEqual(f.app.records.listRevisions(unitId, { targetLang: 'zh' }), [])
+  assert.equal((await f.app.operations.invoke('getUnit', { unitId, targetLang: 'zh' })).directSuggestion, undefined)
+  await assert.rejects(read({ projectId: otherProject.id }), { code: 'NOT_FOUND' })
+  await assert.rejects(read({ unitId: otherUnit }), { code: 'NOT_FOUND' })
+  await assert.rejects(read({ unitId: otherUnit, docId: other.id, projectId: otherProject.id }), { code: 'NOT_FOUND' })
+  await assert.rejects(read({ targetLang: 'zh-CN' }), { code: 'PRECONDITION_FAILED' })
+  await assert.rejects(read({ projectId: undefined }), { code: 'INVALID_ARGUMENT' })
+  assert.equal(f.calls.length, document.translatableCount)
+})

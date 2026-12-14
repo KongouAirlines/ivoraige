@@ -47,7 +47,7 @@ export class Exporter extends Service {
     const source = snapshotId === undefined ? this.records.record(docId) : this.records.resolveSnapshot(docId, snapshotId)
     const binding = source.sourceBinding
     for (const output of outputs) this.outputs.get(output.format,
-      { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding, provenance: source.document, contentMode, targetLang })
+      { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding, provenance: source.document, contentMode, targetLang, parameters: output.parameters, outputPath: output.out })
     const snapshot = snapshotId === undefined
       ? await this.records.createSnapshot(docId, { contentMode, targetLang,
         translationTaskId, onMissingAccepted: onMissingAccepted ?? 'fail' })
@@ -61,7 +61,8 @@ export class Exporter extends Service {
       const frozen = freeze(this.records.resolveSnapshot(docId, snapshot.id))
       const adapters = outputs.map(output => this.outputs.get(output.format,
         { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding: frozen.sourceBinding,
-          provenance: frozen.document, contentMode, targetLang: frozen.snapshot.targetLang }))
+          provenance: frozen.document, contentMode, targetLang: frozen.snapshot.targetLang,
+          parameters: output.parameters, outputPath: output.out }))
       const paths = outputs.map(output => resolve(output.out ?? join(this.root,
         `${snapshot.id}-${randomBytes(6).toString('hex')}.${output.format}`)))
       if (new Set(paths.map(path => process.platform === 'win32' ? path.toLowerCase() : path)).size !== paths.length) {
@@ -79,7 +80,9 @@ export class Exporter extends Service {
           view = freeze(parser.projectOutputView(frozen, { views: requiredViews }))
         }
         const rendered = await invokeAdapter(rebuild, undefined, [view,
-          Object.freeze({ format: outputs[index].format, ...(signal ? { signal } : {}) })])
+          Object.freeze({ format: outputs[index].format, ...(signal ? { signal } : {}),
+            ...(outputs[index].parameters === undefined ? {} :
+              { parameters: freeze(structuredClone(outputs[index].parameters)) }) })])
         signal?.throwIfAborted()
         const wrapped = rendered !== null && typeof rendered === 'object' && !Buffer.isBuffer(rendered)
         const content = wrapped ? rendered.content : rendered

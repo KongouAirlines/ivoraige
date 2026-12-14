@@ -31,6 +31,7 @@ export function basisFor(document, unit, targetLang, constraints) {
     effectiveContext: constraints.effectiveContext,
     effectiveTarget: constraints.effectiveTarget,
     termConstraintSetId: constraints.termConstraintSetId,
+    ...(constraints.effectiveTerms ? { effectiveTerms: constraints.effectiveTerms } : {}),
   }
   return { ...basis, reuseKey: digest({ sourceText: unit.sourceText.normalize('NFC'),
     sourceLang: document.language, targetLang, effectiveContext: basis.effectiveContext,

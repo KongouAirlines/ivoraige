@@ -8,6 +8,7 @@ import { TRANSLATION_FEATURE } from './prompt-library.mjs'
 import { reportFailure } from './diagnostics.mjs'
 import { waitForJob } from './job-wait.mjs'
 import { basename, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 const terminal = new Set(['succeeded', 'failed', 'canceled', 'abandoned'])
 const active = new Set(['queued', 'running'])
@@ -93,11 +94,31 @@ export class Tasks extends Service {
     const admission = (async () => {
       const model = this.ctx.get('ivoraige.translationModel')
       // Record a known absence; a mounted provider without freezing keeps its existing contract.
-      const { modelRef, timeoutMs } = options
+      const { modelRef, timeoutMs, expectedModelAdmission, workflowAttempt, workflowPromptSelection } = options
       if ((modelRef || timeoutMs !== undefined) && typeof model?.selectReference !== 'function')
         throw new KernelError('PRECONDITION_FAILED', 'This translation service does not support run overrides')
       const modelAdmission = model ? model.freezeAdmission?.({ modelRef, timeoutMs }) : null
-      const task = await this.records.createTranslationTask(docId, { ...options, modelAdmission })
+      if (expectedModelAdmission !== undefined && !isDeepStrictEqual(modelAdmission, expectedModelAdmission))
+        throw new KernelError('PRECONDITION_FAILED', 'Translation model configuration changed before admission',
+          { reason: 'model-admission-mismatch' })
+      let verifiedWorkflowPrompt
+      if (workflowPromptSelection !== undefined) {
+        const { selection: pinned, docId: frozenDocId } = structuredClone(workflowPromptSelection ?? {})
+        if (!workflowAttempt || !expectedModelAdmission || !modelAdmission || frozenDocId !== docId ||
+            !pinned?.prompt || !pinned.promptTrace || typeof model.resolvePromptSelection !== 'function' ||
+            Object.entries(modelAdmission).some(([key, value]) => !isDeepStrictEqual(pinned[key], value)))
+          throw new KernelError('PRECONDITION_FAILED', 'Frozen workflow prompt does not match this admission',
+            { reason: 'workflow-prompt-mismatch' })
+        // Revalidate the pinned template's content/version and model route
+        // without consulting the mutable document binding.
+        verifiedWorkflowPrompt = await model.resolvePromptSelection({ docId,
+          pinned: { ...pinned, ...modelAdmission } })
+        if (!isDeepStrictEqual(verifiedWorkflowPrompt, pinned))
+          throw new KernelError('PRECONDITION_FAILED', 'Frozen workflow prompt changed before admission',
+            { reason: 'workflow-prompt-mismatch' })
+      }
+      const task = await this.records.createTranslationTask(docId,
+        { ...options, modelAdmission, workflowPromptSelection: verifiedWorkflowPrompt })
       if (this.closing) {
         await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
       } else {
@@ -208,7 +229,8 @@ export class Tasks extends Service {
   async exportDocument(docId, options) {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
-    const { contentMode = 'accepted-translation', targetLang, outputs, snapshotId, onMissingAccepted, translationTaskId } = structuredClone(options)
+    const { contentMode = 'accepted-translation', targetLang, outputs, snapshotId, onMissingAccepted, translationTaskId,
+      workflowAttempt } = structuredClone(options)
     if (!Array.isArray(outputs) || !outputs.length || outputs.some(item => !item || typeof item.format !== 'string')) {
       throw new KernelError('INVALID_ARGUMENT', 'outputs must contain requested formats')
     }
@@ -219,7 +241,7 @@ export class Tasks extends Service {
     if (!outputRegistry) throw new KernelError('COMPONENT_MISSING', 'Output adapter registry is unavailable')
     const selectedOutputs = outputs.map(output => {
       const adapter = outputRegistry.get(output.format,
-        { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding, provenance: source.document, contentMode, targetLang })
+        { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding, provenance: source.document, contentMode, targetLang, parameters: output.parameters, outputPath: output.out })
       return { ...output, adapterId: adapter.id, adapterVersion: adapter.version ?? 'unversioned' }
     })
     const paths = outputs.filter(item => item.out !== undefined).map(item => {
@@ -241,7 +263,7 @@ export class Tasks extends Service {
       try {
         release = this.records.retainSnapshot(docId, snapshot.id)
         const task = await this.records.createOperationTask(docId,
-          { kind: 'export', targetLang, snapshotId: snapshot.id, outputs: selectedOutputs })
+          { kind: 'export', targetLang, snapshotId: snapshot.id, outputs: selectedOutputs, workflowAttempt })
         admitted = true
         if (this.closing) await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
         else { this.queue.push(task.id); this.emit('task.queued', { taskId: task.id, kind: 'export' }); this.schedule() }
@@ -444,7 +466,8 @@ export class Tasks extends Service {
         }
         const unitId = task.unitIds[index]
         const view = task.mode === 'direct' ? null : this.records.getUnit(unitId, { targetLang: task.targetLang })
-        const basis = this.records.getBasis(unitId, { targetLang: task.targetLang })
+        const termsSnapshot = task.termsSnapshot ?? null
+        const basis = this.records.getBasis(unitId, { targetLang: task.targetLang, termsSnapshot, rejectConflicts: true })
         const baseRevisionId = view?.draft?.id ?? view?.accepted?.id ?? null
         const expectedAcceptedRevisionId = view?.accepted?.id ?? null
         const model = this.ctx.get('ivoraige.translationModel')
@@ -481,7 +504,8 @@ export class Tasks extends Service {
         }
         const pinned = selection?.prompt ? selection : task.modelAdmission
         const promptTrace = selection?.promptTrace
-        const reusable = task.mode === 'direct' ? null : this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace })
+        const reusable = task.mode === 'direct' ? null :
+          this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace, termsSnapshot })
         let outcome
         if (reusable) {
           outcome = await this.records.commitTaskUnit(taskId, { unitId, expectedBasis: basis,
@@ -491,6 +515,8 @@ export class Tasks extends Service {
           // and replacements take effect without restarting the task service.
           if (!model) throw new KernelError('COMPONENT_MISSING', 'Configure a translation model before translating')
           if (configurationMissing) throw new KernelError('COMPONENT_MISSING', missingMessage)
+          if (basis.effectiveTerms && model.supportsTerms !== true)
+            throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot apply project terminology')
           await model.preflight?.({ basis, signal: controller.signal, docId: task.docId,
             promptTemplateId: task.promptTemplateId, pinned })
           if (this.tearingDown) return
@@ -632,10 +658,13 @@ export class Tasks extends Service {
     return task
   }
 
-  async resume(taskId) {
+  async resume(taskId, { workflowAttempt } = {}) {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
     const task = this.records.getTask(taskId)
+    if (!isDeepStrictEqual(task.workflowAttempt, workflowAttempt))
+      throw new KernelError('PRECONDITION_FAILED', 'Resume this task from its project workflow',
+        { reason: 'workflow-resume-required' })
     if (task.profileId !== undefined) throw new KernelError('INVALID_ARGUMENT',
       'Translation profiles are not implemented')
     if (!['paused', 'failed'].includes(task.state)) throw new KernelError('PRECONDITION_FAILED', 'Task cannot be resumed')
@@ -652,7 +681,7 @@ export class Tasks extends Service {
             for (const output of pendingOutputs) outputRegistry.get(output.format,
               { adapterId: output.adapterId, adapterVersion: output.adapterVersion, binding: frozen.sourceBinding,
                 provenance: frozen.document, contentMode: frozen.snapshot.contentMode ?? 'accepted-translation',
-                targetLang: frozen.snapshot.targetLang })
+                targetLang: frozen.snapshot.targetLang, parameters: output.parameters, outputPath: output.out })
           }
         }
         else throw new KernelError('PRECONDITION_FAILED', 'Import tasks cannot be resumed')

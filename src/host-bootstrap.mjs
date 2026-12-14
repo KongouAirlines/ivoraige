@@ -53,6 +53,7 @@ export async function hostConfigBinding(options) {
     componentRelease: options.components?.releaseTag ?? null,
     exportDir: await canonicalDirectory(options.exportDir),
     pdf: options.pdf ? fingerprint(options.pdf) : null,
+    ...(options.pdfTools ? { pdfTools: fingerprint(options.pdfTools) } : {}),
     translation: options.translation ? fingerprint(options.translation) : null,
   }
 }
