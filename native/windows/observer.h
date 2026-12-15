@@ -130,7 +130,12 @@ inline Store storeAt(const std::wstring& dataDir) {
   Handle h(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, files::shareAll, nullptr, OPEN_EXISTING, 0, nullptr));
   if (h.get() == INVALID_HANDLE_VALUE) {
     const DWORD error = GetLastError();
-    if (error == ERROR_PATH_NOT_FOUND) return {};
+    if (error == ERROR_PATH_NOT_FOUND) {
+      // A pending journal may still name this absolute path after its parent was moved.
+      Store missing;
+      missing.path = path.substr(4);
+      return missing;
+    }
     if (error != ERROR_FILE_NOT_FOUND) pipe::fail(error);
     Handle parent(CreateFileW(folder.name.c_str(), FILE_READ_ATTRIBUTES, files::shareAll, nullptr, OPEN_EXISTING,
                               FILE_FLAG_BACKUP_SEMANTICS, nullptr));
@@ -384,7 +389,6 @@ using Process = std::shared_ptr<void>;
 inline std::string query(const std::wstring& dataDir, const Deadline& deadline, Process* observed) {
   const auto dir = directory();
   const auto store = storeAt(dataDir);
-  if (store.path.empty()) return "absent";
   try { win::privateFileOperation("assertDirectory", dir); }
   catch (const std::system_error& e) {
     if (files::missing(e.code().value())) return "absent";

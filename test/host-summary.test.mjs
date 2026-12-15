@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { renameSync } from 'node:fs'
 import { KernelError } from '../src/errors.mjs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -10,7 +10,8 @@ import test from 'node:test'
 import { promisify } from 'node:util'
 import { createApp, startHost } from '../src/app.mjs'
 import { observeHostSummary } from '../src/host-client.mjs'
-import { readHostCandidate } from '../src/host-domain.mjs'
+import { hostRegistryDirectory, readHostCandidate } from '../src/host-domain.mjs'
+import { createPrivateFile, ensurePrivateDirectory } from '../src/host-permissions.mjs'
 import { exchangeHostFrame, HOST_INTERFACE_MINOR, HOST_INTERFACE_VERSION } from '../src/host-transport.mjs'
 import { serve } from '../src/http.mjs'
 import { createCleanup } from './fixtures/cleanup.mjs'
@@ -63,6 +64,26 @@ test('real CLI summary identifies an absent or temporary owner without opening t
 
   await f.start(createApp)
   assert.deepEqual(await f.cli('summary'), response({ status: 'temporary' }))
+})
+
+test('summary checks a writing intent even after its data directory disappeared', async t => {
+  const f = await fixture(t)
+  const dir = hostRegistryDirectory(f.registryRoot)
+  await mkdir(f.registryRoot)
+  await ensurePrivateDirectory(dir)
+  const digest = createHash('sha256').update(f.store).digest('hex')
+  const journal = join(dir, 'domain-intent-' + digest + '.json')
+  const record = { canonicalStore: f.store, fileIdentity: { platform: process.platform, dev: '1', ino: '2' },
+    domainId: randomUUID(), registrationId: randomUUID(), ownerConfigBinding: '0'.repeat(64), status: 'completed' }
+  const writing = JSON.stringify({ version: 3, mode: 'initialize', transactionId: randomUUID(), phase: 'writing',
+    record, source: null, targetBefore: null })
+  await createPrivateFile(journal, writing)
+  await assert.rejects(readHostCandidate(f), { code: 'CONFLICT' })
+  assert.deepEqual(await f.cli('summary', { code: 3 }), response({ status: 'unknown' }))
+  assert.equal(await readHostCandidate({ store: join(f.directory, 'other', 'store.sqlite'),
+    registryRoot: f.registryRoot }), null)
+  assert.deepEqual(await readdir(f.directory), ['registry'])
+  assert.equal(await readFile(journal, 'utf8'), writing)
 })
 
 async function pair(app, origin) {
