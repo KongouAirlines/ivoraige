@@ -238,20 +238,37 @@ def fit_table_rows(item, peers, image=None, verified=None):
     return item
 
 
-def draw_figure_labels(renderer, canvas, item, labels, drawn):
+FIGURE_LABEL_SOURCE = "pdf_figure_label_source"
+
+
+def draw_figure_labels(renderer, canvas, item, labels, drawn, warning_pages):
     """Overlay only approved label boxes on the actual fitted, unrotated image."""
     from docvortex.schema import TextSpan
     from reportlab.lib.enums import TA_CENTER
     from statistics import median
 
+    def retain_source():
+        warning_pages.setdefault(FIGURE_LABEL_SOURCE, set()).add(item.page_idx)
+
     if len(item.fit.measurements) != 1:
-        raise ValueError("Unexpected label host")
+        retain_source()
+        return
     image, width, height, gap = item.fit.measurements[0]
-    if getattr(image, "angle", None) != 0:
-        raise ValueError("Figure no longer matches its label orientation")
-    left, top, _, _ = item.draw_rect or item.original_rect
+    bounds = item.draw_rect or item.original_rect
     k = item.fit.scale
-    top_y = item.page_height - top - gap * k
+    if (getattr(image, "angle", None) != 0 or not bounds or
+            not all(map(isfinite, (*bounds, width, height, gap, k, item.page_height))) or
+            min(width, height, k) <= 0):
+        retain_source()
+        return
+    left, top, right, bottom = bounds
+    image_top = top + gap * k
+    if (min(left, image_top) < -0.01 or image_top < top - 0.01 or
+            left + width * k > right + 0.01 or
+            image_top + height * k > min(bottom, item.page_height) + 0.01):
+        retain_source()
+        return
+    top_y = item.page_height - image_top
     typical = median((entry["box"][3] - entry["box"][1]) * height * k for entry in labels)
     for label in labels:
         x, y, r, b = label["box"]
@@ -263,6 +280,11 @@ def draw_figure_labels(renderer, canvas, item, labels, drawn):
         paragraph = renderer._paragraph([TextSpan(type="text", content=label["text"])],
                                         style, item.page_idx, item.block, max_width=w)
         fit = renderer._fit_block(canvas, [paragraph], w, h)
+        # Do not paint over the source until the complete replacement fits.
+        if (not all(map(isfinite, (fit.scale, fit.height))) or not 0 < fit.scale <= 1 or
+                not 0 < fit.height <= h + 0.01):
+            retain_source()
+            continue
         canvas.saveState()
         try:
             canvas.translate(x0, y0)
@@ -279,7 +301,8 @@ def draw_figure_labels(renderer, canvas, item, labels, drawn):
         drawn.setdefault(item.page_idx, []).append((x0, y0, x0 + w, y0 + h))
 
 
-def render_original(document, resolver, warnings, translated_grids, translated_labels=None, drawn_labels=None):
+def render_original(document, resolver, warnings, translated_grids, translated_labels=None, drawn_labels=None,
+                    warning_pages=None):
     """Use the pinned engine's own paragraph, fitting, table and formula layout."""
     from docvortex.document.pdf.layout import read_layout_geometry
     from docvortex.render._internal.pdf.original import OriginalPdfRenderer
@@ -319,7 +342,11 @@ def render_original(document, resolver, warnings, translated_grids, translated_l
               for child in block.content if child.type == "table_body"}
     peers = {page: [] for page, _ in translated_grids}
     translated_labels = translated_labels or {}
-    figures = {id(document.pages[p].blocks[n].content[j]): labels
+    if warning_pages is None:
+        warning_pages = {}
+    if drawn_labels is None:
+        drawn_labels = {}
+    figures = {id(document.pages[p].blocks[n].content[j]): (p, labels)
                for (p, n, j), labels in translated_labels.items()}
 
     class LocalRenderer(OriginalPdfRenderer):
@@ -335,7 +362,8 @@ def render_original(document, resolver, warnings, translated_grids, translated_l
                 item = fit_table_rows(item, peers[item.page_idx], image, spans)
             super()._draw_fitted(canvas, item)
             if id(item.block) in figures:
-                draw_figure_labels(self, canvas, item, figures.pop(id(item.block)), drawn_labels)
+                _, labels = figures.pop(id(item.block))
+                draw_figure_labels(self, canvas, item, labels, drawn_labels, warning_pages)
 
         def _paragraph(self, spans, style, page_idx, block, **kwargs):
             paragraph = super()._paragraph(spans, style, page_idx, block, **kwargs)
@@ -369,7 +397,7 @@ def render_original(document, resolver, warnings, translated_grids, translated_l
         renderer.styles.body.leading = 17.5
     payload = renderer.render()
     if figures:
-        raise ValueError("MinerU figure label was not drawn")
+        warning_pages.setdefault(FIGURE_LABEL_SOURCE, set()).update(page for page, _ in figures.values())
     return payload
 
 

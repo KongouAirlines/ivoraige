@@ -298,16 +298,16 @@ def rebuild(params):
                 raise ValueError("MinerU PDF asset is unavailable")
             return verified_images[relative]
         warnings = set()
+        warning_pages = {}
         with collect_pdf_diagnostics() as diagnostics:
             if projection >= 3:
                 from pdf_render import render_original
                 rendered = render_original(document, asset_resolver, warnings, translated_grids,
-                                           translated_labels, drawn_labels)
+                                           translated_labels, drawn_labels, warning_pages)
             else:
                 rendered = render_pdf(document, asset_resolver=asset_resolver, layout=PdfLayout.ORIGINAL)
     if missing_assets or any(item.code == "pdf_image_unavailable" for item in diagnostics):
         raise SidecarError(-32001, "MinerU PDF image could not be replayed")
-    warning_pages = {}
     if projection >= 3:
         from pdf_render import restore_line_art
         rotations = params.get("rotations", [])

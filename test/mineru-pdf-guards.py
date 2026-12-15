@@ -22,6 +22,37 @@ def text(value, **fields):
     return {"type": "text", "content": value, **fields}
 
 
+class FigureLabelFallbackTest(unittest.TestCase):
+    def test_unfit_label_retains_pixels_and_does_not_hide_eligible_overlay(self):
+        from unittest.mock import Mock
+        from pdf_render import FIGURE_LABEL_SOURCE, draw_figure_labels
+
+        modules = {
+            "docvortex.schema": Struct(TextSpan=lambda **kw: Struct(**kw)),
+            "reportlab.lib.enums": Struct(TA_CENTER=1),
+        }
+        candidate = Struct(angle=0)
+        item = Struct(fit=Struct(measurements=[(candidate, 100, 80, 0)], scale=1),
+                      page_idx=2, page_height=130, draw_rect=(0, 0, 100, 80), block=None)
+        labels = [
+            {"box": (0.1, 0.1, 0.3, 0.2), "text": "unfit", "fill": (255, 255, 255)},
+            {"box": (0.6, 0.6, 0.8, 0.7), "text": "OK", "fill": (255, 255, 255)},
+        ]
+        renderer, canvas = Mock(), Mock()
+        renderer._fit_block.side_effect = [Struct(scale=1, height=30), Struct(scale=1, height=5)]
+        drawn, warnings = {}, {}
+        with patch.dict(sys.modules, modules):
+            draw_figure_labels(renderer, canvas, item, labels, drawn, warnings)
+            candidate.angle = 90
+            item.page_idx = 3
+            draw_figure_labels(renderer, canvas, item, labels, drawn, warnings)
+        self.assertEqual(warnings, {FIGURE_LABEL_SOURCE: {2, 3}})
+        self.assertEqual(canvas.rect.call_count, 1)
+        self.assertEqual(renderer._paragraph.return_value.drawOn.call_count, 1)
+        self.assertEqual(len(drawn[2]), 1)
+        self.assertNotIn(3, drawn)
+
+
 class PageTest(unittest.TestCase):
     def test_native_orientation(self):
         self.assertIsNone(upright_rotation([90] * 31))

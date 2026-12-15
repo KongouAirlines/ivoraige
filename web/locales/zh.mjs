@@ -102,6 +102,7 @@ export const zh = {
   'Check a possible overlap near a heading.': '标题附近可能有重叠，请对照原文。',
   'An unrecognized page was retained as an image.': '未识别的页面已按图片保留。',
   'Some source drawings could not be restored.': '部分线条和装饰图形未能恢复。',
+  'Some figure labels could not be placed safely. The original labels were kept.': '部分图内标签无法安全排入，已保留原标签。',
   'A fallback font was used. Check special characters.': '已使用备用字体，请检查特殊字符。',
   'A table used a fallback. Check its content against the original.': '部分表格使用了备用排版，请对照原件核对表格。',
   'Check formulas displayed using a fallback.': '部分公式使用了备用显示方式，请核对。',

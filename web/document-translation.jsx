@@ -34,6 +34,7 @@ const layoutNotes = new Map([
   ['pdf_unrecognized_page_image', 'An unrecognized page was retained as an image.'],
   ['pdf_drawing_layer_incomplete', 'Some source drawings could not be restored.'],
   ['pdf_font_fallback', 'A fallback font was used. Check special characters.'],
+  ['pdf_figure_label_source', 'Some figure labels could not be placed safely. The original labels were kept.'],
   ['pdf_table_fallback', 'A table used a fallback. Check its content against the original.'],
   ['pdf_formula_fallback', 'Check formulas displayed using a fallback.'],
   ['pdf_formula_clearance_unavailable', 'Check spacing around a formula.'],
