@@ -5,10 +5,11 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, cp } from 'node:fs/pr
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { buildWebGuides, copyUserDocs, guideDir, guideHtml, guideNames, licenseNames, releaseInfo, rootNames } from '../scripts/release-docs.mjs'
 import { verifyRelease } from '../scripts/verify-release.mjs'
 import { stageNpmPackage } from '../scripts/pack-npm.mjs'
+import { shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { create as createTar } from 'tar'
 
 function run(command, args, cwd) {
@@ -20,13 +21,18 @@ async function fixture(root) {
   await mkdir(join(root, 'docs/assets/0.1.0'), { recursive: true })
   await writeFile(join(root, 'docs/assets/0.1.0/workbench.jpg'), 'test image')
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'ivoraige', version: '1.2.3', type: 'module',
-    files: ['src/', 'dist/web/', 'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
+    files: ['src/', ...shellLauncherFiles(), 'dist/web/', 'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
       ...rootNames, ...licenseNames, ...guideNames.map(name => `${guideDir}/${name}`), 'docs/assets/0.1.0/workbench.jpg'] }))
   await writeFile(join(root, '.gitignore'), 'dist/\nstage/\narchive.zip\narchive.tgz\nbuild-evidence.json\n')
   await mkdir(join(root, 'src'))
   for (const name of ['app.mjs', 'cli.mjs', 'launch.mjs', 'host-artifacts.mjs',
-    'windows-native.mjs', 'host-maintenance.mjs']) await writeFile(join(root, 'src', name), '// test fixture\n')
-  await mkdir(join(root, 'scripts'))
+    'windows-native.mjs', 'host-maintenance.mjs', 'host-shell.mjs', 'data-directory.mjs',
+    'host-notification.mjs', 'host-client.mjs']) await writeFile(join(root, 'src', name), '// test fixture\n')
+  for (const name of shellLauncherFiles()) {
+    const file = join(root, name)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, '// fixture ' + name + '\n')
+  }
   await writeFile(join(root, 'scripts/build.mjs'), `import { mkdir, writeFile } from 'node:fs/promises'
 await mkdir('dist', { recursive: true })
 for (const name of ['dsh.mjs', 'DSH-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt'])
@@ -62,6 +68,11 @@ async function archiveFixture(root) {
     await writeFile(join(stage, name), 'fixture')
   }
   await cp(join(root, 'src'), join(stage, 'app/src'), { recursive: true })
+  for (const name of shellLauncherFiles()) {
+    const file = join(stage, 'app', name)
+    await mkdir(dirname(file), { recursive: true })
+    await cp(join(root, name), file)
+  }
   await cp(join(root, 'package.json'), join(stage, 'app/package.json'))
   const archive = join(root, 'archive.zip')
   run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', stage, '.'], root)
@@ -103,8 +114,14 @@ test('MinerU staging excludes local Python bytecode from the independent bridge'
     run(process.execPath, ['scripts/build.mjs'], root)
     const stage = join(root, 'stage/package')
     await stageNpmPackage(root, stage)
+    assert.deepEqual((await readdir(join(stage, 'scripts'))).sort(),
+      shellLauncherFiles().filter(name => name.startsWith('scripts/')).map(name => name.slice('scripts/'.length)).sort())
+    assert.deepEqual(await readdir(join(stage, 'tray')), ['bridge.mjs'])
     assert.deepEqual((await readdir(join(stage, 'plugins/mineru'))).sort(),
       ['index.mjs', 'package.json', 'pdf_content.py', 'pdf_pages.py', 'pdf_recovery.py', 'pdf_render.py', 'pdf_tagged.py', 'runner.py'])
+    manifest.files.push('scripts/')
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await assert.rejects(stageNpmPackage(root, stage), /allowlist includes an unexpected shell file: scripts\//)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -132,6 +149,19 @@ test('npm release validation binds actual tarball files to the clean tagged sour
     const checked = await verifyRelease(root, 'v1.2.3', evidencePath)
     assert.equal(checked.format, 'npm-tarball')
     assert.equal(checked.sourceCommit, info.sourceCommit)
+    const bridge = join(stage, 'tray/bridge.mjs')
+    await rm(bridge)
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /missing tray\/bridge\.mjs/)
+    await writeFile(bridge, '// modified bridge\n')
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /differs from release source\/build: tray\/bridge\.mjs/)
+    await cp(join(root, 'tray/bridge.mjs'), bridge)
+    const nativeTray = join(stage, 'tray/ivoraige-tray.exe')
+    await writeFile(nativeTray, 'native tray fixture')
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /contains a shell build artifact: tray\/ivoraige-tray\.exe/)
+    await rm(nativeTray)
     await writeFile(join(stage, 'COPYING.LESSER'), 'modified license')
     await repack()
     await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /differs from release source\/build: COPYING\.LESSER/)
@@ -194,6 +224,35 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
       assert.deepEqual(execFileSync(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-xOf', archive, member]), await readFile(join(root, name)))
     }
     assert.equal((await verifyRelease(root, 'v1.2.3', evidencePath)).sourceCommit, info.sourceCommit)
+    const repack = async () => {
+      await rm(archive)
+      run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', join(root, 'stage'), '.'], root)
+      const bytes = await readFile(archive)
+      await writeFile(evidencePath, JSON.stringify({ ...originalEvidence,
+        bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }))
+    }
+    const bridge = join(root, 'stage/app/tray/bridge.mjs')
+    await rm(bridge)
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /missing app\/tray\/bridge\.mjs/)
+    await writeFile(bridge, '// modified bridge\n')
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /embeds stale tray\/bridge\.mjs/)
+    await cp(join(root, 'tray/bridge.mjs'), bridge)
+    for (const [file, message] of [
+      ['app/tray/ivoraige-tray.exe', /unexpected shell file: app\/tray\/ivoraige-tray\.exe/],
+      ['app/desktop/Cargo.toml', /unexpected shell file: app\/desktop(?:\/Cargo\.toml)?$/],
+      ['app/scripts/build-windows-host.mjs', /unexpected shell file: app\/scripts\/build-windows-host\.mjs/],
+    ]) {
+      const path = join(root, 'stage', file)
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, 'unexpected shell file')
+      await repack()
+      await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), message)
+      if (file === 'app/desktop/Cargo.toml') await rm(dirname(path), { recursive: true })
+      else await rm(path)
+    }
+    await repack()
     await assert.rejects(verifyRelease(root, 'v1.2.4', evidencePath), /differs from package version/)
     const metadataPath = join(root, 'dist/web/release-info.json')
     await writeFile(metadataPath, JSON.stringify({ ...info, version: '9.9.9' }))

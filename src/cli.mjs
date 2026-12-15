@@ -12,7 +12,8 @@ import { KernelError } from './errors.mjs'
 const usage = `ivoraige [--store FILE] [--url URL] [--pdf-config FILE] [--json] COMMAND [arguments] [options]
 Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
   translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
-  settings, prompts, capabilities, components, call, serve, mcp, host, help
+  settings, prompts, capabilities, components, call, serve, mcp, host, desktop, tray, help
+Optional Windows x64 entries: desktop|tray --binary FILE [--data-dir DIR] (use --help for options)
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
 Host: host observe|summary|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
@@ -222,8 +223,21 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const onSignal = () => { controller.abort(); stop?.() }
   const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
   try {
+    if (argv[0] === 'desktop' || argv[0] === 'tray') {
+      if (suppliedApp) throw new KernelError('INVALID_ARGUMENT', 'Launch an optional entry outside the supplied host')
+      requestSignal.throwIfAborted()
+      const run = argv[0] === 'desktop' ? (await import('../scripts/desktop.mjs')).runDesktop
+        : (await import('../scripts/tray.mjs')).runTray
+      try { return await run(argv.slice(1), { stdout }) }
+      catch (error) {
+        if (error instanceof KernelError) throw error
+        throw new KernelError('INVALID_ARGUMENT', error.message)
+      }
+    }
     const { positional, options: o } = parse(argv)
     const command = positional.shift() ?? 'help'
+    if (command === 'desktop' || command === 'tray')
+      throw new KernelError('INVALID_ARGUMENT', 'Put the entry name first and select its directory with --data-dir')
     mcpStdio = command === 'mcp' && !!o.stdio
     if (o.wait && (command !== 'host' || positional[0] !== 'exit' || o['no-wait']))
       throw new KernelError('INVALID_ARGUMENT', '--wait is only supported by host exit')

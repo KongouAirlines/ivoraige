@@ -1,20 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { realpath, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { shellDomain } from './shell-domain.mjs'
+import { shellDomain, shellExecutable } from './shell-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const usage = 'Usage: node scripts/tray.mjs [--binary <tray.exe>] [--data-dir <directory>] [--desktop-binary <desktop.exe>] [--smoke]'
 
-async function executable(path, label) {
-  if (!/\.exe$/i.test(path) || !(await stat(path).catch(() => null))?.isFile())
-    throw new Error(`${label} executable not found. Build it separately and pass its .exe path.`)
-  return realpath(path)
-}
-
-async function main(args) {
-  if (args.length === 1 && args[0] === '--help') { console.log(usage); return 0 }
-  if (process.platform !== 'win32') throw new Error('The independent tray is currently a Windows-only component.')
+export async function runTray(args, { source = false, stdout = process.stdout } = {}) {
+  const usage = (source ? 'Usage: node scripts/tray.mjs [--binary <tray.exe>]' : 'Usage: ivoraige tray --binary <tray.exe>') +
+    ' [--data-dir <directory>] [--desktop-binary <desktop.exe>] [--smoke] (Windows x64)'
+  if (args.length === 1 && args[0] === '--help') { stdout.write(usage + '\n'); return 0 }
   const options = Object.create(null)
   for (let index = 0; index < args.length; ) {
     const name = args[index++]
@@ -25,23 +19,30 @@ async function main(args) {
     options[name] = value
   }
   if (options['--smoke'] && !options['--data-dir']) throw new Error('--smoke requires an explicit isolated --data-dir.')
-  const binary = await executable(resolve(options['--binary'] ?? join(root, 'dist/tray/ivoraige-tray.exe')), 'Tray')
+  const binary = await shellExecutable(options['--binary'] ?? (source ? join(root, 'dist/tray/ivoraige-tray.exe') : undefined))
   const { dataDir, key } = await shellDomain(options['--data-dir'])
-  const desktop = options['--desktop-binary'] ? await executable(resolve(options['--desktop-binary']), 'Desktop') : ''
+  const desktop = options['--desktop-binary'] ? await shellExecutable(options['--desktop-binary'], '--desktop-binary') : ''
   const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, key,
     options['--smoke'] ? 'smoke' : 'run']
+  const env = { ...process.env, IVORAIGE_APP_ROOT: root }
+  // A later desktop launch reselects its own directory and matching package.
+  delete env.IVORAIGE_DESKTOP_KEY
+  delete env.IVORAIGE_DESKTOP_APP_ROOT
+  delete env.IVORAIGE_DESKTOP_NODE
   if (options['--smoke']) {
-    const result = spawnSync(binary, nativeArgs, { cwd: root, stdio: 'inherit', windowsHide: true })
+    const result = spawnSync(binary, nativeArgs, { cwd: root, env, stdio: 'inherit', windowsHide: true })
     if (result.error) throw result.error
     return result.status ?? 1
   }
   await new Promise((ready, reject) => {
-    const child = spawn(binary, nativeArgs, { cwd: root, stdio: 'ignore', windowsHide: true, detached: true })
+    const child = spawn(binary, nativeArgs, { cwd: root, env, stdio: 'ignore', windowsHide: true, detached: true })
     child.once('error', reject)
     child.once('spawn', () => { child.unref(); ready() })
   })
   return 0
 }
 
-try { process.exitCode = await main(process.argv.slice(2)) }
-catch (error) { console.error(error.message); process.exitCode = 1 }
+if (import.meta.main) {
+  try { process.exitCode = await runTray(process.argv.slice(2), { source: existsSync(join(root, 'tray/main.cpp')) }) }
+  catch (error) { console.error(error.message); process.exitCode = 1 }
+}

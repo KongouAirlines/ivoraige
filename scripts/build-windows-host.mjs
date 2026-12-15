@@ -72,7 +72,7 @@ async function stageNodeAsset(name, stage) {
   await writeFile(staged, bytes)
 }
 
-async function compile(tray, target) {
+async function compile(source, target, { tray = false, consoleTest = false } = {}) {
   const vcvars = await findVcvars()
   const system = path.join(process.env.SystemRoot, 'System32')
   await mkdir(cache, { recursive: true })
@@ -86,14 +86,14 @@ async function compile(tray, target) {
       run(path.join(system, 'tar.exe'), ['-xf', headers], { cwd: stage })
     }
 
-    const relativeSource = path.relative(stage, path.join(root, tray ? 'tray/main.cpp' : 'native/windows/addon.cpp'))
+    const relativeSource = path.relative(stage, path.join(root, source))
     // C++/WinRT in current Windows SDKs uses the standard coroutine headers.
     const standard = tray ? 'c++20' : 'c++17'
     const flags = `/nologo /MT /utf-8 /std:${standard} /EHsc /W4 /O2 /DUNICODE /D_UNICODE`
     const libraries = 'Advapi32.lib Bcrypt.lib'
     const targetFlags = tray ? '' : `/LD /I"node-v${nodeVersion}\\include\\node"`
     const link = tray
-      ? '/SUBSYSTEM:WINDOWS Shell32.lib User32.lib Ole32.lib OleAut32.lib RuntimeObject.lib'
+      ? `/SUBSYSTEM:${consoleTest ? 'CONSOLE' : 'WINDOWS'} Shell32.lib User32.lib Ole32.lib OleAut32.lib RuntimeObject.lib`
       : 'node.lib'
     // CMD receives only fixed arguments. The CALL expansion resolves the vcvars
     // variable on its second pass, so % and other metacharacters in it stay literal.
@@ -134,16 +134,18 @@ async function compile(tray, target) {
 }
 
 async function main(args) {
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--tray')) {
-    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray]')
+  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-actions-test'].includes(args[0]))) {
+    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-actions-test]')
   }
   const [addon] = hostNativeFiles()
   if (!addon) {
     console.log('Skipping Windows native build on this platform')
     return
   }
-  const tray = args[0] === '--tray'
-  await compile(tray, tray ? 'dist/tray/ivoraige-tray.exe' : addon)
+  if (args[0] === '--tray-actions-test')
+    return compile('test/fixtures/windows-tray-actions.cpp', 'dist/test/windows-tray-actions.exe', { tray: true, consoleTest: true })
+  if (args[0] === '--tray') return compile('tray/main.cpp', 'dist/tray/ivoraige-tray.exe', { tray: true })
+  await compile('native/windows/addon.cpp', addon)
 }
 
 try {

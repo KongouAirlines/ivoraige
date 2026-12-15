@@ -253,16 +253,25 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     available: Boolean(app.mcp), enabled: Boolean(mcpEndpoint), busy: mcpChanging,
     address: mcpEndpoint ? actualOrigin + '/mcp' : null,
   } })
-  async function setMcpEnabled(enabled) {
-    if (!app.mcp) throw new KernelError('COMPONENT_MISSING', 'This owner has no MCP plugin')
-    if (mcpChanging) throw new KernelError('CONFLICT', 'MCP is already changing state')
+  async function setMcpEnabled(enabled, signal) {
+    function assertChangeAllowed() {
+      if (closing) throw new KernelError('PRECONDITION_FAILED', 'HTTP entry is closing', { reason: 'entry-not-ready' })
+      if (signal?.aborted) throw new KernelError('CONFLICT', 'Entry request was cancelled', { reason: 'request-cancelled' })
+      app.host?.control.assertAcceptingBusiness()
+    }
+    assertChangeAllowed()
+    if (!app.mcp) throw new KernelError('COMPONENT_MISSING', 'This owner has no MCP plugin', { reason: 'entry-unavailable' })
+    if (mcpChanging) throw new KernelError('CONFLICT', 'MCP is already changing state', { reason: 'entry-busy' })
     if (enabled === Boolean(mcpEndpoint)) return
+    // Both authenticated entry points share the same admission and mutation.
+    // Once endpoint cleanup starts it must finish even if its caller leaves.
+    const release = app.host?.control.beginAdmission()
     mcpChanging = true
-    app.host?.signalTray?.()
     try {
+      app.host?.signalTray?.()
       if (enabled) {
         const { createMcpHttp } = await import('./mcp.mjs')
-        if (closing) throw new KernelError('PRECONDITION_FAILED', 'HTTP entry is closing')
+        assertChangeAllowed()
         mcpEndpoint = createMcpHttp(app)
       } else {
         // Refuse new MCP requests while the old transport closes; WebUI stays online.
@@ -270,7 +279,11 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         mcpEndpoint = undefined
         await previous.close()
       }
-    } finally { mcpChanging = false; app.host?.signalTray?.() }
+    } finally {
+      mcpChanging = false
+      release?.()
+      app.host?.signalTray?.()
+    }
   }
   const activeEvents = new Set()
   const controllers = new Set()
@@ -360,7 +373,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         const body = await readBody(req)
         if (Object.keys(body).length !== 1 || typeof body.enabled !== 'boolean')
           throw new KernelError('INVALID_ARGUMENT', 'MCP entry requires a Boolean enabled value')
-        await setMcpEnabled(body.enabled)
+        await setMcpEnabled(body.enabled, signal)
         send(res, 200, entryStatus()); return
       }
       if (pathname === '/mcp') {
@@ -483,7 +496,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
   }
   const address = server.address()
   const actualOrigin = `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`
-  try { if (app.host) app.host.bindHttp(actualOrigin, { entryStatus: () => closing ? null : entryStatus() }) }
+  try { if (app.host) app.host.bindHttp(actualOrigin, { entryStatus: () => closing ? null : entryStatus(), setMcpEnabled }) }
   catch (error) {
     await new Promise(resolveClose => server.close(() => resolveClose()))
     await mcpEndpoint?.close()

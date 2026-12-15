@@ -14,10 +14,15 @@ import { bounded, loopbackModel, pairView, seedTranslation, submitTranslation } 
 
 assert.equal(process.platform, 'win32')
 const binary = resolve(process.argv[2] || 'desktop/target/debug/ivoraige-desktop.exe')
+// Optional installed app and runtime exercise the public command in the actual
+// package. The test-only window driver is always built outside that installation.
+const application = resolve(process.argv[3] ?? '.')
+const runtime = resolve(process.argv[4] ?? process.execPath)
+const entry = join(application, 'src/launch.mjs')
 execFileSync(process.execPath, ['scripts/build-windows-probe.mjs', '--desktop'], { windowsHide: true, stdio: 'inherit' })
 
 async function open(data, env, view, cleanup) {
-  const child = spawn(process.execPath, ['scripts/desktop.mjs', '--binary', 'dist/test/windows-desktop-probe.exe',
+  const child = spawn(runtime, [entry, 'desktop', '--binary', resolve('dist/test/windows-desktop-probe.exe'),
     '--data-dir', data, ...(view === 'settings' ? ['--settings'] : [])], {
     env: { ...env, IVORAIGE_DESKTOP_DIAGNOSTICS: '1', IVORAIGE_TEST_DESKTOP_EXECUTABLE: binary,
       WEBVIEW2_USER_DATA_FOLDER: join(data, 'profile') },
@@ -53,7 +58,8 @@ test('Windows closes and reopens the native workbench during one detached transl
   const data = await mkdtemp(join(await realpath(tmpdir()), 'ivoraige-owner-window-'))
   cleanup(() => rm(data, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }))
   const location = { store: join(data, 'store.sqlite'), registryRoot: join(data, 'registry') }
-  const env = { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: location.registryRoot }
+  const env = { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: location.registryRoot,
+    IVORAIGE_APP_ROOT: application, PATH: join(process.env.SystemRoot, 'System32') }
   const settingsDir = join(data, 'settings')
   const model = await loopbackModel(cleanup)
   const seed = await createApp({ ...location, settingsDir, components: { directory: join(data, 'components') } })
@@ -68,7 +74,7 @@ test('Windows closes and reopens the native workbench during one detached transl
     generation ??= (await observeHostSummary(location)).generation
     if (!generation) return
     stopping = true
-    const result = spawnSync(process.execPath, ['src/launch.mjs', 'host', 'exit', '--wait', '--expected-generation',
+    const result = spawnSync(runtime, [entry, 'host', 'exit', '--wait', '--expected-generation',
       generation, '--store', location.store, '--json'], { env, windowsHide: true, encoding: 'utf8', timeout: 30_000 })
     assert.equal(result.status, 0, 'Fixture host could not confirm exit')
     const receipt = JSON.parse(result.stdout)
@@ -97,7 +103,7 @@ test('Windows closes and reopens the native workbench during one detached transl
   const closeSettings = await open(data, env, 'settings', cleanup)
   assert.deepEqual(await observeHostSummary(location), first)
   await closeSettings()
-  const { taskId, pending } = await submitTranslation(location, settingsDir, document, model)
+  const { taskId, pending } = await submitTranslation(location, settingsDir, document, model, { runtime, application, env })
   await closeFirst()
   assert.deepEqual(await observeHostSummary(location), { ...first, running: 1 })
   assert.equal(pending.response.destroyed, false, 'Closing the window lost the model connection')

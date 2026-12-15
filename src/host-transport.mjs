@@ -35,7 +35,10 @@ const summaryShape = shape({
   running: count, queued: count,
 }).refine(value => value.status === 'ready' ||
   value.mcp === null && value.running === null && value.queued === null)
+const shellMcpInput = shape({ enabled: z.boolean() })
+const shellMcpReply = shape({ generation: id, requestId: id, enabled: z.boolean() })
 const actions = {
+  shellMcp: shape({ dataDomainRef: id, registrationId: id, enabled: z.boolean() }),
   summary: shape({ dataDomainRef: id, registrationId: id }),
   state: empty,
   drain: shape({ budgetMs: z.number().int().min(1).max(120_000) }),
@@ -316,7 +319,8 @@ export function validateHostRequest(value) {
   validVersion(base.data)
   const params = actions[base.data.action].safeParse(base.data.params)
   if (!params.success) throw fail('INVALID_ARGUMENT', 'invalid-request')
-  if (base.data.expectedProcess && base.data.action !== 'exit') throw fail('INVALID_ARGUMENT', 'invalid-request')
+  if (base.data.action === 'shellMcp' ? !base.data.expectedProcess :
+      base.data.expectedProcess && base.data.action !== 'exit') throw fail('INVALID_ARGUMENT', 'invalid-request')
   if (base.data.acceptTransfer && !['business', 'mcp.describe', 'mcp.call', 'mcp.read'].includes(base.data.action))
     throw fail('INVALID_ARGUMENT', 'invalid-request')
   const method = params.data.method ?? params.data.name
@@ -511,7 +515,7 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
       throw fail('UNAUTHORIZED', 'owner-authentication-required')
     if (parsed.expectedGeneration !== generation || parsed.expectedProcess && parsed.expectedProcess !== ownerProcess?.nonce)
       throw fail('CONFLICT', 'stale-generation')
-    if (parsed.action === 'business' || parsed.action.startsWith('mcp.')) {
+    if (parsed.action === 'shellMcp' || parsed.action === 'business' || parsed.action.startsWith('mcp.')) {
       businessController = new AbortController()
       cancelBusiness = () => businessController.abort()
       socket.once('close', cancelBusiness)
@@ -543,6 +547,14 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
         status: current.state, ownerPid: process.pid,
         mcp: ready && mcp ? { available: mcp.available, enabled: mcp.enabled, busy: mcp.busy } : null,
         running: ready ? running : null, queued: ready ? queued : null })
+    } else if (parsed.action === 'shellMcp') {
+      if (parsed.params.dataDomainRef !== dataDomainRef || parsed.params.registrationId !== registrationId)
+        throw fail('CONFLICT', 'stale-generation')
+      if (state.lifetime !== 'resident' || state.state !== 'ready' || !state.acceptingBusiness)
+        throw fail('PRECONDITION_FAILED', 'host-draining')
+      releaseBusiness = acquireBusiness?.()
+      const reply = await handleControl(parsed.action, parsed.params, { signal: businessController.signal })
+      result = shellMcpReply.parse({ requestId: parsed.requestId, generation: reply.generation, enabled: reply.enabled })
     } else if (parsed.action === 'ownerBootstrap') {
       const currentSession = getSession()
       if (!currentSession) throw fail('PRECONDITION_FAILED', 'owner-unavailable')
@@ -617,6 +629,13 @@ export async function exchangeHostFrame(address, frame, { timeoutMs, signal, pee
     if (!response.ok) throw new KernelError(response.error?.code || 'CONFLICT',
       'Host control request failed', { reason: response.error?.details?.reason,
         ...(response.error?.details?.supportedMinors ? { supportedMinors: response.error.details.supportedMinors } : {}) })
+    if (frame.action === 'shellMcp') {
+      const reply = response.result
+      if (Object.keys(response).length !== 2 || !shellMcpReply.safeParse(reply).success ||
+          reply.requestId !== frame.requestId || reply.generation !== frame.expectedGeneration ||
+          reply.enabled !== frame.params.enabled) throw fail('CONFLICT', 'outcome-unknown')
+      return { generation: reply.generation, enabled: reply.enabled }
+    }
     return response.result
   } catch (error) {
     if (['ENOENT', 'ECONNREFUSED', 'EPIPE', 'ECONNRESET', 'ETIMEDOUT'].includes(error.code))
@@ -744,6 +763,19 @@ export async function connectHostTransport({ directory, dataDomainRef, expectedR
         typeof options.signal?.removeEventListener !== 'function' || typeof options.signal?.aborted !== 'boolean')))
       throw fail('INVALID_ARGUMENT', 'invalid-request')
     if (options.signal?.aborted) throw fail('CONFLICT', 'request-cancelled')
+    if (action === 'shellMcp') {
+      if (!shellMcpInput.safeParse(params).success) throw fail('INVALID_ARGUMENT', 'invalid-request')
+      if (!id.safeParse(attached.registrationId).success || !id.safeParse(attached.ownerProcess?.nonce).success)
+        throw fail('PRECONDITION_FAILED', 'entry-not-ready')
+      return exchangeHostFrame(record.address, {
+        interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId: randomUUID(),
+        action, expectedGeneration: record.generation, expectedProcess: attached.ownerProcess.nonce,
+        params: { enabled: params.enabled, dataDomainRef, registrationId: attached.registrationId },
+        ...(capability ? { capability } : {}),
+      }, { timeoutMs: options.timeoutMs ?? 5000, signal: options.signal, peer: pid => {
+        if (process.platform === 'win32' && pid !== serverPid) throw fail('CONFLICT', 'owner-unreachable')
+      } })
+    }
     const timeoutMs = options.timeoutMs ?? (['business', 'mcp.describe', 'mcp.call', 'mcp.read'].includes(action)
       ? undefined : ['drain', 'exit'].includes(action) ? params.budgetMs + 5000 : 5000)
     return exchangeHostFrame(record.address, { interfaceVersion: HOST_INTERFACE_VERSION,

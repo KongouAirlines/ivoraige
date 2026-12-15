@@ -16,6 +16,15 @@ Explicit Start opens no UI. Stop targets the displayed generation once and separ
 process, store release and final cleanup receipt. Quitting the tray leaves the
 Owner running.
 
+## Packaged launcher
+
+Use `ivoraige tray --binary FILE --data-dir DIR` or the portable `ivoraige.cmd tray` with the same options.
+The executable is optional and supplied separately. Pass an absolute path to a
+matching, trusted build. See [optional Windows entries](../docs/plan/0.1.x/host-control-guide.md#optional-windows-entries).
+The HTTP MCP command sets the value shown on the menu for the displayed
+generation. Only a fresh, authenticated observation enables it. A lost response
+allows a readback but no second write. Existing clients still need authorization.
+
 ## Source build and launch
 
 On Windows x64, install Visual Studio C++20 tools and a Windows SDK with C++/WinRT. Run the
@@ -57,7 +66,9 @@ checks the cumulative process count for each probe with a Windows Job Object.
 On an interactive Windows desktop, `node test/native/tray-resident-windows.mjs`
 verifies repeated refreshes in the same process, coalesced notifications, owner
 handoff and quitting during a pending read. The monitor closes only the window
-it started. `node test/native/tray-observation-windows.mjs` records cold and
+it started. `node test/native/tray-actions-windows.mjs` builds a separate test driver
+that runs the production observer, choice validation and action bridge against
+an isolated owner without sending desktop input. `node test/native/tray-observation-windows.mjs` records cold and
 resident timings. See the [measurement record](../docs/plan/0.1.x/evidence/tray-observer-0.1.x.md)
 for the tested scope. Ship only the matching tray executable with an installation
 that supports the direct summary. Existing owners without the extension can be
@@ -73,7 +84,9 @@ controlled through their matching CLI.
 3. Check Workbench and Settings are disabled without a desktop executable. With
    one configured, click each and verify the actual desktop windows share the
    selected Owner. Close them; the tray and Owner should still be available.
-4. Select Stop, cancel once, and confirm no effect. Before a separate Stop request,
+4. Enable HTTP MCP and check Settings reflects the change. Disable the entry
+   and confirm the workbench and owner are still available.
+5. Select Stop, cancel once, and confirm no effect. Before a separate Stop request,
    replace the Owner and verify a stale generation cannot stop the replacement.
    Verify a valid stop separately; blocked and unconfirmed are not reported as
    released. Select Quit tray and verify the Owner is unaffected.
@@ -84,6 +97,6 @@ controlled through their matching CLI.
 - On a workbench task detail route, opt into minimize to tray and use the tray Workbench entry twice. Check the same native window, route, task ID and Owner generation, with no second window. With no compatible tray, standard system minimize must still work.
 - Neither existing-window check is established by the first slice: its tray bridge acknowledges launching a process, not reusing or focusing an existing native window. Verify these cases interactively after implementing reuse; the current difference is source evidence, not a click-through result.
 
-The first slice does not ship an installer, auto-start, per-service/MCP controls,
+The preview does not ship an installer, auto-start, arbitrary service controls,
 or a desktop minimize/restore hook. The desktop uses standard system minimize
 unless a separate, explicit integration is added. The tray never kills a process.

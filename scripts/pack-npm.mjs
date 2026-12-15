@@ -4,10 +4,18 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { copyUserDocs, licenseNames, releaseInfo, validatePackagedLinks } from './release-docs.mjs'
-import { hostNativeFiles } from '../src/host-artifacts.mjs'
+import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 export async function stageNpmPackage(root, stage) {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+  const launchers = new Set(shellLauncherFiles())
+  for (const file of launchers) {
+    if (!manifest.files.includes(file)) throw new Error('The npm package allowlist omits ' + file)
+  }
+  for (const file of manifest.files) {
+    if (isShellBuildArtifact(file) || (/^(?:scripts|tray)(?:\/|$)/i.test(file) && !launchers.has(file)))
+      throw new Error('The npm package allowlist includes an unexpected shell file: ' + file)
+  }
   // Windows builds carry the exact native binding. Unix builds deliberately
   // produce a POSIX-only package, never a broken Windows installation.
   const excluded = hostNativeFiles().length ? [] : hostNativeFiles({ platform: 'win32', arch: 'x64' })
@@ -23,7 +31,8 @@ export async function stageNpmPackage(root, stage) {
     const source = join(root, file)
     const destination = join(stage, file)
     await mkdir(resolve(destination, '..'), { recursive: true })
-    if (file === 'plugins/mineru/') {
+    if (launchers.has(file)) await copyFile(source, destination)
+    else if (file === 'plugins/mineru/') {
       // Package only the reviewed bridge, never local Python bytecode or scratch assets.
       await mkdir(destination, { recursive: true })
       for (const name of ['index.mjs', 'pdf_content.py', 'pdf_pages.py', 'pdf_recovery.py', 'pdf_render.py', 'pdf_tagged.py', 'runner.py', 'package.json'])

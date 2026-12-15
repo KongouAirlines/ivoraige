@@ -144,9 +144,30 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       },
     })
     app.operationCatalog.setHostControl(control)
-    const handleControl = (action, params = {}) => {
+    async function assertPublishedOwner() {
+      // Confirm the resident identity and pending source/target intents in
+      // the owner, even when a native client already checked discovery.
+      const candidate = await readHostCandidate({ store: domain.canonicalStore, registryRoot })
+      if (!candidate || candidate.record.domainId !== domain.dataDomainRef ||
+          candidate.record.registrationId !== domain.registrationId ||
+          candidate.record.fileIdentity.dev !== domain.fileIdentity.dev ||
+          candidate.record.fileIdentity.ino !== domain.fileIdentity.ino)
+        throw fail('CONFLICT', 'domain-registration-mismatch')
+    }
+    async function changeShellMcp(params, signal) {
+      if (params.dataDomainRef !== domain.dataDomainRef || params.registrationId !== domain.registrationId)
+        throw fail('CONFLICT', 'stale-generation')
+      await assertPublishedOwner()
+      control.assertAcceptingBusiness()
+      if (!entryControl?.entryStatus()?.mcp || !entryControl.setMcpEnabled)
+        throw fail('PRECONDITION_FAILED', 'entry-not-ready')
+      await entryControl.setMcpEnabled(params.enabled, signal)
+      return { enabled: params.enabled, generation }
+    }
+    const handleControl = (action, params = {}, { signal } = {}) => {
       const checked = { ...params, expectedGeneration: generation }
       if (action === 'state') return control.state(checked)
+      if (action === 'shellMcp') return changeShellMcp(params, signal)
       if (action === 'operation') return control.operation(params.operationId, checked)
       if (action === 'drain' || action === 'exit') return control[action](checked)
       throw fail('INVALID_ARGUMENT', 'invalid-request')
@@ -195,14 +216,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       getState: () => control.state(), getSession: () => session,
       getInfo: () => ({ ...httpInfo, ownerConfigBinding: binding }), handleControl,
       async getSummary() {
-        // Confirm the resident identity and pending source/target intents in
-        // the owner, even when a native client already checked discovery.
-        const candidate = await readHostCandidate({ store: domain.canonicalStore, registryRoot })
-        if (!candidate || candidate.record.domainId !== domain.dataDomainRef ||
-            candidate.record.registrationId !== domain.registrationId ||
-            candidate.record.fileIdentity.dev !== domain.fileIdentity.dev ||
-            candidate.record.fileIdentity.ino !== domain.fileIdentity.ino)
-          throw fail('CONFLICT', 'domain-registration-mismatch')
+        await assertPublishedOwner()
         const counts = control.accepting ? app.records?.activeTaskCounts() : null
         return { mcp: entryControl?.entryStatus()?.mcp,
           running: counts?.running ?? null, queued: counts?.queued ?? null }

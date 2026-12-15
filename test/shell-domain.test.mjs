@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -8,12 +8,17 @@ import { shellDomain } from '../scripts/shell-domain.mjs'
 import { shellKey, windowsShellPath } from '../src/host-notification.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
+const windowsX64 = process.platform === 'win32' && process.arch === 'x64'
+const publicEntries = ['src/cli.mjs', 'src/launch.mjs']
 const capture = 'data:text/javascript,' + encodeURIComponent(`
   import childProcess from 'node:child_process'
   import { syncBuiltinESMExports } from 'node:module'
+  import { resolve } from 'node:path'
   childProcess.spawnSync = (command, args, options) => {
-    const key = options.env?.IVORAIGE_DESKTOP_KEY
-    console.log(JSON.stringify({ command, args, key }))
+    const { IVORAIGE_APP_ROOT: appRoot, IVORAIGE_DESKTOP_APP_ROOT: desktopRoot,
+      IVORAIGE_DESKTOP_KEY: key, IVORAIGE_DESKTOP_NODE: desktopNode } = options.env ?? {}
+    console.log(JSON.stringify({ command, args, key, cwd: options.cwd, appRoot: appRoot && resolve(appRoot),
+      desktopRoot: desktopRoot && resolve(desktopRoot), desktopNode }))
     return { status: 0 }
   }
   childProcess.spawn = () => { throw new Error('Unexpected asynchronous launch in the shell-domain fixture') }
@@ -28,10 +33,12 @@ async function fixture(t) {
   return root
 }
 
-function launcher(name, cwd, args) {
-  return spawnSync(process.execPath, ['--import', capture, join(repository, 'scripts', name), ...args], {
+function launcher(entry, cwd, args, appRoot = repository) {
+  return spawnSync(process.execPath, ['--import', capture, join(appRoot, entry), ...args], {
     cwd, encoding: 'utf8', timeout: 10_000, windowsHide: true,
-    env: { ...process.env, IVORAIGE_DATA_DIR: join(cwd, 'default'), IVORAIGE_DESKTOP_KEY: 'inherited' },
+    env: { ...process.env, IVORAIGE_DATA_DIR: join(cwd, 'default'), IVORAIGE_DESKTOP_KEY: 'inherited',
+      IVORAIGE_APP_ROOT: join(cwd, 'inherited app'), IVORAIGE_DESKTOP_APP_ROOT: join(cwd, 'inherited desktop'),
+      IVORAIGE_DESKTOP_NODE: join(cwd, 'inherited node.exe') },
   })
 }
 
@@ -101,25 +108,27 @@ test('desktop launcher normalizes native arguments for a binary and Cargo', asyn
     ['--data-dir', 'selected', '--settings', '--binary', binary],
     ['--binary', binary, '--settings', '--data-dir', 'selected'],
   ]) {
-    const fromBinary = launcher('desktop.mjs', root, args)
+    const fromBinary = launcher('scripts/desktop.mjs', root, args)
     assert.equal(fromBinary.status, 0, fromBinary.stderr)
     assert.deepEqual(JSON.parse(fromBinary.stdout),
-      { command: binary, args: ['--settings', '--data-dir', explicit], key: shellKey(explicit) })
+      { command: binary, args: ['--settings', '--data-dir', explicit], key: shellKey(explicit),
+        appRoot: repository, desktopRoot: repository, desktopNode: process.execPath })
   }
   const fallback = join(root, 'default')
-  const fromCargo = launcher('desktop.mjs', root, ['--settings'])
+  const fromCargo = launcher('scripts/desktop.mjs', root, ['--settings'])
   assert.equal(fromCargo.status, 0, fromCargo.stderr)
   assert.deepEqual(JSON.parse(fromCargo.stdout), {
     command: 'cargo',
     args: ['run', '--locked', '--manifest-path', join(repository, 'desktop/Cargo.toml'), '--', '--settings', '--data-dir', fallback],
     key: shellKey(fallback),
+    appRoot: repository, desktopRoot: repository, desktopNode: process.execPath,
   })
   for (const args of [
     ['--unknown'], ['--settings', '--settings'], ['--data-dir'], ['--data-dir', '--settings'],
     ['--data-dir', 'first', '--data-dir', 'second'], ['--binary'], ['--binary', '--settings'],
     ['--binary', 'first', '--binary', 'second'],
   ]) {
-    const result = launcher('desktop.mjs', root, args)
+    const result = launcher('scripts/desktop.mjs', root, args)
     assert.equal(result.status, 1, args.join(' '))
     assert.match(result.stderr, /Usage:|--binary requires the path/)
     assert.equal(result.stdout, '')
@@ -127,17 +136,106 @@ test('desktop launcher normalizes native arguments for a binary and Cargo', asyn
   assert.deepEqual(await readdir(root), [])
 })
 
-test('tray smoke forwards the same canonical directory and prompt key', { skip: process.platform !== 'win32' }, async t => {
+test('tray smoke forwards the same canonical directory and prompt key', { skip: !windowsX64 }, async t => {
   const root = await fixture(t)
   const binary = join(root, 'fixture-tray.exe')
   const dataDir = join(root, 'selected')
   // A placeholder file and the imported spawn capture keep this test free of native windows.
   await writeFile(binary, '')
-  const result = launcher('tray.mjs', root, ['--binary', binary, '--data-dir', 'selected', '--smoke'])
+  const result = launcher('scripts/tray.mjs', root, ['--binary', binary, '--data-dir', 'selected', '--smoke'])
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(JSON.parse(result.stdout), {
     command: await realpath(binary),
     args: [process.execPath, join(repository, 'tray/bridge.mjs'), dataDir, '', shellKey(dataDir), 'smoke'],
+    cwd: repository, appRoot: repository,
   })
   assert.deepEqual(await readdir(root), ['fixture-tray.exe'])
 })
+
+test('public desktop and tray help and argument errors have no launch or data side effects', async t => {
+  const root = await fixture(t)
+  await writeFile(join(root, 'fixture.exe'), '')
+  await writeFile(join(root, 'fixture.txt'), '')
+  await mkdir(join(root, 'directory.exe'))
+  for (const entry of publicEntries) {
+    for (const command of ['desktop', 'tray']) {
+      const help = launcher(entry, root, [command, '--help'])
+      assert.equal(help.status, 0, help.stderr)
+      assert.equal(help.stderr, '')
+      assert.match(help.stdout.trim(), new RegExp(`^Usage: ivoraige ${command} --binary .*\\(Windows x64\\)$`))
+      for (const [args, message] of [
+        [[command], windowsX64 ? /--binary requires/ : /Windows x64/],
+        [[command, '--binary', '--data-dir', 'selected'], /Usage:|--binary requires/],
+        [[command, '--binary', 'missing.exe', '--data-dir', 'selected'], windowsX64 ? /existing \.exe file/ : /Windows x64/],
+        [[command, '--binary', 'fixture.txt', '--data-dir', 'selected'], windowsX64 ? /existing \.exe file/ : /Windows x64/],
+        [[command, '--binary', 'directory.exe', '--data-dir', 'selected'], windowsX64 ? /existing \.exe file/ : /Windows x64/],
+        [[command, '--binary', 'fixture.exe', '--store', 'store.sqlite', '--data-dir', 'selected'], /Usage:/],
+        [['--store', 'store.sqlite', command, '--data-dir', 'selected'], /Unknown option --data-dir/],
+      ]) {
+        const result = launcher(entry, root, args)
+        assert.equal(result.status, 2, `${entry} ${args.join(' ')}: ${result.stderr}`)
+        assert.equal(result.stdout, '')
+        assert.match(result.stderr, message)
+      }
+    }
+    const smoke = launcher(entry, root, ['tray', '--binary', 'fixture.exe', '--smoke'])
+    assert.equal(smoke.status, 2, smoke.stderr)
+    assert.equal(smoke.stdout, '')
+    assert.match(smoke.stderr, /--smoke requires an explicit isolated --data-dir/)
+    const desktop = launcher(entry, root, ['tray', '--binary', 'fixture.exe', '--desktop-binary', 'fixture.txt'])
+    assert.equal(desktop.status, 2, desktop.stderr)
+    assert.equal(desktop.stdout, '')
+    assert.match(desktop.stderr, windowsX64 ? /--desktop-binary must point to an existing \.exe file/ : /Windows x64/)
+  }
+  assert.deepEqual((await readdir(root)).sort(), ['directory.exe', 'fixture.exe', 'fixture.txt'])
+})
+
+test('public Windows entries resolve a relocated application and forward Unicode native arguments',
+  { skip: !windowsX64 }, async t => {
+    const root = await fixture(t)
+    const app = join(root, '安装 目录')
+    const cwd = join(root, '调用 目录')
+    const files = ['package.json', 'scripts/desktop.mjs', 'scripts/shell-domain.mjs', 'scripts/tray.mjs', 'tray/bridge.mjs']
+    await Promise.all(['scripts', 'tray', 'dist/web', 'node_modules'].map(dir => mkdir(join(app, dir), { recursive: true })))
+    await mkdir(cwd)
+    await Promise.all([
+      cp(join(repository, 'src'), join(app, 'src'), { recursive: true }),
+      ...['semver', 'zod'].map(name => cp(join(repository, 'node_modules', name), join(app, 'node_modules', name),
+        { recursive: true, dereference: true })),
+      ...files.map(file => copyFile(join(repository, file), join(app, file))),
+      ...['dist/web/index.html', 'dist/web/app.js'].map(file => writeFile(join(app, file), '')),
+    ])
+    const desktopName = '桌面 程序.exe', trayName = '托盘 程序.exe', selected = '数据 目录'
+    await Promise.all([desktopName, trayName].map(file => writeFile(join(cwd, file), '')))
+    const dataDir = join(cwd, selected)
+    const key = shellKey(dataDir)
+    const fallback = join(cwd, 'default')
+    const desktopBinary = await realpath(join(cwd, desktopName))
+    const trayBinary = await realpath(join(cwd, trayName))
+    for (const entry of publicEntries) {
+      for (const [options, args, target] of [
+        [['--data-dir', selected, '--settings'], ['--settings', '--data-dir', dataDir], dataDir],
+        [[], ['--data-dir', fallback], fallback],
+      ]) {
+        const desktop = launcher(entry, cwd, ['desktop', ...options, '--binary', desktopName], app)
+        assert.equal(desktop.status, 0, desktop.stderr)
+        assert.deepEqual(JSON.parse(desktop.stdout), {
+          command: desktopBinary, args, key: shellKey(target),
+          appRoot: app, desktopRoot: app, desktopNode: process.execPath,
+        })
+      }
+      for (const desktopArgs of [[], ['--desktop-binary', desktopName]]) {
+        const tray = launcher(entry, cwd, ['tray', '--smoke', '--binary', trayName, '--data-dir', selected, ...desktopArgs], app)
+        assert.equal(tray.status, 0, tray.stderr)
+        assert.deepEqual(JSON.parse(tray.stdout), {
+          command: trayBinary, cwd: app, appRoot: app,
+          args: [process.execPath, join(app, 'tray/bridge.mjs'), dataDir,
+            desktopArgs.length ? desktopBinary : '', key, 'smoke'],
+        })
+      }
+    }
+    const noDesktop = launcher('tray/bridge.mjs', cwd, ['workbench', dataDir, ''], app)
+    assert.equal(noDesktop.status, 0, noDesktop.stderr)
+    assert.equal(noDesktop.stdout.trim(), 'no-desktop')
+    assert.deepEqual((await readdir(cwd)).sort(), [desktopName, trayName].sort())
+  })

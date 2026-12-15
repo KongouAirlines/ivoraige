@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
 import { guideDir, guideNames, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
-import { hostNativeFiles } from '../src/host-artifacts.mjs'
+import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 // Verification follows the archive target even on macOS.
 const [nativeHost] = hostNativeFiles({ platform: 'win32', arch: 'x64' })
@@ -41,6 +41,9 @@ async function verifyNpmArchive(root, info, archive) {
     entry.on('end', () => files.set(normalized.slice('package/'.length), Buffer.concat(chunks)))
   } })
   if (invalid) throw invalid
+  for (const name of files.keys()) {
+    if (isShellBuildArtifact(name)) throw new Error('Npm tarball contains a shell build artifact: ' + name)
+  }
   for (const required of ['package.json', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs',
     'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
     'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css', 'dist/web/release-info.json']) {
@@ -146,6 +149,13 @@ export async function verifyRelease(root, tag, evidencePath) {
   if (!['win32', 'darwin'].includes(process.platform)) throw new Error('ZIP release verification requires Windows or macOS bsdtar')
   if (!bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error('Artifact is not a ZIP archive')
   const names = archiveMembers(archive)
+  const launchers = new Set(shellLauncherFiles())
+  for (const name of names.keys()) {
+    if (name === 'runtime/node.exe') continue
+    const file = name.replace(/^app\//i, '')
+    if (isShellBuildArtifact(file) || (/^(?:scripts|tray)\//i.test(file) && (name !== 'app/' + file || !launchers.has(file))))
+      throw new Error('Release ZIP contains an unexpected shell file: ' + name)
+  }
   const portableAddon = `app/${nativeHost}`
   for (const required of ['ivoraige.cmd', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt',
     portableAddon, 'app/package.json', 'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs',
@@ -153,7 +163,9 @@ export async function verifyRelease(root, tag, evidencePath) {
     const member = names.get(required)
     if (!member || member.endsWith('/')) throw new Error(`Release ZIP is missing ${required}`)
   }
-  for (const file of ['src/host-artifacts.mjs', 'src/windows-native.mjs', 'src/host-maintenance.mjs']) {
+  for (const file of [...launchers, 'src/host-artifacts.mjs', 'src/windows-native.mjs', 'src/host-maintenance.mjs',
+    'src/host-shell.mjs', 'src/data-directory.mjs', 'src/host-notification.mjs', 'src/host-client.mjs',
+    'src/cli.mjs', 'src/launch.mjs']) {
     const packaged = archived(archive, names, 'app/' + file)
     if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
   }

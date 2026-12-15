@@ -13,6 +13,12 @@
   },
   "files": [
     "src/",
+    "scripts/desktop.mjs",
+    "scripts/desktop-owner.mjs",
+    "scripts/desktop-stop.mjs",
+    "scripts/tray.mjs",
+    "scripts/shell-domain.mjs",
+    "tray/bridge.mjs",
     "dist/dsh.mjs",
     "dist/host/win32-x64/ivoraige.node",
     "dist/web/",

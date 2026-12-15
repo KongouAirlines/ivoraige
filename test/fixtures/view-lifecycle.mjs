@@ -86,12 +86,13 @@ export async function seedTranslation(app, model) {
   return document
 }
 
-export async function submitTranslation(location, settingsDir, document, model) {
-  const { stdout } = await execute(process.execPath, [
+export async function submitTranslation(location, settingsDir, document, model,
+  { runtime = process.execPath, application = root, env = process.env } = {}) {
+  const { stdout } = await execute(runtime, [
     'src/cli.mjs', '--store', location.store, '--registry-root', location.registryRoot,
     '--settings-dir', settingsDir, '--json', '--no-wait', 'translate', document.id,
     '--target-lang', 'zh', '--mode', 'fast',
-  ], { cwd: root, windowsHide: true, timeout: 15_000, killSignal: 'SIGKILL' })
+  ], { cwd: application, env, windowsHide: true, timeout: 15_000, killSignal: 'SIGKILL' })
   const { taskId } = JSON.parse(stdout)
   assert.equal(typeof taskId, 'string')
   const pending = await bounded(model.request, 'Model request')

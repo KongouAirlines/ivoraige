@@ -4,9 +4,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
-import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
 import { stopServer as terminateChild } from './smoke-package-process.mjs'
 
 if (process.platform !== 'win32') throw new Error('Distribution smoke requires Windows')
@@ -102,6 +103,57 @@ function check(name, details = {}) {
   console.log(JSON.stringify({ event: 'check', name, ...details }))
 }
 function digest(bytes) { return createHash('sha256').update(bytes).digest('hex') }
+
+async function smokeShellLaunchers(installation) {
+  const app = join(installation, 'app')
+  const { shellLauncherFiles, isShellBuildArtifact } = await import(pathToFileURL(join(app, 'src/host-artifacts.mjs')).href)
+  const launchers = shellLauncherFiles()
+  const shipped = []
+  for (const directory of ['scripts', 'tray']) {
+    for (const entry of await readdir(join(app, directory), { withFileTypes: true })) {
+      assert.ok(entry.isFile(), `Unexpected packaged launcher directory: ${directory}/${entry.name}`)
+      shipped.push(`${directory}/${entry.name}`)
+    }
+  }
+  assert.deepEqual(shipped.sort(), [...launchers].sort())
+  const dist = (await readdir(join(app, 'dist'), { recursive: true })).map(path => 'dist/' + path.replaceAll('\\', '/'))
+  for (const path of [...await readdir(app), ...dist]) {
+    assert.equal(isShellBuildArtifact(path), false, `Unexpected portable shell build artifact: ${path}`)
+  }
+
+  const cwd = join(workDirectory, 'shell launcher 目录')
+  await mkdir(cwd)
+  const profile = join(cwd, 'profile')
+  const shellEnv = { ...env, PATH: cwd, HOME: profile, USERPROFILE: profile, LOCALAPPDATA: profile, APPDATA: profile,
+    TEMP: cwd, TMP: cwd, IVORAIGE_APP_ROOT: app, IVORAIGE_DATA_DIR: join(cwd, 'default data 数据'),
+    IVORAIGE_HOST_REGISTRY_ROOT: join(cwd, 'owner registry') }
+  const data = join(cwd, 'selected data 数据')
+  const missing = join(cwd, 'missing native 程序.exe')
+  for (const entry of ['desktop', 'tray']) {
+    for (const args of [['--help'], [], ['--data-dir', data, '--binary', missing]]) {
+      const label = [entry, ...args].join(' ')
+      const result = spawnSync(join(installation, 'runtime', 'node.exe'), [join(app, 'src/launch.mjs'), entry, ...args], {
+        cwd, env: shellEnv, encoding: 'utf8', windowsHide: true, timeout: 10_000,
+      })
+      assert.ifError(result.error)
+      assert.equal(result.signal, null, label)
+      if (args[0] === '--help') {
+        assert.equal(result.status, 0, label + ': ' + result.stderr)
+        assert.match(result.stdout, new RegExp(`\\b${entry}\\b`, 'i'), label)
+        assert.match(result.stdout, /--binary/, label)
+      } else {
+        assert.ok(Number.isInteger(result.status) && result.status !== 0, label + ' must fail')
+        assert.match(result.stderr, /--binary/, label)
+        assert.doesNotMatch(result.stderr, /unknown (?:command|option)|ERR_MODULE_NOT_FOUND|Cargo on PATH/i, label)
+        assert.equal(result.stdout, '', label)
+      }
+      assert.deepEqual(await readdir(cwd), [], label + ' must leave the data and owner registry absent')
+    }
+  }
+  check('public-shell-launchers', { commands: ['desktop', 'tray'], nativeExecutableRequired: true,
+    missingAndInvalidBinaryRejected: true, dataAndRegistryUntouched: true })
+}
+
 function command(installation, dataDir, args) {
   const child = spawn(join(installation, 'runtime', 'node.exe'), args, {
     cwd: workDirectory, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
@@ -472,8 +524,9 @@ try {
   check('data-domains-isolated', { primary: first.dataDomainRef, secondary: secondary.dataDomainRef })
 
   await stopOwner(first)
-  const replacement = join(workDirectory, 'replacement-app')
+  const replacement = join(workDirectory, 'replacement app 目录')
   await cp(packageDirectory, replacement, { recursive: true, force: false, errorOnExist: true })
+  await smokeShellLaunchers(replacement)
   let server = await startServer(replacement, dataDirectory)
   await verifyReopened(first, server)
   check('same-version-program-directory-replacement', { replacement,

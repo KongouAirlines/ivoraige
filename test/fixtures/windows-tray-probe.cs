@@ -76,6 +76,13 @@ public static class WindowsTrayProbe {
         public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessMemory {
+        public uint Size, PageFaults;
+        public UIntPtr PeakWorkingSet, WorkingSet, PeakPagedPool, PagedPool, PeakNonPagedPool, NonPagedPool;
+        public UIntPtr PagefileUsage, PeakPagefileUsage, PrivateUsage;
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern SafeFileHandle CreateJobObjectW(IntPtr attributes, IntPtr name);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -109,6 +116,10 @@ public static class WindowsTrayProbe {
     static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool waitAll, uint timeout);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetExitCodeProcess(SafeFileHandle process, out uint code);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetProcessHandleCount(SafeFileHandle process, out uint count);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool K32GetProcessMemoryInfo(SafeFileHandle process, ref ProcessMemory memory, uint bytes);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool TerminateProcess(SafeFileHandle process, uint code);
     [DllImport("user32.dll")]
@@ -312,11 +323,14 @@ public static class WindowsTrayProbe {
         throw new TimeoutException("Tray notification window did not appear within 10 seconds");
     }
 
-    static bool ReadCloseCommand() {
+    static string ReadResidentCommand(bool sampling) {
         using (var stdin = Console.OpenStandardInput()) {
-            foreach (char character in "close") if (stdin.ReadByte() != character) return false;
+            int first = stdin.ReadByte();
+            string command = first == 'c' ? "close" : sampling && first == 's' ? "sample" : null;
+            if (command == null) return null;
+            for (int i = 1; i < command.Length; i++) if (stdin.ReadByte() != command[i]) return null;
             int ending = stdin.ReadByte();
-            return ending == '\n' || ending == '\r' && stdin.ReadByte() == '\n';
+            return ending == '\n' || ending == '\r' && stdin.ReadByte() == '\n' ? command : null;
         }
     }
 
@@ -326,10 +340,11 @@ public static class WindowsTrayProbe {
         return new IOException(String.Format(CultureInfo.InvariantCulture, "{0} (exit code 0x{1:X8})", message, exit));
     }
 
-    static string WaitForCloseCommand(SafeFileHandle process) {
+    static string WaitForResidentCommand(SafeFileHandle process, bool sampling, out bool sample) {
         // The long-running reader is a background thread. Closing the job and
         // exiting the driver also works when this reader has no input or EOF.
-        var command = Task.Factory.StartNew<bool>(ReadCloseCommand, CancellationToken.None,
+        sample = false;
+        var command = Task.Factory.StartNew(() => ReadResidentCommand(sampling), CancellationToken.None,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
         var finished = ((IAsyncResult)command).AsyncWaitHandle;
         uint status = WaitForMultipleObjects(2,
@@ -339,12 +354,32 @@ public static class WindowsTrayProbe {
         if (status == WaitTimeout) return "Tray driver stdin exceeded 60 seconds";
         Check(status == 1, "Wait for tray driver stdin");
         using (command) {
-            try { return command.GetAwaiter().GetResult() ? null : "Expected a close line on tray driver stdin"; }
+            try {
+                string line = command.GetAwaiter().GetResult();
+                sample = line == "sample";
+                return line != null ? null : sampling ? "Expected sample or close on tray driver stdin" :
+                    "Expected a close line on tray driver stdin";
+            }
             catch (IOException) { return "Could not read the close command on tray driver stdin"; }
         }
     }
 
-    static int DriveResident(string[] args) {
+    static void WriteResidentSample(SafeFileHandle job, SafeFileHandle process, Stopwatch clock) {
+        JobAccounting accounting;
+        Check(QueryInformationJobObject(job, BasicAccounting, out accounting, Size<JobAccounting>(), IntPtr.Zero),
+            "Query live tray job process count");
+        uint handles;
+        Check(GetProcessHandleCount(process, out handles), "Query owned tray handle count");
+        var memory = new ProcessMemory { Size = (uint)Size<ProcessMemory>() };
+        Check(K32GetProcessMemoryInfo(process, ref memory, memory.Size), "Query owned tray private commit");
+        Console.WriteLine(String.Format(CultureInfo.InvariantCulture,
+            "{{\"handles\":{0},\"privateBytes\":{1},\"peakPrivateBytes\":{2},\"processes\":{3},\"activeProcesses\":{4},\"elapsedMs\":{5:0.###}}}",
+            handles, memory.PrivateUsage.ToUInt64(), PeakCommit(job), accounting.TotalProcesses,
+            accounting.ActiveProcesses, clock.Elapsed.TotalMilliseconds));
+        Console.Out.Flush();
+    }
+
+    static int DriveResident(string[] args, bool sampling) {
         string executable = AbsolutePath(args[1]);
         string node = AbsolutePath(args[2]);
         string bridge = AbsolutePath(args[3]);
@@ -362,6 +397,7 @@ public static class WindowsTrayProbe {
             double closeMs;
             uint exit;
             string failure;
+            var clock = Stopwatch.StartNew();
             var info = StartSuspended(executable, arguments, null, nul);
             using (var process = new SafeFileHandle(info.Process, true))
             using (var thread = new SafeFileHandle(info.Thread, true)) {
@@ -370,7 +406,11 @@ public static class WindowsTrayProbe {
                 WaitForTrayWindow(info, process);
                 Console.WriteLine("{{\"ready\":true,\"pid\":{0}}}", info.ProcessId);
                 Console.Out.Flush();
-                failure = WaitForCloseCommand(process);
+                bool sample;
+                do {
+                    failure = WaitForResidentCommand(process, sampling, out sample);
+                    if (sample) WriteResidentSample(job, process, clock);
+                } while (sample);
                 var window = FindTrayWindow(info);
                 if (window == IntPtr.Zero || WaitForSingleObject(process, 0) != WaitTimeout || !IsTrayWindow(window, info))
                     throw new IOException("The owned tray notification window disappeared before close");
@@ -386,6 +426,14 @@ public static class WindowsTrayProbe {
             if (accounting.TotalProcesses == 0 || accounting.ActiveProcesses != 0)
                 throw new IOException("Tray job still has unconfirmed process cleanup");
             if (failure != null) throw new IOException(failure);
+            if (sampling) {
+                Console.WriteLine(String.Format(CultureInfo.InvariantCulture,
+                    "{{\"processes\":{0},\"activeProcesses\":{1},\"exitCode\":{2},\"closeMs\":{3:0.###},\"peakPrivateBytes\":{4},\"elapsedMs\":{5:0.###}}}",
+                    accounting.TotalProcesses, accounting.ActiveProcesses, exit, closeMs, PeakCommit(job),
+                    clock.Elapsed.TotalMilliseconds));
+                Console.Out.Flush();
+                return exit == 0 ? 0 : 1;
+            }
             Console.WriteLine(String.Format(CultureInfo.InvariantCulture,
                 "{{\"processes\":{0},\"exitCode\":{1},\"closeMs\":{2:0.###},\"peakPrivateBytes\":{3}}}",
                 accounting.TotalProcesses, exit, closeMs, PeakCommit(job)));
@@ -397,9 +445,10 @@ public static class WindowsTrayProbe {
     static int Main(string[] args) {
         try {
             if (args.Length > 0 && args[0] == "--resident") {
-                if (args.Length != 6) throw new ArgumentException(
-                    "Usage: windows-tray-probe --resident <tray.exe> <node.exe> <bridge.mjs> <data directory> <shellKey>");
-                return DriveResident(args);
+                bool sampling = args.Length == 7 && args[6] == "--sample";
+                if (args.Length != 6 && !sampling) throw new ArgumentException(
+                    "Usage: windows-tray-probe --resident <tray.exe> <node.exe> <bridge.mjs> <data directory> <shellKey> [--sample]");
+                return DriveResident(args, sampling);
             }
             if (args.Length != 2) throw new ArgumentException("Usage: windows-tray-probe <absolute tray exe> <absolute data directory>");
             if (args[0] == "--wait-hint") {

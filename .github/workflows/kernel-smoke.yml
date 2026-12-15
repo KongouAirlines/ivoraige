@@ -72,6 +72,10 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 2
         run: node test/native/tray-resident-windows.mjs
+      - name: Windows native tray commands and authenticated MCP readback
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: node test/native/tray-actions-windows.mjs
       - name: Isolated package install and reinstall acceptance
         timeout-minutes: 10
         run: npm run smoke:package

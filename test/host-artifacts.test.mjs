@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { hostNativeFiles } from '../src/host-artifacts.mjs'
+import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 test('native host assets match the Windows x64 package allowlist', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
@@ -9,6 +9,16 @@ test('native host assets match the Windows x64 package allowlist', async () => {
   assert.deepEqual(windows, ['dist/host/win32-x64/ivoraige.node'])
   assert.deepEqual(manifest.files.filter(file => file.startsWith('dist/host/')), windows)
   assert.ok(manifest.files.includes('src/'))
+})
+
+test('launcher paths are individually allowlisted and contain only shipped JavaScript', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  const launchers = shellLauncherFiles()
+  assert.deepEqual(manifest.files.filter(file => /^(?:scripts|tray|desktop)(?:\/|$)/.test(file)), launchers)
+  assert.equal(new Set(launchers).size, launchers.length)
+  for (const file of launchers) assert.match(file, /^(?:scripts|tray)\/[^/]+\.mjs$/)
+  launchers.pop()
+  assert.equal(shellLauncherFiles().length, launchers.length + 1)
 })
 
 test('native host assets distinguish unsupported Windows architectures from POSIX packages', () => {

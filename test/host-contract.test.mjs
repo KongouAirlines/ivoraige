@@ -33,7 +33,7 @@ test('HostControl design fixtures validate under the checked-in Draft 2020-12 sc
   assert.ok(cases.length >= 100, 'fixture coverage unexpectedly dropped')
 })
 
-test('only a minor 0 OwnerIPC exit may supply the optional expected process nonce', () => {
+test('only OwnerIPC exit and shell MCP settings use the attached process nonce', () => {
   const ownerRequest = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCRequest`)
   const httpRequest = ajv.getSchema(`${schema.$id}#/$defs/exitRequest`)
   const exit = cases.find(item => item.id === 'ipc-exit').instance
@@ -41,8 +41,9 @@ test('only a minor 0 OwnerIPC exit may supply the optional expected process nonc
   assert.equal(httpRequest(exit), true)
   for (const { instance } of cases.filter(item => item.definition === 'OwnerIPCRequest' && item.valid)) {
     const request = { ...instance, expectedProcess: 'process-1' }
-    assert.equal(ownerRequest(request), request.action === 'exit', ajv.errorsText(ownerRequest.errors))
-    if (request.action === 'exit') assert.equal(validateHostRequest(request).expectedProcess, 'process-1')
+    const bound = ['exit', 'shellMcp'].includes(request.action)
+    assert.equal(ownerRequest(request), bound, ajv.errorsText(ownerRequest.errors))
+    if (bound) assert.equal(validateHostRequest(request).expectedProcess, 'process-1')
     else {
       const parse = request.action === 'attach' ? validateHostAttach : validateHostRequest
       assert.throws(() => parse(request), { code: 'INVALID_ARGUMENT' })
@@ -53,6 +54,39 @@ test('only a minor 0 OwnerIPC exit may supply the optional expected process nonc
     const request = { ...exit, expectedProcess }
     assert.equal(ownerRequest(request), false)
     assert.throws(() => validateHostRequest(request), { code: 'INVALID_ARGUMENT' })
+  }
+})
+
+test('shell MCP changes are strictly local, bound to the process and acknowledged for the same request', async () => {
+  const request = cases.find(item => item.id === 'ipc-shell-mcp').instance
+  const ack = cases.find(item => item.id === 'ipc-shell-mcp-ack').instance
+  const ownerRequest = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCRequest`)
+  const generic = ajv.getSchema(`${schema.$id}#/$defs/Request`)
+  const success = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCShellMcpFrame`)
+  assert.equal(generic(request), false)
+  assert.equal(success(ack), true)
+  const { expectedProcess, params, ...rest } = request
+  for (const invalid of [
+    { ...rest, params }, { ...request, expectedProcess: '' }, { ...request, acceptTransfer: 'base64-json' },
+    { ...request, params: { enabled: true } }, { ...request, params: { ...params, enabled: 0 } },
+    { ...request, params: { ...params, origin: 'http://localhost' } },
+  ]) {
+    assert.equal(ownerRequest(invalid), false)
+    assert.throws(() => validateHostRequest(invalid), { code: 'INVALID_ARGUMENT' })
+  }
+  for (const extra of [{ requestId: 'another-request' }, { generation: 'another-owner' }, { enabled: false },
+    { enabled: null }, { address: 'http://localhost' }, { requestId: undefined }]) {
+    const answer = { ok: true, result: { ...ack.result, ...extra } }
+    const createSocket = () => {
+      const socket = new Duplex({ read() {}, write(_data, _encoding, done) {
+        this.push(JSON.stringify(answer) + '\n')
+        done()
+      } })
+      queueMicrotask(() => socket.emit('connect'))
+      return socket
+    }
+    await assert.rejects(exchangeHostFrame('fixture', request, { timeoutMs: 1000, createSocket }),
+      { code: 'CONFLICT', details: { reason: 'outcome-unknown' } })
   }
 })
 

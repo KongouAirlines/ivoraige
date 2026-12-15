@@ -56,6 +56,8 @@ node node_modules/ivoraige/src/launch.mjs
 
 面向 Windows 的 npm 包包含 `dist/host/win32-x64/ivoraige.node`。Windows x64 便携 ZIP 将同一模块放在 `app/dist/host/win32-x64/ivoraige.node`，并自带 Node 和应用依赖。安装并运行这两种 Windows 产物无需 PowerShell 5.1、PowerShell 7 或本机编译。针对无 PowerShell 的干净 Windows 镜像，仍须随实际发行成品验收。
 
+Windows x64 的两个包都带启动脚本。CLI 和后台可以单独使用。如已另行取得匹配的托盘或桌面程序，请先核实它的来源和版本，再按[选装入口](../0.1.x/host-control-guide.md#optional-windows-entries)传入程序路径。核心包没有内置这两个 EXE，也不会在本机查找 Cargo 或替你编译窗口。桌面需要 WebView2 和同版工作台资源。
+
 ## 数据与更新
 
 - **完整备份**：正常退出程序后备份完整数据目录，包括 SQLite 数据库、PDF 原件、修订、快照、设置、凭据和组件。

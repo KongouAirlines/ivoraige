@@ -1250,6 +1250,29 @@
       }
     },
     {
+      "id": "ipc-shell-mcp",
+      "definition": "OwnerIPCRequest",
+      "valid": true,
+      "instance": {
+        "interfaceVersion": "HostControl@1",
+        "minor": 0,
+        "requestId": "ipc-shell-mcp",
+        "action": "shellMcp",
+        "params": { "dataDomainRef": "domain-demo", "registrationId": "registration-demo", "enabled": true },
+        "expectedGeneration": "generation-demo",
+        "expectedProcess": "process-demo"
+      }
+    },
+    {
+      "id": "ipc-shell-mcp-ack",
+      "definition": "OwnerIPCShellMcpFrame",
+      "valid": true,
+      "instance": {
+        "ok": true,
+        "result": { "generation": "generation-demo", "requestId": "ipc-shell-mcp", "enabled": true }
+      }
+    },
+    {
       "id": "ipc-exit",
       "definition": "OwnerIPCRequest",
       "valid": true,

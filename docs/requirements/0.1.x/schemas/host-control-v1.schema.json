@@ -1441,9 +1441,28 @@
       ],
       "additionalProperties": true
     },
+    "OwnerIPCShellMcpFrame": {
+      "type": "object",
+      "description": "Local acknowledgement only. The client verifies requestId, generation and the requested enabled value, then reads the authenticated summary before displaying the current state.",
+      "properties": {
+        "ok": { "const": true },
+        "result": {
+          "type": "object",
+          "properties": {
+            "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "generation": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "enabled": { "type": "boolean" }
+          },
+          "required": ["requestId", "generation", "enabled"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ok", "result"],
+      "additionalProperties": false
+    },
     "OwnerIPCRequest": {
       "type": "object",
-      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime. The optional expectedProcess selects request-bound exit observation and must be the process nonce from authenticated attach. summary is read-only and binds to the requested data domain and registration.",
+      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime. expectedProcess is the authenticated attach nonce, optional on exit to select request-bound observation and required for shellMcp. summary is read-only and binds to the requested data domain and registration.",
       "properties": {
         "interfaceVersion": {
           "const": "HostControl@1"
@@ -1461,6 +1480,7 @@
           "enum": [
             "attach",
             "summary",
+            "shellMcp",
             "state",
             "drain",
             "exit",
@@ -1522,8 +1542,26 @@
           }
         },
         {
+          "if": { "properties": { "action": { "const": "shellMcp" } }, "required": ["action"] },
+          "then": {
+            "required": ["expectedProcess"],
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "dataDomainRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+                  "registrationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+                  "enabled": { "type": "boolean" }
+                },
+                "required": ["dataDomainRef", "registrationId", "enabled"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
           "if": { "required": ["expectedProcess"] },
-          "then": { "properties": { "action": { "const": "exit" } } }
+          "then": { "properties": { "action": { "enum": ["exit", "shellMcp"] } } }
         },
         {
           "if": { "required": ["acceptTransfer"] },

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { copyUserDocs, releaseInfo } from './release-docs.mjs'
-import { hostNativeFiles } from '../src/host-artifacts.mjs'
+import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
@@ -64,6 +64,11 @@ try {
   delete installEnv.NPM_CONFIG_ALLOW_SCRIPTS
   run(process.execPath, [npmCli, 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: appDir, env: installEnv })
   await cp(join(root, 'src'), join(appDir, 'src'), { recursive: true })
+  for (const file of shellLauncherFiles()) {
+    const destination = join(appDir, file)
+    await mkdir(dirname(destination), { recursive: true })
+    await copyFile(join(root, file), destination)
+  }
   await cp(join(root, 'plugins'), join(appDir, 'plugins'), { recursive: true })
   const distDir = join(appDir, 'dist')
   await mkdir(distDir, { recursive: true })

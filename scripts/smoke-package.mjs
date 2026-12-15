@@ -9,14 +9,14 @@ import { startServer, stopLiveServers } from './smoke-package-process.mjs'
 import assert from 'node:assert/strict'
 import { validatePackagedLinks } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
-import { hostNativeFiles } from '../src/host-artifacts.mjs'
+import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const tempRoot = resolve(tmpdir())
 const npmCli = process.env.npm_execpath
 if (!npmCli) throw new Error('Run this check with npm run smoke:package')
-const work = await mkdtemp(join(tempRoot, 'ivoraige-package-smoke-'))
+const work = await mkdtemp(join(tempRoot, 'ivoraige-package-smoke- 中文 '))
 // Keep domain registration and owner discovery inside this isolated smoke.
 process.env.IVORAIGE_HOST_REGISTRY_ROOT = join(work, 'owner-registry')
 const HTTP_TIMEOUT_MS = 10_000
@@ -52,6 +52,44 @@ function run(command, args, cwd) {
     throw new Error(`${command} ${args.join(' ')} failed (${result.status})\n${result.stdout}\n${result.stderr}`)
   }
   return result.stdout
+}
+
+async function smokeShellLaunchers(cli) {
+  const cwd = join(work, 'shell launcher 目录')
+  await mkdir(cwd)
+  const profile = join(cwd, 'profile')
+  const data = join(cwd, 'selected data 数据')
+  const missing = join(cwd, 'missing native 程序.exe')
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  const env = {
+    ...(process.platform === 'win32' ? { SystemRoot: systemRoot, WINDIR: systemRoot } : {}),
+    PATH: cwd, HOME: profile, USERPROFILE: profile, LOCALAPPDATA: profile, XDG_DATA_HOME: profile,
+    TMPDIR: cwd, TEMP: cwd, TMP: cwd,
+    IVORAIGE_DATA_DIR: join(cwd, 'default data 数据'),
+    IVORAIGE_HOST_REGISTRY_ROOT: join(cwd, 'owner registry'),
+  }
+  for (const entry of ['desktop', 'tray']) {
+    for (const args of [['--help'], [], ['--data-dir', data, '--binary', missing]]) {
+      const label = [entry, ...args].join(' ')
+      const result = spawnSync(process.execPath, [cli, entry, ...args], {
+        cwd, env, encoding: 'utf8', windowsHide: true, timeout: 10_000,
+      })
+      assert.ifError(result.error)
+      assert.equal(result.signal, null, label)
+      if (args[0] === '--help') {
+        assert.equal(result.status, 0, label + ': ' + result.stderr)
+        assert.match(result.stdout, new RegExp(`\\b${entry}\\b`, 'i'), label)
+        assert.match(result.stdout, /--binary/, label)
+      } else {
+        assert.ok(Number.isInteger(result.status) && result.status !== 0, label + ' must fail')
+        assert.match(result.stderr, process.platform === 'win32' ? /--binary/ : /--binary|Windows/i, label)
+        assert.doesNotMatch(result.stderr, /unknown (?:command|option)|ERR_MODULE_NOT_FOUND|Cargo on PATH/i, label)
+        assert.equal(result.stdout, '', label)
+      }
+      assert.deepEqual(await readdir(cwd), [], label + ' must leave the data and owner registry absent')
+    }
+  }
+  console.log('[package smoke] public desktop and tray launchers passed with no native executable or toolchain')
 }
 
 async function pairOwner(cli, store, settingsDir, origin) {
@@ -128,18 +166,21 @@ try {
   const packed = Array.isArray(packResult) ? packResult : Object.values(packResult)
   if (packed.length !== 1) throw new Error(`Expected one package tarball; got ${packed.length}`)
   const files = new Set(packed[0].files.map(file => file.path.replaceAll('\\', '/')))
+  const launchers = shellLauncherFiles()
   const required = ['src/mcp.mjs', 'src/mcp-registry.mjs', 'docs/plan/0.1.0/mcp-guide.md',
     'docs/plan/0.1.x/host-control-guide.md', 'src/host-bootstrap.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/http.mjs', 'dist/dsh.mjs',
     'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css', 'dist/web/assets/tokens.css',
     'dist/web/assets/controls.css', 'dist/web/assets/symbols.svg', 'dist/web/assets/ivoraige-lockup-night.svg',
     'dist/web/pdf-guide.html', 'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',
     'CONTRIBUTING.md', 'SECURITY.md', 'docs/plan/0.1.0/capabilities.md',
-    'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', ...hostNativeFiles()]
+    'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', ...hostNativeFiles(), ...launchers]
   for (const path of required) {
     if (!files.has(path)) throw new Error(`Package is missing required file: ${path}`)
   }
+  assert.deepEqual([...files].filter(path => /^(?:scripts|tray)\//.test(path)).sort(), [...launchers].sort())
   for (const path of files) {
     assert.doesNotMatch(path, /^(?:dist\/test|test|native)\/|\.(?:ps1|cs)$/i)
+    assert.equal(isShellBuildArtifact(path), false, `Unexpected shell build artifact: ${path}`)
     if (/^(?:experiments|vendor|evaluation\/private|evaluation\/runs)(?:\/|$)/.test(path)) {
       throw new Error(`Package unexpectedly includes excluded path: ${path}`)
     }
@@ -159,6 +200,8 @@ try {
   const tarball = join(work, packed[0].filename)
   await writeFile(join(work, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
   run(process.execPath, [npmCli, 'install', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=http', tarball], work)
+  const cli = join(work, 'node_modules', packed[0].name, 'src', 'cli.mjs')
+  await smokeShellLaunchers(cli)
   await validatePackagedLinks(join(work, 'node_modules', 'ivoraige'),
     JSON.parse(await readFile(join(work, 'node_modules', 'ivoraige', 'dist/web/release-info.json'), 'utf8')))
   const probe = join(work, 'installed-package-smoke.mjs')
@@ -204,7 +247,6 @@ try {
   assert.equal(JSON.parse(run(process.execPath, [pluginCli, 'list', pluginProfile], work)).plugins[0].enabled, true)
   run(process.execPath, [pluginCli, 'disable', pluginProfile, '@ivoraige/mineru-source'], work)
   run(process.execPath, [pluginCli, 'remove', pluginProfile, '@ivoraige/mineru-source'], work)
-  const cli = join(work, 'node_modules', packed[0].name, 'src', 'cli.mjs')
   assert.match(run(process.execPath, [cli, 'help'], work), /Commands: import, documents/)
   const dataDir = join(work, 'user-data')
   await mkdir(dataDir)

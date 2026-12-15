@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 // A stable name keeps MSVC template symbols independent of the checkout path.
@@ -19,7 +20,7 @@ constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT actionDone = WM_APP + 2;
 constexpr UINT_PTR iconRetry = 1;
 constexpr UINT_PTR refreshHint = 2;
-enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit };
+enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, mcpOff };
 
 struct Completion {
   Menu action;
@@ -61,6 +62,7 @@ struct Tray {
   bool busy = false;
   bool inMenu = false;
   bool canStop = false;
+  int mcp = -1;
   bool smoke = false;
 };
 
@@ -79,8 +81,8 @@ std::wstring quote(const std::wstring& input) {
 }
 
 std::string callBridge(const Tray& config, const wchar_t* action) {
-  // Only these two child handles are inheritable. Other handles (including the
-  // tray mutex and read end) are never inherited.
+  // Explicitly limit inheritance. The tray itself may have been launched
+  // with other inheritable handles, including a caller's redirected output.
   SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
   Handle reader, writer;
   if (!CreatePipe(&reader.value, &writer.value, &inheritable, 0) ||
@@ -88,16 +90,29 @@ std::string callBridge(const Tray& config, const wchar_t* action) {
   Handle nul(CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                          &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
   if (nul.value == INVALID_HANDLE_VALUE) return {};
-  STARTUPINFOW startup{};
-  startup.cb = sizeof(startup);
-  startup.dwFlags = STARTF_USESTDHANDLES;
-  startup.hStdInput = startup.hStdError = nul.value;
-  startup.hStdOutput = writer.value;
+  SIZE_T bytes{};
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+  if (!bytes) return {};
+  auto storage = std::make_unique<unsigned char[]>(bytes);
+  const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.get());
+  if (!InitializeProcThreadAttributeList(list, 1, 0, &bytes)) return {};
+  const std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>, decltype(&DeleteProcThreadAttributeList)>
+    attributes(list, DeleteProcThreadAttributeList);
+  HANDLE allowed[]{nul.value, writer.value};
+  if (!UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                 allowed, sizeof(allowed), nullptr, nullptr)) return {};
+  STARTUPINFOEXW startup{};
+  startup.lpAttributeList = attributes.get();
+  startup.StartupInfo.cb = sizeof(startup);
+  startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  startup.StartupInfo.hStdInput = startup.StartupInfo.hStdError = nul.value;
+  startup.StartupInfo.hStdOutput = writer.value;
   PROCESS_INFORMATION process{};
   std::wstring command = quote(config.node) + L" " + quote(config.bridge) + L" " + quote(action) +
     L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(config.generation);
-  if (!CreateProcessW(config.node.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                      nullptr, nullptr, &startup, &process)) return {};
+  if (!CreateProcessW(config.node.c_str(), command.data(), nullptr, nullptr, TRUE,
+                      CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                      nullptr, nullptr, &startup.StartupInfo, &process)) return {};
   Handle child(process.hProcess), thread(process.hThread);
   writer.close();
   // Bridge writes one small line at exit; wait first, then peek to avoid blocking
@@ -156,6 +171,18 @@ bool hasDesktop(const Tray& tray) {
   return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+bool mcpAction(Menu action) { return action == mcpOn || action == mcpOff; }
+
+// Never turn a menu selection into a toggle of a newer observation. The
+// bridge verifies the displayed generation again before any mutation.
+const wchar_t* mcpCommand(const Tray& tray, Menu action) {
+  if (tray.generation.empty() || !tray.owner || WaitForSingleObject(tray.owner.get(), 0) != WAIT_TIMEOUT)
+    return nullptr;
+  if (tray.mcp == 0 && action == mcpOn) return L"mcp-on";
+  if (tray.mcp == 1 && action == mcpOff) return L"mcp-off";
+  return nullptr;
+}
+
 void begin(HWND window, Tray& tray, Menu action) {
   if (tray.busy) return;
   const wchar_t* command = nullptr;
@@ -164,6 +191,10 @@ void begin(HWND window, Tray& tray, Menu action) {
     case start: command = L"start"; break;
     case settings: command = L"settings"; break;
     case workbench: command = L"workbench"; break;
+    case mcpOn:
+    case mcpOff:
+      command = mcpCommand(tray, action);
+      break;
     case stop:
       if (!tray.canStop || tray.generation.empty()) return;
       if (MessageBoxW(window, (L"停止本机宿主会暂停接收新任务，并可能影响正在进行的任务及其他入口。\n"
@@ -202,21 +233,51 @@ void begin(HWND window, Tray& tray, Menu action) {
   }
 }
 
+// Only the authenticated native observer may arm menu actions. A successful
+// bridge response describes the requested state at readback, not a new target.
+std::string applyObservation(Tray& tray, const Completion& result) {
+  const auto previousGeneration = tray.generation;
+  tray.generation.clear();
+  tray.summary.clear();
+  tray.canStop = false;
+  tray.mcp = -1;
+  std::istringstream fields(result.output);
+  std::string state, gen;
+  fields >> state >> gen;
+  if (result.action != refresh && !mcpAction(result.action)) return state;
+  if (result.action == refresh) tray.owner = result.owner;
+  if (!ivoraige::observer::uuid(gen) || !tray.owner ||
+      WaitForSingleObject(tray.owner.get(), 0) != WAIT_TIMEOUT)
+    return state == "ready" ? "unknown" : state;
+  const std::wstring generation(gen.begin(), gen.end());
+  if (mcpAction(result.action) && previousGeneration != generation) return "changed";
+  if (state == "ready") {
+    int mcp, running, queued;
+    DWORD pid{};
+    if (!(fields >> mcp >> running >> queued >> pid) || !(fields >> std::ws).eof() ||
+        mcp < -3 || mcp > 1 || running < -1 || queued < -1 || !pid || pid != GetProcessId(tray.owner.get()))
+      return "unknown";
+    if (mcpAction(result.action) && mcp != (result.action == mcpOn ? 1 : 0)) return "mcp-failed";
+    if (running >= 0 && queued >= 0)
+      tray.summary = L"运行中 " + std::to_wstring(running) + L" · 排队 " + std::to_wstring(queued);
+    if (result.action == refresh) tray.mcp = mcp;
+  }
+  if (result.action == refresh) {
+    tray.generation = generation;
+    tray.canStop = state == "ready" || state == "failed" || state == "draining" || state == "stopping";
+  }
+  return state;
+}
+
+void scheduleRefresh(HWND window, Tray& tray) {
+  if (!tray.dirty) tray.dirty = SetTimer(window, refreshHint, 250, nullptr) != 0;
+}
+
 void complete(HWND window, Tray& tray, const Completion& result) {
   tray.mailbox->worker.join();
   tray.busy = tray.refreshing = false;
   if (tray.closePending) { DestroyWindow(window); return; }
-  if (result.action == refresh) tray.owner = result.owner;
-  std::istringstream fields(result.output);
-  std::string state, gen;
-  fields >> state >> gen;
-  if (!ivoraige::observer::uuid(gen)) gen.clear();
-  tray.generation.assign(gen.begin(), gen.end());
-  tray.summary.clear();
-  int mcp, running, queued;
-  if (state == "ready" && fields >> mcp >> running >> queued && running >= 0 && queued >= 0)
-    tray.summary = L"运行中 " + std::to_wstring(running) + L" · 排队 " + std::to_wstring(queued);
-  tray.canStop = !tray.generation.empty() && (state == "ready" || state == "failed" || state == "draining" || state == "stopping");
+  const auto state = applyObservation(tray, result);
   if (state == "ready") tray.status = L"宿主可用";
   else if (state == "absent") tray.status = L"没有已登记的宿主";
   else if (state == "starting" || state == "pending-start") tray.status = L"启动中或尚未确认";
@@ -228,11 +289,13 @@ void complete(HWND window, Tray& tray, const Completion& result) {
   else if (state == "stopped-unconfirmed") tray.status = L"原宿主已退出，清理结果未知";
   else if (state == "temporary") tray.status = L"检测到临时命令登记，可尝试启动";
   else if (state == "changed") tray.status = L"宿主已变更，请刷新状态";
+  else if (state == "mcp-failed") tray.status = L"未确认 HTTP MCP 已切换，请刷新状态";
   else if (state == "no-desktop") tray.status = L"桌面端不可用";
   else if (state == "opening") tray.status = L"已请求打开桌面窗口";
   else tray.status = L"无法确认宿主状态";
   updateIcon(window, tray);
-  if (result.action == stop && state != "stopped")
+  if (result.action != refresh) scheduleRefresh(window, tray);
+  if ((result.action == stop && state != "stopped") || (mcpAction(result.action) && state != "ready"))
     MessageBoxW(window, tray.status, L"ivoraige 宿主", MB_OK | MB_ICONINFORMATION);
 }
 
@@ -248,6 +311,7 @@ void showMenu(HWND window, Tray& tray) {
   auto menu = CreatePopupMenu();
   if (!menu) return;
   tray.inMenu = true;
+  const auto displayed = tray.generation;
   const UINT enabled = tray.busy ? MF_GRAYED : MF_ENABLED;
   const UINT desktop = hasDesktop(tray) ? enabled : MF_GRAYED;
   AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.busy ? L"正在处理…" : tray.status);
@@ -258,6 +322,10 @@ void showMenu(HWND window, Tray& tray) {
   AppendMenuW(menu, MF_STRING | desktop, workbench, L"打开工作台");
   AppendMenuW(menu, MF_STRING | desktop, settings, L"打开设置");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  const auto action = tray.mcp == 1 ? mcpOff : mcpOn;
+  const wchar_t* label = tray.mcp == 1 ? L"关闭 HTTP MCP" : tray.mcp == 0 ? L"开启 HTTP MCP" :
+                         tray.mcp == -3 ? L"HTTP MCP 正在切换…" : L"HTTP MCP 不可用";
+  AppendMenuW(menu, MF_STRING | (mcpCommand(tray, action) ? enabled : MF_GRAYED), action, label);
   AppendMenuW(menu, MF_STRING | (tray.canStop ? enabled : MF_GRAYED), stop, L"停止宿主…");
   AppendMenuW(menu, MF_STRING | (tray.refreshing ? MF_ENABLED : enabled), quit, L"退出托盘（宿主继续运行）");
   POINT cursor{};
@@ -270,7 +338,9 @@ void showMenu(HWND window, Tray& tray) {
   auto icon = iconData(window, tray);
   Shell_NotifyIconW(NIM_SETFOCUS, &icon);
   if (selected == quit) quitTray(window, tray);
-  else if (selected >= refresh && selected <= stop) begin(window, tray, static_cast<Menu>(selected));
+  else if (selected >= refresh && selected < stop) begin(window, tray, static_cast<Menu>(selected));
+  else if (displayed == tray.generation && (selected == stop || selected == action))
+    begin(window, tray, static_cast<Menu>(selected));
   tray.inMenu = false;
 }
 
@@ -395,10 +465,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         tray.generation.clear();
         tray.summary.clear();
         tray.canStop = false;
+        tray.mcp = -1;
         tray.status = L"原进程已结束，正在核实宿主状态";
         updateIcon(window, tray);
       }
-      if (!tray.dirty) tray.dirty = SetTimer(window, refreshHint, 250, nullptr) != 0;
+      scheduleRefresh(window, tray);
     }
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
       if (message.message == WM_QUIT) break;
