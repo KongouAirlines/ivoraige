@@ -26,19 +26,24 @@ async function open(data, env, view, cleanup) {
     '--data-dir', data, ...(view === 'settings' ? ['--settings'] : [])], {
     env: { ...env, IVORAIGE_DESKTOP_DIAGNOSTICS: '1', IVORAIGE_TEST_DESKTOP_EXECUTABLE: binary,
       WEBVIEW2_USER_DATA_FOLDER: join(data, 'profile') },
-    stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   })
   let log = ''
   let failure
   child.on('error', err => { failure = err })
   child.stdin.on('error', err => { failure = err })
   child.stderr.on('data', bytes => { log = (log + bytes.toString()).slice(-16000) })
-  // The resident can inherit stderr beyond the lifetime of the window.
-  const finished = new Promise(done => child.once('exit', (code, signal) => done({ code, signal })))
+  child.stdout.resume()
+  // The window can close while its resident keeps translating. A caller
+  // collecting output must still see both EOFs and child_process 'close'.
+  const exited = new Promise(done => child.once('exit', (code, signal) => done({ code, signal })))
+  const closed = new Promise(done => child.once('close', done))
   let closing
   const close = () => closing ??= (async () => {
     child.stdin.end('close\n')
-    assert.deepEqual(await bounded(finished, 'Desktop close', 22_000), { code: 0, signal: null })
+    assert.deepEqual(await bounded(exited, 'Desktop exit', 22_000), { code: 0, signal: null })
+    assert.equal(await bounded(closed, 'Desktop launcher stream closure', 5000), 0)
+    assert.ok(child.stdout.readableEnded && child.stderr.readableEnded, 'Desktop output pipes must reach EOF')
     assert.ifError(failure)
   })()
   cleanup(() => closing || child.exitCode !== null ? undefined : close())

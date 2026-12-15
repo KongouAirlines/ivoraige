@@ -17,8 +17,42 @@ struct Pairing {
     credential: String,
 }
 
+// On Windows, redirected standard handles received from the launcher may
+// themselves be inheritable. Supplying a new child stderr does not clear that
+// flag. The desktop keeps its own streams, but neither its resident nor a
+// WebView process may keep the caller's output pipes or files open.
+#[cfg(windows)]
+fn isolate_launcher_streams() -> std::io::Result<()> {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+
+    const FILE_TYPE_DISK: u32 = 1;
+    const FILE_TYPE_PIPE: u32 = 3;
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileType(handle: RawHandle) -> u32;
+        fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+    }
+
+    // SAFETY: These borrowed handles belong to this process. No stream is
+    // closed or replaced. We only clear inheritance on a file or pipe, before
+    // starting the owner or creating the window.
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        if matches!(unsafe { GetFileType(handle) }, FILE_TYPE_DISK | FILE_TYPE_PIPE)
+            && unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 fn window_url(settings_only: bool) -> Result<Url, Box<dyn Error>> {
-    // This source-checkout launcher uses the same Node executable as npm.
+    // Installed and source launchers supply the matching Node executable.
     // Only the private stdout pipe carries the one-use pairing credential.
     let root = env::var_os("IVORAIGE_DESKTOP_APP_ROOT").map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
@@ -28,17 +62,19 @@ fn window_url(settings_only: bool) -> Result<Url, Box<dyn Error>> {
         .arg(script)
         .args(env::args_os().skip(if settings_only { 2 } else { 1 }))
         .stdin(Stdio::null())
+        .stderr(Stdio::null())
         .stdout(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        isolate_launcher_streams()?;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
     let mut child = command.spawn()?;
     let mut line = String::new();
     BufReader::new(child.stdout.take().ok_or("Missing owner channel")?).read_line(&mut line)?;
     let pair: Pairing = serde_json::from_str(&line)
-        .map_err(|_| "No pairing from the local owner. Check the launcher output.")?;
+        .map_err(|_| "No local owner pairing. Check the selected data directory and host status.")?;
     let mut url = Url::parse(&pair.url)?;
     if url.scheme() != "http"
         || !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
