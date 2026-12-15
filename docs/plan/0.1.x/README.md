@@ -84,7 +84,7 @@ flowchart TD
   - `P01`/`P05`：[运行时顺序评估](runtime-sequence.md)；`P02`/`P03`/`P05`/`P08`：[迁移与分发矩阵](migration-distribution.md)、[独立插件交付开发说明](plugin-delivery-development.md)。
   - PDF 引擎与闭环：[BabelDOC 0.7.1+ivoraige.3 构建与迁移指南](babeldoc-0.7.1.md)、[PDF 分发闭包审计](pdf-distribution-closure.md)。
 - **桌面、格式与外部协作**：
-  - `D01`–`D05`：[桌面方案与测量协议](desktop.md)及[逐页交付路线](desktop-ui-roadmap.md)；`F`/`I`：[格式与软件协作路线](formats-integrations.md)；`I01`/`I02`：[共用外部 API 与软件集成](external-api.md)。
+  - `D01`–`D05`：[桌面方案与测量协议](desktop.md)、[逐页交付路线](desktop-ui-roadmap.md)及[三端安装、组件管理与自动更新](installation.md)；`F`/`I`：[格式与软件协作路线](formats-integrations.md)；`I01`/`I02`：[共用外部 API 与软件集成](external-api.md)。
 - **基础准备与历史审计映射**：
   - [基础优先的缘由](../0.1.0/foundation-plan.md)、[npm 就绪准备](../0.1.0/npm-readiness.md)、[Codex issue 分类与重复初筛](issue-triage.md)。
   - [136 条历史发现 → 75 个主题的来源映射](audit/README.md)、[五份一次性 PR 审查归档](../0.1.0/pr-review/README.md)。
