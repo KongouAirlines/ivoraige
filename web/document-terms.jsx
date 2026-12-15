@@ -9,28 +9,27 @@ const labels = { name: 'Possible name', place: 'Possible place', phrase: 'Repeat
 const findings = { mismatch: 'Check the chosen wording', variants: 'Different translations', conflict: 'Library conflict' }
 
 export function useDocumentTerms({ projectId, docId, targetLang, enabled, revision, waiting }) {
-  const key = JSON.stringify([projectId, docId, targetLang])
+  const key = JSON.stringify([projectId, docId, targetLang, revision])
   const [page, setPage] = useState(null)
   const cursors = page?.key === key ? page.cursors : []
   const cursor = cursors.at(-1)
   const data = useRemote(() => {
     if (!enabled || waiting) return Promise.resolve(null)
     return api('/operations/inspectDocumentTerms', { method: 'POST',
-      body: { projectId, docId, targetLang, limit: 8, cursor } }).then(report => ({ ...report, key, cursor }))
+      body: { projectId, docId, targetLang, limit: 8, cursor, ...(page?.key === key && page.scanId ? { scanId: page.scanId } : {}) } }).then(report => ({ ...report, key, cursor }))
   }, [enabled, key, cursor, revision, waiting])
   const report = enabled && !waiting && !data.error && data.value?.key === key && data.value.cursor === cursor
     ? data.value : null
   return { ...data, report, previous: !!cursors.length, next: report?.nextCursor,
-    back: () => setPage({ key, cursors: cursors.slice(0, -1) }),
-    forward: () => setPage({ key, cursors: [...cursors, report.nextCursor] }),
+    back: () => setPage({ key, scanId: report.scanId, cursors: cursors.slice(0, -1) }),
+    forward: () => setPage({ key, scanId: report.scanId, cursors: [...cursors, report.nextCursor] }),
     reset: () => setPage(null) }
 }
 
 export function DocumentTerms({ state, projectId, docId, sourceLang, targetLang, disabled, canRefresh, canConfirm,
-  useContext, setUseContext, canSetContext, onLocate, onRefresh, onChange, onDirtyChange, onToggle }) {
+  open, setOpen, onLocate, onRefresh, onChange, onDirtyChange, onToggle }) {
   const { t, number, errorMessage } = useLocale()
   const { report, error, loading } = state
-  const [open, setOpen] = useState(false)
   const [chosen, setChosen] = useState('')
   const [edit, setEdit] = useState(null)
   const [feedback, setFeedback] = useState('')
@@ -75,7 +74,6 @@ export function DocumentTerms({ state, projectId, docId, sourceLang, targetLang,
     finally { pending.current = false; setSaving(false) }
   }
   const count = (key, value) => t(key, { count: number(value) })
-  if (!report && !edit && !error && !open) return null
   return <section className="document-terms" aria-label={t('Terms and names')}>
     <div className="term-tools">
       <Button variant="quiet" aria-expanded={open} disabled={!!edit} onClick={() => setOpen(!open)}>
@@ -84,10 +82,6 @@ export function DocumentTerms({ state, projectId, docId, sourceLang, targetLang,
       </Button>
       {!!report?.flagged && <strong className="term-flag">{count('{count} to check', report.flagged)}</strong>}
       {!open && !!refresh?.count && <span>{count('{count} machine drafts affected', refresh.count)}</span>}
-      {report && canSetContext && report.canSetContext && <label className="term-context">
-        <input type="checkbox" checked={useContext} disabled={locked} onChange={e => setUseContext(e.target.checked)} />
-        {t('Include the heading and up to two source paragraphs on each side within the chapter')}
-      </label>}
       {open && <Button variant="quiet" onClick={reload} disabled={locked || !!edit}>{t('Check again')}</Button>}
     </div>
     <ErrorBox message={error} onRetry={!edit ? reload : undefined} />

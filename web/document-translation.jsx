@@ -169,6 +169,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
   })
   const [started, setStarted] = useState(null)
   const [legacyBatch, setLegacyBatch] = useState(null)
+  const [termsOpen, setTermsOpen] = useState(false)
   const [withContext, setWithContext] = useState(true)
   const [editing, setEditing] = useState(null)
   const [review, setReview] = useState(null)
@@ -270,15 +271,14 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
   const gaps = coverage && coverage.missing + coverage.failed - groups.reduce((count, group) => count + group.count, 0)
   const showStart = !(waiting && (job?.batchRetry || job?.termRefresh)) && (!currentView || !coverage || gaps > 0 || waiting)
   const includeTerms = currentView && !!resultId && has('inspectDocumentTerms') && !review
-  const terms = useDocumentTerms({ projectId, docId, targetLang, enabled: includeTerms, waiting,
+  const terms = useDocumentTerms({ projectId, docId, targetLang, enabled: includeTerms && termsOpen, waiting,
     revision: JSON.stringify([tick, job?.id, job?.state, translationStates]) })
-  const canSetContext = capabilities?.features?.includes('document-context') && document?.translatableCount >= 3
+  const canSetContext = capabilities?.features?.includes('document-context') && document?.translatableCount >= 3 && shown?.canSetContext
   const refreshable = terms.report?.refresh.count > 0 && capabilities?.features?.includes('document-term-refresh')
   const canRetry = !busy && !editing && !waiting && !result.loading && !result.error
   const prior = currentView && gaps > 0 && !notice?.applied && !waiting && has('applyDirectTranslation') &&
     historical.findLast(row => row.targetLang === targetLang && row.state === 'succeeded')
   const canStart = owned && !loadingHistory && !waiting && !busy && !editing && targetLang && !sameLanguage &&
-    !(includeTerms && canSetContext && withContext && terms.loading) &&
     document.translatableCount > 0 && has('translate') && (currentView ? gaps > 0 && !result.error :
       !supportsCurrent && has('listDirectTranslationUnits')) &&
     (!canUseOverrides || !!chosenService) && !(has('getSettings') && (settings?.loading || settings?.error || settings?.value && !chosenService))
@@ -312,7 +312,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
         targetLang: currentView ? targetLang : job?.targetLang ?? targetLang,
         ...(termPreviewKey ? { mode: 'careful', termPreviewKey } :
           currentView ? { mode: 'careful', fillMissing: true } : { mode: 'direct' }),
-        ...(!termPreviewKey && !retryFailedFrom && canSetContext && withContext && terms.report?.canSetContext
+        ...(!termPreviewKey && !retryFailedFrom && canSetContext && withContext
           ? { documentContext: true } : {}),
         ...(background ? { retryFailedTaskIds: [retryFailedFrom, ...remaining] } :
           retryFailedFrom ? { retryFailedFrom, ...(unitId ? { unitIds: [unitId] } : {}) } :
@@ -462,6 +462,11 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
         {choice && !chosenService && <option value={choice} disabled>{t('Selected service unavailable')}</option>}
         {serviceChoices.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings?.value, item)}</option>)}
       </Select></label>}
+      {showStart && canSetContext && <label>
+        <input type="checkbox" checked={withContext} disabled={waiting || busy || !!editing}
+          onChange={event => setWithContext(event.target.checked)} />
+        {t('Include the heading and up to two source paragraphs on each side within the chapter')}
+      </label>}
       {showStart && <Button disabled={!canStart} onClick={() => start()}>
         {currentView ? coverage?.translated ? t('Translate remaining segments') : t('Translate the entire document') :
           resultId ? t('Translate the entire document again') : t('Translate the entire document')}
@@ -474,7 +479,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     </div>
     {includeTerms && <DocumentTerms key={targetLang} state={terms} projectId={projectId} docId={docId}
       sourceLang={document.language} targetLang={targetLang} disabled={busy || waiting || !!editing && editing !== termEditor}
-      canConfirm={has('confirmDocumentTerm')} canSetContext={canSetContext} useContext={withContext} setUseContext={setWithContext}
+      canConfirm={has('confirmDocumentTerm')} open={termsOpen} setOpen={setTermsOpen}
       canRefresh={refreshable && canRetry && has('translate') && (!has('getSettings') || !!chosenService)}
       onRefresh={key => start(null, null, [], key)} onToggle={active => setEditing(active ? termEditor : null)}
       onDirtyChange={onWorkspaceDirtyChange} onChange={retry}

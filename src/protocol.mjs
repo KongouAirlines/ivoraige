@@ -178,6 +178,7 @@ export const results = {
     targetLang: lang.optional(), outputFormats: z.array(z.string()).optional(),
     coverage: directCoverage.extend({ missing: segmentCount, outdated: segmentCount }).optional(),
     retryGroups: z.array(shape({ taskId: id, count: segmentCount })).optional(),
+    canSetContext: z.boolean().optional(),
     firstOutdatedUnitId: id.optional(), firstFailureCursor: id.optional(), nextFailureCursor: id.optional(), previousCursor: id.optional(),
   }), getUnit: result({ unit: z.object({ id }).passthrough(),
     directSuggestion: shape({ translationTaskId: id, text: z.string() }).optional() }), listRevisions: pageResult,

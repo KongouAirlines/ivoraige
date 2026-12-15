@@ -1413,6 +1413,7 @@ export class Records {
     const first = page.items[0]?.unit.order ?? rows.length
     return { ...page, targetLang, coverage, ...(firstOutdatedUnitId ? { firstOutdatedUnitId } : {}),
       retryGroups: [...retries].map(([taskId, count]) => ({ taskId, count })),
+      ...(paging ? { canSetContext: canSetContext(record, targetLang) } : {}),
       ...(paging && first > 0 ? { previousCursor: pageCursor(Math.max(0, first - limit)) } : {}),
       ...(paging ? failurePages({ failures }, first, limit) : {}) }
   }
