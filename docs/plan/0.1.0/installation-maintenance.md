@@ -55,9 +55,15 @@ C:\Input\node.exe C:\Input\run-sandbox-acceptance.mjs
 
 ## 版本、源码与随包指南绑定
 
-构建会把 `docs/plan/0.1.0/` 中的用户指南生成到 `dist/web/*.html`，设置中的 PDF 指南使用本地 `/pdf-guide.html`。`dist/web/release-info.json` 记录 `package.json` 的软件版本、Git 提交、工作树状态和源码链接；页面也展示该信息。开发工作树含未提交改动时，`sourceTree` 为 `modified` 且 `sourceUrl` 为空：此时提交链接仅表示基础提交，不能当作该构建的精确源码。无 `.git` 的源码归档仍可构建，元数据记为 `unavailable`，提交和源码 URL 均为空；这种构建不能通过正式发行校验。用户指南 HTML 随包保存，后续 main 更新不会改变已下载的页面。
+构建会把 `docs/plan/0.1.0/` 中的七份指南和 `docs/plan/0.1.x/host-control-guide.md` 生成为八份 `dist/web/*.html`，设置中的 PDF 指南使用本地 `/pdf-guide.html`。`dist/web/release-info.json` 记录 `package.json` 的软件版本、Git 提交、工作树状态和源码链接；页面也展示该信息。开发工作树含未提交改动时，`sourceTree` 为 `modified` 且 `sourceUrl` 为空：此时提交链接仅表示基础提交，不能当作该构建的精确源码。无 `.git` 的源码归档仍可构建，元数据记为 `unavailable`，提交和源码 URL 均为空；这种构建不能通过正式发行校验。用户指南 HTML 随包保存，后续 main 更新不会改变已下载的页面。
 
-Windows 目录包由 `scripts/build-distribution.mjs` 复制双语 README、用户指南、截图、贡献及安全说明，并检查这些文档在包内的相对链接。开发材料若没有随包复制，其链接改为该次基础提交的在线源码地址。npm 包使用 `npm run pack:npm -- <输出目录>` 从临时目录生成：复制用户文档并将开发资料链接固定到来源提交，不修改工作树中的 Markdown。`npm run smoke:package` 在这一实际 tarball 上核对链接，并通过包内 HTTP 服务读取 PDF 指南与元数据。本仓库在线源码已公开；来自其他受限来源的链接仍需相应访问权。本地指南不需要网络。Windows ZIP 的实际启动与内容验收仍须在 Windows x64 执行，macOS 上的 npm 检查不能代替它。
+Windows 目录包由 `scripts/build-distribution.mjs` 复制双语 README、用户指南、截图、贡献及安全说明，并检查这些文档在包内的相对链接。开发材料若没有随包复制，其链接改为该次基础提交的在线源码地址。npm 包使用 `npm run pack:npm -- <输出目录>` 从临时目录生成：复制用户文档并将开发资料链接固定到来源提交，不修改工作树中的 Markdown。`npm run smoke:package` 在这一实际 tarball 上核对链接，并通过包内 HTTP 服务读取八份指南与元数据。本仓库在线源码已公开；来自其他受限来源的链接仍需相应访问权。本地指南不需要网络。Windows ZIP 的实际启动与内容验收仍须在 Windows x64 执行，macOS 上的 npm 检查不能代替它。
+
+打标签前可在 Windows x64 的干净工作树对当前提交重建核对候选包。以下命令使用完整的 40 位提交号和一份或多份构建证据。它核对候选包的来源及内容，不能代替正式标签校验和运行验收。
+
+```sh
+node scripts/verify-candidate.mjs <完整提交号> <npm构建证据.json> <ZIP构建证据.json>
+```
 
 正式发布时先确定新的软件版本并完成源码提交，在该提交上创建与 `package.json` 一致的 `v<version>` tag；不要移动旧 tag。此前 `0.1.0` 的源码／npm 发布已撤下，Windows 新包仍待构建和验收；恢复分发时重新确定发行版本与实际验收范围，不重新标记旧预发行附件。
 

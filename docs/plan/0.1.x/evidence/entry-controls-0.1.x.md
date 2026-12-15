@@ -34,6 +34,21 @@
 - **取消和登记**。解析目录时取消，创建窗口或托盘进程前再次确认请求状态。另测读到登记意图文件名后文件被删除，系统实际返回 `ENOENT`，重新核对整轮登记，仍受三次重试上限约束。入口、登记和控制定向回归共 99 项通过。
 - **两种安装方式**。npm 安装后的 `.bin/ivoraige` 或 `.cmd` 和便携根目录的 `ivoraige.cmd` 都需把真实参数交给预期入口。烟测覆盖帮助、缺失和无效的 EXE、空格及中文路径。便携包按插件包清单收录文件，排除本地 Python 缓存。把启动脚本换行、MCP 源码、网页脚本、样式或首页替换后，即使重算归档摘要，仍须被拒绝。网页使用新的临时目录重建后对照，已存在的 `dist` 文件不能证明归档有效。
 
+## 首轮 Windows 候选包实测
+
+对[提交 `09009ed09a242561af784ea81865a0aa4abb0fc6`](https://github.com/KongouAirlines/ivoraige/commit/09009ed09a242561af784ea81865a0aa4abb0fc6) 的干净工作树构建，在普通用户令牌下验证。[内核](https://github.com/KongouAirlines/ivoraige/actions/runs/49623118463)、[托盘](https://github.com/KongouAirlines/ivoraige/actions/runs/49623118072)和[桌面](https://github.com/KongouAirlines/ivoraige/actions/runs/49623118294)检查通过。桌面取该次构建的产物 `16917964497`。本机独立跑 Windows 全量，1,244 项通过，15 项跳过。
+
+| 首轮文件 | SHA-256 |
+| --- | --- |
+| npm tarball | `39a9cf154d47908800b2aa79456dd25b1df455bfc31630889ae7d482d1896fc3` |
+| 便携 ZIP | `278d635c5132b5926d03bc83c31a47a07e574da76d5e332aeb144a5403c19589` |
+| 选装桌面 EXE | `cfd0c778a70a7b5e49dc20dcbff677e57f76c33b42c4c27200b85904071fde27` |
+
+- 使用已填充的离线缓存安装 npm 包，再按锁文件在另一目录重装。便携 ZIP 的核心测试通过 14 项，两次 npm 安装和 ZIP 合计通过 30 项入口检查。独立托盘与便携核心通过 7 项跨包检查。对三份安装分别禁止观察、附加 CLI、stdio MCP 读取和等待式退出客户端创建子进程，写入种子和启动后台使用普通运行时。
+- 在这些目录中独立启动窗口并打开设置，提交一次本地模拟翻译，在工作台点选运行中的任务。关窗后该窗口报告的 WebView2 进程全部退出，模型连接仍在。重开时界面直接显示同一任务，放行模型后显示成功，服务端和任务记录均为一次调用。随后又用下述脚本从 npm 首装与 ZIP 的公开命令复跑，各两次关闭工作台时报告的 5 个进程均归零。
+- 这轮包缺少提示词库指南，ZIP 还缺宿主控制指南。npm 安装时还会去掉两个命令首行的回车字节。后续打包统一收录八份 Markdown 和对应的离线页面，仅在 npm 暂存副本中规范化命令首行。上表仅供追溯首轮发现，不用于正式分发。
+- 本机已安装 Windows PowerShell。严格的 `--require-no-powershell` 模式在解包前即拒绝继续。精简 PATH、禁止客户端创建子进程和离线缓存测试均不能代替真正移除两种 PowerShell 的干净系统验收。
+
 ## 时延、内存和取消
 
 同版托盘按[原生观察测量方法](tray-observer-0.1.x.md)测 3 组，每组 30 次。时间包括发现、鉴权和复核，新进程还包括创建与退出。每次新进程的 Job 累计进程数都是 1。
@@ -63,4 +78,13 @@ node test/native/tray-observation-windows.mjs
 node test/native/owner-window-windows.mjs path/to/ivoraige-desktop.exe
 ```
 
-测试已安装版本时，先编译上述动作驱动，再在 `tray-actions-windows.mjs` 后追加应用目录和 Node 程序路径。桌面脚本则在 EXE 后追加相同的两个参数。应用目录指包含 `src/launch.mjs` 的目录。两个脚本使用临时数据和测试程序，验收时另须按[发行边界](host-maintenance-0.1.x.md#发行前仍需核对)检查真实干净机器、正式包和选装件。
+测试已安装版本时，先编译上述动作驱动，再在 `tray-actions-windows.mjs` 后追加应用目录和 Node 程序路径。应用目录为含 `src/launch.mjs` 的目录。桌面的完整复跑命令如下，尖括号内的值替换为绝对路径。
+
+```sh
+node scripts/build-windows-probe.mjs --desktop
+node test/native/owner-window-windows.mjs "<桌面 EXE>" "<应用目录>" "<Node EXE>" --launcher "<ivoraige.cmd>" --controller "<预编译的 windows-desktop-probe.exe>" --tray "<托盘 EXE>" --rendered
+```
+
+便携包使用包根的 `ivoraige.cmd`、`app` 和 `runtime/node.exe`。npm 使用 `node_modules/.bin/ivoraige.cmd`、`node_modules/ivoraige` 和安装时使用的 Node。可在构建机预备测试驱动，另按目录结构复制 `test/native/owner-window-windows.mjs`、`test/fixtures/` 下的 `cleanup.mjs`、`view-lifecycle.mjs`、`windows-workbench-view.mjs` 和 `scripts/smoke-package-process.mjs`。验收机传入 `--controller` 后跳过编译，使用已安装应用的业务模块。
+
+只在可信的隔离测试会话中使用 `--rendered`。它为本次临时 WebView2 配置开启本机调试，核对工作台来源、可见任务和进程退出，勿用于真实数据。省略此项仍检查窗口、任务、输出结束和宿主退出。两个脚本使用临时数据和测试程序，发行前另按[发行边界](host-maintenance-0.1.x.md#发行前仍需核对)检查真实干净机器、正式包和选装件。
