@@ -30,7 +30,7 @@ Choose **后台导入** for an independent file, or use a project import to queu
 
 ## Inspect and stop
 
-Use `ivoraige host observe --store /absolute/path/store.sqlite --json` for a compact, read-only local status. A live result includes a generation. `absent` means there is no discoverable owner. `temporary` denotes a one-shot CLI registration. A timeout, stale endpoint, invalid identity or unverifiable permissions produce `unknown` and a nonzero exit code. None of these observations grants a write lease. The command starts no owner, creates no directory or database, and reads no document names. Use `host state` to inspect the authenticated owner's full control state.
+Use `ivoraige host observe --store /absolute/path/store.sqlite --json` for a compact, read-only local status. A live result includes a generation. `absent` means there is no discoverable owner. `temporary` denotes a one-shot CLI registration. A timeout, stale endpoint, invalid identity or unverifiable permissions produce `unknown` and a nonzero exit code. None of these observations grants a write lease. The command starts no owner, creates no directory or database, and reads no document names. Use `ivoraige host summary --store FILE --json` for the authenticated generation, host PID, running and queued task counts, and HTTP MCP availability, busy state and enabled state. A null field means the information is unavailable. A client that does not recognize the projection reports `unknown`. No title, prompt, credential, address, or file path is included. Use `host state` to inspect the authenticated owner's full control state.
 
 `ivoraige host drain --store FILE --budget-ms 15000` closes admission. `ivoraige host exit --store FILE --budget-ms 15000` requests shutdown. Both return an accepted operation ID. Use `ivoraige host operation OPERATION_ID --store FILE` while the channel remains available. A blocked operation can be retried with a new budget.
 
@@ -63,5 +63,7 @@ CLI relative file paths are read relative to the caller's working directory. The
 ### Windows 独立托盘预览
 
 托盘是单独的 Win32 可执行文件，不链接 Tauri，也不创建 WebView。匹配版本的托盘预览可执行文件放入源码项目的 `dist/tray` 后，运行 `node scripts/tray.mjs --data-dir <数据目录>`。只有需要由托盘开窗时，才额外传 `--desktop-binary dist/native/ivoraige-desktop.exe`。该可执行文件仍由同一源码项目的桌面启动器调用。未安装桌面时，托盘仍可查看状态、启停同一数据域的宿主和退出自身；不安静回退到未知安装位置的桌面进程。设置直接以独立窗启动。
+
+托盘的状态查询直接使用本机管道。登录后仅有托盘时，刷新不会创建数据目录、启动 Node、后台或工作台。启动器本身和明确的启动、停止、打开窗口操作仍可使用 Node。状态变化事件只提示重新鉴权，宿主进程消失也只触发重新核实。找到临时命令登记时，可明确选择启动，由写入锁裁决。状态未知时先检查访问权限、数据目录和版本，勿删除锁文件。托盘无权根据摘要判定更新安全。
 
 托盘的「退出托盘」不停止宿主；「停止宿主」会先提示影响，核对当前 generation 并等待安全退出结果。Windows 的系统最小化仍按系统行为；此切片不把主窗隐藏到托盘，也不声称已实现跨进程聚焦或其他平台托盘。原生图标注册/注销与人工菜单、Explorer 重启及资源测量分别验收。

@@ -71,7 +71,7 @@ Windows x64 源码构建需要 MSVC C++ x64 工具和 Windows SDK。构建产出
 
 启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。HTTP MCP 默认关闭，须显式使用 `serve --mcp-enabled`。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。单帧和分块回复都从业务处理完成起限时 30 秒。发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。
 
-用 `ivoraige host observe --store FILE --json` 只读查看状态，查询不会启动后台或创建数据库。`ivoraige host exit --wait --store FILE --expected-generation ID --json` 核验原进程、写锁和清理回执。省略 `--wait` 时，收到受理确认即返回。
+用 `ivoraige host observe --store FILE --json` 只读查看状态，查询不会启动后台或创建数据库。`host summary` 还会列出任务数量和 HTTP MCP 状态，不含文档名。[Windows 可选托盘](tray/README.md)直接读取这份摘要，刷新时不启动 Node 或打开窗口。`ivoraige host exit --wait --store FILE --expected-generation ID --json` 核验原进程、写锁和清理回执。省略 `--wait` 时，收到受理确认即返回。
 
 Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。在首页选择文件后，先选已有项目再确认，导入由宿主在后台继续处理。主题和水纹在**设置 → 外观**。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
