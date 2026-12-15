@@ -9,6 +9,8 @@ import { dirname, join } from 'node:path'
 import { buildWebGuides, copyUserDocs, guideDir, guideHtml, guideNames, licenseNames, releaseInfo, rootNames } from '../scripts/release-docs.mjs'
 import { verifyRelease } from '../scripts/verify-release.mjs'
 import { stageNpmPackage } from '../scripts/pack-npm.mjs'
+import { stagePortablePlugins } from '../scripts/portable-plugins.mjs'
+import { portableLauncher } from '../scripts/portable-launcher.mjs'
 import { shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { create as createTar } from 'tar'
 
@@ -25,7 +27,7 @@ async function fixture(root) {
       ...rootNames, ...licenseNames, ...guideNames.map(name => `${guideDir}/${name}`), 'docs/assets/0.1.0/workbench.jpg'] }))
   await writeFile(join(root, '.gitignore'), 'dist/\nstage/\narchive.zip\narchive.tgz\nbuild-evidence.json\n')
   await mkdir(join(root, 'src'))
-  for (const name of ['app.mjs', 'cli.mjs', 'launch.mjs', 'host-artifacts.mjs',
+  for (const name of ['app.mjs', 'cli.mjs', 'launch.mjs', 'mcp.mjs', 'host-artifacts.mjs',
     'windows-native.mjs', 'host-maintenance.mjs', 'host-shell.mjs', 'data-directory.mjs',
     'host-transport.mjs', 'host-error-details.mjs', 'host-bootstrap.mjs', 'host-windows-pipe.mjs',
     'store-lock.mjs', 'http.mjs', 'records.mjs',
@@ -34,6 +36,12 @@ async function fixture(root) {
     const file = join(root, name)
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, '// fixture ' + name + '\n')
+  }
+  for (const name of ['babeldoc', 'mineru']) {
+    const directory = join(root, 'plugins', name)
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'package.json'), JSON.stringify({ files: ['index.mjs'] }))
+    await writeFile(join(directory, 'index.mjs'), '// plugin fixture\n')
   }
   await writeFile(join(root, 'scripts/build.mjs'), `import { mkdir, writeFile } from 'node:fs/promises'
 await mkdir('dist', { recursive: true })
@@ -58,18 +66,20 @@ for (const name of ['index.html', 'app.js', 'app.css'])
 }
 async function archiveFixture(root) {
   const info = await buildWebGuides(root, join(root, 'dist/web'))
+  run(process.execPath, ['scripts/build-web.mjs'], root)
   const stage = join(root, 'stage')
   await mkdir(join(stage, 'app/dist'), { recursive: true })
   await copyUserDocs(root, join(stage, 'app'))
   await cp(join(root, 'dist/web'), join(stage, 'app/dist/web'), { recursive: true })
   // Placeholder files test archive validation only; they are not executable Windows evidence.
-  for (const name of ['ivoraige.cmd', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt',
-    'app/dist/dsh.mjs', 'app/dist/host/win32-x64/ivoraige.node',
-    'app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css']) {
+  for (const name of ['runtime/node.exe', 'runtime/NODE-LICENSE.txt',
+    'app/dist/dsh.mjs', 'app/dist/host/win32-x64/ivoraige.node']) {
     await mkdir(join(stage, name, '..'), { recursive: true })
     await writeFile(join(stage, name), 'fixture')
   }
+  await writeFile(join(stage, 'ivoraige.cmd'), portableLauncher)
   await cp(join(root, 'src'), join(stage, 'app/src'), { recursive: true })
+  await stagePortablePlugins(root, join(stage, 'app'))
   for (const name of shellLauncherFiles()) {
     const file = join(stage, 'app', name)
     await mkdir(dirname(file), { recursive: true })
@@ -233,6 +243,32 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
       await writeFile(evidencePath, JSON.stringify({ ...originalEvidence,
         bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }))
     }
+    const launcher = join(root, 'stage/ivoraige.cmd')
+    await writeFile(launcher, portableLauncher.replaceAll('\r\n', '\n'))
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /differs from the portable launcher/)
+    await writeFile(launcher, portableLauncher)
+    const mcp = join(root, 'stage/app/src/mcp.mjs')
+    await writeFile(mcp, '// stale MCP entry\n')
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /embeds stale src\/mcp\.mjs/)
+    await cp(join(root, 'src/mcp.mjs'), mcp)
+    for (const file of ['app.js', 'app.css', 'index.html']) {
+      const local = join(root, 'dist/web', file)
+      const packaged = join(root, 'stage/app/dist/web', file)
+      const original = await readFile(local)
+      // An accurate ZIP checksum and a matching ignored output do not make
+      // a modified bundle the product of the tagged build.
+      await writeFile(local, 'modified browser asset')
+      await writeFile(packaged, 'modified browser asset')
+      await repack()
+      await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), {
+        message: 'Release ZIP differs from rebuilt dist/web/' + file,
+      })
+      assert.equal(await readFile(local, 'utf8'), 'modified browser asset')
+      await writeFile(local, original)
+      await writeFile(packaged, original)
+    }
     const bridge = join(root, 'stage/app/tray/bridge.mjs')
     await rm(bridge)
     await repack()
@@ -262,6 +298,21 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
       if (file === 'app/desktop/Cargo.toml') await rm(dirname(path), { recursive: true })
       else await rm(path)
     }
+    await repack()
+    const pluginFile = join(root, 'stage/app/plugins/mineru/index.mjs')
+    await rm(pluginFile)
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /missing app\/plugins\/mineru\/index\.mjs/)
+    await writeFile(pluginFile, '// stale plugin\n')
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /embeds stale plugins\/mineru\/index\.mjs/)
+    await cp(join(root, 'plugins/mineru/index.mjs'), pluginFile)
+    const cache = join(root, 'stage/app/plugins/mineru/__pycache__')
+    await mkdir(cache)
+    await writeFile(join(cache, 'runner.cpython-313.pyc'), 'unlisted local cache')
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /unexpected portable plugin member: app\/plugins\/mineru\/__pycache__/)
+    await rm(cache, { recursive: true })
     await repack()
     await assert.rejects(verifyRelease(root, 'v1.2.4', evidencePath), /differs from package version/)
     const metadataPath = join(root, 'dist/web/release-info.json')

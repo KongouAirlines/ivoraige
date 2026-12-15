@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, join, posix, resolve } from 'node:path'
@@ -6,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
 import { guideDir, guideNames, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
+import { readPortablePluginFiles } from './portable-plugins.mjs'
+import { portableLauncher } from './portable-launcher.mjs'
 import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 // Verification follows the archive target even on macOS.
@@ -122,6 +125,59 @@ async function checkArchiveDocs(root, info, archive, names) {
   }
 }
 
+async function checkArchivePlugins(root, archive, names) {
+  const expected = await readPortablePluginFiles(root)
+  const directories = new Set(['app/plugins', 'app/plugins/babeldoc', 'app/plugins/mineru'])
+  const members = []
+  for (const [name, original] of names) {
+    if (!/^(?:app\/)?plugins(?:\/|$)/i.test(name)) continue
+    const directory = directories.has(name)
+    if (!directory && (!name.startsWith('app/') || !expected.has(name.slice(4))))
+      throw new Error('Release ZIP contains an unexpected portable plugin member: ' + name)
+    const canonical = directory ? name + '/' : name
+    if (original !== canonical && original !== './' + canonical)
+      throw new Error('Unsafe portable plugin archive member: ' + original)
+    members.push({ original, directory })
+  }
+  const listings = members.length ? archiveCommand(['-tvf', archive, '--', ...members.map(member => member.original)])
+    .toString('utf8').trim().split(/\r?\n/) : []
+  for (const { original, directory } of members) {
+    if (!listings.some(line => line[0] === (directory ? 'd' : '-') && line.endsWith(' ' + original)))
+      throw new Error('Release ZIP portable plugin member has an invalid file type: ' + original)
+  }
+  for (const [file, bytes] of expected) {
+    if (!archived(archive, names, 'app/' + file).equals(bytes)) throw new Error('Release ZIP embeds stale ' + file)
+  }
+}
+
+async function checkArchiveWeb(root, archive, names) {
+  // Use the normal builder in a fresh root with no existing dist. The release
+  // checkout's ignored files must not be able to certify the archived app.
+  const work = await mkdtemp(join(tmpdir(), 'ivoraige-release-web-'))
+  try {
+    for (const file of ['package.json', 'scripts/build-web.mjs', 'scripts/web-client-build.mjs',
+      'scripts/release-docs.mjs', 'src', 'web', guideDir, 'docs/assets/0.1.x/ui']) {
+      const source = join(root, file)
+      if (!existsSync(source)) continue
+      const target = join(work, file)
+      await mkdir(dirname(target), { recursive: true })
+      await cp(source, target, { recursive: true })
+    }
+    for (const directory of ['node_modules', 'experiments/vendor/deepseek-harness']) {
+      const source = join(root, directory)
+      if (!existsSync(source)) continue
+      const target = join(work, directory)
+      await mkdir(dirname(target), { recursive: true })
+      await symlink(source, target, process.platform === 'win32' ? 'junction' : 'dir')
+    }
+    execFileSync(process.execPath, [join(work, 'scripts/build-web.mjs')], { cwd: work, stdio: 'pipe' })
+    for (const file of ['dist/web/app.js', 'dist/web/app.css', 'dist/web/index.html']) {
+      if (!archived(archive, names, 'app/' + file).equals(await readFile(join(work, file))))
+        throw new Error('Release ZIP differs from rebuilt ' + file)
+    }
+  } finally { await rm(work, { recursive: true, force: true }) }
+}
+
 export async function verifyRelease(root, tag, evidencePath) {
   if (!tag || !evidencePath) throw new Error('Usage: verifyRelease(root, v<package-version>, build-evidence.json)')
   const info = await releaseInfo(root)
@@ -149,6 +205,7 @@ export async function verifyRelease(root, tag, evidencePath) {
   if (!['win32', 'darwin'].includes(process.platform)) throw new Error('ZIP release verification requires Windows or macOS bsdtar')
   if (!bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error('Artifact is not a ZIP archive')
   const names = archiveMembers(archive)
+  await checkArchivePlugins(root, archive, names)
   const launchers = new Set(shellLauncherFiles())
   // Include new protocol and platform modules without maintaining a second
   // list. An old adapter next to a current binary is not a valid release.
@@ -169,8 +226,10 @@ export async function verifyRelease(root, tag, evidencePath) {
     const member = names.get(required)
     if (!member || member.endsWith('/')) throw new Error(`Release ZIP is missing ${required}`)
   }
+  if (!archived(archive, names, 'ivoraige.cmd').equals(Buffer.from(portableLauncher)))
+    throw new Error('Release ZIP differs from the portable launcher: ivoraige.cmd')
   for (const file of [...launchers, ...hostSources, 'src/windows-native.mjs', 'src/data-directory.mjs',
-    'src/store-lock.mjs', 'src/http.mjs', 'src/records.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs']) {
+    'src/store-lock.mjs', 'src/http.mjs', 'src/records.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs', 'src/mcp.mjs']) {
     const packaged = archived(archive, names, 'app/' + file)
     if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
   }
@@ -193,6 +252,7 @@ export async function verifyRelease(root, tag, evidencePath) {
     if (!packaged.equals(expected)) throw new Error(`Release ZIP embeds stale ${html}`)
   }
   await checkArchiveDocs(root, info, archive, names)
+  await checkArchiveWeb(root, archive, names)
   if (!archived(archive, names, 'app/docs/assets/0.1.0/workbench.jpg')
     .equals(await readFile(join(root, 'docs/assets/0.1.0/workbench.jpg'))))
     throw new Error('Release ZIP embeds stale workbench screenshot')
