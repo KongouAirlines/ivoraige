@@ -237,6 +237,16 @@ public static class WindowsTrayProbe {
     static int Main(string[] args) {
         try {
             if (args.Length != 2) throw new ArgumentException("Usage: windows-tray-probe <absolute tray exe> <absolute data directory>");
+            if (args[0] == "--wait-hint") {
+                if (!System.Text.RegularExpressions.Regex.IsMatch(args[1], @"\A[a-f0-9]{64}\z")) return 2;
+                bool created;
+                using (var hint = new System.Threading.EventWaitHandle(false,
+                       System.Threading.EventResetMode.AutoReset, "Local\\ivoraige-tray-changed-" + args[1], out created)) {
+                    if (!created) return 3;
+                    Console.WriteLine("ready");
+                    return hint.WaitOne(10000) ? 0 : 4;
+                }
+            }
             Console.WriteLine(Observe(AbsolutePath(args[0]), AbsolutePath(args[1])));
             return 0;
         } catch (Exception error) {

@@ -357,6 +357,18 @@ napi_value start(const Args& args) {
   return promise;
 }
 
+// An existing, local event is only an invalidation hint. No PID, capability,
+// task data, command or callback crosses this boundary.
+napi_value signalTray(const Args& args) {
+  const auto key = args.wide(0);
+  require(key.size() == 64 && key.find_first_not_of(L"0123456789abcdef") == key.npos);
+  const auto name = L"Local\\ivoraige-tray-changed-" + key;
+  Handle event(OpenEventW(EVENT_MODIFY_STATE, FALSE, name.c_str()));
+  napi_value signalled;
+  check(napi_get_boolean(args.env, event && SetEvent(event.get()), &signalled));
+  return signalled;
+}
+
 napi_value init(napi_env env, napi_value exports) {
   const napi_property_descriptor methods[] = {
     {"files", nullptr, invoke<files>},
@@ -365,6 +377,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"read", nullptr, invoke<start<Action::read>>},
     {"write", nullptr, invoke<start<Action::write>>},
     {"close", nullptr, invoke<closePipe>},
+    {"signalTray", nullptr, invoke<signalTray>},
     {"watchProcess", nullptr, invoke<watchProcess>},
     {"processExited", nullptr, invoke<processExited>},
   };

@@ -1,7 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { lstat, realpath, stat } from 'node:fs/promises'
-import { userInfo } from 'node:os'
+import { shellKey } from '../src/host-notification.mjs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { defaultDataDirectory } from '../src/data-directory.mjs'
 
@@ -44,7 +43,7 @@ async function main(args) {
   const binary = await executable(resolve(options['--binary'] ?? join(root, 'dist/tray/ivoraige-tray.exe')), 'Tray')
   const dataDir = await canonicalDirectory(resolve(options['--data-dir'] ?? defaultDataDirectory()))
   const desktop = options['--desktop-binary'] ? await executable(resolve(options['--desktop-binary']), 'Desktop') : ''
-  const domain = createHash('sha256').update(userInfo().username).update('\0').update(dataDir.toLowerCase()).digest('hex')
+  const domain = shellKey(dataDir)
   const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, domain,
     options['--smoke'] ? 'smoke' : 'run']
   if (options['--smoke']) {

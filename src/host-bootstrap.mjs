@@ -4,6 +4,7 @@ import { attachHost, hostConfigBinding, persistentHostBinding } from './host-cli
 export { attachHost, hostConfigBinding, persistentHostBinding }
 import { KernelError } from './errors.mjs'
 import { createHostDomain, hostRegistryDirectory, readHostCandidate } from './host-domain.mjs'
+import { trayNotifications } from './host-notification.mjs'
 import { HostControl } from './host-control.mjs'
 import { createHostTransport } from './host-transport.mjs'
 import { createHostSession } from './host-session.mjs'
@@ -84,6 +85,8 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
   let app, transport, session, entryControl, httpInfo = null, control
   const directory = hostRegistryDirectory(registryRoot)
   let shutdownEntries = false, closed = false
+  let notifications
+  const signalTray = () => notifications?.signal()
   let resolveClosed
   const whenClosed = new Promise(done => { resolveClosed = done })
   const closeEntries = async () => {
@@ -104,6 +107,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
           app.components?.stopAccepting()
           app.resources?.stopAccepting()
         }
+        signalTray()
         app.events?.publish('host.changed', { ownerOnly: true })
       },
       stages: {
@@ -120,12 +124,16 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
         },
         resources: deadline => app.resources?.close({ deadline }),
         async storage() {
+          notifications?.close()
           await closeEntries()
           await app.events?.close()
           await app.disposeStorage()
         },
         releaseStore: () => domain.storeLease.release(),
-        async cleanupDiscovery() { await transport?.cleanupDiscovery() },
+        async cleanupDiscovery() {
+          await transport?.cleanupDiscovery()
+          signalTray()
+        },
         async closeControl() {
           await transport?.finalize(control.finalizationReceipt())
           await transport?.close()
@@ -148,7 +156,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       get closed() { return closed },
       get session() { return session },
       get info() { return httpInfo },
-      handleControl,
+      handleControl, signalTray,
       bindHttp(origin, entry) {
         if (lifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
         if (!app.events) throw fail('PRECONDITION_FAILED', 'event-bridge-required')
@@ -157,6 +165,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
           isOwnerHeld: () => control.storeOwnership === 'held' })
         entryControl = entry
         httpInfo = { url: origin }
+        signalTray()
         return session
       },
       browserBootstrap() {
@@ -210,11 +219,13 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       },
     })
     await transport.start()
+    notifications = trayNotifications(app, domain.canonicalStore, lifetime)
     control.ready()
     return app
   } catch (error) {
     let cleanupFailure
     try {
+      notifications?.close()
       await closeEntries()
       await app?.operationCatalog?.close()
       await app?.resources?.close()

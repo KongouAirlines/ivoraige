@@ -286,7 +286,9 @@ inline std::string project(const std::string& bytes, const Registration& selecte
          " " + std::to_string(queued) + " " + std::to_string(pid);
 }
 
-inline std::string query(const std::wstring& dataDir, const Deadline& deadline) {
+using Process = std::shared_ptr<void>;
+
+inline std::string query(const std::wstring& dataDir, const Deadline& deadline, Process* observed) {
   const auto dir = directory();
   const auto store = storeAt(dataDir);
   if (store.path.empty()) return "absent";
@@ -322,6 +324,10 @@ inline std::string query(const std::wstring& dataDir, const Deadline& deadline) 
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos);
   DWORD pid{};
   auto channel = connect(address, pid, deadline);
+  // Pin the same-user process before sending the challenge. A PID alone
+  // could be reused after the response. This handle grants no control.
+  Process process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid), pipe::Close{});
+  require(process && pipe::processSid(process.get()) == pipe::currentSid());
   const auto nonce = requestId();
   // Every interpolated value is restricted above to hex, UUID or base64url.
   auto request = "{\"interfaceVersion\":\"HostControl@1\",\"minor\":0,\"action\":\"summary\",\"requestId\":\"" +
@@ -340,12 +346,20 @@ inline std::string query(const std::wstring& dataDir, const Deadline& deadline) 
     const auto binding = findStore(current, next);
     require(binding.domain == selected.domain && binding.registration == selected.registration);
   }
-  deadline.remaining();
+  require(WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT);
+  if (observed) *observed = std::move(process);
   return output;
 }
 
-inline std::string observe(const std::wstring& dataDir, HANDLE cancelled = nullptr) noexcept {
-  try { return query(dataDir, {cancelled}); }
-  catch (...) { return "unknown"; }
+inline std::string observe(const std::wstring& dataDir, HANDLE cancelled = nullptr,
+                           Process* observed = nullptr) noexcept {
+  try {
+    Deadline deadline{cancelled};
+    Process pin;
+    auto status = query(dataDir, deadline, &pin);
+    deadline.remaining();
+    if (observed) *observed = std::move(pin);
+    return status;
+  } catch (...) { return "unknown"; }
 }
 } // namespace ivoraige::observer

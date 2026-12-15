@@ -599,7 +599,7 @@ export async function exchangeHostFrame(address, frame, { timeoutMs, signal, pee
       : response?.ok === false && response.apiVersion === '2.0' &&
         Object.hasOwn(ERROR_STATUSES, response.error?.code) && typeof response.error?.message === 'string' &&
         id.safeParse(response.error?.details?.reason).success
-    if (!validResponse)
+    if (!validResponse || frame.action === 'summary' && response.ok && Object.keys(response).length !== 2)
       throw fail('CONFLICT', frame.action === 'attach' ? 'owner-unreachable' : 'outcome-unknown')
     if (!response.ok) throw new KernelError(response.error?.code || 'CONFLICT',
       'Host control request failed', { reason: response.error?.details?.reason,

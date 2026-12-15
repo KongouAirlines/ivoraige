@@ -1381,6 +1381,45 @@
       "required": ["requestId"],
       "unevaluatedProperties": false
     },
+    "OwnerIPCSummaryFrame": {
+      "type": "object",
+      "description": "Successful reply to a protected local summary request. The receiver checks requestId, generation, dataDomainRef and registrationId against the request, and on Windows checks ownerPid against the verified pipe server.",
+      "properties": {
+        "ok": { "const": true },
+        "result": {
+          "type": "object",
+          "properties": {
+            "dataDomainRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "registrationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "generation": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "lifetime": { "const": "resident" },
+            "storeOwnership": { "const": "held" },
+            "ownerPid": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+            "status": { "enum": ["starting", "ready", "draining", "stopping", "failed"] },
+            "mcp": {
+              "type": ["object", "null"],
+              "properties": {
+                "available": { "type": "boolean" },
+                "enabled": { "type": "boolean" },
+                "busy": { "type": "boolean" }
+              },
+              "required": ["available", "enabled", "busy"],
+              "additionalProperties": false
+            },
+            "running": { "type": ["integer", "null"], "minimum": 0, "maximum": 2147483647 },
+            "queued": { "type": ["integer", "null"], "minimum": 0, "maximum": 2147483647 }
+          },
+          "required": [
+            "dataDomainRef", "registrationId", "generation", "requestId", "lifetime", "storeOwnership",
+            "ownerPid", "status", "mcp", "running", "queued"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ok", "result"],
+      "additionalProperties": false
+    },
     "ErrorResponse": {
       "type": "object",
       "description": "External v2 error envelope. OwnerIPC failure adds only ok:false at frame level.",
@@ -1400,7 +1439,7 @@
     },
     "OwnerIPCRequest": {
       "type": "object",
-      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime. The optional expectedProcess selects request-bound exit observation and must be the process nonce from authenticated attach.",
+      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime. The optional expectedProcess selects request-bound exit observation and must be the process nonce from authenticated attach. summary is read-only and binds to the requested data domain and registration.",
       "properties": {
         "interfaceVersion": {
           "const": "HostControl@1"
@@ -1417,6 +1456,7 @@
         "action": {
           "enum": [
             "attach",
+            "summary",
             "state",
             "drain",
             "exit",
@@ -1461,6 +1501,22 @@
       ],
       "additionalProperties": false,
       "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "summary" } }, "required": ["action"] },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "dataDomainRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+                  "registrationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" }
+                },
+                "required": ["dataDomainRef", "registrationId"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         {
           "if": { "required": ["expectedProcess"] },
           "then": { "properties": { "action": { "const": "exit" } } }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,7 +8,11 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import { startHost, createApp } from '../src/app.mjs'
-import { hostRegistryDirectory } from '../src/host-domain.mjs'
+import { shellKey } from '../src/host-notification.mjs'
+import { windowsNative } from '../src/windows-native.mjs'
+import { acquireStoreLock } from '../src/store-lock.mjs'
+import { createHostTransport } from '../src/host-transport.mjs'
+import { hostRegistryDirectory, readHostCandidate } from '../src/host-domain.mjs'
 import { serve } from '../src/http.mjs'
 import { createCleanup } from './fixtures/cleanup.mjs'
 
@@ -102,4 +107,85 @@ test('the native observer rejects stale, inaccessible or inconsistent publicatio
     finally { await writeFile(path, original) }
   }
   await f.query(expected)
+})
+
+test('Windows task and owner notifications only wake the matching session for a fresh authenticated read',
+  windows, async t => {
+    const f = await fixture(t)
+    const key = shellKey(f.data)
+    const native = windowsNative()
+    assert.equal(native.signalTray(key), false, 'no event is created by the notifier')
+    assert.throws(() => native.signalTray('not-a-key'))
+    async function change(action) {
+      const child = spawn(monitor, ['--wait-hint', key], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      const exited = once(child, 'exit')
+      try {
+        const ready = await Promise.race([once(child.stdout, 'data').then(([bytes]) => bytes.toString().trim()),
+          exited.then(([code]) => { throw new Error('Tray hint monitor exited early: ' + code) })])
+        assert.equal(ready, 'ready')
+        assert.equal(native.signalTray(shellKey(f.root)), false)
+        const answer = await action()
+        assert.deepEqual(await exited, [0, null])
+        return answer
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill()
+        await exited
+      }
+    }
+    await mkdir(f.data)
+    const app = await change(() => f.start())
+    await change(() => serve(app, { port: 0 }))
+    await change(() => app.records.createImportTask('This task title is private'))
+    await f.query(['ready', app.generation, 0, 0, 1, process.pid].join(' '))
+    await change(() => app.dispose())
+    await f.query('absent')
+  })
+
+test('the native worker expires a silent summary and drops a late answer after publication changes', windows, async t => {
+  const f = await fixture(t)
+  const initial = await f.start()
+  await initial.dispose()
+  const store = join(f.data, 'store.sqlite')
+  const { record } = await readHostCandidate({ store, registryRoot: f.registryRoot })
+  const lease = await acquireStoreLock(store)
+  const dataDomainRef = record.domainId, generation = randomUUID()
+  let hold, entered
+  const transport = createHostTransport({
+    directory: f.directory, dataDomainRef, generation, lifetime: 'resident', registrationId: record.registrationId,
+    getState: () => ({ generation, dataDomainRef, lifetime: 'resident', storeOwnership: 'held',
+      state: 'ready', acceptingBusiness: true }),
+    handleControl: () => assert.fail('The observer must not send a control command'),
+    async getSummary() {
+      entered.resolve()
+      await hold.promise
+      return { mcp: null, running: 1, queued: 0 }
+    },
+  })
+  try {
+    await transport.start()
+    const file = join(f.directory, 'host-' + hashed(dataDomainRef) + '.json')
+    const original = await readFile(file, 'utf8')
+    for (const action of ['replace', 'timeout']) {
+      hold = Promise.withResolvers()
+      entered = Promise.withResolvers()
+      const pending = f.query('unknown')
+      try {
+        await Promise.race([entered.promise, pending.then(() => assert.fail('Owner did not receive the query'))])
+        if (action === 'replace') {
+          await writeFile(file, JSON.stringify({ ...JSON.parse(original), generation: randomUUID() }))
+          hold.resolve()
+        }
+        await pending
+      } finally {
+        hold.resolve()
+        await writeFile(file, original)
+      }
+    }
+    await f.query(['ready', generation, -1, 1, 0, process.pid].join(' '))
+    await assert.rejects(acquireStoreLock(store), { code: 'CONFLICT' })
+  } finally {
+    hold?.resolve()
+    try { await transport.cleanupDiscovery() }
+    finally { await transport.close(); lease.release() }
+  }
 })

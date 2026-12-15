@@ -258,6 +258,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     if (mcpChanging) throw new KernelError('CONFLICT', 'MCP is already changing state')
     if (enabled === Boolean(mcpEndpoint)) return
     mcpChanging = true
+    app.host?.signalTray?.()
     try {
       if (enabled) {
         const { createMcpHttp } = await import('./mcp.mjs')
@@ -269,7 +270,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         mcpEndpoint = undefined
         await previous.close()
       }
-    } finally { mcpChanging = false }
+    } finally { mcpChanging = false; app.host?.signalTray?.() }
   }
   const activeEvents = new Set()
   const controllers = new Set()
@@ -493,6 +494,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     close: () => {
       if (closePromise) return closePromise
       closing = true
+      app.host?.signalTray?.()
       closePromise = (async () => {
       let failure
       const stopped = new Promise((resolveClose, rejectClose) => server.close(error => error ? rejectClose(error) : resolveClose()))
