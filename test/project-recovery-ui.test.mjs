@@ -375,7 +375,6 @@ test('real project documents keep ownership and data while retired routes serve 
 test('ordinary translation does not wait for a terminology scan', async t => {
   const f = await fixture(t)
   const held = Promise.withResolvers()
-  t.after(() => { held.resolve() })
   let calls = 0
   class Model extends Service {
     constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
@@ -390,15 +389,23 @@ test('ordinary translation does not wait for a terminology scan', async t => {
     beforeFetch: url => url.endsWith('/inspectDocumentTerms') ? held.promise : undefined,
   })
   const start = () => [...page.doc.querySelectorAll('button')].find(button => button.textContent.trim() === '翻译全文' && !button.disabled)
-  await until(start)
-  const scans = () => f.writes.filter(url => url.endsWith('/inspectDocumentTerms')).length
-  assert.equal(scans(), 0)
-  page.doc.querySelector('.term-tools button').click()
-  await until(() => scans() === 1)
-  ;(await until(start)).click()
-  await until(() => calls > 0)
-  assert.ok(f.writes.some(url => url.endsWith('/translate')))
-  held.resolve()
+  try {
+    await until(start)
+    const scans = () => f.writes.filter(url => url.endsWith('/inspectDocumentTerms')).length
+    assert.equal(scans(), 0)
+    page.doc.querySelector('.term-tools button').click()
+    await until(() => scans() === 1)
+    ;(await until(start)).click()
+    await until(() => calls > 0)
+    assert.ok(f.writes.some(url => url.endsWith('/translate')))
+  } finally {
+    held.resolve()
+  }
+  // Drain both UI paths before the fixture closes the browser.
+  await until(() => [...page.doc.querySelectorAll('.draft-text')]
+    .filter(el => el.textContent === '译文。').length === 3)
+  await until(() => page.doc.querySelector('.document-terms .term-tools button')
+    ?.textContent.includes(' · '))
 })
 
 test('previous task fills project gaps without translating again and conflicting edits stay in the editor', async t => {
