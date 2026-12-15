@@ -7,7 +7,9 @@
 #include <array>
 #include <cstring>
 
-namespace {
+// An unnamed namespace puts a source-path hash in MSVC's RTTI. A verified
+// release must also rebuild byte-for-byte in another checkout.
+namespace ivoraige::addon {
 using namespace ivoraige::pipe;
 constexpr size_t limit = 1024 * 1024;
 
@@ -385,5 +387,5 @@ napi_value init(napi_env env, napi_value exports) {
     napi_throw_error(env, nullptr, "Cannot initialize Windows host support");
   return exports;
 }
-} // namespace
-NAPI_MODULE(ivoraige, init)
+} // namespace ivoraige::addon
+NAPI_MODULE(ivoraige, ivoraige::addon::init)
