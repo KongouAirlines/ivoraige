@@ -67,7 +67,7 @@ await writeFile(join(output, 'structured_content.json'), JSON.stringify({pages:r
 await writeFile(join(output, 'markdown.md'), '# A\\n\\nB\\n');
 if (rich) await writeFile(join(output,'projection.json'),JSON.stringify(rich.projection));
 send({doc:{engineVersion:'4.0.10',schema:'docvortex.middle',schemaVersion:'2.0',
- ...(rich ? {projectionVersion:3,pagePlan:rich.plan ?? rich.projection.pagePlan} : {})}});
+ ...(rich ? {projectionVersion:rich.projection.version,pagePlan:rich.plan ?? rich.projection.pagePlan} : {})}});
 }
 `)
   return path
@@ -293,7 +293,7 @@ test('MinerU PDF output replays frozen accepted text without a translation call'
   future.sourceBinding.projectionVersion = 3
   await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
     { code: 'PRECONDITION_FAILED', message: 'MinerU translation projection does not match source' })
-  future.sourceBinding.projectionVersion = 4
+  future.sourceBinding.projectionVersion = 5
   await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
     { code: 'PRECONDITION_FAILED', message: 'MinerU text projection version is unsupported' })
   future.sourceBinding.projectionVersion = '2'
@@ -900,13 +900,16 @@ test('MinerU v3 validates editable spans and table cells before persistence and 
 const grid = rows => [rows[0], rows[0].map(() => '---'), ...rows.slice(1)]
   .map(row => '| ' + row.join(' | ') + ' |').join('\n')
 
-async function gridFixture(t) {
-  const dir = await fixture(t), rich = complexPdf()
-  const rows = [['Date', 'Count', 'Level', 'Status'], ['6 February 2026', '007', '1.460 m', 'Clear'],
-    ['29 Oct', '008', '2.750 m', 'Check']]
-  rich.pages[0].blocks[3].content[0].content = '<table>' +
-    rows.map(row => '<tr>' + row.map(cell => '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</table>'
-  rich.projection.items['0/3'].text = grid(rows)
+async function gridFixture(t, rich) {
+  const dir = await fixture(t)
+  if (!rich) {
+    rich = complexPdf()
+    const rows = [['Date', 'Count', 'Level', 'Status'], ['6 February 2026', '007', '1.460 m', 'Clear'],
+      ['29 Oct', '008', '2.750 m', 'Check']]
+    rich.pages[0].blocks[3].content[0].content = '<table>' +
+      rows.map(row => '<tr>' + row.map(cell => '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</table>'
+    rich.projection.items['0/3'].text = grid(rows)
+  }
   const store = join(dir, 'db.sqlite')
   const config = { directory: join(dir, 'mineru-data'), command: process.execPath,
     runner: await fakeRunner(dir, { rich }), ocrTier: 'basic' }
@@ -921,7 +924,7 @@ async function gridFixture(t) {
   class Model extends Service {
     constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
     translate({ basis: { sourceText } }) {
-      if (sourceText !== grid(rows)) return { text: '译' + sourceText }
+      if (!sourceText.includes('| ---')) return { text: '译' + sourceText }
       calls.push(sourceText)
       return { text: answer }
     }
@@ -947,6 +950,133 @@ async function gridFixture(t) {
   })).items.find(item => item.unit.id === table.id)
   return { app, open, calls, docId, targetLang, table, run, read, translated }
 }
+
+function continuedPdf() {
+  const header = ['Code', 'Level', 'Notes']
+  const grids = [
+    [header, ['100', '1.20', 'Clear'], ['101', '', 'Wait until']],
+    [header, ['', '1.21', 'the tide turns.'], ['102', '1.22', 'Checked'], ['103', '1.23', 'Keep the']],
+    [header, ['', '', 'door closed.'], ['104', '1.24', 'Ready']],
+  ]
+  const pages = grids.map((rows, page_idx) => ({ page_idx, blocks: [{
+    type: 'table', index: 0, bbox: [.1, .1, .9, .9], continues_prev: page_idx !== 0,
+    content: [{ type: 'table_body', content: '<table>' +
+      rows.map(row => '<tr>' + row.map(s => '<td>' + s + '</td>').join('') + '</tr>').join('') + '</table>' }],
+  }] }))
+  const views = pages.map(({ page_idx, blocks: [{ type, bbox }] }) =>
+    ({ page_idx, blocks: [{ type, bbox, content: 'Table' }] }))
+  return { pages, views, projection: { version: 4,
+    pagePlan: { ocr: [], rotations: [], normalized: false, repaired: false },
+    items: Object.fromEntries(grids.map((rows, i) => [i + '/0', { grid: true, editable: true, text: grid(rows) }])),
+    tableJoins: [
+      { from: '0/0', to: '1/0', headers: 1, headerSpans: [], cells: ['101', '1.21', 'Wait until the tide turns.'] },
+      { from: '1/0', to: '2/0', headers: 1, headerSpans: [], cells: ['103', '1.23', 'Keep the door closed.'] },
+    ],
+  } }
+}
+
+test('MinerU v4 requires a chain of matching physical tables and lossless row joins', () => {
+  const read = ({ pages, views, projection }) => projectStructured({
+    schema: 'docvortex.middle', schema_version: '2.0', pages,
+  }, { pages: views }, 'bundle', [], { projectionVersion: projection.version, projection })
+  const doc = read(continuedPdf())
+  assert.equal(doc.units.length, 1)
+  const [unit] = doc.units
+  assert.deepEqual(unit.locator.continuations.map(({ pageIndex, headers, row, carried }) =>
+    [pageIndex, headers, row, carried]), [[1, 1, 3, [1]], [2, 1, 5, []]])
+  assert.deepEqual(unit.locator.continuations[0].splits, [{ column: 2, left: 10, right: 15 }])
+  assert.equal(unit.sourceText, grid([['Code', 'Level', 'Notes'], ['100', '1.20', 'Clear'],
+    ['101', '1.21', 'Wait until the tide turns.'], ['102', '1.22', 'Checked'],
+    ['103', '1.23', 'Keep the door closed.'], ['104', '1.24', 'Ready']]))
+  for (const alter of [
+    x => { x.projection.version = 3 },
+    x => delete x.projection.tableJoins,
+    x => { x.projection.tableJoins = [] },
+    x => x.projection.tableJoins.reverse(),
+    x => { x.projection.tableJoins[1] = x.projection.tableJoins[0] },
+    x => { x.projection.tableJoins[0].to = '2/0' },
+    x => { x.projection.tableJoins[1].headers = 2 },
+    x => { x.projection.tableJoins[0].headerSpans = [[0, 0, 1, 2]] },
+    x => { x.projection.tableJoins[0].headerSpans = [[0, 0, 2, 1]] },
+    x => { x.projection.tableJoins[0].headerSpans = [[0, 0, 1, -1]] },
+    x => { x.projection.tableJoins[0].cells[0] = '099' },
+    x => { x.projection.tableJoins[0].cells[1] = null },
+    x => { x.projection.tableJoins[0].cells[2] = 'Wait' },
+    x => { x.projection.items['1/0'].text = x.projection.items['1/0'].text.replace('Code', 'Name') },
+    x => { x.projection.items['2/0'].text = x.projection.items['2/0'].text.replace('|  |', '| 103 |') },
+    x => delete x.pages[1].blocks[0].continues_prev,
+  ]) {
+    const bad = continuedPdf()
+    alter(bad)
+    assert.throws(() => read(bad), { code: 'UPSTREAM_FAILURE' })
+  }
+  const separate = continuedPdf()
+  separate.projection.version = 3
+  delete separate.projection.tableJoins
+  assert.equal(read(separate).units.length, 3)
+})
+
+test('MinerU v4 edits one table, reports physical cells, and replays all three pages from one revision', async t => {
+  const { app, open, calls, docId, targetLang, table, run, read } = await gridFixture(t, continuedPdf())
+  const binding = app.records.record(docId).sourceBinding
+  assert.equal(binding.projectionVersion, 4)
+  assert.equal(binding.parseOptions.tableProjection, 4)
+  const translated = grid([['编号', '水位', '备注'], ['100', '1.20', '晴'],
+    ['101', '1.21', '等待潮汐转向，随后复查。'], ['102', '1.22', '已检查'],
+    ['103', '1.23', 'Keep doors shut.'], ['104', '1.24', '准备就绪']])
+  const wrong = translated.replace('1.21', '1.210').replace('1.24', '1.240')
+  const task = await run(wrong)
+  assert.deepEqual(calls, [table.sourceText])
+  assert.deepEqual(task.warnings, ['Segment 1: Table cells kept the original text: P2R2C2, P3R3C2'])
+  const draft = await read()
+  assert.equal(draft.text, translated)
+  const put = text => app.records.writeRevision(table.id, { text, targetLang, baseRevisionId: draft.decision.revisionId })
+  await assert.rejects(put(translated.replace('Keep doors shut.', 'Sealed')), {
+    code: 'PRECONDITION_FAILED', message: /split table cell/,
+  })
+  await assert.rejects(put(translated.replace('Keep doors shut.', '重置')), {
+    code: 'PRECONDITION_FAILED', message: /split table cell/,
+  })
+  for (const invalid of [wrong,
+    translated.replace('Keep doors shut.', 'airtight-seal'), translated.replace('Keep doors shut.', '关'),
+    translated.replace('Keep doors shut.', '锁住 2 次'), translated.replace('备注', '')]) {
+    await assert.rejects(put(invalid), { code: 'PRECONDITION_FAILED' })
+  }
+  const options = { contentMode: 'current-translation', targetLang, outputs: ['pdf', 'md', 'json'].map(format => ({ format })) }
+  const { taskId, snapshotId } = await app.tasks.exportDocument(docId, options)
+  const result = await app.tasks.wait(taskId)
+  assert.equal(result.state, 'succeeded', result.error?.message)
+  assert.equal(result.stats.llmCalls, 0)
+  const readOutput = (task, format) => readFile(task.artifacts.find(a => a.format === format).path, 'utf8')
+  const pdfText = await readOutput(result, 'pdf')
+  assert.equal(pdfText.split('| 编号 | 水位 | 备注 |').length - 1, 3)
+  assert.match(pdfText, /101 \|  \| 等待潮汐转向， \|/)
+  assert.match(pdfText, /\|  \| 1\.21 \| 随后复查。 \|/)
+  assert.match(pdfText, /103 \| 1\.23 \| Keep \|/)
+  assert.match(pdfText, /\|  \|  \| doors shut\. \|/)
+  assert.equal((await readOutput(result, 'md')).split(translated).length, 2)
+  assert.deepEqual(JSON.parse(await readOutput(result, 'json')).units.map(u => u.text), [translated])
+  const frozen = app.records.resolveSnapshot(docId, snapshotId)
+  frozen.units[0].unit.locator.continuations[0].row++
+  await assert.rejects(app.outputs.adapters.get('mineru-pdf').rebuild(frozen), { code: 'PRECONDITION_FAILED' })
+  await put(translated.replace('Keep doors shut.', '请关好舱门。'))
+  await app.dispose()
+  const reopened = await open()
+  assert.equal((await read(reopened)).warning, undefined)
+  const replay = await reopened.exporter.exportDocument(docId, { ...options, snapshotId })
+  assert.equal(await readOutput(replay, 'pdf'), pdfText)
+  assert.equal(calls.length, 1)
+})
+
+test('MinerU v4 restores an unsplittable generated word in both cells and maps repeated headings', async t => {
+  const { run, read, table } = await gridFixture(t, continuedPdf())
+  const task = await run(table.sourceText.replace('Notes', '').replace('Clear', '晴')
+    .replace('Keep the door closed.', 'Sealed'))
+  assert.deepEqual(task.warnings, [
+    'Segment 1: Table cells kept the original text: P1R1C3, P2R1C3, P3R1C3, P2R4C3, P3R2C3',
+  ])
+  assert.equal((await read()).text, table.sourceText.replace('Clear', '晴'))
+})
 
 test('MinerU recovers invalid cells before freezing the draft and exposes their positions', async t => {
   const { app, open, calls, docId, targetLang, table, run, read, translated } = await gridFixture(t)

@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "mineru"))
 from pdf_content import (inconsistent_columns, index_entry, inline, is_prose, project,
-                         replace_content, same_cell)
-from pdf_render import fit_table_rows, wrap_prose
+                         replace_content, same_cell, split_evidence, table_joins)
+from pdf_render import fit_table_rows, header_spans, rule_fractions, space_columns, wrap_prose
 from pdf_tagged import conflicts, isolated, recover_columns, split_columns
 from pdf_pages import (hidden_prose, merge_ranges, prefer_ocr, recover_insets, rotation_from_lines,
                        scripted_body, stable_skew, upright_rotation)
@@ -294,6 +294,65 @@ class TableLayoutTest(unittest.TestCase):
         self.assertEqual(result.flowables[0].font_size, 8.5)
         self.assertAlmostEqual(result.fit.height, 8 * (1.3 + 2) * 8.5)  # padding capped at one em
 
+    def test_two_tier_headings_and_invalid_spans(self):
+        self.base._spanCmds = [("SPAN", (0, 0), (0, 1)), ("SPAN", (1, 0), (2, 0))]
+        self.assertEqual(header_spans(self.base), [((0, 0), (0, 1)), ((1, 0), (2, 0))])
+        for start, end in [((2, 0), (3, 0)), ((0, 2), (0, 3)), ((4, 0), (5, 0)), ((3, 0), (3, 7))]:
+            self.base._spanCmds.append(("SPAN", start, end))
+            self.assertIsNone(header_spans(self.base))
+            self.base._spanCmds.pop()
+        self.base.repeatRows = 1
+        self.assertIsNone(header_spans(self.base))
+
+    def test_recognized_rules_only_shift_columns_with_enough_space(self):
+        profile = [0] * 200
+        profile[39:41] = [210, 220]
+        profile[99:101] = [255, 255]
+        fractions = rule_fractions(profile, 3)
+        self.assertEqual(fractions, [.2, .3, .5])
+        self.assertIsNone(rule_fractions(profile, 4))
+        profile[151] = 250
+        self.assertIsNone(rule_fractions(profile, 3))
+        profile[151:160] = [250] * 9
+        self.assertIsNone(rule_fractions(profile, 4))
+        widths = [60, 65, 75]
+        table = Struct(column_plan=Struct(widths=widths), _argW=widths, setStyle=lambda _: None)
+        space_columns(table, 3, 200, 30, fractions)
+        self.assertEqual(widths, [60, 65, 75])  # The first label would wrap.
+        space_columns(table, 3, 200, 90, fractions)
+        self.assertEqual(widths, [40, 60, 100])
+
+    def test_spanned_cells_use_a_fresh_table_and_check_the_cached_rectangle(self):
+        self.base._spanCmds = [("SPAN", (0, 0), (0, 1))]
+        tables = []
+
+        def build(width, size):
+            table = self.build(width, size)[0]
+            table._ncols, table._nrows, table._spanCmds = 5, 8, self.base._spanCmds
+            table._colWidths = [102] * 5
+            wrap = table.wrap
+
+            def measure(w, h):
+                width, height = wrap(w, h)
+                table._rowHeights = [height / 8] * 8
+                if not hasattr(table, "_spanRects"):
+                    table._spanRects = {(0, 0): (0, 0, 102, height / 4 + drift)}
+                return width, height
+
+            table.wrap = measure
+            tables.append(table)
+            return [table]
+
+        self.flow.build = build
+        drift = 0
+        result = fit_table_rows(self.item, [])
+        self.assertEqual(len(tables), 2)
+        self.assertIs(result.flowables[0].tables[0], tables[-1])
+        self.assertAlmostEqual(tables[-1]._spanRects[0, 0][3], 255 / 4)
+        for drift in (10, float("nan")):
+            self.assertIs(fit_table_rows(self.item, []), self.item)
+        self.assertEqual(len(self.validated), 1)
+
     def test_avoid_dense_rotated_spanned_scaled_and_overlapping_content(self):
         peer = Struct(draw_rect=(60, 420, 530, 470), original_rect=(60, 480, 530, 487))
         self.assertIs(fit_table_rows(self.item, [peer]), self.item)
@@ -321,6 +380,46 @@ class TableLayoutTest(unittest.TestCase):
 
 
 class ContentTest(unittest.TestCase):
+    def test_split_observation_needs_evidence_on_both_pages(self):
+        prev, after = ["008", "1.2", "Clear"], ["010", "1.3", "Ready"]
+        left, right = ["009", "", "Close the"], ["", "1.25", "gate at noon."]
+        self.assertTrue(split_evidence(left, right, prev, after))
+        self.assertTrue(split_evidence(["009", "1.25", ""], ["", "", "Ready"], prev, after))
+        self.assertTrue(split_evidence(["009", "", "潮位回落"], ["", "1.25", "后关闸。"], prev, after))
+        self.assertFalse(split_evidence(left, right, prev, ["100", "1.3", "Ready"]))
+        for a, b in [
+            (left, ["009", "1.25", "gate at noon."]), (left, ["", "1.25", "Another note."]),
+            (left, ["", "1.25", "gate at 9."]), (left, ["", "1.25"]),
+            (["009", "1.3", "Close the"], right), (["009", "", "Done."], right),
+            (["009", "", ""], ["", "", "Ready"]), (["011", "1.25", ""], ["", "", "Ready"]),
+            (["009", "", "sunny"], ["", "1.25", "cloudy"]),
+            (["009", "", "No data"], ["", "1.25", ""]), (left, ["", "", ""]),
+            (["010", "", "Close the"], right),
+        ]:
+            self.assertFalse(split_evidence(a, b, prev, after), (a, b))
+        for flags in ([], True, [True] * 3, [1, 0, 1], [1] * 4):
+            self.assertFalse(split_evidence(left, right, prev, after, flags))
+
+    def test_only_adjacent_verified_grids_within_the_projection_budget_join(self):
+        def page(i):
+            return {"page_idx": i, "blocks": [{"type": "table", "continues_prev": True}]}
+
+        middle = {"pages": [page(0), page(1), page(2)]}
+        items = {f"{i}/0": {"grid": True, "text": ("| a | b |\n" * 440).strip()} for i in range(3)}
+        with patch("pdf_content.table_join", return_value={"headers": 1, "cells": ["1", "ab"]}):
+            self.assertEqual([part["to"] for part in table_joins(middle, items)], ["1/0"])
+            for item in items.values():
+                item["text"] = ("|a|b|\n" * 660).strip()
+            self.assertEqual(table_joins(middle, items), [])  # Over 2500 slots.
+            for item in items.values():
+                item["text"] = ("|a|b|\n" * 10).strip()
+            self.assertEqual(len(table_joins(middle, items)), 2)
+            items["1/0"]["grid"] = False
+            self.assertEqual(table_joins(middle, items), [])
+            items["1/0"]["grid"] = True
+            middle["pages"][1]["page_idx"] = 7
+            self.assertEqual(table_joins(middle, items), [])
+
     def test_rich_text_keeps_source_styles_math_and_url(self):
         link = {"type": "hyperlink", "url": "https://example.org/",
                 "content": [text("field log", styles=["underline"])]}

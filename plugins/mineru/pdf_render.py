@@ -3,7 +3,7 @@
 import os
 from contextlib import closing
 from dataclasses import replace
-from math import isfinite
+from math import isclose, isfinite
 from pathlib import Path
 
 
@@ -60,7 +60,94 @@ def wrap_prose(measure, widths, em):
     return original
 
 
-def fit_table_rows(item, peers):
+def header_spans(table):
+    """Accept only intact merged headings. Leave spans in body rows to DocVortex."""
+    declared = getattr(table, "repeatRows", 0)
+    occupied = set()
+    spans = []
+    for command, start, end in table._spanCmds:
+        x0, y0 = start
+        x1, y1 = end
+        if (command != "SPAN" or not all(type(n) is int for n in (*start, *end)) or
+                not 0 <= x0 <= x1 < table._ncols or not 0 <= y0 <= y1 < table._nrows - 1 or
+                start == end or (declared and y1 >= declared)):
+            return None
+        slots = {(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)}
+        if slots & occupied:
+            return None
+        occupied.update(slots)
+        spans.append((start, end))
+    # MinerU often emits td instead of th. Lower groups must then sit
+    # beneath a wider parent heading, not an unrelated vertical body span.
+    for (x0, y0), (x1, _) in spans:
+        if y0 and not declared and not any(px <= x0 <= x1 <= qx and qx - px > x1 - x0 and qy == y0 - 1
+                                           for (px, _), (qx, qy) in spans):
+            return None
+    return spans
+
+
+def rule_fractions(profile, count):
+    """Use unambiguous internal rules solely as hints for an existing grid."""
+    width = len(profile)
+    runs = []
+    margin = max(2, width // 80)
+    for x in range(margin, width - margin):
+        if profile[x] < 153:
+            continue
+        if runs and x == runs[-1][1] + 1:
+            runs[-1][1] = x
+        else:
+            runs.append([x, x])
+    if len(runs) != count - 1 or any(b - a > margin for a, b in runs):
+        return None
+    bounds = [0, *((a + b + 1) / 2 for a, b in runs), width]
+    return [(b - a) / width for a, b in zip(bounds, bounds[1:])]
+
+
+def grid_fractions(image, columns, rows):
+    if not image:
+        return None, None
+    from io import BytesIO
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(image), formats=("JPEG", "PNG")) as crop:
+            if (crop.width * crop.height > 12_000_000 or crop.width < 16 * columns or
+                    crop.height < 64 or max(crop.size) > 8192):
+                return None, None
+            ink = crop.convert("L").point(lambda p: 255 if p < 160 else 0)
+            bands = ink.resize((ink.width, 2), Image.Resampling.BOX).tobytes()
+            # A grouped heading interrupts a vertical rule in the upper half.
+            # Require at least 60% coverage overall and in the lower half.
+            vertical = [min(b, (a + b) // 2) for a, b in zip(bands, bands[ink.width:])]
+            horizontal = ink.resize((1, ink.height), Image.Resampling.BOX).tobytes()
+            return rule_fractions(vertical, columns), rule_fractions(horizontal, rows)
+    except (ValueError, OSError, Image.DecompressionBombError):
+        return None, None
+
+
+def space_columns(table, columns, width, spare, fractions):
+    # DocVortex distributes spare width evenly. Recover its per-column
+    # preferred widths before adjusting a fresh, unwrapped table in place.
+    slack = spare / columns
+    if fractions:
+        plan = table.column_plan
+        widths = [width * fraction for fraction in fractions]
+        available = min(w - (original - slack) for w, original in zip(widths, plan.widths))
+        if available >= 0 and plan.widths is table._argW:
+            plan.widths[:] = widths
+            slack = available
+    if slack >= 10:
+        table.setStyle([(side, (0, 0), (-1, -1), 6) for side in ("LEFTPADDING", "RIGHTPADDING")])
+
+
+def span_fits(table, start, end):
+    _, _, width, height = table._spanRects[start]
+    return (isclose(width, sum(table._colWidths[start[0]:end[0] + 1]), abs_tol=.001) and
+            isclose(height, sum(table._rowHeights[start[1]:end[1] + 1]), abs_tol=.001))
+
+
+def fit_table_rows(item, peers, image=None):
     """Try a more readable grid inside the source box. Keep the validated fit on failure."""
     fit = item.fit
     if (len(fit.measurements) != 1 or fit.scale != 1 or not item.draw_rect or
@@ -88,8 +175,10 @@ def fit_table_rows(item, peers):
 
     try:
         base = flow.tables[0]
-        if base._spanCmds or base._nrows < 2 or base._ncols < 2:
+        spans = header_spans(base)
+        if spans is None or base._nrows < 2 or base._ncols < 2:
             return item
+        fractions, heights = grid_fractions(image, base._ncols, base._nrows) if spans else (None, None)
         # Rebuild from the engine's own parsed grid. Its preferred width accounts
         # for actual glyphs. Do not enlarge text by introducing new line breaks.
         for size in (10.5, flow.font_size):
@@ -97,21 +186,41 @@ def fit_table_rows(item, peers):
             spare = width - table.column_plan.preferred
             if not isfinite(spare) or spare < 0:
                 continue
-            # The pinned engine distributes spare width evenly. Give cells an
-            # inset only where the extra 8 pt per column cannot cause a wrap.
-            if spare >= 10 * base._ncols:
-                table.setStyle([(side, (0, 0), (-1, -1), 6) for side in ("LEFTPADDING", "RIGHTPADDING")])
+            space_columns(table, base._ncols, width, spare, fractions)
             padding(table, 0)
             natural_width, ink = table.wrap(width, 1e9)
             if not (isfinite(natural_width + ink) and 0 < natural_width <= width + 0.001 and ink > 0):
                 continue
             # Leave room for the outer stroke and bound growth on oversized OCR boxes.
-            pad = min(size, (item.height - 1 - ink) / (2 * base._nrows))
+            pad = min(size * (1.5 if spans else 1), (item.height - 1 - ink) / (2 * base._nrows))
             if pad < 1:
                 continue
-            padding(table, pad)
+            pads = [(p * (item.height - 1) - h) / 2 for p, h in zip(heights, table._rowHeights)] if heights else []
+            if spans:
+                # ReportLab caches every cell rectangle on the first wrap
+                # of a spanned table. Measuring again with changed padding
+                # would move only the rules. Draw a fresh table instead.
+                table, = flow.build(width, size)
+                if (table._nrows != base._nrows or table._ncols != base._ncols or
+                        table._spanCmds != base._spanCmds):
+                    continue
+                space_columns(table, base._ncols, width, spare, fractions)
+                for (x, y), (end_x, _) in spans:
+                    if x < end_x:
+                        from reportlab.lib.enums import TA_CENTER
+                        for paragraph in table._cellvalues[y][x]:
+                            style = paragraph.style
+                            paragraph.style = style.clone(style.name + " Group", alignment=TA_CENTER)
+                table.setStyle([("VALIGN", start, end, "MIDDLE") for start, end in spans])
+            if pads and all(1 <= value <= 1.5 * size for value in pads):
+                table.setStyle([(side, (0, i), (-1, i), value) for i, value in enumerate(pads)
+                                for side in ("TOPPADDING", "BOTTOMPADDING")])
+            else:
+                padding(table, pad)
             w, h = table.wrap(width, 1e9)
             if not (isfinite(w + h) and 0 < w <= width + 0.001 and fit.height < h <= item.height):
+                continue
+            if any(not span_fits(table, start, end) for start, end in spans):
                 continue
             trial = flow.fork()
             trial.tables, trial.heights = [table], [h]
@@ -126,7 +235,7 @@ def fit_table_rows(item, peers):
     return item
 
 
-def render_original(document, resolver, warnings, translated_grids=()):
+def render_original(document, resolver, warnings, translated_grids):
     """Use the pinned engine's own paragraph, fitting, table and formula layout."""
     from docvortex.document.pdf.layout import read_layout_geometry
     from docvortex.render._internal.pdf.original import OriginalPdfRenderer
@@ -160,7 +269,8 @@ def render_original(document, resolver, warnings, translated_grids=()):
 
     # Only independent bodies of validated, translated grids are eligible. Keep
     # untouched tables, source images and groups lacking a child box as fitted.
-    bodies = {id(child) for page in document.pages for pos, block in enumerate(page.blocks)
+    bodies = {id(child): translated_grids[page.page_idx, pos]
+              for page in document.pages for pos, block in enumerate(page.blocks)
               if (page.page_idx, pos) in translated_grids and block.type == "table"
               for child in block.content if child.type == "table_body"}
     peers = {page: [] for page, _ in translated_grids}
@@ -174,7 +284,7 @@ def render_original(document, resolver, warnings, translated_grids=()):
 
         def _draw_fitted(self, canvas, item):
             if id(item.block) in bodies:
-                item = fit_table_rows(item, peers[item.page_idx])
+                item = fit_table_rows(item, peers[item.page_idx], bodies[id(item.block)])
             super()._draw_fitted(canvas, item)
 
         def _paragraph(self, spans, style, page_idx, block, **kwargs):
