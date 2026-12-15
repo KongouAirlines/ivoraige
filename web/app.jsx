@@ -771,7 +771,8 @@ function App({ dataDomainRef, ownerGeneration }) {
           runtime={settingsRuntime}
           path={locationState.path}
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
-          entries={<EntrySettings beginSettingsWrite={beginSettingsWrite} />}
+          entries={<EntrySettings beginSettingsWrite={beginSettingsWrite}
+            version={JSON.stringify([snapshot?.generation, snapshot?.subscriptionId, snapshot?.state?.entries?.revision])} />}
           translation={supportsEntryPreference || hasPreviewSettings ? {
             preview: hasPreviewSettings ? <DefaultPreviewSettings
               model={entryReadError ? null : initialTranslationModel(translationSettings.value, translationPreference, canChooseService)}

@@ -6,27 +6,31 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { Server } from '@modelcontextprotocol/server'
 import { startHost } from '../src/app.mjs'
 import { Service } from '../dist/dsh.mjs'
 import { KernelError } from '../src/errors.mjs'
 import { serve } from '../src/http.mjs'
+import { attachHost } from '../src/host-client.mjs'
 import { setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
 const html = await readFile(new URL('../dist/web/index.html', import.meta.url), 'utf8')
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
-async function until(read) {
+async function until(read, message = 'Expected project UI state was not reached') {
   for (let i = 0; i < 300; i++) {
     const value = read()
     if (value) return value
     await delay(10)
   }
-  assert.fail('Expected project UI state was not reached')
+  assert.fail(message)
 }
 
-async function fixture(t, { settings = false } = {}) {
+async function fixture(t, { settings = false, mcp = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'ivoraige-project-web-'))
   let app, server
   let cookie = ''
+  let csrfToken
   const imports = []
   const joins = []
   const writes = []
@@ -39,9 +43,10 @@ async function fixture(t, { settings = false } = {}) {
     await app?.dispose()
     await rm(root, { recursive: true, force: true })
   })
-  app = await startHost({ store: join(root, 'records.sqlite'), registryRoot: join(root, 'registry'),
+  const target = { store: join(root, 'records.sqlite'), registryRoot: join(root, 'registry') }
+  app = await startHost({ ...target,
     ...(settings ? { settingsDir: join(root, 'settings') } : {}) })
-  server = await serve(app, { port: 0 })
+  server = await serve(app, { port: 0, mcp })
   function mount(hash, { bootstrap = false, savedTask, savedLocation, liveEvents = false, beforeFetch } = {}) {
     const fragment = bootstrap ? '#owner=' + app.host.browserBootstrap().credential : hash
     const dom = new JSDOM(html, { url: server.url + '/' + fragment,
@@ -104,7 +109,10 @@ async function fixture(t, { settings = false } = {}) {
       // A second paired window can rotate CSRF; count admitted writes, not rejected retries.
       if (response.ok && /^\/api\/projects\/[^/]+\/documents$/.test(String(path)) && options.method === 'POST')
         joins.push(JSON.parse(options.body))
-      if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0]
+      if (response.headers.has('set-cookie')) {
+        cookie = response.headers.get('set-cookie').split(';')[0]
+        if (mcp) ({ csrfToken } = await response.clone().json())
+      }
       return response
     }
     window.eval(bundle)
@@ -113,7 +121,8 @@ async function fixture(t, { settings = false } = {}) {
       windows.delete(window); window.close()
     } }
   }
-  return { app, imports, joins, writes, mount }
+  return { app, imports, joins, writes, mount, target, url: server.url,
+    ownerHeaders: () => ({ Cookie: cookie, Origin: server.url, 'X-Ivoraige-CSRF': csrfToken }) }
 }
 
 test('real owner WebUI creates a project, recovers one queued import after close, and opens its actual document', async t => {
@@ -212,6 +221,129 @@ async function pair(f) {
   await until(() => initial.doc.querySelector('a[href="#/projects"]'))
   initial.close()
 }
+
+function mcpSettings(f) {
+  const page = f.mount('?view=desktop-settings#/settings/interfaces', { liveEvents: true })
+  const toggle = () => page.doc.querySelector('main.standalone-settings [role="switch"]')
+  const address = () => page.doc.querySelector('main.standalone-settings input[readonly]')?.value
+  const ready = () => page.reads.some(path => path.startsWith('/api/state?')) && toggle()
+  return { ...page, toggle, address, ready }
+}
+
+test('paired MCP settings follows tray changes without window focus', async t => {
+  const f = await fixture(t)
+  await pair(f)
+  const page = mcpSettings(f)
+  const toggle = await until(page.ready)
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  assert.equal(page.address(), undefined)
+  const attached = await attachHost(f.target)
+  try {
+    await attached.client.request('shellMcp', { enabled: true })
+    const actual = await (await page.window.fetch('/api/entries')).json()
+    assert.equal(actual.mcp.address, f.url + '/mcp', 'the tray action changed the actual endpoint')
+    await until(() => page.toggle()?.getAttribute('aria-checked') === 'true' && !page.toggle().disabled &&
+      page.address() === f.url + '/mcp', 'the open settings page did not show the tray-enabled address')
+    await attached.client.request('shellMcp', { enabled: false })
+    await until(() => page.toggle()?.getAttribute('aria-checked') === 'false' && !page.toggle().disabled &&
+      page.address() === undefined, 'the open settings page did not clear the tray-disabled address')
+    assert.equal(f.writes.includes('/api/entries/mcp'), false)
+  } finally { await attached.dispose() }
+})
+
+test('paired MCP settings ignores a GET response older than its own toggle', async t => {
+  const f = await fixture(t)
+  await pair(f)
+  const page = mcpSettings(f)
+  const toggle = await until(page.ready)
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  const oldResponse = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const returned = Promise.withResolvers()
+  const fetch = page.window.fetch
+  let intercept = true
+  page.window.fetch = async (url, options) => {
+    const response = await fetch(url, options)
+    if (url === '/api/entries' && (!options?.method || options.method === 'GET') && intercept) {
+      intercept = false
+      oldResponse.resolve(response.clone().json())
+      await release.promise
+      returned.resolve()
+    }
+    return response
+  }
+  const painted = () => new Promise(resolve => page.window.requestAnimationFrame(() => page.window.requestAnimationFrame(resolve)))
+  let observer
+  try {
+    page.window.dispatchEvent(new page.window.Event('focus'))
+    await until(() => !intercept)
+    assert.equal((await oldResponse.promise).mcp.enabled, false)
+    assert.equal(toggle.disabled, false)
+    toggle.click()
+    await until(() => page.toggle()?.getAttribute('aria-checked') === 'true' && !page.toggle().disabled &&
+      page.address() === f.url + '/mcp')
+    let reverted = false
+    observer = new page.window.MutationObserver(records => {
+      reverted ||= records.some(record => record.oldValue === 'false' || record.target.getAttribute('aria-checked') === 'false')
+    })
+    observer.observe(page.toggle(), { attributes: true, attributeFilter: ['aria-checked'], attributeOldValue: true })
+    release.resolve()
+    await returned.promise
+    await painted()
+    assert.equal(reverted, false, 'late GET must never turn off the newer POST result')
+    assert.equal(page.toggle().getAttribute('aria-checked'), 'true')
+    assert.equal(page.address(), f.url + '/mcp')
+  } finally { observer?.disconnect(); release.resolve() }
+})
+
+test('paired MCP settings recovers from an observed busy state without focus', async t => {
+  const f = await fixture(t, { mcp: true })
+  await pair(f)
+  const toolEntered = Promise.withResolvers()
+  const releaseTool = Promise.withResolvers()
+  const closeEntered = Promise.withResolvers()
+  const releaseClose = Promise.withResolvers()
+  const unregister = f.app.mcp.registerTool('held_mcp_settings_test', {
+    description: 'Keeps a real MCP request open while the test observes endpoint shutdown.',
+    async invoke() { toolEntered.resolve(); await releaseTool.promise; return { complete: true } },
+  })
+  const client = new Client({ name: 'mcp-settings-test', version: '1' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } })
+  const attached = await attachHost(f.target)
+  let call, disabling, closeMock
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(f.url + '/mcp'), { requestInit: { headers: f.ownerHeaders() } }))
+    call = client.callTool({ name: 'held_mcp_settings_test', arguments: {} }).catch(error => error)
+    await Promise.race([toolEntered.promise, call.then(() => assert.fail('the held MCP call did not enter its tool'))])
+    const close = Server.prototype.close
+    closeMock = t.mock.method(Server.prototype, 'close', async function (...args) {
+      closeEntered.resolve()
+      await releaseClose.promise
+      return close.apply(this, args)
+    })
+    disabling = attached.client.request('shellMcp', { enabled: false })
+    await Promise.race([closeEntered.promise, disabling.then(() => assert.fail('the endpoint closed before the test could observe busy'))])
+    const page = mcpSettings(f)
+    const toggle = await until(page.ready)
+    const actual = await (await page.window.fetch('/api/entries')).json()
+    assert.equal(actual.mcp.busy, true)
+    assert.equal(toggle.getAttribute('aria-checked'), 'false')
+    assert.equal(toggle.disabled, true)
+    releaseTool.resolve()
+    releaseClose.resolve()
+    await disabling
+    await until(() => page.toggle() && !page.toggle().disabled, 'the open settings page remained busy after endpoint close')
+    assert.equal(page.toggle().getAttribute('aria-checked'), 'false')
+    assert.equal(page.address(), undefined)
+  } finally {
+    releaseTool.resolve()
+    releaseClose.resolve()
+    await Promise.allSettled([call, disabling])
+    closeMock?.mock.restore()
+    unregister()
+    try { await client.close() } finally { await attached.dispose() }
+  }
+})
 
 test('reading, editing, review, selective retry and download share one saved translation in the real host', async t => {
   const f = await fixture(t)

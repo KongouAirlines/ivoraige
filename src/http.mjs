@@ -268,7 +268,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     const release = app.host?.control.beginAdmission()
     mcpChanging = true
     try {
-      app.host?.signalTray?.()
+      app.host?.signalEntryChange?.()
       if (enabled) {
         const { createMcpHttp } = await import('./mcp.mjs')
         assertChangeAllowed()
@@ -282,7 +282,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     } finally {
       mcpChanging = false
       release?.()
-      app.host?.signalTray?.()
+      app.host?.signalEntryChange?.()
     }
   }
   const activeEvents = new Set()

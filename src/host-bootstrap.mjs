@@ -86,6 +86,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
   const directory = hostRegistryDirectory(registryRoot)
   let shutdownEntries = false, closed = false
   let notifications
+  let entryRevision = 0
   const signalTray = () => notifications?.signal()
   let resolveClosed
   const whenClosed = new Promise(done => { resolveClosed = done })
@@ -178,6 +179,13 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       get session() { return session },
       get info() { return httpInfo },
       handleControl, signalTray,
+      signalEntryChange() {
+        ++entryRevision
+        signalTray()
+        // The paired window reads the current state via /api/entries. Neither
+        // the address nor the setting belongs in ordinary business events.
+        app.events?.publish('entries.changed', { ownerOnly: true })
+      },
       bindHttp(origin, entry) {
         if (lifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
         if (!app.events) throw fail('PRECONDITION_FAILED', 'event-bridge-required')
@@ -210,7 +218,10 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     }
     // Host projection is owner-only and is not part of the ordinary business
     // event reader set. HTTP passes an owner capability after authentication.
-    if (app.events) app.events.registerOwnerState?.('host', () => control.state())
+    if (app.events) {
+      app.events.registerOwnerState?.('host', () => control.state())
+      app.events.registerOwnerState?.('entries', () => ({ revision: entryRevision }))
+    }
     transport = createHostTransport({ directory, dataDomainRef: domain.dataDomainRef,
       registrationId: domain.registrationId, generation, lifetime,
       getState: () => control.state(), getSession: () => session,

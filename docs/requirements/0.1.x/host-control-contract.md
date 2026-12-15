@@ -116,7 +116,7 @@ State 字段如下。`ready` 必须 held，表示必要 owner/storage 已就绪�
 - 任何收尾故障：保留原 phase，operation.status=blocked 和 reason；状态不能跳回 ready。不可继续的基础设施故障可标 failed，但仍显示持锁/残留诊断。
 - stopped 不由活 host 的 State 返回。仅本机控制器以进程退出事实、代际核对和锁可重新取得确认；断开只能显示 disconnected/unknown。不能用 HTTP 连接关闭或文件消失代替退出证据。
 
-P04 只增加 owner 专用同步投影 `host` 和 `host.changed` 失效通知。投影读取已提交的控制内存状态，不在同步 reader 中做 I/O。业务主体的 reader/订阅不包含 host 私有残留信息。generation 由 bootstrap 传入 EntryEvents，服务不得单独热重建并换代；要更换必须重启 host。
+P04 为已配对的 owner 提供 `host` 投影和 `host.changed` 失效通知。`entries` 投影只含本代次的 `revision`。开始及结束一次 HTTP MCP 切换时发布 owner 专用的 `entries.changed` 空数据通知。已打开的设置页在该修订号或订阅变化时重新读取 `/api/entries`，不靠窗口再次获得焦点，也不允许旧查询覆盖本地设置提交。普通业务订阅看不到该投影或通知。投影读取已提交的控制内存状态，不在同步 reader 中做 I/O。业务主体的 reader/订阅不包含 host 私有残留信息。generation 由 bootstrap 传入 EntryEvents，服务不得单独热重建并换代；要更换必须重启 host。
 
 P04 存活时 `stateRevision` 来自现有 bridge。尚未装配或最终销毁期间 `stateRevision=null, synchronization="control-only"`，通过管理通道直接查询，不能伪造新的事件序号或声称 barrier 已同步。保留现有嵌入式 `events=false`：允许 ready/control-only，但不提供 P04 订阅或声称满足管理 UI 的同步门槛；以后激活 EntryEvents 仍须注入 bootstrap 的同一 generation，不能默认再生成。launch/serve 的管理 UI 路径要求 P04 开启。EntryEvents 销毁前终结订阅；bootstrap 的末段状态继续可查。`stateRevision` 与任何配置修订、entryRevision、域登记条件都不可混用。
 

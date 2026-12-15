@@ -156,8 +156,22 @@ test('actual tray controls and paired HTTP settings keep focused MCP in sync', {
   await expectStatus(json(url + '/api/entries/mcp', { enabled: true }, { Origin: url }), 401)
   assert.deepEqual((await read()).mcp, state(true, false))
 
-  assert.equal(await bridge('mcp-on'), ready(app, true))
-  assert.deepEqual((await read()).mcp, state(true, true))
+  const paired = app.events.subscribe({}, { owner: true })
+  const business = app.events.subscribe()
+  const changes = session => session.drain().filter(item => item.event?.type === 'entries.changed')
+  try {
+    const revision = paired.snapshot().state.entries.revision
+    assert.equal(business.snapshot().state.entries, undefined)
+    assert.equal(await bridge('mcp-on'), ready(app, true))
+    assert.deepEqual((await read()).mcp, state(true, true))
+    assert.deepEqual(paired.snapshot().state.entries, { revision: revision + 2 })
+    assert.deepEqual(changes(paired).map(item => item.event.data), [{}, {}])
+    assert.deepEqual(changes(business), [])
+    assert.equal(business.snapshot().state.entries, undefined)
+  } finally {
+    paired.close()
+    business.close()
+  }
   assert.equal(await bridge('status'), 'ready ' + app.generation)
   await expectStatus(initializeMcp(url), 401)
   await assertMcpClient(url, headers)
