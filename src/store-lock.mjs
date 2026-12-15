@@ -1,6 +1,5 @@
 import { realpath, stat } from 'node:fs/promises'
 import { dirname, basename, join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { KernelError } from './errors.mjs'
 
 export async function canonicalStorePath(store) {
@@ -37,6 +36,7 @@ export async function acquireStoreLock(store) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
+  const { DatabaseSync } = await import('node:sqlite')
   const lockPath = `${path}.owner.sqlite`
   let db
   try {

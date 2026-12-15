@@ -9,17 +9,13 @@ import { lstat, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { backup, DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Context, Storage, StorageDomain, StorageSqlite, z } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
 import { acquireStoreLock, canonicalStorePath } from './store-lock.mjs'
-import { assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
+import { assertPrivateDirectory, assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
 import { windowsFsOperation } from './host-windows-acl.mjs'
 
-const spec = StorageDomain.defineDomain({ name: 'ivoraige_host', version: 1, layout: 'per-record',
-  tables: { identity: StorageDomain.domainTable(z.object({ domainId: z.string().uuid(),
-    registrationId: z.string().uuid(), bindingVersion: z.literal(1) }).strict()) } })
+let spec
 const key = 'store'
 const REGISTRY = 'domains.json'
 const INTENT = 'domain-intent.json'
@@ -67,7 +63,7 @@ async function secureDirectory(registryRoot, create) {
       throw error
     }
     if (!entry.isDirectory() || entry.isSymbolicLink()) throw fail('PRECONDITION_FAILED', 'registry-unavailable')
-    await ensurePrivateDirectory(dir)
+    await assertPrivateDirectory(dir)
   }
   return dir
 }
@@ -247,6 +243,7 @@ async function durableRemove(dir, name) {
   }
 }
 async function acquireRegistryLock(dir) {
+  const { DatabaseSync } = await import('node:sqlite')
   const path = join(dir, LOCK)
   let created = false
   try {
@@ -323,6 +320,10 @@ function metadataError(error) {
 }
 // This is the sole metadata read/write path. DSH owns its schema, tables and serialization.
 async function withMetadata(path, work) {
+  const { Context, Storage, StorageDomain, StorageSqlite, z } = await import('../dist/dsh.mjs')
+  spec ??= StorageDomain.defineDomain({ name: 'ivoraige_host', version: 1, layout: 'per-record',
+    tables: { identity: StorageDomain.domainTable(z.object({ domainId: z.string().uuid(),
+      registrationId: z.string().uuid(), bindingVersion: z.literal(1) }).strict()) } })
   const ctx = new Context()
   let domain, facility, backend, result, failed, disposalFailed
   try {
@@ -349,6 +350,7 @@ async function withMetadata(path, work) {
   return result
 }
 async function readMetadataSnapshot(path) {
+  const { backup, DatabaseSync } = await import('node:sqlite')
   if (!await fileIdentity(path)) return null
   const tempDir = join(tmpdir(), `ivoraige-host-inspect-${uuid()}`)
   await ensurePrivateDirectory(tempDir)
@@ -378,6 +380,40 @@ function checkRecord(record, meta, identity, binding) {
 }
 
 // Protected read only: used before opening a busy store to locate its owner IPC.
+// Observation never takes a SQLite lease or opens a DSH context. The caller
+// must verify the registration with the live generation before using it.
+export async function readHostCandidate({ store, registryRoot } = {}) {
+  if (typeof store !== 'string' || !store.trim()) throw fail('INVALID_ARGUMENT', 'invalid-request')
+  hostRegistryDirectory(registryRoot) // Validate the registry selection even on a first run.
+  let path
+  try { path = await canonicalStorePath(store) }
+  catch (error) {
+    if (error.cause?.code === 'ENOENT') return null
+    throw error
+  }
+  const directory = await secureDirectory(registryRoot, false)
+  if (!directory) return null
+  const read = async () => {
+    const registry = await readRegistry(directory)
+    if (await readIntent(directory, path)) throw fail('CONFLICT', 'registry-intent-pending')
+    await assertSourceNotMigrating(directory, path)
+    const record = findByStore(registry, path)
+    if (!record) return null
+    const identity = await fileIdentity(path)
+    if (!sameIdentity(record.fileIdentity, identity)) throw fail('CONFLICT', 'domain-registration-mismatch')
+    return { record, identity }
+  }
+  const before = await read()
+  if (!before) return null
+  return { directory, record: before.record, async confirm() {
+    if (await canonicalStorePath(store) !== path) throw fail('CONFLICT', 'domain-registration-mismatch')
+    await assertPrivateDirectory(directory)
+    const after = await read()
+    if (!after || !sameRecord(before.record, after.record) || !sameIdentity(before.identity, after.identity))
+      throw fail('CONFLICT', 'domain-registration-mismatch')
+  } }
+}
+
 export async function findHostDomain({ store, registryRoot, verifyOwner } = {}) {
   const path = await canonicalStorePath(store)
   const dir = await secureDirectory(registryRoot, false)

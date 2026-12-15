@@ -1,11 +1,11 @@
 import './runtime.mjs'
-import { randomUUID, createHash } from 'node:crypto'
-import { lstat, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { attachHost, hostConfigBinding, persistentHostBinding } from './host-client.mjs'
+export { attachHost, hostConfigBinding, persistentHostBinding }
 import { KernelError } from './errors.mjs'
-import { createHostDomain, findHostDomain, hostRegistryDirectory } from './host-domain.mjs'
+import { createHostDomain, hostRegistryDirectory } from './host-domain.mjs'
 import { HostControl } from './host-control.mjs'
-import { createHostTransport, connectHostTransport } from './host-transport.mjs'
+import { createHostTransport } from './host-transport.mjs'
 import { createHostSession } from './host-session.mjs'
 import { inspectRetentionDomain } from './retention-domain.mjs'
 
@@ -13,94 +13,6 @@ import { inspectRetentionDomain } from './retention-domain.mjs'
 // Garbage collection must not accidentally admit a second writer.
 const unconfirmedLeases = new Set()
 const fail = (code, reason, details = {}) => new KernelError(code, reason, { reason, ...details })
-
-async function canonicalDirectory(path) {
-  if (path === undefined) return null
-  const absolute = resolve(path)
-  try {
-    const canonical = await realpath(absolute)
-    if (!(await stat(canonical)).isDirectory()) throw new KernelError('INVALID_ARGUMENT', 'Expected a directory path')
-    return canonical
-  }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    // A missing leaf must still bind to the real parent. macOS commonly
-    // resolves /var to /private/var after a settings directory is created;
-    // comparing the unresolved spelling before creation would reject the
-    // same composition on the next start. Do not treat dangling links as
-    // missing leaves, since their future target could change the binding.
-    try { await lstat(absolute); throw new KernelError('INVALID_ARGUMENT', 'Directory path is a dangling link') }
-    catch (cause) { if (cause.code !== 'ENOENT') throw cause }
-    const parent = dirname(absolute)
-    if (parent === absolute) throw error
-    return join(await canonicalDirectory(parent), basename(absolute))
-  }
-}
-
-function fingerprint(value) {
-  const sorted = input => Array.isArray(input) ? input.map(sorted) : input && typeof input === 'object' ?
-    Object.fromEntries(Object.keys(input).sort().map(key => [key, sorted(input[key])])) : input
-  return createHash('sha256').update(JSON.stringify(sorted(value))).digest('hex')
-}
-
-// This binds assembly choices, never authentication material. Ports and view
-// lifetime are deliberately absent. Effective settings stay owned by DSH.
-export async function hostConfigBinding(options) {
-  return {
-    settingsDir: await canonicalDirectory(options.settingsDir),
-    componentDir: await canonicalDirectory(options.components?.directory),
-    componentRepository: options.components?.repository ?? null,
-    componentRelease: options.components?.releaseTag ?? null,
-    exportDir: await canonicalDirectory(options.exportDir),
-    pdf: options.pdf ? fingerprint(options.pdf) : null,
-    ...(options.pdfTools ? { pdfTools: fingerprint(options.pdfTools) } : {}),
-    translation: options.translation ? fingerprint(options.translation) : null,
-  }
-}
-
-export function persistentHostBinding(binding) {
-  return { settingsDir: binding.settingsDir, componentDir: binding.componentDir }
-}
-
-function bindingDifferences(actual, expected) {
-  return [...new Set([...Object.keys(actual ?? {}), ...Object.keys(expected ?? {})])]
-    .filter(key => JSON.stringify(actual?.[key]) !== JSON.stringify(expected?.[key])).sort()
-}
-
-function facade(client) {
-  const invoke = (method, input = {}, { signal } = {}) => client.request('business', { method, input }, { signal })
-  return { reused: true, attached: client.attached, generation: client.generation,
-    dataDomainRef: client.attached.dataDomainRef, client,
-    cli: { invoke: (operation, input = {}, { signal } = {}) =>
-      client.request('business', { method: 'cli.invoke', input: { operation, input } }, { signal }) },
-    operations: { invoke },
-    dispose: async () => client.close(),
-  }
-}
-
-export async function attachHost({ store, registryRoot, binding } = {}) {
-  const found = await findHostDomain({ store, registryRoot, verifyOwner: async candidate => {
-    const verified = await connectHostTransport({ directory: hostRegistryDirectory(registryRoot),
-      dataDomainRef: candidate.dataDomainRef, expectedRegistrationId: candidate.registrationId,
-      signal: candidate.signal })
-    try { return { dataDomainRef: verified.attached.dataDomainRef,
-      registrationId: verified.attached.registrationId } }
-    finally { verified.close() }
-  } })
-  if (!found) throw fail('NOT_FOUND', 'owner-absent')
-  // The registry reader checks path/file identity; a successful socket alone
-  // cannot make an unrelated database the selected domain.
-  const client = await connectHostTransport({ directory: hostRegistryDirectory(registryRoot),
-    dataDomainRef: found.domainId ?? found.dataDomainRef, expectedRegistrationId: found.registrationId })
-  if (binding !== undefined) {
-    const info = await client.request('transportInfo')
-    if (JSON.stringify(info.ownerConfigBinding) !== JSON.stringify(binding)) {
-      client.close()
-      throw fail('CONFLICT', 'owner-config-mismatch', { fields: bindingDifferences(info.ownerConfigBinding, binding) })
-    }
-  }
-  return facade(client)
-}
 
 // compose is supplied only by app.mjs, never by a public option or wire DTO.
 export async function createOwnedApp(options, { compose, lifetime, attach, useResidentConfig = false }) {
@@ -136,7 +48,9 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
   if (attach) {
     try { return await attachHost(attachment) }
     catch (error) {
-      if (!['owner-absent', 'owner-unreachable'].includes(error.details?.reason) &&
+      // A crashed one-shot command can leave a marker. Only the real store
+      // lease, acquired below, can distinguish it from a live temporary writer.
+      if (!['owner-absent', 'owner-unreachable', 'temporary-owner'].includes(error.details?.reason) &&
           !['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error
     }
   }
