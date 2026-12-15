@@ -106,7 +106,7 @@ interface Task {
   id: Id; kind: TaskKind; docId?: Id; targetLang?: string; state: TaskState;
   progress: { stage: string; done: number; total: number };
   mode?: "careful" | "direct";         // 直接翻译与补空白任务
-  fillMissing?: true; retryFailedFrom?: Id;
+  fillMissing?: true; retryFailedFrom?: Id; batchRetry?: true;
   cursor?: unknown;                     // 断点位置，种类自定义
   error?: { stage: string; unitId?: Id; message: string };
   stats: TaskStats;                     // 见下
@@ -207,7 +207,7 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", fillMissing?: true, retryFailedFrom?: Id }`，默认快速模式 | `{ taskId: Id }` |
+| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", fillMissing?: true, retryFailedFrom?: Id, retryFailedTaskIds?: Id[] }`，默认快速模式 | `{ taskId: Id }` |
 | GET | `/api/documents/{docId}/direct-translations/{taskId}/units` | `?cursor=&limit=`，默认 100，最多 500 | `{ items, targetLang, outputFormats, coverage, nextCursor?, firstFailureCursor?, nextFailureCursor? }` |
 | POST | `/api/operations/applyDirectTranslation` | `{ projectId, docId, translationTaskId, targetLang }` | `{ added, existing, outdated, preserved }`，分别表示新增草稿、已有译文、已失效和保留原文的数量 |
 | POST | `/api/translate-text` | `{ text: string, sourceLang?: "auto" \| string, targetLang: string, profileId?: string }` | `{ documentId: Id, unitId: Id, revision: Revision }`（文本翻译页首轮） |
@@ -221,9 +221,11 @@ interface RagChunk {
 **当前译稿**　能力 `current-translation` 启用以下增量。无 `view` 的单位列表、既有任务、修订锁、SSE 事件形状及默认导出模式保持原义。
 
 - `listUnits` 的 `view: "current"` 返回当前语言的最新普通修订，必要时回退到已接受修订。每项带 `unit`、可编辑的 `text`、`decision`，按需返回 `origin`、`outdated`、保留原文的 `taskId` 和来源适配器提供的 `sourceText`、`readableText`。未翻译项标为 `{type:"missing"}`，其原文仅供阅读。覆盖总数在下述五项外另计 `missing` 与 `outdated`，失效修订不重复计入 `translated`。指定 `aroundUnitId` 时返回该段所在页，不允许同时提供游标。未知段落返回 `NOT_FOUND`。
-- `mode: "careful", fillMissing: true` 在没有 `retryFailedFrom` 时禁止传 `unitIds`。只选择空白段以及未完成任务遗留、没有单独补译入口的失败段。并发保存时优先保留仍适用的同段修订。任务检查点与普通草稿一起写入，接受映射不变。对不合格响应沿用直接翻译的一次额外尝试和原文保留规则。凭据或传输失败仍会中止任务。
+- `mode: "careful", fillMissing: true` 只允许在有 `retryFailedFrom` 时传 `unitIds`。没有指定补译来源时只选择空白段以及未完成任务遗留、没有单独补译入口的失败段。并发保存时优先保留仍适用的同段修订。任务检查点与普通草稿一起写入，接受映射不变。对不合格响应沿用直接翻译的一次额外尝试和原文保留规则。凭据或传输失败仍会中止任务。
 - `retryGroups` 按已完成的补空白任务返回 `{taskId,count}`。补译时将 `retryFailedFrom` 设为该编号，传相同模式、标记和语言，沿用原模型、提示词及术语，跳过已经手改或成功补译的段落。没有可处理的段落返回 `PRECONDITION_FAILED`。
 - 宿主声明 `draft-segment-retry` 时，补空白任务的补译请求可再传 `unitIds`（非空、无重复）。受理时每一项必须仍是该文档、目标语言和原任务的未修复失败段。任一不符即整体拒绝，返回 `PRECONDITION_FAILED`，不发模型请求。省略时处理该组全部剩余失败段。CLI 可用 `translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-from TASK --units ID`，MCP 使用相同的 `unitIds`。直接翻译继续拒绝选段。
+- 宿主声明 `draft-batch-retry` 时，`careful + fillMissing` 可传 `retryFailedTaskIds`，列出至少两个不同的同文档、同目标语言的已完成补空白任务。可附 `unitIds` 精确选择非空且仍失败的段集合；与 `retryFailedFrom`、模型、超时及提示词覆盖互斥。参数冲突报 `INVALID_ARGUMENT`，未知或非本文件的草稿任务报 `NOT_FOUND`，来源未成功、语言不符或已无失败段报 `PRECONDITION_FAILED`。只收下指定任务仍持有的未解决失败段。如果任何冻结服务不可用，返回 PRECONDITION_FAILED（details.reason 为 blocked-retry-segments），列明每组不可用来源及段号，并提供 availableUnitIds。这次请求不创建任务；用户确认后可用 unitIds 只补译可用段。CLI 使用 `translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-tasks A,B`，MCP 使用同名数组字段。
+- 后台返回一个 `taskId`，任务视图用 `batchRetry: true` 表示逐段使用原配置的补译。按文档顺序推进同一个游标，暂停、恢复、取消及进度事件沿用原协议。失败段归入新的已完成任务，可用其编号单独或分组再补，仍沿用各段的原始设置。宿主重启后须显式恢复，关闭页面不影响宿主内已受理的工作。
 - 当前译稿和直接结果的单元列表可带 `warning`。提示与产生修订的任务检查点对应。表格可恢复时先保留不合格单元格的原值，重新校验通过再提交修订和任务提示。导出只读冻结文本，人工写入仍须直接通过校验。
 - `applyDirectTranslation` 检查所选项目、文档、成功的直接翻译任务及目标语言，只为没有普通修订且仍适用的译文建立机器草稿。保留 `copiedFromRevisionId`，不改变原任务和接受映射，不调用模型。重复应用不会重复新增修订。
 
@@ -403,7 +405,7 @@ MCP 是可选入口服务 `ivoraige.mcp`，不拥有文档或 PDF 业务逻辑�
 | `documents_list` / `document_get` | `listDocuments` / `getDocument` | 文档列表与元数据 |
 | `units_list` / `unit_get` / `revisions_list` | `listUnits` / `getUnit` / `listRevisions` | 源单位与语言范围内的修订 |
 | `unit_update` / `revision_accept` / `unit_unaccept` | `writeRevision` / `acceptRevision` / `unaccept` | 分别使用 `baseRevisionId`、`expectedAcceptedRevisionId` 乐观锁；冲突后重读 |
-| `translate` / `export` | `translate` / `exportDocument` | 补空白和直接翻译可传 `retryFailedFrom`，导出模式见 §3.3。 |
+| `translate` / `export` | `translate` / `exportDocument` | 补空白和直接翻译可传 `retryFailedFrom`，跨任务补译限补空白并使用 `retryFailedTaskIds`，导出模式见 §3.3。 |
 | `direct_translation_apply` | `applyDirectTranslation` | 用选定直接译文补空白，见 §3.2。 |
 | `direct_translation_units_list` | `listDirectTranslationUnits` | 按 `docId` 和 `translationTaskId` 读取正文页、全文覆盖数和失败页游标。 |
 | `artifacts_list` / `snapshots_list` / `snapshot_get` / `snapshot_delete` | 同名列表、读取、删除操作 | 删除只允许未被引用的快照 |

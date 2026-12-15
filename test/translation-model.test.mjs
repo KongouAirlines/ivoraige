@@ -549,6 +549,145 @@ test('configured model reuses an applicable manual revision before term assembly
   assert.equal(f.requests.length, 0)
 })
 
+test('unavailable frozen services require explicit partial retry', async t => {
+  const bad = { text: 'Incomplete', finishReason: 'length' }
+  const f = await fixture(t, [bad, bad, bad, bad, bad, bad, { text: '河流。' }])
+  const open = () => createApp({ store: join(f.directory, 'draft.sqlite'), settingsDir: join(f.directory, 'profile') })
+  let app = await open()
+  f.closeWithFixture(() => app.dispose())
+  const primary = { connectionId: 'local-a', model: 'first' }
+  const other = { connectionId: 'local-b', model: 'second' }
+  for (const ref of [primary, other]) {
+    await app.operations.invoke('updateSettings', { provider: ref.connectionId, model: ref.model,
+      api: 'openai-completions', baseURL: f.translation.providers.local.baseURL, contextWindow: 8192, maxTokens: 512,
+      select: ref === primary, credentialRef: 'IVORAIGE_RETRY_TEST' })
+  }
+  await app.operations.invoke('setCredential', { ref: 'IVORAIGE_RETRY_TEST', value: 'local-fixture-only' })
+  const { id: projectId } = await app.records.createProject('Two draft sources')
+  const { document: { id: docId } } = await app.records.importDocument({ format: 'txt', content: 'A river.\n\nA lens.' },
+    { language: 'en', projectId })
+  const params = { docId, mode: 'careful', fillMissing: true, targetLang: 'zh-CN' }
+  const run = async extra => {
+    const { taskId } = await app.operations.invoke('translate', { ...params, ...extra })
+    const task = await app.tasks.wait(taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    return task
+  }
+  const template = await app.prompts.copyTemplate({ name: 'Pinned template' })
+  const promptTemplateId = template.id
+  await app.prompts.updateTemplate({ id: template.id, expectedVersion: '1', style: 'Short sentences.' })
+  const a = await run({ modelRef: primary, promptTemplateId, timeoutMs: 8100 })
+  const terms = app.ctx.get('ivoraige.projectTerms')
+  const library = await terms.saveLibrary({ name: 'Optics', entries: [{ sourceLanguage: 'en', targetLanguage: 'zh-CN',
+    source: 'lens', target: '透镜', category: 'general', status: 'confirmed' }] })
+  await terms.setProjectTerms({ projectId, libraryIds: [library.libraryId] })
+  await app.prompts.updateTemplate({ id: template.id, expectedVersion: '2', style: 'Formal style.' })
+  const b = await run({ modelRef: other, promptTemplateId, timeoutMs: 9200 })
+  assert.deepEqual(b.unitIds, [a.unitIds[1]])
+  assert.equal(f.requests.length, 6)
+  const model = app.ctx.get('ivoraige.translationModel')
+  const select = model.selectReference
+  t.mock.method(model, 'selectReference', ref => ref.connectionId === other.connectionId ? null : select(ref))
+  const retryFailedTaskIds = [a.id, b.id]
+  let available
+  await assert.rejects(app.operations.invoke('translate', { ...params, retryFailedTaskIds }), error => {
+    assert.equal(error.details.reason, 'blocked-retry-segments')
+    assert.deepEqual(error.details.blocked, [{ taskId: b.id, provider: 'local-b', model: 'second',
+      configurationTag: b.modelAdmission.configurationId.slice(0, 8),
+      segments: [{ unitId: b.unitIds[0], number: 2 }] }])
+    available = error.details.availableUnitIds
+    assert.deepEqual(available, [a.unitIds[0]])
+    return true
+  })
+  assert.equal(f.requests.length, 6)
+  const partial = await run({ retryFailedTaskIds, unitIds: available })
+  assert.deepEqual(partial.retrySources, [a.id])
+  assert.equal(f.requests.length, 7)
+  assert.equal(f.requests[6].body.model, 'first')
+  assert.equal(app.records.getCurrentTranslation(docId, params).coverage.failed, 1)
+})
+
+test('draft retries retain separate DSH models, templates, timeouts and terminology across a restart', async t => {
+  const bad = { text: 'Incomplete', finishReason: 'length' }
+  const f = await fixture(t, [bad, bad, bad, bad, bad, bad, bad, bad, bad, bad, { text: '河流。' }, { text: '透镜。' }])
+  const open = () => createApp({ store: join(f.directory, 'draft.sqlite'), settingsDir: join(f.directory, 'profile') })
+  let app = await open()
+  f.closeWithFixture(() => app.dispose())
+  const primary = { connectionId: 'local-a', model: 'first' }
+  const other = { connectionId: 'local-b', model: 'second' }
+  for (const ref of [primary, other]) {
+    await app.operations.invoke('updateSettings', { provider: ref.connectionId, model: ref.model,
+      api: 'openai-completions', baseURL: f.translation.providers.local.baseURL, contextWindow: 8192, maxTokens: 512,
+      select: ref === primary, credentialRef: 'IVORAIGE_RETRY_TEST' })
+  }
+  await app.operations.invoke('setCredential', { ref: 'IVORAIGE_RETRY_TEST', value: 'local-fixture-only' })
+  const { id: projectId } = await app.records.createProject('Two draft sources')
+  const { document: { id: docId } } = await app.records.importDocument({ format: 'txt', content: 'A river.\n\nA lens.' },
+    { language: 'en', projectId })
+  const params = { docId, mode: 'careful', fillMissing: true, targetLang: 'zh-CN' }
+  const run = async extra => {
+    const { taskId } = await app.operations.invoke('translate', { ...params, ...extra })
+    const task = await app.tasks.wait(taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    return task
+  }
+  const template = await app.prompts.copyTemplate({ name: 'Pinned template' })
+  const promptTemplateId = template.id
+  await app.prompts.updateTemplate({ id: template.id, expectedVersion: '1', style: 'Short sentences.' })
+  const a = await run({ modelRef: primary, promptTemplateId, timeoutMs: 8100 })
+  const terms = app.ctx.get('ivoraige.projectTerms')
+  const library = await terms.saveLibrary({ name: 'Optics', entries: [{ sourceLanguage: 'en', targetLanguage: 'zh-CN',
+    source: 'lens', target: '透镜', category: 'general', status: 'confirmed' }] })
+  await terms.setProjectTerms({ projectId, libraryIds: [library.libraryId] })
+  await app.prompts.updateTemplate({ id: template.id, expectedVersion: '2', style: 'Formal style.' })
+  const b = await run({ modelRef: other, promptTemplateId, timeoutMs: 9200 })
+  assert.deepEqual(b.unitIds, [a.unitIds[1]])
+  assert.equal(f.requests.length, 6)
+  await app.prompts.updateTemplate({ id: template.id, expectedVersion: '3', style: 'Do not use this version.' })
+  let stdout = '', stderr = ''
+  const code = await runCli(['--json', 'translate', docId, '--target-lang', 'zh-CN', '--mode', 'careful',
+    '--fill-missing', '--retry-failed-tasks', [b.id, a.id].join(',')], { app,
+    stdout: { write(chunk) { stdout += chunk } }, stderr: { write(chunk) { stderr += chunk } } })
+  assert.equal(code, 0, stderr)
+  const batch = app.records.getTask(JSON.parse(stdout).taskId)
+  assert.deepEqual(batch.retrySources, [a.id, b.id])
+  assert.equal(batch.stats.llmCalls, 4)
+  app.tasks.scheduling = true
+  const { taskId } = await app.operations.invoke('translate', { ...params, retryFailedFrom: batch.id })
+  await app.tasks.pause(taskId)
+  app.tasks.scheduling = false
+  await app.dispose()
+  app = await open()
+  assert.equal(f.requests.length, 10)
+  const pending = app.records.getTask(taskId)
+  for (const [index, ref] of [primary, other].entries()) {
+    const impact = await app.settings.referenceImpact(ref)
+    assert.equal(impact.resumableCount, 1)
+    assert.ok(impact.tasks.some(row => row.id === taskId && row.model === ref.model))
+    assert.equal(app.records.retrySettings(pending, index).modelAdmission.timeoutMs, index ? 9200 : 8100)
+  }
+  // Losing the second route while paused must not start paid work on the first one.
+  const model = app.ctx.get('ivoraige.translationModel')
+  const select = model.selectReference
+  const unavailable = t.mock.method(model, 'selectReference', ref => ref.connectionId === other.connectionId ? null : select(ref))
+  await assert.rejects(app.tasks.resume(taskId), { code: 'COMPONENT_MISSING' })
+  assert.equal(app.records.getTask(taskId).state, 'paused')
+  assert.equal(f.requests.length, 10)
+  unavailable.mock.restore()
+  await app.tasks.resume(taskId)
+  const done = await app.tasks.wait(taskId)
+  assert.equal(done.state, 'succeeded', done.error?.message)
+  assert.equal(done.stats.llmCalls, 2)
+  assert.deepEqual(f.requests.slice(6).map(r => r.body.model), ['first', 'first', 'second', 'second', 'first', 'second'])
+  assert.deepEqual(f.requests[10].body.messages, f.requests[0].body.messages)
+  assert.deepEqual(f.requests[11].body.messages, f.requests[4].body.messages)
+  assert.match(JSON.stringify(f.requests[10].body.messages), /Short sentences\./)
+  assert.match(JSON.stringify(f.requests[11].body.messages), /Formal style\./)
+  assert.match(JSON.stringify(f.requests[11].body.messages), /透镜/)
+  assert.equal(app.records.validateTaskCheckpoints(taskId), true)
+  assert.equal(app.records.getCurrentTranslation(docId, params).coverage.translated, 2)
+})
+
 test('direct runs keep rejected segments, page to them and retry only failures across restart', async t => {
   const wrapper = JSON.stringify({ sourceLang: 'en', targetLang: 'zh-CN',
     effectiveContext: {}, effectiveTarget: {}, sourceText: 'unwanted model echo' })
