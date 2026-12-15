@@ -2,11 +2,12 @@ import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+import fs, { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { StorageSqlite } from '../dist/dsh.mjs'
-import { createHostDomain, findHostDomain, hostRegistryDirectory, inspectHostDomain, recoverHostDomain } from '../src/host-domain.mjs'
+import { createHostDomain, findHostDomain, hostRegistryDirectory, inspectHostDomain, readHostCandidate, recoverHostDomain } from '../src/host-domain.mjs'
 import { createPrivateFile } from '../src/host-permissions.mjs'
 
 const config = {}
@@ -43,6 +44,51 @@ async function prepared(f, store) {
 async function abandon(f, store, diagnosis) {
   return recoverHostDomain({ store, registryRoot: f.registryRoot, mode: 'abandon-initialization',
     expectedDiagnostic: diagnosis.diagnosticRevision, confirm: true })
+}
+
+// Windows can deny the open between the ACL check and ReadFile while
+// another process is retiring its completed initialization intent.
+for (const transition of ['committed', 'still-pending', 'denied']) {
+  test(`a Windows intent read collision is rechecked without replaying a write (${transition})`,
+    { skip: process.platform !== 'win32' }, async t => {
+      const f = await fixture(t)
+      const owner = await create(f)
+      const current = await registry(f)
+      const path = join(hostRegistryDirectory(f.registryRoot), 'domains.json')
+      const intent = await saveIntent(f, { version: 3, mode: 'initialize', phase: 'writing',
+        transactionId: randomUUID(), targetBefore: null, source: null, record: current.domains[0] })
+      // The first read sees the registry as it was before the writer committed.
+      await writeFile(path, JSON.stringify({ schemaVersion: 1, domains: [] }))
+      const original = fs.readFile
+      let attempts = 0
+      fs.readFile = async (name, ...args) => {
+        if (name !== intent) return original(name, ...args)
+        if (++attempts > 1 && transition !== 'denied') return original(name, ...args)
+        if (transition === 'committed') {
+          await writeFile(path, JSON.stringify(current))
+          await rm(intent)
+        }
+        throw Object.assign(new Error('intent open denied'), { code: 'EPERM', syscall: 'open', path: name })
+      }
+      syncBuiltinESMExports()
+      try {
+        if (transition === 'committed') {
+          const candidate = await readHostCandidate(f)
+          assert.equal(candidate.record.registrationId, owner.registrationId)
+          await candidate.confirm()
+          assert.equal(attempts, 1)
+        } else {
+          await assert.rejects(readHostCandidate(f),
+            reason(transition === 'denied' ? 'registry-unavailable' : 'registry-intent-pending'))
+          assert.ok(attempts > 1 && attempts <= 4)
+          assert.equal(JSON.parse(await original(intent)).phase, 'writing')
+          assert.deepEqual(await registry(f), { schemaVersion: 1, domains: [] })
+        }
+      } finally {
+        fs.readFile = original
+        syncBuiltinESMExports()
+      }
+    })
 }
 
 test('phase-less v2 cannot abandon or recreate a target whose committed file disappeared', async t => {

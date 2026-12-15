@@ -416,12 +416,32 @@ function checkRecord(record, meta, identity, binding) {
   if (record.ownerConfigBinding !== binding) throw fail('CONFLICT', 'owner-config-mismatch')
 }
 
-// Read each pending intent once, including migration sources. Do not inspect
-// document data or call an API that can create the registry or store.
+// Windows can deny the open between verifying an intent and reading it
+// while the writer retires it. A retry must include the registry that was
+// read before the intent, otherwise a completed registration can be missed.
+// Keep this strictly on the read path. Never replay a mutation, or treat
+// access denial as absence. An ACL policy failure (Win32 5) is final.
+async function readSelection(directory, path) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const registry = await readRegistry(directory)
+      return await checkSelection(directory, registry, path)
+    } catch (error) {
+      const collision = process.platform === 'win32' && (
+        error.syscall === 'open' && ['EPERM', 'EACCES', 'EBUSY'].includes(error.code) ||
+        error.details?.reason === 'owner-permissions-unverified' && [2, 32, 33, 303].includes(error.cause?.win32))
+      if (!collision) throw error
+      if (attempt === 3) throw fail('PRECONDITION_FAILED', 'registry-unavailable')
+      await delay(5 * (attempt + 1))
+      await assertPrivateDirectory(directory)
+    }
+  }
+}
+
+// Do not inspect document data or call an API that can create the registry or store.
 async function registeredStore(directory, path) {
   if (!directory) return null
-  const registry = await readRegistry(directory)
-  const record = await checkSelection(directory, registry, path)
+  const record = await readSelection(directory, path)
   if (!record) return null
   const identity = await fileIdentity(path)
   if (!sameIdentity(record.fileIdentity, identity)) throw fail('CONFLICT', 'domain-registration-mismatch')
