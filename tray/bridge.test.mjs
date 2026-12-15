@@ -210,3 +210,20 @@ test('MCP controls require an attached ready resident of the selected generation
   assert.equal(await trayAction({ ...input('mcp-on'), generation: '' }, unset.adapters), 'unknown')
   assert.equal(unset.disposed.length, 0)
 })
+
+test('Web settings uses its own launch intent and missing Web assets cannot start a process', async () => {
+  const { adapters, starts } = fixture(() => assert.fail('unexpected CLI'))
+  assert.equal(await trayAction(input('web-settings'), adapters), 'opening-web')
+  assert.deepEqual(starts[0][1].slice(1), ['--web-settings', '--data-dir', dataDir])
+  adapters.isFile = async () => false
+  assert.equal(await trayAction(input('web'), adapters), 'no-web')
+  assert.equal(starts.length, 1)
+})
+
+test('only the initial minimized launch requests a minimized desktop', async () => {
+  const { adapters, starts } = fixture(() => assert.fail('unexpected observation'))
+  for (const intent of ['workbench-minimized', 'workbench', 'settings']) {
+    assert.equal(await trayAction(input(intent), adapters), 'opening')
+  }
+  assert.deepEqual(starts.map(([, args]) => args.includes('--minimized')), [true, false, false])
+})

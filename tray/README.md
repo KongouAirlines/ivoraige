@@ -34,16 +34,29 @@ following commands from the repository root after preparing dependencies and DSH
 npm run build
 node scripts/build-windows-host.mjs --tray
 node --test tray/bridge.test.mjs
-node scripts/tray.mjs --data-dir "%TEMP%\ivoraige-tray-owner"
+node scripts/tray.mjs --tray-only --no-host --data-dir "%LOCALAPPDATA%\ivoraige-tray-owner"
 ```
 
 This development entry reuses the repository's Node runtime/kernel build
 prerequisites. It does not build or install the desktop app. To enable the
-Workbench and Settings entries, add `--desktop-binary "path to a matching
-ivoraige desktop executable"` to the launcher. The desktop launcher needs the
-matching built UI assets; its spawn is not evidence that a window became visible.
-Without a desktop executable these entries are unavailable and no browser opens
-automatically. To use a tray executable outside `dist/tray`, pass `--binary`.
+desktop for Workbench and Settings, add `--desktop-binary "path to a matching
+ivoraige desktop executable"`. The native window needs WebView2 and built Web
+assets. With only Web installed the graphical launcher opens the browser.
+Use `--binary` to select an external tray. The CLI observer stays passive unless
+you request graphical startup. See [launch options and exit behavior](../docs/plan/0.1.x/host-control-guide.md#optional-windows-entries).
+
+For the interactive lifecycle check use an isolated Windows session and a private
+temporary directory. Build the tray as above. In an x64 Developer Command Prompt run
+
+```bat
+cargo build --locked --manifest-path desktop/Cargo.toml
+cl.exe /nologo /std:c++17 /utf-8 /EHsc /MT /W4 /DUNICODE /D_UNICODE test\native\tray-driver.cpp /Fo:dist\tray\driver.obj /link /OUT:dist\tray\driver.exe User32.lib
+node test/native/tray-lifecycle-windows.mjs
+```
+
+The test opens the fixture's menu, holds one loopback translation, checks the
+running count across close and reopen, then exercises the exit choices.
+It uses a private WebView2 profile and removes its own preference key.
 
 `node scripts/tray.mjs --smoke --data-dir "<fresh isolated directory>"` waits for
 `Shell_NotifyIconW(NIM_ADD)`, deletes the icon and checks the native exit code. It

@@ -59,6 +59,33 @@ test('a native view pairs with the selected owner using its existing composition
   await assert.rejects(invalid, error => error.details?.reason === 'owner-config-mismatch')
 })
 
+test('Web settings reuses the configured owner without exposing its credential to the opener', async t => {
+  const defer = createCleanup(t)
+  const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-web-settings-'))
+  defer(() => rm(dataDir, { recursive: true, force: true }))
+  const first = await launchInTest(t, { dataDir, open: false, components: { repository: 'local/fixtures' } })
+  if (!first) return
+  defer(() => first.close())
+  let page
+  const view = await launch({ dataDir, shell: true, settingsOnly: true, opener: async url => {
+    assert.equal(new URL(url).protocol, 'file:')
+    assert.equal(new URL(url).hash, '')
+    page = await readFile(fileURLToPath(url), 'utf8')
+  } })
+  defer(() => view.close())
+  assert.equal(view.reused, true)
+  assert.equal(view.generation, first.generation)
+  const target = new URL(JSON.parse(page.match(/location\.replace\((".+?")\)/)[1]))
+  const credential = new URLSearchParams(target.hash.slice(1)).get('owner')
+  const session = await fetch(first.url + '/api/host/session', { method: 'POST',
+    headers: { Origin: first.url, 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) })
+  assert.equal(session.status, 200)
+  const cookie = session.headers.get('set-cookie').split(';')[0]
+  const entries = await fetch(first.url + '/api/entries', { headers: { Cookie: cookie } })
+  assert.equal((await entries.json()).mcp.enabled, false)
+  assert.ok(page.includes(first.url + '/?view=settings#owner='))
+})
+
 test('a retired environment release source is ignored; explicit fixture composition remains independent', async t => {
   const defer = createCleanup(t)
   const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-repository-'))

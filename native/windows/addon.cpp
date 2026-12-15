@@ -396,6 +396,54 @@ napi_value signalTray(const Args& args) {
   return signalled;
 }
 
+// Only a session-local, fixed preference and a boolean cross this boundary.
+// Keep a slow shell (e.g. the Startup folder) off the host event loop.
+#pragma comment(lib, "User32.lib")
+struct PreferenceWork {
+  std::wstring title;
+  uint32_t field{};
+  bool enabled{};
+  DWORD_PTR bits{};
+  bool failed{};
+  napi_deferred deferred{};
+  napi_async_work work{};
+  static void execute(napi_env, void* data) noexcept {
+    auto& job = *static_cast<PreferenceWork*>(data);
+    const auto target = FindWindowW(L"ivoraige.Tray", job.title.c_str());
+    if (target) job.failed = !SendMessageTimeoutW(target, WM_APP + 7, job.field, job.enabled,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &job.bits) || !job.bits;
+  }
+  static void complete(napi_env env, napi_status status, void* data) noexcept {
+    std::unique_ptr<PreferenceWork> job(static_cast<PreferenceWork*>(data));
+    napi_delete_async_work(env, job->work);
+    try {
+      if (status != napi_ok || job->failed) napi_reject_deferred(env, job->deferred, error(env, ERROR_BUSY));
+      else napi_resolve_deferred(env, job->deferred, number(env, static_cast<DWORD>(job->bits)));
+    } catch (...) { napi_throw_error(env, nullptr, "Windows tray result unavailable"); }
+  }
+};
+
+napi_value trayPreferences(const Args& args) {
+  auto job = std::make_unique<PreferenceWork>();
+  const auto key = args.wide(0);
+  require(key.size() == 64 && key.find_first_not_of(L"0123456789abcdef") == key.npos);
+  job->title = L"ivoraige-" + key;
+  check(napi_get_value_uint32(args.env, args.values[1], &job->field));
+  require(job->field == 0 || (job->field >= 12 && job->field <= 20));
+  job->enabled = args.flag(2);
+  const auto env = args.env;
+  napi_value promise;
+  check(napi_create_promise(env, &job->deferred, &promise));
+  check(napi_create_async_work(env, nullptr, string(env, "ivoraige.tray"), PreferenceWork::execute,
+                               PreferenceWork::complete, job.get(), &job->work));
+  if (napi_queue_async_work(env, job->work) != napi_ok) {
+    napi_delete_async_work(env, job->work);
+    fail(ERROR_BUSY);
+  }
+  job.release();
+  return promise;
+}
+
 napi_value init(napi_env env, napi_value exports) {
   const napi_property_descriptor methods[] = {
     {"files", nullptr, invoke<files>},
@@ -405,6 +453,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"write", nullptr, invoke<start<Action::write>>},
     {"close", nullptr, invoke<closePipe>},
     {"directoryCaseSensitive", nullptr, invoke<directoryCaseSensitive>},
+    {"trayPreferences", nullptr, invoke<trayPreferences>},
     {"signalTray", nullptr, invoke<signalTray>},
     {"watchProcess", nullptr, invoke<watchProcess>},
     {"processExited", nullptr, invoke<processExited>},

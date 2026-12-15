@@ -14,7 +14,7 @@ export async function runDesktop(args, { source = false, stdout = process.stdout
   const options = Object.create(null)
   for (let index = 0; index < args.length;) {
     const name = args[index++]
-    if (name === '--settings' && !options[name]) {
+    if ((name === '--settings' || name === '--minimized') && !options[name]) {
       options[name] = true
       continue
     }
@@ -33,9 +33,13 @@ export async function runDesktop(args, { source = false, stdout = process.stdout
   // The native entry recognizes --settings only as the first argument.
   const nativeArgs = [...(options['--settings'] ? ['--settings'] : []), '--data-dir', dataDir]
   signal?.throwIfAborted()
+  const env = { ...process.env, IVORAIGE_APP_ROOT: appRoot, IVORAIGE_DESKTOP_KEY: key,
+    IVORAIGE_DESKTOP_NODE: process.execPath, IVORAIGE_DESKTOP_APP_ROOT: appRoot }
+  if (options['--minimized'] && !options['--settings']) env.IVORAIGE_DESKTOP_MINIMIZED = '1'
+  else delete env.IVORAIGE_DESKTOP_MINIMIZED
   const result = spawnSync(command, useBinary ? nativeArgs : ['run', '--locked', '--manifest-path', manifest, '--', ...nativeArgs], {
     stdio: 'inherit',
-    env: { ...process.env, IVORAIGE_APP_ROOT: appRoot, IVORAIGE_DESKTOP_KEY: key, IVORAIGE_DESKTOP_NODE: process.execPath, IVORAIGE_DESKTOP_APP_ROOT: appRoot },
+    env,
   })
   if (result.error) console.error(!useBinary && result.error.code === 'ENOENT'
     ? 'The desktop source launcher requires Cargo on PATH.' : result.error.message)

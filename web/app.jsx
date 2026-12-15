@@ -714,6 +714,10 @@ function App({ dataDomainRef, ownerGeneration }) {
     const guardClose = event => {
       if (!guardRef.current.dirty && !guardRef.current.busy && !workspaceDirty.current && !pendingSettingsWrites.current) return
       event.preventDefault()
+      // The desktop asks before destroying a native view. A queued save cannot be discarded.
+      if (event instanceof CustomEvent && event.detail) {
+        event.detail.busy = !!(guardRef.current.busy || pendingSettingsWrites.current)
+      }
       event.returnValue = true
     }
     window.addEventListener('beforeunload', guardClose)
@@ -768,6 +772,7 @@ function App({ dataDomainRef, ownerGeneration }) {
   const redirectingLegacyPlugin = catalogExists.current && canonicalPluginPath(locationState.path) !== locationState.path
   const settingsSurface = settingsOpen && !pluginPage && !redirectingLegacyPlugin ? (
         <SettingsWindow
+          beginSettingsWrite={beginSettingsWrite}
           runtime={settingsRuntime}
           path={locationState.path}
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
@@ -927,6 +932,9 @@ function Pairing() {
 const pairing = <Pairing />
 window.addEventListener('ivoraige:owner-lost', () => { clearOwnerSession(); root.render(pairing) })
 bootstrapOwnerSession().then(result => {
-  if (result.authorized && !settingsOnly) restoreTaskLocation(result.dataDomainRef)
+  if (result.authorized && !settingsOnly) {
+    if (desktopView === 'settings') history.replaceState(history.state, '', '/#/settings')
+    else restoreTaskLocation(result.dataDomainRef)
+  }
   root.render(result.authorized ? <App dataDomainRef={result.dataDomainRef} ownerGeneration={result.generation} /> : pairing)
 })
