@@ -5,6 +5,7 @@ import { mkdtemp, rm, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { attachHost } from '../src/host-bootstrap.mjs'
 import { launch } from '../src/launch.mjs'
 import { runCli } from '../src/cli.mjs'
 import { createCleanup } from './fixtures/cleanup.mjs'
@@ -52,6 +53,37 @@ test('a native view pairs with the selected owner using its existing composition
   assert.match(paired.credential, /^[A-Za-z0-9_-]{43}$/)
   const invalid = launch({ dataDir, pairWindow() {}, components: { repository: 'different/fixtures' } })
   await assert.rejects(invalid, error => error.details?.reason === 'owner-config-mismatch')
+})
+
+test('Web settings reuses the configured owner without enabling MCP or exposing its credential to the opener', async t => {
+  const defer = createCleanup(t)
+  const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-web-settings-'))
+  defer(() => rm(dataDir, { recursive: true, force: true }))
+  const first = await launchInTest(t, { dataDir, open: false, components: { repository: 'local/fixtures' } })
+  if (!first) return
+  defer(() => first.close())
+  let page
+  const view = await launch({ dataDir, shell: true, settingsOnly: true, opener: async url => {
+    assert.equal(new URL(url).protocol, 'file:')
+    assert.equal(new URL(url).hash, '')
+    page = await readFile(fileURLToPath(url), 'utf8')
+  } })
+  defer(() => view.close())
+  assert.equal(view.reused, true)
+  assert.equal(view.generation, first.generation)
+  assert.ok(page.includes(first.url + '/?view=settings#owner='))
+  const remote = await attachHost({ store: join(dataDir, 'store.sqlite') })
+  defer(() => remote.dispose())
+  const read = () => remote.client.request('shellStatus')
+  assert.equal((await read()).mcp.enabled, false)
+  for (const enabled of [true, false]) {
+    await remote.client.request('shellMcp', { enabled })
+    const status = await read()
+    assert.equal(status.generation, first.generation)
+    assert.equal(status.mcp.enabled, enabled)
+    assert.equal(status.running, 0)
+    assert.equal(status.queued, 0)
+  }
 })
 
 test('a retired environment release source is ignored; explicit fixture composition remains independent', async t => {

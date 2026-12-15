@@ -9,9 +9,9 @@ try {
   if (process.stdout.isTTY || fstatSync(1).isFile()) throw new Error('Open the window with npm run desktop.')
   const running = await launch({
     dataDir: args[1],
-    pairWindow: pairing => new Promise((resolve, reject) => {
+    pairWindow: (pairing, generation) => new Promise((resolve, reject) => {
       process.stdout.on('error', reject)
-      process.stdout.end(JSON.stringify(pairing) + '\n', resolve)
+      process.stdout.end(JSON.stringify({ ...pairing, generation }) + '\n', resolve)
     }),
   })
   try { if (!running.reused) await running.whenClosed }

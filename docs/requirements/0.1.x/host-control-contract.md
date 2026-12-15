@@ -257,6 +257,8 @@ A1/A2 的测试可并行设计，合入需保持现有入口可用且不暴露�
 
 ## 10. 这次检查与尚待定案
 
-本次只做静态源码核对、机器 schema/正反例、文档链接与 diff 检查，未运行新的宿主代码、真实跨进程/DSH/Windows 安装测试。执行结果见[设计检查记录](../../plan/0.1.x/evidence/host-control-design.md)。不据此标 D01、D05、P04 或 A 已完成。
+[Windows 托盘切片](../../plan/0.1.x/evidence/tray-lifecycle-0.1.x.md)在本机 Owner 连接上加入只读 `shellStatus` 和明确设置 `shellMcp({enabled})`，只支持当前宿主的 HTTP MCP 运行态。保存值、其他入站服务与完整 H12 验收仍待实现。
+
+原设计检查只做静态源码核对、机器 schema/正反例、文档链接与 diff 检查，未运行新的宿主代码、真实跨进程/DSH/Windows 安装测试。执行结果见[设计检查记录](../../plan/0.1.x/evidence/host-control-design.md)。不据此标 D01、D05、P04 或 A 已完成。
 
 A1 尚需运行验收的包括：§4 已定的 POSIX 私有目录/socket DAC 与 Windows pipe token/DACL 方案；DSH 元数据域及旧版拒写策略；文件身份、刷盘与恢复证据的具体实现。15 秒等待/60 秒凭证是候选值，平台测试可调整但不能减弱上述语义。桌面框架、外部业务授权全套、插件第二包与单文本冻结仍在各自工作包，不阻塞当前设计评审。

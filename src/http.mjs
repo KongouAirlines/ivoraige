@@ -480,7 +480,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
   }
   const address = server.address()
   const actualOrigin = `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`
-  try { if (app.host) app.host.bindHttp(actualOrigin) }
+  try { if (app.host) app.host.bindHttp(actualOrigin, { entryStatus, setMcpEnabled }) }
   catch (error) {
     await new Promise(resolveClose => server.close(() => resolveClose()))
     await mcpEndpoint?.close()

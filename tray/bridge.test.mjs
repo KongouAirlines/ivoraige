@@ -129,3 +129,37 @@ test('stop guards generation and does not replay exit or equate a request with c
   const unbound = fixture(() => assert.fail('Never submit an unbound stop'))
   assert.equal(await trayAction({ ...input('stop'), generation: '' }, unbound.adapters), 'unknown')
 })
+
+test('tray summary uses an existing owner only, and never changes its MCP state', async () => {
+  const requests = []
+  const { adapters, starts } = fixture(() => assert.fail('unexpected CLI'))
+  let disposed = 0
+  adapters.attach = async () => ({ generation, dispose: () => disposed++, client: {
+    attached: state(),
+    async request(action, params) {
+      requests.push([action, params])
+      return { generation, mcp: { available: true, busy: false, enabled: true }, running: 2, queued: 1 }
+    },
+  } })
+  assert.equal(await trayAction(input('summary'), adapters), `ready ${generation} 1 2 1`)
+  assert.deepEqual(requests, [['shellStatus', undefined]])
+  assert.equal(await trayAction({ ...input('mcp-off'), generation: later }, adapters), 'changed')
+  assert.equal(requests.length, 1)
+  assert.equal(await trayAction(input('mcp-off'), adapters), `ready ${generation} 1 2 1`)
+  assert.deepEqual(requests.slice(1), [['shellMcp', { enabled: false }], ['shellStatus', undefined]])
+  assert.equal(disposed, 3)
+  adapters.attach = async () => { throw error('temporary-owner').error }
+  assert.equal(await trayAction(input('summary'), adapters), 'temporary')
+  adapters.isMissing = async () => true
+  assert.equal(await trayAction(input('summary'), adapters), 'absent')
+  assert.equal(starts.length, 0)
+})
+
+test('Web settings uses its own launch intent and missing Web assets cannot start a process', async () => {
+  const { adapters, starts } = fixture(() => assert.fail('unexpected CLI'))
+  assert.equal(await trayAction(input('web-settings'), adapters), 'opening-web')
+  assert.deepEqual(starts[0][1].slice(1), ['--web-settings', '--data-dir', dataDir])
+  adapters.isFile = async () => false
+  assert.equal(await trayAction(input('web'), adapters), 'no-web')
+  assert.equal(starts.length, 1)
+})

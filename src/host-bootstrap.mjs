@@ -163,7 +163,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     }
     throw fail('CONFLICT', 'owner-unreachable')
   }
-  let app, transport, session, httpInfo = null, control
+  let app, transport, session, entryControl, httpInfo = null, control
   const directory = hostRegistryDirectory(registryRoot)
   let shutdownEntries = false, closed = false
   let resolveClosed
@@ -220,6 +220,18 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     app.operationCatalog.setHostControl(control)
     const handleControl = (action, params = {}) => {
       const checked = { ...params, expectedGeneration: generation }
+      if (action === 'shellStatus' || action === 'shellMcp') {
+        const state = control.state(checked)
+        if (!state.acceptingBusiness || !entryControl) throw fail('PRECONDITION_FAILED', 'entry-not-ready')
+        const summary = () => {
+          const tasks = app.records?.listTasks()
+          return { generation, mcp: entryControl.entryStatus().mcp,
+            running: tasks?.filter(t => t.state === 'running').length ?? null,
+            queued: tasks?.filter(t => t.state === 'queued').length ?? null }
+        }
+        if (action === 'shellStatus') return summary()
+        return entryControl.setMcpEnabled(params.enabled).then(() => entryControl.entryStatus())
+      }
       if (action === 'state') return control.state(checked)
       if (action === 'operation') return control.operation(params.operationId, checked)
       if (action === 'drain' || action === 'exit') return control[action](checked)
@@ -231,12 +243,13 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       get session() { return session },
       get info() { return httpInfo },
       handleControl,
-      bindHttp(origin) {
+      bindHttp(origin, entries) {
         if (lifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
         if (!app.events) throw fail('PRECONDITION_FAILED', 'event-bridge-required')
         if (session) throw fail('CONFLICT', 'owner-http-already-bound')
         session = createHostSession({ dataDomainRef: domain.dataDomainRef, generation, lifetime, origin,
           isOwnerHeld: () => control.storeOwnership === 'held' })
+        entryControl = entries
         httpInfo = { url: origin }
         return session
       },

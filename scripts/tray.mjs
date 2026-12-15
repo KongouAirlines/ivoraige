@@ -1,26 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { lstat, realpath, stat } from 'node:fs/promises'
-import { userInfo } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { defaultDataDirectory } from '../src/data-directory.mjs'
+import { realpath, stat } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { shellDomain } from './shell-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const usage = 'Usage: node scripts/tray.mjs [--binary <tray.exe>] [--data-dir <directory>] [--desktop-binary <desktop.exe>] [--smoke]'
-
-async function canonicalDirectory(path) {
-  try {
-    const canonical = await realpath(path)
-    if (!(await stat(canonical)).isDirectory()) throw new Error('--data-dir must be a directory.')
-    return canonical
-  }
-  catch (error) {
-    if (error.code !== 'ENOENT' || dirname(path) === path) throw error
-    try { await lstat(path); throw new Error('--data-dir cannot be a dangling link.') }
-    catch (cause) { if (cause.code !== 'ENOENT') throw cause }
-    return join(await canonicalDirectory(dirname(path)), basename(path))
-  }
-}
+const usage = 'Usage: node scripts/tray.mjs [--binary <tray.exe>] [--data-dir <directory>] [--desktop-binary <desktop.exe>] [--tray-only|--web|--desktop] [--no-host|--host] [--smoke]'
 
 async function executable(path, label) {
   if (!/\.exe$/i.test(path) || !(await stat(path).catch(() => null))?.isFile())
@@ -34,7 +18,7 @@ async function main(args) {
   const options = Object.create(null)
   for (let index = 0; index < args.length; ) {
     const name = args[index++]
-    if (name === '--smoke' && !options[name]) { options[name] = true; continue }
+    if (['--smoke', '--tray-only', '--web', '--desktop', '--no-host', '--host'].includes(name) && !options[name]) { options[name] = true; continue }
     const value = args[index++]
     if (!['--binary', '--data-dir', '--desktop-binary'].includes(name) || name in options ||
         !value || value.startsWith('--')) throw new Error(usage)
@@ -42,11 +26,19 @@ async function main(args) {
   }
   if (options['--smoke'] && !options['--data-dir']) throw new Error('--smoke requires an explicit isolated --data-dir.')
   const binary = await executable(resolve(options['--binary'] ?? join(root, 'dist/tray/ivoraige-tray.exe')), 'Tray')
-  const dataDir = await canonicalDirectory(resolve(options['--data-dir'] ?? defaultDataDirectory()))
-  const desktop = options['--desktop-binary'] ? await executable(resolve(options['--desktop-binary']), 'Desktop') : ''
-  const domain = createHash('sha256').update(userInfo().username).update('\0').update(dataDir.toLowerCase()).digest('hex')
-  const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, domain,
-    options['--smoke'] ? 'smoke' : 'run']
+  const { dataDir, key } = await shellDomain(options['--data-dir'])
+  const web = await stat(join(root, 'dist', 'web', 'index.html')).then(s => s.isFile(), () => false)
+  const installed = join(root, 'dist', 'native', 'ivoraige-desktop.exe')
+  const configured = options['--desktop-binary']
+  // The current native shell also serves the local web build.
+  const desktop = !web ? '' : configured ? await executable(resolve(configured), 'Desktop')
+    : await stat(installed).then(s => s.isFile() ? installed : '', () => '')
+  const initial = ['--web', '--desktop', '--tray-only'].filter(name => options[name])
+  if (initial.length > 1 || (options['--no-host'] && options['--host']) ||
+      (options['--desktop'] && !desktop) || (options['--web'] && !web)) throw new Error(usage)
+  const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, key,
+    options['--smoke'] ? 'smoke' : 'run', web ? 'web' : 'none', initial[0] ?? '',
+    options['--no-host'] ? 'off' : options['--host'] ? 'on' : 'default']
   if (options['--smoke']) {
     const result = spawnSync(binary, nativeArgs, { cwd: root, stdio: 'inherit', windowsHide: true })
     if (result.error) throw result.error
