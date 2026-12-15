@@ -21,7 +21,7 @@ constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT actionDone = WM_APP + 2;
 constexpr UINT_PTR iconRetry = 1;
 enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, web, webSettings,
-  exitAll = 11, preferWeb, trayOnly, autoHost, login, hide, minimize, desktopOnly,
+  enableMcp, disableMcp, exitAll, preferWeb, trayOnly, autoHost, login, hide, minimize, desktopOnly,
   preferDesktop };
 constexpr UINT_PTR delayedStatus = 2;
 
@@ -50,10 +50,11 @@ struct Handle {
 
 struct Tray {
   std::wstring node, bridge, dataDir, desktop;
-  std::wstring generation, key, startup;
+  std::wstring generation, key, startup, summary;
   bool webInstalled = false, preferBrowser = false, iconOnly = false, launchHost = true;
   bool closeToTray = false, minimizeToTray = false, quitDesktopOnly = false;
   bool absent = false;
+  int mcp = -1;
   HANDLE hideEvent = nullptr, minimizeEvent = nullptr;
   const wchar_t* status = L"尚未查询";
   std::shared_ptr<Mailbox> mailbox = std::make_shared<Mailbox>();
@@ -124,8 +125,11 @@ NOTIFYICONDATAW iconData(HWND window, const Tray& tray) {
   icon.uID = 1;
   icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   icon.uCallbackMessage = trayMessage;
-  icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-  StringCchPrintfW(icon.szTip, ARRAYSIZE(icon.szTip), L"ivoraige: %s", tray.busy ? L"处理中" : tray.status);
+  const UINT dpi = GetDpiForWindow(window);
+  icon.hIcon = static_cast<HICON>(LoadImageW(nullptr, IDI_APPLICATION, IMAGE_ICON,
+      GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), LR_SHARED));
+  if (!icon.hIcon) icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+  StringCchPrintfW(icon.szTip, ARRAYSIZE(icon.szTip), L"ivoraige: %s %s", tray.busy ? L"处理中" : tray.status, tray.summary.c_str());
   return icon;
 }
 
@@ -257,12 +261,14 @@ void begin(HWND window, Tray& tray, Menu action) {
     return;
   }
   switch (action) {
-    case refresh: command = L"status"; break;
+    case refresh: command = L"summary"; break;
     case start: command = L"start"; break;
     case settings: command = L"settings"; break;
     case workbench: command = L"workbench"; break;
     case web: command = L"web"; break;
     case webSettings: command = L"web-settings"; break;
+    case enableMcp: command = L"mcp-on"; break;
+    case disableMcp: command = L"mcp-off"; break;
     case autoHost: toggle(window, tray, L"AutoHost", tray.launchHost); return;
     case desktopOnly: toggle(window, tray, L"DesktopOnly", tray.quitDesktopOnly); return;
     case hide: toggle(window, tray, L"Hide", tray.closeToTray, tray.hideEvent); return;
@@ -282,7 +288,7 @@ void begin(HWND window, Tray& tray, Menu action) {
           : action == exitAll
             ? L"关闭桌面窗口、停止当前后台并退出托盘？运行中的任务及其他入口将受影响。"
             : L"停止当前后台？将先关闭桌面窗口，正在运行的任务和其他入口将受影响。托盘保留。")
-          + L"\n\n" + tray.dataDir).c_str(),
+          + L"\n\n" + tray.summary + L"\n" + tray.dataDir).c_str(),
           L"ivoraige", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
       command = L"stop";
       break;
@@ -297,7 +303,7 @@ void begin(HWND window, Tray& tray, Menu action) {
         if (action == exitAll || action == stop) {
           if (!releaseWindows(config)) result.output = "window-busy";
           else if (action == exitAll && config.quitDesktopOnly) result.output = "desktop-closed";
-          else if (config.absent) result.output = callBridge(config, L"status");
+          else if (config.absent) result.output = callBridge(config, L"summary");
           else result.output = callBridge(config, command);
         } else result.output = callBridge(config, command);
       } catch (...) {}
@@ -318,12 +324,20 @@ void complete(HWND window, Tray& tray, const Completion& result) {
   tray.busy = false;
   std::istringstream input(result.output);
   std::string state, gen;
-  input >> state >> gen;
+  int flag = -1, running = -1, queued = -1;
+  input >> state >> gen >> flag >> running >> queued;
   tray.generation.assign(gen.begin(), gen.end());
-  tray.canStop = gen.size() == 36 && (state == "ready" || state == "failed" ||
+  tray.canStop = gen.size() == 36 && (state == "ready" || state == "limited" || state == "failed" ||
                                      state == "draining" || state == "stopping");
   tray.absent = state == "absent" || state == "released";
-  if (state == "ready") tray.status = L"后台可用";
+  tray.mcp = state == "ready" && tray.canStop ? flag : -1;
+  tray.summary.clear();
+  if (state == "ready" || state == "limited") {
+    tray.status = L"后台可用";
+    if (running >= 0 && queued >= 0) {
+      tray.summary = L"运行中 " + std::to_wstring(running) + L" · 排队 " + std::to_wstring(queued);
+    }
+  }
   else if (state == "absent") tray.status = L"无常驻后台";
   else if (state == "temporary") tray.status = L"临时 CLI 正在使用此数据目录";
   else if (state == "starting" || state == "pending-start") tray.status = L"启动中或尚未确认";
@@ -359,6 +373,7 @@ void showMenu(HWND window, Tray& tray) {
   const UINT enabled = tray.busy ? MF_GRAYED : MF_ENABLED;
   const auto view = preferred(tray);
   AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.busy ? L"正在处理…" : tray.status);
+  if (!tray.summary.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.summary.c_str());
   AppendMenuW(menu, MF_STRING | enabled, refresh, L"刷新状态");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   if (view != refresh) {
@@ -370,6 +385,8 @@ void showMenu(HWND window, Tray& tray) {
   } else AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"未找到可用的工作台");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   if (!tray.canStop) AppendMenuW(menu, MF_STRING | enabled, start, L"启动后台");
+  AppendMenuW(menu, MF_STRING | (tray.mcp < 0 ? MF_GRAYED : enabled), tray.mcp == 1 ? disableMcp : enableMcp,
+              tray.mcp < 0 ? L"HTTP MCP · 不可用或状态未知" : tray.mcp == 1 ? L"关闭 HTTP MCP" : L"开启 HTTP MCP");
   if (tray.canStop) AppendMenuW(menu, MF_STRING | enabled, stop, L"停止后台…");
   const auto startup = CreatePopupMenu();
   auto option = [&](HMENU target, Menu id, const wchar_t* title, bool checked) {
@@ -427,6 +444,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     return 0;
   }
   switch (message) {
+    case WM_DPICHANGED: updateIcon(window, *tray); return 0;
     case WM_TIMER:
       if (wp == delayedStatus && !tray->inMenu) { begin(window, *tray, refresh); return 0; }
       if (wp == iconRetry) { installIcon(window, *tray); return 0; }
@@ -463,6 +481,9 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+  // Before creating any HWND, including dialogs. Native popup menus inherit
+  // Per Monitor v2, so Windows does not bitmap-stretch the menu text.
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   int count = 0;
   auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!argv) return 1;

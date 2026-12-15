@@ -76,7 +76,7 @@ async function closed() {
     return !named(list, desktop).length && !named(list, renderer).length && list
   }, 'Desktop or WebView2 still present')
 }
-const ownerState = () => host.client.request('state')
+const summary = () => host.client.request('shellStatus')
 const attach = () => eventually(() => attachHost({ store }).catch(() => null), 'No resident owner')
 let requests = 0, finish
 const model = createServer(async (req, res) => {
@@ -187,6 +187,12 @@ try {
   host = await attach()
   const generation = host.generation
   await menu(1)
+  await menu(9)
+  await eventually(async () => (await summary()).mcp.enabled, 'MCP did not start')
+  await menu(10)
+  await eventually(async () => !(await summary()).mcp.enabled, 'MCP did not stop')
+  assert.equal((await summary()).generation, generation)
+  console.log('HTTP MCP on/off')
   const { taskId } = JSON.parse(execFileSync(process.execPath, ['src/cli.mjs', '--store', store, '--settings-dir', settingsDir,
     '--json', '--no-wait', 'translate', doc.id, '--target-lang', 'zh'], options))
   await eventually(() => finish, 'Model never received translation')
@@ -197,11 +203,11 @@ try {
   const open = measure('translating', snapshot())
   assert.equal(named(open, desktop).length, 1)
   assert.ok(named(open, renderer).length)
-  assert.equal((await host.operations.invoke('getTask', { taskId })).task.state, 'running')
+  assert.equal((await summary()).running, 1)
   await closeWindow()
   const released = measure('closed while running', await closed())
   assert.equal(named(released, tray).length, 1)
-  assert.equal((await host.operations.invoke('getTask', { taskId })).task.state, 'running')
+  assert.equal((await summary()).running, 1)
   finish()
   finish = undefined
   await eventually(async () => (await host.operations.invoke('getTask', { taskId })).task.state === 'succeeded', 'Translation failed')
@@ -214,7 +220,7 @@ try {
   assert.equal(await evaluate('window.__fixtureWindow'), original)
   assert.equal(await focused(), true)
   assert.equal(named(measure('reopened', snapshot()), desktop).length, 1)
-  assert.equal((await ownerState()).generation, generation)
+  assert.equal((await summary()).generation, generation)
   const tasks = await host.operations.invoke('listTasks', {})
   assert.deepEqual(tasks.items.map(task => task.id), [taskId])
   assert.equal(requests, 1)
@@ -245,7 +251,7 @@ try {
   await closed()
   await menu(6)
   await eventually(() => !named(snapshot(), tray).length, 'Tray still running')
-  assert.equal((await ownerState()).generation, generation)
+  assert.equal((await summary()).generation, generation)
   console.log('Tray exited, owner retained')
   await host.dispose()
   host = undefined

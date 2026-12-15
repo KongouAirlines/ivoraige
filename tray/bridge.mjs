@@ -45,8 +45,13 @@ async function missingDirectory(path) {
 }
 
 // Small private pipe protocol. Never return raw paths, errors or credentials to the tray.
+async function resident(dataDir) {
+  const { attachHost } = await import('../src/host-bootstrap.mjs')
+  return attachHost({ store: join(dataDir, 'store.sqlite') })
+}
+
 export async function trayAction({ action, dataDir, desktop = '', generation = '' }, {
-  call = invoke, start = startProcess, isFile = localFile, isMissing = missingDirectory,
+  call = invoke, attach = resident, start = startProcess, isFile = localFile, isMissing = missingDirectory,
   pause = sleep, now = Date.now,
 } = {}) {
   const host = (action, ...args) => call(['host', action, ...args, '--store', join(dataDir, 'store.sqlite'), '--json'])
@@ -63,6 +68,34 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     if (!await isFile(join(root, 'dist/web/index.html'))) return 'no-web'
     await start(process.execPath, [join(root, 'src/launch.mjs'), '--' + action, '--data-dir', dataDir])
     return 'opening-web'
+  }
+  if (['summary', 'mcp-on', 'mcp-off'].includes(action)) {
+    if (await isMissing(dataDir)) return 'absent'
+    let app
+    try {
+      app = await attach(dataDir)
+      if (!uuid.test(app.generation)) return 'unknown'
+      if (action !== 'summary') {
+        if (app.generation !== generation) return 'changed'
+        await app.client.request('shellMcp', { enabled: action === 'mcp-on' })
+      }
+      const state = app.client.attached.state.state
+      if (!phases.has(state)) return 'unknown'
+      if (state !== 'ready') return state + ' ' + app.generation
+      const summary = await app.client.request('shellStatus')
+      if (summary.generation !== app.generation) return 'changed'
+      const mcp = summary.mcp
+      const flag = !mcp?.available || mcp.busy ? -1 : Number(mcp.enabled === true)
+      const count = n => Number.isSafeInteger(n) && n >= 0 ? n : -1
+      return ['ready', app.generation, flag, count(summary.running), count(summary.queued)].join(' ')
+    } catch (error) {
+      const reason = error.details?.reason
+      if (reason === 'owner-absent') return 'absent'
+      if (reason === 'temporary-owner') return 'temporary'
+      if (reason === 'stale-generation') return 'changed'
+      if (app && action === 'summary') return 'limited ' + app.generation
+      return 'unknown'
+    } finally { await app?.dispose() }
   }
   if (action === 'status') {
     // The CLI requires an existing store parent; the tray must also work before

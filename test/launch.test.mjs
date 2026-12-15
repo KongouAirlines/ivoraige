@@ -5,6 +5,7 @@ import { mkdtemp, rm, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { attachHost } from '../src/host-bootstrap.mjs'
 import { launch } from '../src/launch.mjs'
 import { runCli } from '../src/cli.mjs'
 import { createCleanup } from './fixtures/cleanup.mjs'
@@ -54,7 +55,7 @@ test('a native view pairs with the selected owner using its existing composition
   await assert.rejects(invalid, error => error.details?.reason === 'owner-config-mismatch')
 })
 
-test('Web settings reuses the configured owner without exposing its credential to the opener', async t => {
+test('Web settings reuses the configured owner without enabling MCP or exposing its credential to the opener', async t => {
   const defer = createCleanup(t)
   const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-web-settings-'))
   defer(() => rm(dataDir, { recursive: true, force: true }))
@@ -71,6 +72,18 @@ test('Web settings reuses the configured owner without exposing its credential t
   assert.equal(view.reused, true)
   assert.equal(view.generation, first.generation)
   assert.ok(page.includes(first.url + '/?view=settings#owner='))
+  const remote = await attachHost({ store: join(dataDir, 'store.sqlite') })
+  defer(() => remote.dispose())
+  const read = () => remote.client.request('shellStatus')
+  assert.equal((await read()).mcp.enabled, false)
+  for (const enabled of [true, false]) {
+    await remote.client.request('shellMcp', { enabled })
+    const status = await read()
+    assert.equal(status.generation, first.generation)
+    assert.equal(status.mcp.enabled, enabled)
+    assert.equal(status.running, 0)
+    assert.equal(status.queued, 0)
+  }
 })
 
 test('a retired environment release source is ignored; explicit fixture composition remains independent', async t => {

@@ -2,9 +2,9 @@
 
 [跟踪 #126](https://github.com/KongouAirlines/ivoraige/issues/126) · [D01–D05 执行状态](work-packages.md) · [组合路线](desktop-ui-roadmap.md#tauri-3-与组合验收) · [测量协议](desktop.md#可执行的低成本性能验证方案)
 
-Agent 通过 CLI 或 MCP 处理文档时，用户从系统图标查看和控制后台。需要审阅时再打开 Web 或桌面工作台。尚未安装 UI 时保留后台入口并提示工作台不可用。常驻 UI 开销优先于安装体积。
+Agent 通过 CLI 或 MCP 处理文档时，用户从系统图标查看任务、启停服务。需要审阅时再打开 Web 或桌面工作台。尚未安装 UI 时保留后台入口并提示工作台不可用。常驻 UI 开销优先于安装体积。
 
-[Windows 实现与验收](evidence/tray-lifecycle-0.1.x.md)覆盖已构建工作台、托盘和退出。按需安装、自动更新、其他服务及跨平台集成仍属规划。下文记录产品目标、基线和待选方案。Windows、macOS、Linux 都在支持范围内，分平台提交证据。沿用既有 D01–D05、P04 与组件交付工作包，复用现有配对与记录格式。
+[Windows 实现与验收](evidence/tray-lifecycle-0.1.x.md)覆盖已构建工作台、托盘、HTTP MCP 和退出。按需安装、自动更新、其他服务及跨平台集成仍属规划。下文记录产品目标、基线和待选方案。Windows、macOS、Linux 都在支持范围内，分平台提交证据。沿用既有 D01–D05、P04 与组件交付工作包，复用现有配对与记录格式。
 
 ## 启动默认值
 
@@ -21,6 +21,13 @@ Agent 通过 CLI 或 MCP 处理文档时，用户从系统图标查看和控制�
 ## 托盘菜单随 UI 可用性变化
 
 只列出可用工作台。仅托盘或缺少工作台时提供随启后台开关。未安装 UI 时仍可启动、连接或停止后台。
+
+## 后台与服务各自启停
+
+- **后台**显示宿主是否可用，提供启动与受控停止。若尚未启动，服务菜单说明依赖并提供启动后台的入口。不得为查询状态而接管临时 CLI 宿主。
+- **服务**按真实能力列出 HTTP MCP、入站 OpenAI 兼容接口及其他受管服务。各项有自己的启停动作、状态和可用时的连接地址。缺件、切换中、失败、状态未知分别说明。不可用项不能切换，也不复制推测地址或凭据。
+- **隔离**关闭 HTTP MCP 只停该入口，其他服务、共享 HTTP、WebUI 和后台任务继续。stdio 桥接由调用方管理，不能用 HTTP MCP 开关代替其连接状态。入站服务与上游模型连接分开显示。
+- **授权**只接受受信入口的明确操作。按 [D01.H12](../../requirements/0.1.x/host-control-contract.md) 区分当次运行和保存值。`--no-mcp` 只约束初始启动，明确开启可覆盖，打开菜单、开窗、配对和重连都不得暗中开启。以实际运行结果更新菜单，过期的宿主操作不作用于新实例。
 
 ## 从无工作台到关窗
 
@@ -53,6 +60,14 @@ Web 只显示适用选项。桌面关闭策略可选释放、隐藏或询问。�
 | [HTTP 入口查询与 MCP 启停](https://github.com/KongouAirlines/ivoraige/blob/bd02f64cd2659b6d6028208b77590c4eee340f6e/src/http.mjs#L353-L362)已有授权路由，[托盘菜单](https://github.com/KongouAirlines/ivoraige/blob/bd02f64cd2659b6d6028208b77590c4eee340f6e/tray/main.cpp#L210-L236)仍只有宿主级控制 | 托盘还需接入各服务的真实状态和受控操作。不能据此宣称其他服务、一键安装 UI 或自动更新已交付 |
 
 ## 技术调研与建议
+
+### 状态摘要从哪里来
+
+[HostControl.state](https://github.com/KongouAirlines/ivoraige/blob/bd02f64cd2659b6d6028208b77590c4eee340f6e/src/host-control.mjs#L128-L139)提供宿主阶段、所有权与退出操作，无法直接回答运行中有几个任务。[事件快照](https://github.com/KongouAirlines/ivoraige/blob/bd02f64cd2659b6d6028208b77590c4eee340f6e/src/event-state.mjs#L35-L61)包含任务明细和单独的组件任务。[入口状态](https://github.com/KongouAirlines/ivoraige/blob/bd02f64cd2659b6d6028208b77590c4eee340f6e/src/http.mjs#L250-L255)反映 HTTP MCP 端点，并不能说明 stdio 客户端是否连接。三者要分别取证。
+
+1. **先定义显示口径。** 建议运行、排队只计当前数据域已受理的业务任务，组件下载单列。无法获取任务摘要时只报宿主状态。服务明确标注 HTTP MCP，不能由插件已安装推断已开启，也不展示文档名、路径或凭据。
+2. **比较两种更新成本。** 按需查询作为基线，标明上次刷新时间。优先验证有常驻宿主时提供小型摘要、变化时通知、菜单打开时校准的方式。测量长连接和短时辅助进程的成本，避免周期拉取完整任务列表。通知如何传递、谁持有连接待验证，不新增通用本机控制权限。
+3. **处理缺席和换代。** 没有宿主时不能依赖宿主发出第一条通知。验证用户从别处启动服务后托盘如何发现，是否需要额外唤醒。重连按[快照与订阅约束](../../requirements/0.1.x/contracts.md)重新同步，旧摘要失效。[一次性 CLI 拒绝常驻连接](https://github.com/KongouAirlines/ivoraige/blob/bd02f64cd2659b6d6028208b77590c4eee340f6e/src/host-transport.mjs#L558-L564)，首版建议仅提示临时占用或无法确认，精确进度由 CLI 本身提供。普通观察、开窗或重连不更改 MCP 开关。
 
 ### 各平台分别验什么
 

@@ -34,6 +34,8 @@ const actions = {
   operation: shape({ operationId: id }),
   ownerBootstrap: empty,
   transportInfo: empty,
+  shellStatus: empty,
+  shellMcp: shape({ enabled: z.boolean() }),
   prepareForceExit: shape({ operationId: id }),
   forceExit: shape({ operationId: id, challengeId: id, acknowledgeUnknownOutcome: z.literal(true) }),
   business: shape({ method: id, input: z.unknown() }),

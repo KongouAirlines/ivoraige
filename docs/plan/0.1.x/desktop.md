@@ -22,7 +22,7 @@ HostSession/TaskCapabilities/WorkerLifecycle 适配既有 ivoraige.tasks 和 DSH
 | 部分 | 拥有的责任 | 生命周期要求 |
 | --- | --- | --- |
 | 后台 host | 同一数据域唯一内核/SQLite 所有者；装配 DSH jobs、存储、凭据；任务编排、快照、进程监管、事件和资源策略 | UI 不存在时仍可运行任务；无业务任务时不默认预热 Python/GPU 引擎 worker；框架图形 helper 单独归因测量；复用现有服务，不新建另一套任务系统 |
-| 托盘与右键菜单控制层 | 原生图标、打开 UI、启动和退出操作 | 创建菜单不启动渲染器，图标不依赖隐藏网页 |
+| 托盘与右键菜单控制层 | 原生图标、任务摘要、逐服务启停、安装或打开 UI、更新提示及退出操作 | 创建菜单不启动 renderer，图标不依赖隐藏网页。状态更新方式按[摘要需求](desktop-lifecycle.md#状态摘要从哪里来)验证 |
 | 按需 UI | 展示、编辑、导航、草稿日志、连接状态；复用 WebUI | 需要时启动，关闭后销毁拥有的 renderer/webview；不拥有长任务、SQLite 或 Python；重开靠快照恢复 |
 | 可选能力 worker | Python/外部引擎及后代；插件声明 spawn、取消、回收、恢复能力 | 忙时持有任务 lease；空闲到期可停止会话，下次请求重启；回收 session 不能永久关闭整个可复用 client |
 

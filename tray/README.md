@@ -48,7 +48,9 @@ from its signed channel. Ordinary source checkouts have no configured feed.
   Login launch is opt-in via the user's Startup folder. A registered shortcut
   does not guarantee Windows will run it. Remove the entry before moving a
   checkout. Overrides on a single launch are never written to the shortcut.
-- **刷新状态** checks the current owner without starting one.
+- **刷新状态** reads the current task counts and HTTP MCP state. Opening a
+  workbench or settings does not enable MCP. Turning MCP off leaves the host,
+  WebUI and external stdio callers in place.
 - **退出托盘** reveals hidden views and removes the icon. **停止后台** requests
   window release before a generation-bound host shutdown and retains the tray.
   **退出 ivoraige** also exits the tray after confirmed registry release.
