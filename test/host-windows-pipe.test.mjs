@@ -231,7 +231,7 @@ test('Windows preconnect write queue is bounded before native traffic', windows,
 test('Windows native transport uses literal installation paths without spawning a helper', windows, async () => {
   const root = await mkdtemp(join(tmpdir(), "ivoraige [pipe]' 目录-"))
   try {
-    for (const relative of ['src/host-windows-pipe.mjs', 'src/windows-native.mjs', 'src/errors.mjs', 'src/host-permissions.mjs', 'src/host-windows-acl.mjs',
+    for (const relative of ['src/host-windows-pipe.mjs', 'src/windows-native.mjs', 'src/host-artifacts.mjs', 'src/errors.mjs', 'src/host-permissions.mjs', 'src/host-windows-acl.mjs',
       `dist/host/win32-${process.arch}/ivoraige.node`, 'test/fixtures/windows-pipe-shell-free.mjs']) {
       const target = join(root, relative)
       await mkdir(dirname(target), { recursive: true })

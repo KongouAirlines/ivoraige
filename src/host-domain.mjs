@@ -424,6 +424,14 @@ export async function readHostCandidate({ store, registryRoot } = {}) {
   } }
 }
 
+// Only after acquiring the selected store lease. File numbers and creation
+// times can be reused. The DSH identity must still match this registration.
+export async function verifyRetiredStore(record) {
+  const meta = await readMetadataSnapshot(record.canonicalStore)
+  if (!meta || meta.domainId !== record.domainId || meta.registrationId !== record.registrationId)
+    throw fail('CONFLICT', 'domain-registration-mismatch')
+}
+
 export async function findHostDomain({ store, registryRoot, verifyOwner } = {}) {
   const path = await canonicalStorePath(store)
   const dir = await secureDirectory(registryRoot, false)
@@ -440,9 +448,7 @@ export async function findHostDomain({ store, registryRoot, verifyOwner } = {}) 
       catch (error) { if (error.code !== 'CONFLICT') throw error }
       try {
         if (lease) {
-          const meta = await readMetadataSnapshot(path)
-          if (!meta || meta.domainId !== found.domainId || meta.registrationId !== found.registrationId)
-            throw fail('CONFLICT', 'domain-registration-mismatch')
+          await verifyRetiredStore(found)
         } else {
           // Never copy an actively written database to discover its owner.
           // The authenticated generation handshake proves the registration;

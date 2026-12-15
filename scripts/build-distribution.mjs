@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { copyUserDocs, releaseInfo } from './release-docs.mjs'
+import { hostNativeFiles } from '../src/host-artifacts.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
@@ -69,9 +70,10 @@ try {
   for (const name of ['dsh.mjs', 'DSH-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt']) {
     await copyFile(join(root, 'dist', name), join(distDir, name))
   }
-  const addon = 'host/win32-x64/ivoraige.node'
-  await mkdir(dirname(join(distDir, addon)), { recursive: true })
-  await copyFile(join(root, 'dist', addon), join(distDir, addon))
+  const [addon] = hostNativeFiles()
+  const portableAddon = join(appDir, addon)
+  await mkdir(dirname(portableAddon), { recursive: true })
+  await copyFile(join(root, addon), portableAddon)
   await cp(join(root, 'dist', 'web'), join(distDir, 'web'), { recursive: true })
   const source = await copyUserDocs(root, appDir)
 
@@ -139,7 +141,7 @@ try {
     platform: 'win32',
     arch: 'x64',
     format: 'portable-folder-zip',
-    nativeHostSha256: await digest(join(distDir, addon)),
+    nativeHostSha256: await digest(portableAddon),
     runtime: `Node.js ${process.versions.node} bundled as runtime/node.exe; official upstream license at runtime/NODE-LICENSE.txt`,
     nodeVersion,
     nodeSha256: await digest(runtime),

@@ -4,15 +4,16 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { copyUserDocs, licenseNames, releaseInfo, validatePackagedLinks } from './release-docs.mjs'
+import { hostNativeFiles } from '../src/host-artifacts.mjs'
 
 export async function stageNpmPackage(root, stage) {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   // Windows builds carry the exact native binding. Unix builds deliberately
   // produce a POSIX-only package, never a broken Windows installation.
-  const addon = 'dist/host/win32-x64/ivoraige.node'
-  if (process.platform !== 'win32' && manifest.files.includes(addon)) {
+  const excluded = hostNativeFiles().length ? [] : hostNativeFiles({ platform: 'win32', arch: 'x64' })
+  if (excluded.some(file => manifest.files.includes(file))) {
     manifest.os = ['darwin', 'linux']
-    manifest.files = manifest.files.filter(file => file !== addon)
+    manifest.files = manifest.files.filter(file => !excluded.includes(file))
   }
   await mkdir(stage, { recursive: true })
   await writeFile(join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')

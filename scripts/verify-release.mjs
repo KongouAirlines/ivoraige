@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
 import { guideDir, guideNames, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
+import { hostNativeFiles } from '../src/host-artifacts.mjs'
 
-const nativeHost = 'dist/host/win32-x64/ivoraige.node'
+// Verification follows the archive target even on macOS.
+const [nativeHost] = hostNativeFiles({ platform: 'win32', arch: 'x64' })
 async function rebuildHost(root) {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   if (!manifest.files.includes(nativeHost)) return
@@ -144,13 +146,14 @@ export async function verifyRelease(root, tag, evidencePath) {
   if (!['win32', 'darwin'].includes(process.platform)) throw new Error('ZIP release verification requires Windows or macOS bsdtar')
   if (!bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error('Artifact is not a ZIP archive')
   const names = archiveMembers(archive)
+  const portableAddon = `app/${nativeHost}`
   for (const required of ['ivoraige.cmd', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt',
-    'app/dist/host/win32-x64/ivoraige.node', 'app/package.json', 'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs',
+    portableAddon, 'app/package.json', 'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs',
     'app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css']) {
     const member = names.get(required)
     if (!member || member.endsWith('/')) throw new Error(`Release ZIP is missing ${required}`)
   }
-  const nativeDigest = createHash('sha256').update(archived(archive, names, 'app/dist/host/win32-x64/ivoraige.node')).digest('hex')
+  const nativeDigest = createHash('sha256').update(archived(archive, names, portableAddon)).digest('hex')
   if (nativeDigest !== evidence.nativeHostSha256) throw new Error('Release ZIP host binding differs from build evidence')
   const rebuilt = await rebuildHost(root)
   if (rebuilt && createHash('sha256').update(rebuilt).digest('hex') !== nativeDigest)
