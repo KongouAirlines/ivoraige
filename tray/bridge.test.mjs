@@ -10,7 +10,7 @@ const later = '7dd847a0-595c-4f30-a145-35d5de4e8d54'
 const operationId = '4d5058dc-cd12-496c-94af-f113b05e0bf2'
 const absent = error('owner-absent')
 const envelope = (details) => ({ interfaceVersion: 'HostControl@1', ...details })
-const state = (phase = 'ready', current = generation) => envelope({ state: { state: phase, generation: current } })
+const state = (phase = 'ready', current = generation) => envelope({ state: { state: phase, generation: current, lifetime: 'resident' } })
 const accepted = envelope({ accepted: true, operationId, generation })
 const operation = (status = 'pending') => envelope({ operation: { operationId, generation, status } })
 const input = (action) => ({ action, dataDir, desktop, generation })
@@ -145,7 +145,7 @@ test('tray summary uses an existing owner only, and never changes its MCP state'
   assert.deepEqual(requests, [['shellStatus', undefined]])
   assert.equal(await trayAction({ ...input('mcp-off'), generation: later }, adapters), 'changed')
   assert.equal(requests.length, 1)
-  assert.equal(await trayAction(input('mcp-off'), adapters), `ready ${generation} 1 2 1`)
+  assert.equal(await trayAction(input('mcp-off'), adapters), `mcp-failed ${generation} 1 2 1`)
   assert.deepEqual(requests.slice(1), [['shellMcp', { enabled: false }], ['shellStatus', undefined]])
   assert.equal(disposed, 3)
   adapters.attach = async () => { throw error('temporary-owner').error }
@@ -162,4 +162,50 @@ test('Web settings uses its own launch intent and missing Web assets cannot star
   adapters.isFile = async () => false
   assert.equal(await trayAction(input('web'), adapters), 'no-web')
   assert.equal(starts.length, 1)
+})
+
+test('only verified resident state can drive an action, and the pipe never carries task details', async () => {
+  const { adapters, starts } = fixture(() => assert.fail('unexpected CLI'))
+  const calls = []
+  let phase = 'draining'
+  let summary = { generation, running: null, queued: 2 ** 32, document: 'private.txt', mcp: {} }
+  adapters.attach = async () => ({ generation, dispose() {}, client: {
+    attached: { ...state(phase), ownerProcess: { pid: 8123 } },
+    async request(action) {
+      calls.push(action)
+      if (action === 'shellMcp') throw new Error('uncertain')
+      return summary
+    },
+  } })
+  assert.equal(await trayAction(input('mcp-on'), adapters), 'draining ' + generation)
+  assert.deepEqual(calls, [])
+  phase = 'ready'
+  assert.equal(await trayAction(input('summary'), adapters), 'ready ' + generation + ' -1 -1 -1 8123')
+  summary = { generation, running: 1, queued: 0, mcp: { available: true, enabled: false, busy: false } }
+  assert.equal(await trayAction(input('mcp-on'), adapters), 'mcp-failed ' + generation + ' 0 1 0 8123')
+  assert.deepEqual(calls, ['shellStatus', 'shellMcp', 'shellStatus'])
+  summary.mcp.busy = true
+  assert.equal(await trayAction(input('summary'), adapters), 'ready ' + generation + ' -3 1 0 8123')
+  summary.mcp.available = false
+  assert.equal(await trayAction(input('summary'), adapters), 'ready ' + generation + ' -2 1 0 8123')
+  summary.generation = later
+  assert.equal(await trayAction(input('summary'), adapters), 'changed')
+  adapters.attach = async () => { throw error('owner-absent').error }
+  assert.equal(await trayAction(input('summary'), adapters), 'absent')
+  assert.deepEqual(starts, [])
+})
+
+test('a temporary or unverified owner cannot supply resident status or trigger a launch', async () => {
+  for (const [lifetime, expected] of [['ephemeral', 'temporary'], [undefined, 'unknown']]) {
+    const reply = state()
+    reply.state.lifetime = lifetime
+    const { adapters, starts } = fixture(() => reply)
+    adapters.attach = async () => ({ generation, dispose() {}, client: {
+      attached: reply, request() { assert.fail('unexpected command') },
+    } })
+    for (const action of ['status', 'start', 'summary', 'mcp-on']) {
+      assert.equal(await trayAction(input(action), adapters), expected)
+    }
+    assert.deepEqual(starts, [])
+  }
 })

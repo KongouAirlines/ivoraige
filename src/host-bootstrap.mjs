@@ -1,5 +1,5 @@
 import './runtime.mjs'
-import { desktopPreferences } from './desktop-preferences.mjs'
+import { desktopPreferences, shellKey } from './desktop-preferences.mjs'
 import { randomUUID, createHash } from 'node:crypto'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -167,10 +167,16 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
   let app, transport, session, entryControl, httpInfo = null, control
   const directory = hostRegistryDirectory(registryRoot)
   let shutdownEntries = false, closed = false
+  let trayKey, detachCounts
+  const signalTray = () => {
+    // A notification failure must not change the result of a service action.
+    if (trayKey) try { transport?.signalTray(trayKey) } catch { /* refresh on demand */ }
+  }
   let resolveClosed
   const whenClosed = new Promise(done => { resolveClosed = done })
   const closeEntries = async () => {
     if (shutdownEntries) return
+    detachCounts?.()
     await app?.ctx.get('ivoraige.httpEntry')?.close()
     await app?.ctx.get('ivoraige.mcpEntry')?.close()
     await app?.ctx.get('ivoraige.cliEntry')?.close()
@@ -188,6 +194,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
           app.resources?.stopAccepting()
         }
         app.events?.publish('host.changed', { ownerOnly: true })
+        signalTray()
       },
       stages: {
         gate() {
@@ -208,7 +215,10 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
           await app.disposeStorage()
         },
         releaseStore: () => domain.storeLease.release(),
-        async cleanupDiscovery() { await transport?.cleanupDiscovery() },
+        async cleanupDiscovery() {
+          await transport?.cleanupDiscovery()
+          signalTray()
+        },
         async closeControl() {
           await transport?.finalize(control.finalizationReceipt())
           await transport?.close()
@@ -224,14 +234,15 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       if (action === 'shellStatus' || action === 'shellMcp') {
         const state = control.state(checked)
         if (!state.acceptingBusiness || !entryControl) throw fail('PRECONDITION_FAILED', 'entry-not-ready')
-        const summary = () => {
-          const tasks = app.records?.listTasks()
-          return { generation, mcp: entryControl.entryStatus().mcp,
-            running: tasks?.filter(t => t.state === 'running').length ?? null,
-            queued: tasks?.filter(t => t.state === 'queued').length ?? null }
+        const service = () => {
+          const { available, busy, enabled } = entryControl.entryStatus().mcp
+          return { available, busy, enabled }
         }
-        if (action === 'shellStatus') return summary()
-        return entryControl.setMcpEnabled(params.enabled).then(() => entryControl.entryStatus())
+        if (action === 'shellStatus') {
+          const counts = app.records?.activeTaskCounts()
+          return { generation, mcp: service(), running: counts?.running ?? null, queued: counts?.queued ?? null }
+        }
+        return entryControl.setMcpEnabled(params.enabled).then(() => ({ mcp: service() }))
       }
       if (action === 'state') return control.state(checked)
       if (action === 'operation') return control.operation(params.operationId, checked)
@@ -246,6 +257,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       get session() { return session },
       get info() { return httpInfo },
       handleControl,
+      signalTray,
       bindHttp(origin, entries) {
         if (lifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
         if (!app.events) throw fail('PRECONDITION_FAILED', 'event-bridge-required')
@@ -254,6 +266,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
           isOwnerHeld: () => control.storeOwnership === 'held' })
         entryControl = entries
         httpInfo = { url: origin }
+        signalTray()
         return session
       },
       browserBootstrap() {
@@ -294,6 +307,18 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       },
     })
     await transport.start()
+    if (process.platform === 'win32' && lifetime === 'resident' && basename(domain.canonicalStore) === 'store.sqlite') {
+      try { trayKey = shellKey(dirname(domain.canonicalStore)) } catch { /* optional session identity */ }
+      if (trayKey && app.records) {
+        let last = app.records.activeTaskCounts()
+        detachCounts = app.ctx.on('domain/changed', change => {
+          if (change.domain !== 'ivoraige_records' || !['documents', 'imports'].includes(change.table)) return
+          const counts = app.records.activeTaskCounts()
+          if (counts.running !== last.running || counts.queued !== last.queued) signalTray()
+          last = counts
+        })
+      }
+    }
     control.ready()
     return app
   } catch (error) {

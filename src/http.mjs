@@ -270,7 +270,10 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         mcpEndpoint = undefined
         await previous.close()
       }
-    } finally { mcpChanging = false }
+    } finally {
+      mcpChanging = false
+      app.host?.signalTray?.()
+    }
   }
   const activeEvents = new Set()
   const controllers = new Set()

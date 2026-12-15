@@ -83,6 +83,18 @@ test('Web settings reuses the configured owner without enabling MCP or exposing 
   const remote = await attachHost({ store: join(dataDir, 'store.sqlite') })
   defer(() => remote.dispose())
   const read = () => remote.client.request('shellStatus')
+  const records = first.app.records
+  const item = await records.createImportTask('private name.txt')
+  const original = records.listTasks
+  records.listTasks = () => { throw new Error('shell must not materialize task history') }
+  try {
+    const queued = await read()
+    assert.deepEqual(queued, { generation: first.generation, running: 0, queued: 1,
+      mcp: { available: true, busy: false, enabled: false } })
+    await records.updateTask(item.id, task => ({ ...task, state: 'running' }))
+    assert.equal((await read()).running, 1)
+    await records.updateTask(item.id, task => ({ ...task, state: 'canceled' }))
+  } finally { records.listTasks = original }
   assert.equal((await read()).mcp.enabled, false)
   for (const enabled of [true, false]) {
     await remote.client.request('shellMcp', { enabled })

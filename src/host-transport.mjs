@@ -453,7 +453,8 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
     try { await closing } finally { closing = undefined }
   }
 
-  return { start, cleanupDiscovery, finalize, close, get record() { return record } }
+  return { start, cleanupDiscovery, finalize, close, signalTray: key => server?.signalTray?.(key),
+    get record() { return record } }
 }
 
 export async function dispatchHostAction(socket, frame, { dataDomainRef, generation, capability,

@@ -59,7 +59,8 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     const reply = await host('state')
     if (reply?.error?.details?.reason === 'owner-absent') return { result: 'absent' }
     const state = reply?.state
-    if (reply?.interfaceVersion !== version || !state || typeof state.generation !== 'string' ||
+    if (reply?.error?.details?.reason === 'temporary-owner' || state?.lifetime === 'ephemeral') return { result: 'temporary' }
+    if (reply?.interfaceVersion !== version || state?.lifetime !== 'resident' || typeof state.generation !== 'string' ||
         !uuid.test(state.generation) || !phases.has(state.state)) return { result: 'unknown' }
     return { result: state.state, generation: state.generation }
   }
@@ -75,25 +76,34 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     try {
       app = await attach(dataDir)
       if (!uuid.test(app.generation)) return 'unknown'
+      const { state, ownerProcess } = app.client.attached
+      if (state?.lifetime === 'ephemeral') return 'temporary'
+      if (state?.lifetime !== 'resident' || !phases.has(state.state) || state.generation !== app.generation) return 'unknown'
+      if (state.state !== 'ready') return state.state + ' ' + app.generation
       if (action !== 'summary') {
         if (app.generation !== generation) return 'changed'
-        await app.client.request('shellMcp', { enabled: action === 'mcp-on' })
+        try { await app.client.request('shellMcp', { enabled: action === 'mcp-on' }) }
+        catch (error) {
+          if (error.details?.reason === 'stale-generation') return 'changed'
+          // Never replay a toggle. Read back the actual state after an uncertain result.
+        }
       }
-      const state = app.client.attached.state.state
-      if (!phases.has(state)) return 'unknown'
-      if (state !== 'ready') return state + ' ' + app.generation
       const summary = await app.client.request('shellStatus')
       if (summary.generation !== app.generation) return 'changed'
       const mcp = summary.mcp
-      const flag = !mcp?.available || mcp.busy ? -1 : Number(mcp.enabled === true)
-      const count = n => Number.isSafeInteger(n) && n >= 0 ? n : -1
-      return ['ready', app.generation, flag, count(summary.running), count(summary.queued)].join(' ')
+      const flag = mcp?.available === false ? -2 : mcp?.busy === true ? -3 :
+        mcp?.available === true && mcp.busy === false && typeof mcp.enabled === 'boolean' ? Number(mcp.enabled) : -1
+      const count = n => Number.isSafeInteger(n) && n >= 0 && n <= 0x7fffffff ? n : -1
+      const pid = count(ownerProcess?.pid)
+      const mismatch = action !== 'summary' && flag !== Number(action === 'mcp-on')
+      return [mismatch ? 'mcp-failed' : 'ready', app.generation, flag, count(summary.running),
+        count(summary.queued), ...(pid > 0 ? [pid] : [])].join(' ')
     } catch (error) {
       const reason = error.details?.reason
       if (reason === 'owner-absent') return 'absent'
       if (reason === 'temporary-owner') return 'temporary'
       if (reason === 'stale-generation') return 'changed'
-      if (app && action === 'summary') return 'limited ' + app.generation
+      if (app && uuid.test(app.generation) && action === 'summary') return 'limited ' + app.generation
       return 'unknown'
     } finally { await app?.dispose() }
   }
@@ -107,12 +117,14 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   }
   if (action === 'start') {
     const initial = await isMissing(dataDir) ? { result: 'absent' } : await readState()
+    if (initial.result === 'temporary') return 'temporary'
     if (initial.result !== 'absent') return initial.generation ? `${initial.result} ${initial.generation}` : 'unknown'
     const launchFailed = await start(process.execPath, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
     const until = now() + 12_000
     do {
       await pause(400)
       const state = await isMissing(dataDir) ? { result: 'absent' } : await readState()
+      if (state.result === 'temporary') return 'temporary'
       if (state.result === 'ready') return `ready ${state.generation}`
       if (launchFailed?.() || state.result === 'failed') return 'start-failed'
       if (state.result === 'unknown') return 'unknown'

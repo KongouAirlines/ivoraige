@@ -235,6 +235,12 @@ class PipeServer extends EventEmitter {
     this.on('error', () => {})
     this.on('connection', onConnection)
   }
+  signalTray(key) {
+    // Hints are lossy. Do not start a broker or back up the control channel.
+    if (!this.closed && !this.closing && this.owner?.ready && !this.owner.stopped &&
+        this.owner.child.stdin.writableLength < 65536)
+      this.owner.send({ type: 'trayChanged', id: this.id, key })
+  }
   listen(address, callback) {
     this.owner = getBroker()
     this.owner.add(this)

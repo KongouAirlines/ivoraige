@@ -286,6 +286,17 @@ public static class HostPipe {
                         listener.Accept();
                     } catch { Send(new { type = "error", id = id }); }
                 } else if (type == "connect") Connect(id, Text(message, "address"));
+                else if (type == "trayChanged") {
+                    // A wake-up only. Never create an event, send data or wait on a tray.
+                    string key = Text(message, "key");
+                    if (!Listeners.ContainsKey(id) || !System.Text.RegularExpressions.Regex.IsMatch(key, @"^[0-9a-f]{64}$")) continue;
+                    try {
+                        using (var changed = EventWaitHandle.OpenExisting(@"Local\ivoraige-tray-changed-" + key, EventWaitHandleRights.Modify))
+                            changed.Set();
+                    } catch (WaitHandleCannotBeOpenedException) { }
+                      catch (UnauthorizedAccessException) { }
+                      catch (IOException) { }
+                }
                 else if (type == "closeServer") {
                     Listener listener; if (Listeners.TryGetValue(id, out listener)) listener.Close();
                     Send(new { type = "serverClosed", id = id });
