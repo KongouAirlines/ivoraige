@@ -136,8 +136,9 @@ test('project term libraries keep multi-selection order and reject a stale windo
   assert.equal(checkbox(doc, 'Library A').checked, true, 'local edit must remain')
   assert.equal(checkbox(doc, 'Library B').checked, false, 'stale edits are not replaced implicitly')
   button(doc, 'Reload selected libraries').click()
-  await until(() => checkbox(doc, 'Library B').checked, 'explicit reload did not update the selection')
-  assert.equal(checkbox(doc, 'Library A').checked, false)
+  await until(() => !doc.querySelector('.project-terms fieldset').disabled &&
+    checkbox(doc, 'Library A')?.checked === false && checkbox(doc, 'Library B')?.checked === true,
+  'explicit reload did not complete with the new selection')
 })
 
 test('bilingual candidates retain source scope and require review before use; save does not attach', async t => {
