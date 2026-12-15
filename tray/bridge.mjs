@@ -40,7 +40,9 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   if (action === 'status') return readState(5000)
   if (action === 'start') {
     const initial = await readState(5000)
-    if (initial !== 'absent') return initial
+    // A temporary marker can outlive a crashed command. Only an explicit
+    // launch may test the real lock. An unverifiable resident stays unknown.
+    if (initial !== 'absent' && initial !== 'temporary') return initial
     const launchFailed = await start(process.execPath, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
     const until = now() + 12_000
     while (now() < until) {
@@ -48,8 +50,8 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
       if (now() >= until) break
       const state = await readState(Math.min(2000, until - now()))
       if (state.startsWith('ready ')) return state
+      if (state === 'temporary' && launchFailed?.()) return state
       if (launchFailed?.() || state.startsWith('failed ')) return 'start-failed'
-      if (state === 'temporary') return state
       // A just-starting owner can have a pending registration. Never spawn
       // again when a query times out, even if the owner has not published yet.
     }

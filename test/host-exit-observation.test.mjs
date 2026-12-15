@@ -43,6 +43,14 @@ test('an absent, malformed or unrelated receipt cannot confirm cleanup', async (
     wire({ ...receipt, requestId: 'req-2' }), wire({ ...receipt, storeOwnership: 'held' }),
     wire({ ...receipt, type: 'other' }), wire({ ...receipt, unexpected: true })]) {
     assert.deepEqual(await exchange([wire(acceptance) + suffix]), unknown)
+    assert.deepEqual(await exchange([wire(acceptance), suffix]), unknown)
+  }
+})
+
+test('an extra frame or trailing byte in a later read invalidates the receipt', async () => {
+  for (const extra of ['x', '\n', wire(receipt)]) {
+    assert.deepEqual(await exchange([wire(acceptance), wire(receipt), extra]), unknown)
+    assert.deepEqual(await exchange([wire(acceptance) + wire(receipt), extra]), unknown)
   }
 })
 

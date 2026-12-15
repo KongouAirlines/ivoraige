@@ -58,13 +58,12 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
   // A stopped owner can reopen with changed runtime options; live attach still
   // compares the full binding and cannot silently switch the existing writer.
   const persistentBinding = persistentHostBinding(binding)
-  let domain
-  try { domain = await createHostDomain({ store, ownerConfigBinding: persistentBinding, registryRoot },
-    { prepareStore: inspectRetentionDomain }) }
-  catch (error) {
-    if (!attach || error.code !== 'CONFLICT' || error.details?.reason) throw error
-    // A racing creator may hold the store before it publishes discovery.
-    // Never create a second context while waiting for its authenticated IPC.
+  // Only defer contention on the initial ownership transaction. Nothing
+  // after opening DSH, taking a migration lease, or composing may be replayed.
+  const claim = () => createHostDomain({ store, ownerConfigBinding: persistentBinding, registryRoot },
+    { prepareStore: inspectRetentionDomain, deferBusy: attach })
+  let domain = await claim()
+  if (!domain) {
     const deadline = performance.now() + 5000
     while (performance.now() < deadline) {
       await new Promise(done => setTimeout(done, 50))
@@ -72,12 +71,15 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       if (timeoutMs <= 0) break
       try { return await attachHost({ ...attachment, timeoutMs }) }
       catch (cause) {
-        if (cause.details?.reason === 'temporary-owner' || cause.details?.reason === 'owner-config-mismatch') throw cause
         if (!['owner-absent', 'owner-unreachable', 'registry-intent-pending'].includes(cause.details?.reason) &&
             !['ENOENT', 'ECONNREFUSED'].includes(cause.code)) throw cause
+        // A release probe, an interrupted creator, or a maintenance lease
+        // publishes no endpoint. Explicit starts can compete for the actual
+        // lock again. A failed attach is never proof that the lock is free.
+        if (performance.now() < deadline && (domain = await claim())) break
       }
     }
-    throw fail('CONFLICT', 'owner-unreachable')
+    if (!domain) throw fail('CONFLICT', 'owner-unreachable')
   }
   let app, transport, session, httpInfo = null, control
   const directory = hostRegistryDirectory(registryRoot)

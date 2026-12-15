@@ -474,7 +474,7 @@ export async function findHostDomain({ store, registryRoot, verifyOwner } = {}) 
 
 // Return an already-held StoreLock lease. The caller must retain it until all
 // writers are disposed; it is never acquired from an arbitrary caller object.
-export async function createHostDomain({ store, ownerConfigBinding, registryRoot, verifySourceRetired } = {}, { prepareStore } = {}) {
+export async function createHostDomain({ store, ownerConfigBinding, registryRoot, verifySourceRetired } = {}, { prepareStore, deferBusy = false } = {}) {
   if (!store || typeof store !== 'string') throw fail('INVALID_ARGUMENT', 'invalid-store')
   const path = await canonicalStorePath(store)
   const binding = bindingDigest(ownerConfigBinding)
@@ -487,7 +487,8 @@ export async function createHostDomain({ store, ownerConfigBinding, registryRoot
     await ensureIntentLayout(dir, registry)
     const intent = await readIntent(dir, path)
     await assertSourceNotMigrating(dir, path)
-    storeLease = await acquireStoreLock(path)
+    storeLease = await acquireStoreLock(path, { deferBusy })
+    if (!storeLease) return null
     // Existing store compatibility is checked under the lease before adding
     // host metadata. The application supplies its pinned Records gate here.
     await prepareStore?.(path)

@@ -25,7 +25,7 @@ export async function canonicalStorePath(store) {
 // (including NFS/SMB) are outside this guarantee; keep stores on local disks.
 // This sidecar is ownership coordination only. DSH owns the application database
 // and all records. Never unlink the sidecar while an owner may still be running.
-export async function acquireStoreLock(store) {
+export async function acquireStoreLock(store, { deferBusy = false, beforeAcquire } = {}) {
   const path = await canonicalStorePath(store)
   try {
     if ((await stat(path)).nlink > 1) {
@@ -37,6 +37,9 @@ export async function acquireStoreLock(store) {
     if (error.code !== 'ENOENT') throw error
   }
   const { DatabaseSync } = await import('node:sqlite')
+  // Run cancellation checks after asynchronous path resolution and imports,
+  // immediately before opening (and potentially creating) the sidecar.
+  beforeAcquire?.()
   const lockPath = `${path}.owner.sqlite`
   let db
   try {
@@ -48,6 +51,7 @@ export async function acquireStoreLock(store) {
     const sqliteCode = Number.isInteger(error.errcode) ? error.errcode & 0xff : undefined
     if (sqliteCode === 5 || sqliteCode === 6 ||
         (sqliteCode === undefined && error.message?.includes('database is locked'))) {
+      if (deferBusy) return null
       throw new KernelError('CONFLICT',
         `Store is already open by another process: ${path}. CLI commands attach through the same --store; --url only verifies its HTTP origin. Close the owner first if attachment is unavailable.`,
         { store: path })

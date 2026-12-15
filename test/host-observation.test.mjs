@@ -215,3 +215,53 @@ test('a verified replacement can own the same store while the previous process f
       await next?.dispose()
     }
   })
+
+test('an explicit restart can take ownership after a release probe briefly won the store lock',
+  { timeout: 30_000 }, async t => {
+    const f = await fixture(t)
+    await mkdir(dirname(f.store))
+    const options = { store: f.store, registryRoot: f.registryRoot }
+    const previous = await startHost(options)
+    await previous.dispose()
+    const probe = await acquireStoreLock(f.store)
+    // Release only after SQLite really refused the new opener, before any
+    // transport is published. A release probe has no endpoint to attach to.
+    const { DatabaseSync } = await import('node:sqlite')
+    const execute = DatabaseSync.prototype.exec
+    let blocked = false
+    t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      try { return execute.call(this, sql) }
+      catch (error) {
+        if (!blocked && sql === 'BEGIN IMMEDIATE' && [5, 6].includes(error.errcode & 0xff)) {
+          blocked = true
+          probe.release()
+        }
+        throw error
+      }
+    })
+    let next
+    try {
+      next = await startHost(options)
+      assert.equal(blocked, true)
+      assert.equal(next.reused, false)
+      assert.notEqual(next.generation, previous.generation)
+      assert.deepEqual(await observeHost(options), { status: 'ready', generation: next.generation })
+    } finally { probe.release(); await next?.dispose() }
+  })
+
+test('a cancelled preflight cannot open the owner sidecar and a delayed timer cannot revive discovery', async t => {
+  const f = await fixture(t)
+  await mkdir(dirname(f.store))
+  const stop = new AbortController()
+  const pending = acquireStoreLock(f.store, { beforeAcquire: () => stop.signal.throwIfAborted() })
+  stop.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.deepEqual(await readdir(dirname(f.store)), [])
+  const now = performance.now()
+  let skew = 0
+  t.mock.method(performance, 'now', () => now + skew)
+  await assert.rejects(withDiscoveryDeadline({ timeoutMs: 500 }, async () => {
+    skew = 1000
+    return 'late'
+  }), { details: { reason: 'owner-unreachable' } })
+})

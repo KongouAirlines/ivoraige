@@ -45,7 +45,7 @@ test('status uses the selected store and distinguishes absent, starting, and unv
   }
 })
 
-test('explicit start requests Owner without a renderer only when no owner is registered', async () => {
+test('explicit start requests an owner without a renderer and never retries an unknown resident', async () => {
   const ready = fixture((_, n) => n === 1 ? absent : state())
   assert.equal(await trayAction(input('start'), ready.adapters), `ready ${generation}`)
   assert.equal(ready.starts.length, 1)
@@ -62,6 +62,16 @@ test('explicit start requests Owner without a renderer only when no owner is reg
   assert.equal(await trayAction(input('start'), slow.adapters), 'pending-start')
   assert.equal(slow.elapsed(), 12_000)
   assert.equal(slow.starts.length, 1)
+})
+
+test('explicit start allows the real owner lock to arbitrate a stale temporary marker', async () => {
+  const temporary = { status: 'temporary' }
+  const stale = fixture((_, n) => n <= 2 ? temporary : state())
+  assert.equal(await trayAction(input('start'), stale.adapters), `ready ${generation}`)
+  assert.equal(stale.starts.length, 1)
+  const live = fixture(() => temporary)
+  live.adapters.start = async () => () => true
+  assert.equal(await trayAction(input('start'), live.adapters), 'temporary')
 })
 
 test('first-run tray can observe and start without a precreated data directory', async () => {

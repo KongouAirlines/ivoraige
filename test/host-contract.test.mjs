@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { Duplex } from 'node:stream'
 import Ajv2020 from 'ajv/dist/2020.js'
 import { createHostSession } from '../src/host-session.mjs'
-import { dispatchHostAction, formatHostFailure } from '../src/host-transport.mjs'
+import { dispatchHostAction, formatHostFailure, validateHostAttach, validateHostRequest } from '../src/host-transport.mjs'
 
 const base = new URL('../docs/requirements/0.1.x/', import.meta.url)
 const schema = JSON.parse(await readFile(new URL('schemas/host-control-v1.schema.json', base), 'utf8'))
@@ -26,6 +26,63 @@ test('HostControl design fixtures validate under the checked-in Draft 2020-12 sc
     }
   }
   assert.ok(cases.length >= 100, 'fixture coverage unexpectedly dropped')
+})
+
+test('only a minor 0 OwnerIPC exit may supply the optional expected process nonce', () => {
+  const ownerRequest = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCRequest`)
+  const httpRequest = ajv.getSchema(`${schema.$id}#/$defs/exitRequest`)
+  const exit = cases.find(item => item.id === 'ipc-exit').instance
+  assert.equal(ownerRequest(exit), true)
+  assert.equal(httpRequest(exit), true)
+  for (const { instance } of cases.filter(item => item.definition === 'OwnerIPCRequest' && item.valid)) {
+    const request = { ...instance, expectedProcess: 'process-1' }
+    assert.equal(ownerRequest(request), request.action === 'exit', ajv.errorsText(ownerRequest.errors))
+    if (request.action === 'exit') assert.equal(validateHostRequest(request).expectedProcess, 'process-1')
+    else {
+      const parse = request.action === 'attach' ? validateHostAttach : validateHostRequest
+      assert.throws(() => parse(request), { code: 'INVALID_ARGUMENT' })
+    }
+  }
+  assert.equal(httpRequest({ ...exit, expectedProcess: 'process-1' }), false)
+  for (const expectedProcess of ['', null, 1, 'process 1', 'x'.repeat(129)]) {
+    const request = { ...exit, expectedProcess }
+    assert.equal(ownerRequest(request), false)
+    assert.throws(() => validateHostRequest(request), { code: 'INVALID_ARGUMENT' })
+  }
+})
+
+test('OwnerIPC attach and the request-bound exit replies describe both minor 0 paths', () => {
+  const validate = definition => ajv.getSchema(`${schema.$id}#/$defs/${definition}`)
+  const { reused, dataDomainRef, generation, supportedMinors, state } =
+    cases.find(item => item.id === 'attach-existing').instance
+  const legacyAttach = { reused, dataDomainRef, generation, supportedMinors, state }
+  const ownerProcess = { pid: 1234, runtimeStartTimeMs: 1_780_000_000_000,
+    nonce: '12345678-9abc-4def-8abc-123456789abc' }
+  const attached = { ...legacyAttach, ownerProcess, exitObservation: 1 }
+  const attachResult = validate('OwnerIPCAttachResult')
+  assert.equal(attachResult(legacyAttach), true)
+  assert.equal(attachResult(attached), true, ajv.errorsText(attachResult.errors))
+  assert.equal(attachResult({ ...legacyAttach, exitObservation: 1 }), false)
+  assert.equal(attachResult({ ...attached, exitObservation: 2 }), false)
+  assert.equal(attachResult({ ...attached, ownerProcess: { ...ownerProcess, nonce: 'bad' } }), false)
+  assert.equal(attachResult({ ...attached, ownerProcess: { ...ownerProcess, pid: 0 } }), false)
+
+  const operationId = 'exit-operation'
+  const requestId = 'exit-request'
+  const result = { accepted: true, generation, operationId }
+  const receipt = { type: 'host.finalized', dataDomainRef, generation, operationId, storeOwnership: 'released' }
+  const exitAcceptance = validate('OwnerIPCExitAcceptance')
+  const finalization = validate('OwnerIPCExitFinalization')
+  assert.equal(validate('OwnerIPCFrame')({ ok: true, result }), true)
+  assert.equal(exitAcceptance({ ok: true, result }), false)
+  assert.equal(exitAcceptance({ ok: true, result: { ...result, requestId } }), true)
+  assert.equal(exitAcceptance({ ok: true, result: { ...result, requestId: 1 } }), false)
+  assert.equal(validate('FinalizationReceipt')(receipt), true)
+  assert.equal(finalization(receipt), false)
+  assert.equal(validate('OwnerIPCFrame')({ ...receipt, requestId }), true)
+  assert.equal(finalization({ ...receipt, requestId }), true, ajv.errorsText(finalization.errors))
+  assert.equal(finalization({ ...receipt, requestId: '!' }), false)
+  assert.equal(finalization({ ...receipt, requestId, extra: true }), false)
 })
 
 test('actual unavailable session errors preserve the declared code/reason mapping', () => {

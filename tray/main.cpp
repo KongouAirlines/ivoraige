@@ -199,7 +199,7 @@ void complete(HWND window, Tray& tray, const Completion& result) {
   else if (state == "failed") tray.status = L"宿主报告故障";
   else if (state == "stopped") tray.status = L"原宿主已退出";
   else if (state == "stopped-unconfirmed") tray.status = L"原宿主已退出，清理结果未知";
-  else if (state == "temporary") tray.status = L"命令行正在使用此数据目录";
+  else if (state == "temporary") tray.status = L"检测到临时命令登记，可尝试启动";
   else if (state == "changed") tray.status = L"宿主已变更，请刷新状态";
   else if (state == "no-desktop") tray.status = L"桌面端不可用";
   else if (state == "opening") tray.status = L"已请求打开桌面窗口";

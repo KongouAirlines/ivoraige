@@ -83,6 +83,7 @@ export async function withDiscoveryDeadline({ signal, timeoutMs = 5000 }, work) 
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647 ||
       signal !== undefined && !(signal instanceof AbortSignal)) throw fail('INVALID_ARGUMENT', 'invalid-request')
   if (signal?.aborted) throw fail('CONFLICT', 'request-cancelled')
+  const deadline = performance.now() + timeoutMs
   const stop = new AbortController()
   const combined = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
   const timer = setTimeout(() => stop.abort(), timeoutMs)
@@ -91,7 +92,13 @@ export async function withDiscoveryDeadline({ signal, timeoutMs = 5000 }, work) 
     rejectAbort = () => reject(fail('CONFLICT', signal?.aborted ? 'request-cancelled' : 'owner-unreachable'))
     combined.addEventListener('abort', rejectAbort, { once: true })
   })
-  try { return await Promise.race([cancelled, work(combined)]) }
+  try {
+    const value = await Promise.race([cancelled, work(combined)])
+    // An already queued microtask can win before a delayed timer runs.
+    if (signal?.aborted) throw fail('CONFLICT', 'request-cancelled')
+    if (performance.now() >= deadline) throw fail('CONFLICT', 'owner-unreachable')
+    return value
+  }
   finally {
     clearTimeout(timer)
     combined.removeEventListener('abort', rejectAbort)
@@ -160,9 +167,17 @@ export async function observeHost(options) {
 const unconfirmed = new Set()
 async function releasedAfterExit({ candidate, client, registryRoot, signal, remaining }) {
   const store = candidate.record.canonicalStore
-  await candidate.confirm()
+  const beforeAcquire = () => {
+    if (signal?.aborted || !remaining()) throw fail('CONFLICT', 'owner-unreachable')
+  }
+  const confirm = () => {
+    beforeAcquire()
+    return withDiscoveryDeadline({ signal, timeoutMs: remaining() }, () => candidate.confirm())
+  }
+  await confirm()
+  beforeAcquire()
   let lease
-  try { lease = await acquireStoreLock(store) }
+  try { lease = await acquireStoreLock(store, { beforeAcquire }) }
   catch (error) {
     if (error.code !== 'CONFLICT' || remaining() <= 0 || signal?.aborted) return false
     // A replacement can legitimately have acquired the lease first.
@@ -172,13 +187,12 @@ async function releasedAfterExit({ candidate, client, registryRoot, signal, rema
         next.attached.registrationId === candidate.record.registrationId
     } finally { await next.dispose() }
   }
-  try {
-    if (lease.path !== store) return false
-    await candidate.confirm()
-  } finally {
-    try { lease.release() }
-    catch (error) { unconfirmed.add(lease); throw error }
-  }
+  // The completed acquisition is the proof. Do not hold the lock across
+  // another asynchronous read, and never detach an unfinished release.
+  try { lease.release() }
+  catch (error) { unconfirmed.add(lease); throw error }
+  if (lease.path !== store) return false
+  await confirm()
   return true
 }
 
@@ -199,6 +213,7 @@ export async function exitAndObserve({ store, registryRoot, expectedGeneration, 
         (expectedPid !== undefined && expectedPid !== client.attached.ownerProcess?.pid))
       throw fail('CONFLICT', 'stale-generation')
     if (!remaining()) throw fail('CONFLICT', 'owner-unreachable')
+    if (client.attached.exitObservation !== 1) throw fail('PRECONDITION_FAILED', 'exit-observation-unavailable')
     processWatch = watchHostProcess(client.attached.ownerProcess)
     const accepted = await client.requestExit({ budgetMs, timeoutMs: remaining(), signal })
     const observation = { ...accepted, observation: 'unknown', processExited: false, ownerReleased: false }

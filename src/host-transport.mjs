@@ -136,10 +136,10 @@ function equalSecret(a, b) {
 function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreachable', invalidFrameReason = 'invalid-request', socketErrorReason, signal,
   allowTransfer = false, checkAcceptance } = {}) {
   return new Promise((resolveFrame, reject) => {
-    let buffered = Buffer.alloc(0), transfer, received = 0, accepted
+    let buffered = Buffer.alloc(0), transfer, received = 0, accepted, receipt
     const chunks = []
     const timer = timeoutMs === undefined ? undefined : setTimeout(() => socket.destroy(fail('CONFLICT', timeoutReason)), timeoutMs)
-    const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); socket.off('data', data); socket.off('error', error); socket.off('end', end); socket.off('close', end) }
+    const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); socket.off('data', data); socket.off('error', error); socket.off('end', end); socket.off('close', closed) }
     // Exit is the only action with two replies on one authenticated stream.
     // Losing the receipt cannot undo a verified acceptance.
     const rejectFrame = cause => { cleanup(); if (accepted) resolveFrame(accepted); else reject(cause) }
@@ -148,10 +148,16 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
     // uncertain. Keep received failure frames and local input errors separate.
     const error = cause => rejectFrame(socketErrorReason
       ? fail('CONFLICT', signal?.aborted ? 'request-cancelled' : socketErrorReason) : cause)
-    const end = () => error(fail('CONFLICT', timeoutReason))
+    const closed = () => error(fail('CONFLICT', timeoutReason))
+    const end = () => {
+      if (!accepted || receipt === undefined) return closed()
+      cleanup()
+      resolveFrame({ ok: true, result: { ...accepted.result, receipt } })
+    }
     const abort = () => socket.destroy(fail('CONFLICT', 'request-cancelled'))
     const invalidFrame = () => fail(invalidFrameReason === 'invalid-request' ? 'INVALID_ARGUMENT' : 'CONFLICT', invalidFrameReason)
     const data = chunk => {
+      if (receipt !== undefined) { rejectFrame(invalidFrame()); return }
       buffered = Buffer.concat([buffered, chunk])
       while (true) {
         const newline = buffered.indexOf(10)
@@ -166,8 +172,9 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
         buffered = buffered.subarray(newline + 1)
         if (accepted) {
           if (buffered.length) { rejectFrame(invalidFrame()); return }
-          cleanup()
-          resolveFrame({ ok: true, result: { ...accepted.result, receipt: parsed } })
+          // Do not let packet boundaries decide whether trailing data is
+          // accepted. Require an orderly EOF within the existing deadline.
+          receipt = parsed
           return
         }
         if (checkAcceptance && parsed?.ok === true) {
@@ -211,7 +218,7 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
         }
       }
     }
-    socket.on('data', data).once('error', error).once('end', end).once('close', end)
+    socket.on('data', data).once('error', error).once('end', end).once('close', closed)
     signal?.addEventListener('abort', abort, { once: true })
     if (signal?.aborted) { abort(); return }
     if (payload !== undefined) {

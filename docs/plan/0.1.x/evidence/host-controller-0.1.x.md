@@ -19,8 +19,16 @@
 | `test/host-observation.test.mjs` | 实际 launch/CLI 和禁止加载重依赖的导入钩子。覆盖首次查看、崩溃、过期登记、活跃与崩溃的临时命令、同进程嵌入、取消，以及新宿主先获得锁、旧进程稍后退出。 |
 | `test/host-exit-observation.test.mjs` | 同一次送达与分帧回执，丢失、错代、错操作、迟到或重复回执，进程身份不符，以及连接与取消期限。 |
 | `test/host-entry-race.test.mjs` | 两个 launch、launch 与 serve 并发，CLI 写入后 stdio MCP 读取，另一目录独立。冷入口不创建状态。Windows 连续四轮各 3 项通过。 |
-| `tray/bridge.test.mjs` | 以上三套与桥接合计 21 项通过，覆盖明确启动、只读状态、无桌面以及拒绝把受理当作退出。 |
+| `tray/bridge.test.mjs` | 以上三套与桥接合计 25 项通过，覆盖明确启动、只读状态、无桌面以及拒绝把受理当作退出。 |
 | `scripts/smoke-package.mjs` 与 `scripts/smoke-distribution.mjs` | 从安装成品验证停止时要求匹配原代次、同操作回执和退出事实。普通浏览器 HTTP、HTTP MCP 的已建立会话不执行逐次配对。 |
+
+### 交接竞争与协议边界
+
+审查修正后，Windows 的完整测试与托盘桥接在 5 个并发工作进程下共 1,135 项通过、15 项跳过。默认并发的一轮在工作台语言切换后的未保存提示断言失败。未修改该界面或测试，单独重跑术语库和语言套件 4 项通过。
+
+- 用已持有的真实 SQLite 事务让重启的首次 `BEGIN IMMEDIATE` 返回 BUSY，随后才释放。修正前 5 秒后报 `owner-unreachable`。现在只在首次抢锁失败、尚未进入存储阶段时重新竞争。退出探测获锁后同步释放，再复核绑定。未开始的探测受取消和单调时钟期限约束。
+- 等待式退出在同一流收到完整回执后还要等正常 EOF。额外帧或尾随字节不受分包方式影响，已受理的操作保留、清理结果未知。HTTP 拒绝本机独有的 `expectedProcess`，IPC 的受理及回执扩展见[机器契约](../../../requirements/0.1.x/schemas/host-control-v1.schema.json)。
+- `e9aba33` 的 Windows x64 基础 ZIP SHA-256 为 `9dd90092a972bec8e08fed099ee5a10553897776ef68ffaaacd4fd90df97a5a9`。普通用户的 `--core-only` 报告通过，三次独立停止均核对进程、代次、操作和释放，模型调用为 0。另跑 `--require-no-powershell` 在解包前正确拒绝本机。此项记录对应交接竞争修正前的成品。
 
 ### 已核对的底层成品
 
