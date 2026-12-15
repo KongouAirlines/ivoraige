@@ -51,12 +51,13 @@ export function SettingsWindow({ runtime, path, navigate, close, onGuardChange, 
   useEffect(() => {
     if (!id && firstSetting) navigate(`/settings/${firstSetting}`, { replace: true, confirmed: true })
   }, [id, firstSetting, navigate])
+  const confirmationOpen = Boolean(confirmation)
   useEffect(() => {
-    if (!confirmation) return
+    if (!confirmationOpen) return
     const previousFocus = document.activeElement
     cancelButton.current?.focus()
     return () => { if (previousFocus?.isConnected) previousFocus.focus() }
-  }, [confirmation])
+  }, [confirmationOpen])
   const Surface = standalone ? 'main' : 'dialog'
   const surfaceType = servicePage ? ' service-page' : standalone ? ' standalone-settings' : managerEntry || pdfEntry ? '' : ' full-page-settings'
   const showNavigation = !pdfEntry && (!managerEntry || !active)
