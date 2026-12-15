@@ -259,7 +259,8 @@ def rebuild(params):
         with collect_pdf_diagnostics() as diagnostics:
             if projection == 3:
                 from pdf_render import render_original
-                rendered = render_original(document, asset_resolver, warnings)
+                grids = {(row["pageIndex"], row["blockIndex"]) for row in replacements if row.get("grid")}
+                rendered = render_original(document, asset_resolver, warnings, grids)
             else:
                 rendered = render_pdf(document, asset_resolver=asset_resolver, layout=PdfLayout.ORIGINAL)
     if missing_assets or any(item.code == "pdf_image_unavailable" for item in diagnostics):

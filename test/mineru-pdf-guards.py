@@ -3,6 +3,7 @@
 import copy
 import sys
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace as Struct
 from unittest.mock import patch
@@ -10,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "mineru"))
 from pdf_content import (inconsistent_columns, index_entry, inline, is_prose, project,
                          replace_content, same_cell)
-from pdf_render import wrap_prose
+from pdf_render import fit_table_rows, wrap_prose
 from pdf_tagged import conflicts, isolated, recover_columns, split_columns
 from pdf_pages import (hidden_prose, merge_ranges, prefer_ocr, recover_insets, rotation_from_lines,
                        scripted_body, stable_skew, upright_rotation)
@@ -242,6 +243,81 @@ class WrappingTest(unittest.TestCase):
         moved = Struct(kind=1, lines=[line("结果"), line(formula, "等，按原文")])
         measured = iter([original, moved])
         self.assertIs(wrap_prose(lambda widths: next(measured), [120, 120], 11), original)
+
+
+class TableLayoutTest(unittest.TestCase):
+    @dataclass
+    class Fit:
+        measurements: list
+        height: float = 104
+        scale: float = 1
+
+    @dataclass
+    class Block:
+        fit: object
+        flowables: list
+        original_rect: tuple = (40, 200, 550, 456)
+        draw_rect: tuple = (40, 200, 550, 304)
+        height: float = 256
+
+    def setUp(self):
+        self.built = []
+        self.validated = []
+        self.base = Struct(_spanCmds=[], _nrows=8, _ncols=5)
+        self.flow = Struct(tables=[self.base], scale=1, angle=0, failure=None, fallback_flow=None,
+                           font_size=8.5, build=self.build, fork=lambda: Struct(validate=self.validated.append))
+        self.item = self.Block(self.Fit([(self.flow, 510, 104, 0)]), [self.flow])
+
+    def build(self, width, size):
+        self.built.append(size)
+        style = {}
+        return [Struct(column_plan=Struct(preferred=30 * size),
+                       setStyle=lambda commands: style.update({cmd[0]: cmd[-1] for cmd in commands}),
+                       wrap=lambda w, h: (width, 8 * (size * 1.3 + style["TOPPADDING"] + style["BOTTOMPADDING"])))]
+
+    def test_spacing_uses_original_box_and_a_separate_probe(self):
+        peer = Struct(draw_rect=None, original_rect=(40, 456, 560, 476))
+        result = fit_table_rows(self.item, [self.item, peer])
+        self.assertEqual(result.draw_rect, (40, 200, 550, 455))
+        self.assertAlmostEqual(result.fit.height, 255)
+        self.assertEqual(self.validated, result.flowables)
+        self.assertEqual(self.validated[0].font_size, 10.5)
+        self.assertEqual(self.item.fit.height, 104)
+        self.assertEqual(self.flow.tables, [self.base])
+
+    def test_keep_small_font_when_larger_text_would_wrap(self):
+        self.item.draw_rect = (40, 200, 310, 304)
+        self.item.original_rect = (40, 200, 310, 456)
+        self.item.fit.measurements = [(self.flow, 270, 104, 0)]
+        result = fit_table_rows(self.item, [])
+        self.assertEqual(self.built, [10.5, 8.5])
+        self.assertEqual(result.flowables[0].font_size, 8.5)
+        self.assertAlmostEqual(result.fit.height, 8 * (1.3 + 2) * 8.5)  # padding capped at one em
+
+    def test_avoid_dense_rotated_spanned_scaled_and_overlapping_content(self):
+        peer = Struct(draw_rect=(60, 420, 530, 470), original_rect=(60, 480, 530, 487))
+        self.assertIs(fit_table_rows(self.item, [peer]), self.item)
+        for target, changes in [
+            (self.flow, dict(angle=90)), (self.flow, dict(failure="fallback")),
+            (self.flow, dict(scale=0.75)), (self.base, dict(_spanCmds=[("SPAN",)])),
+            (self.item.fit, dict(height=230)), (self.item.fit, dict(scale=0.8)),
+            (self.item, dict(draw_rect=(40, 170, 550, 274))),
+        ]:
+            with self.subTest(changes=changes), patch.multiple(target, **changes):
+                self.assertIs(fit_table_rows(self.item, []), self.item)
+        self.assertEqual(self.built, [])
+
+    def test_invalid_measurement_or_draw_keeps_successful_original_fit(self):
+        with patch.object(self.flow, "fork") as fork:
+            fork.return_value.validate.side_effect = ValueError("probe failed")
+            self.assertIs(fit_table_rows(self.item, []), self.item)
+            fork.return_value.validate.assert_called_once()
+        for w, h in ((510, float("nan")), (511, 245), (510, 257)):
+            table = self.build(510, 10.5)[0]
+            table.wrap = lambda *_: (w, h)
+            with patch.object(self.flow, "build", return_value=[table]):
+                self.assertIs(fit_table_rows(self.item, []), self.item)
+        self.assertEqual(self.validated, [])
 
 
 class ContentTest(unittest.TestCase):
