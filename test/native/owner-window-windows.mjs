@@ -17,6 +17,7 @@ function host(action, extra = []) {
   return JSON.parse(result.stdout)
 }
 const owned = []
+let log = ''
 async function open(args, view) {
   const child = spawn(process.execPath, ['scripts/desktop.mjs', '--binary', 'desktop/target/debug/ivoraige-desktop.exe',
     ...args, '--data-dir', data], {
@@ -24,7 +25,6 @@ async function open(args, view) {
     stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true,
   })
   owned.push(child)
-  let log = ''
   let failure
   child.on('error', err => { failure = err })
   child.stderr.on('data', bytes => {
@@ -35,7 +35,7 @@ async function open(args, view) {
     if (failure) throw failure
     if (log.includes(`ivoraige desktop: ${view} page finished loading`) &&
         log.includes(`ivoraige desktop: ${view} integrated window controls ready`)) return
-    if (child.exitCode !== null) break
+    if (child.exitCode !== null && (child.exitCode !== 0 || !log.includes('forwarded window request'))) break
     await delay(250)
   }
   const milestones = log.split(/\r?\n/).filter(line => line.startsWith('ivoraige desktop:'))
@@ -46,6 +46,8 @@ try {
   const first = host('state').state
   assert.ok(first.generation && first.dataDomainRef)
   await open(['--settings'], 'settings')
+  assert.match(log, /forwarded window request/)
+  assert.equal(owned[0].exitCode, null)
   const second = host('state').state
   assert.equal(second.generation, first.generation)
   assert.equal(second.dataDomainRef, first.dataDomainRef)

@@ -26,7 +26,7 @@ The theme button cycles through light, dark and system preferences. Keyboard foc
 
 The Windows preview also opens model settings, accepts manual revisions in the shared workbench, and downloads frozen Markdown output. It keeps the main view on the paired origin. Use the browser entry for links that open a second window.
 
-Choose **后台导入** for an independent file, or use a project import to queue a file. On Home, first confirm the destination and upload. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The Windows tray preview is a separate executable; installers, menu interaction checks and native testing on additional platforms are later acceptance steps.
+Choose **后台导入** for an independent file, or use a project import to queue a file. On Home, first confirm the destination and upload. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The [Windows tray](../../../tray/README.md) is a separate executable. See the [Windows interaction record](evidence/tray-lifecycle-0.1.x.md) for observed results and remaining platform work.
 
 ## Inspect and stop
 
@@ -56,6 +56,15 @@ CLI relative file paths are read relative to the caller's working directory. The
 
 ### Windows 独立托盘预览
 
-托盘是单独的 Win32 可执行文件，不链接 Tauri，也不创建 WebView。匹配版本的托盘预览可执行文件放入源码项目的 `dist/tray` 后，运行 `node scripts/tray.mjs --data-dir <数据目录>`。只有需要由托盘开窗时，才额外传 `--desktop-binary dist/native/ivoraige-desktop.exe`。该可执行文件仍由同一源码项目的桌面启动器调用。未安装桌面时，托盘仍可查看状态、启停同一数据域的宿主和退出自身；不安静回退到未知安装位置的桌面进程。设置直接以独立窗启动。
+按[源码构建步骤](../../../tray/README.md)编译托盘和所需工作台。普通启动运行 `node scripts/tray.mjs --desktop-binary desktop/target/debug/ivoraige-desktop.exe`。两种 UI 都可用时首选桌面。只构建 WebUI 时省略桌面参数即可。使用同一绝对路径的 `--data-dir` 连接已有数据目录。登录自启默认关闭，菜单切换的是当前用户启动文件夹内的快捷方式，系统策略仍可能阻止运行。
 
-托盘的「退出托盘」不停止宿主；「停止宿主」会先提示影响，核对当前 generation 并等待安全退出结果。Windows 的系统最小化仍按系统行为；此切片不把主窗隐藏到托盘，也不声称已实现跨进程聚焦或其他平台托盘。原生图标注册/注销与人工菜单、Explorer 重启及资源测量分别验收。
+| 本次启动选项 | 效果 |
+| --- | --- |
+| `--desktop` 或 `--web` | 覆盖首选工作台。打开工作台会启动或复用后台 |
+| `--tray-only` | 不打开工作台。默认启动或复用后台，适合 CLI 或 MCP 客户端 |
+| `--tray-only --no-host` | 仅启动图标，查询状态，不关闭已有后台。可从菜单再启后台或开窗 |
+| `--tray-only --host` | 本次明确要求启动或连接后台 |
+
+「启动」中单选可用工作台或仅显示托盘。选仅托盘或未安装工作台时，才显示「同时启动后台」。登录自启单独控制。关窗、最小化和退出偏好收在「窗口与退出」，按用户和数据目录保存。显示的是最近查询结果，可点「刷新状态」。打开设置不需要先开工作台。桌面关窗默认释放，最小化默认保留。可分别选择隐藏到托盘，隐藏期间界面仍占用资源，点「打开工作台」恢复。浏览器自行管理标签页。
+
+「退出托盘」先请求显示隐藏窗口，后台继续运行。「停止后台」提示影响并请求关窗，按当次宿主标识退出，保留图标。「退出 ivoraige」默认连同图标一起退出，改选「退出时仅关闭桌面」会保留托盘和后台。未保存的编辑可以取消关闭。若未能确认退出，先刷新或通过 `host state` 核实，避免重复发出停止请求。详见[实测范围](evidence/tray-lifecycle-0.1.x.md)。

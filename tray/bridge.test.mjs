@@ -129,3 +129,12 @@ test('stop guards generation and does not replay exit or equate a request with c
   const unbound = fixture(() => assert.fail('Never submit an unbound stop'))
   assert.equal(await trayAction({ ...input('stop'), generation: '' }, unbound.adapters), 'unknown')
 })
+
+test('Web settings uses its own launch intent and missing Web assets cannot start a process', async () => {
+  const { adapters, starts } = fixture(() => assert.fail('unexpected CLI'))
+  assert.equal(await trayAction(input('web-settings'), adapters), 'opening-web')
+  assert.deepEqual(starts[0][1].slice(1), ['--web-settings', '--data-dir', dataDir])
+  adapters.isFile = async () => false
+  assert.equal(await trayAction(input('web'), adapters), 'no-web')
+  assert.equal(starts.length, 1)
+})

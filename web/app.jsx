@@ -697,9 +697,8 @@ function App({ dataDomainRef, ownerGeneration }) {
   }, [])
 
   useEffect(() => {
-    if (!settingsOnly) return
     const guardClose = event => {
-      if (!guardRef.current.dirty && !guardRef.current.busy) return
+      if (!guardRef.current.dirty && !guardRef.current.busy && !workspaceDirty.current) return
       event.preventDefault()
       event.returnValue = true
     }
@@ -913,6 +912,9 @@ function Pairing() {
 const pairing = <Pairing />
 window.addEventListener('ivoraige:owner-lost', () => { clearOwnerSession(); root.render(pairing) })
 bootstrapOwnerSession().then(result => {
-  if (result.authorized && !settingsOnly) restoreTaskLocation(result.dataDomainRef)
+  if (result.authorized && !settingsOnly) {
+    if (desktopView === 'settings') history.replaceState(history.state, '', '/#/settings')
+    else restoreTaskLocation(result.dataDomainRef)
+  }
   root.render(result.authorized ? <App dataDomainRef={result.dataDomainRef} ownerGeneration={result.generation} /> : pairing)
 })

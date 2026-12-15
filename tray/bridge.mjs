@@ -59,6 +59,11 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     return { result: state.state, generation: state.generation }
   }
 
+  if (action === 'web' || action === 'web-settings') {
+    if (!await isFile(join(root, 'dist/web/index.html'))) return 'no-web'
+    await start(process.execPath, [join(root, 'src/launch.mjs'), '--' + action, '--data-dir', dataDir])
+    return 'opening-web'
+  }
   if (action === 'status') {
     // The CLI requires an existing store parent; the tray must also work before
     // the first Owner creates that directory. A missing directory is not used
@@ -83,6 +88,7 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   }
   if (action === 'workbench' || action === 'settings') {
     if (!desktop || !await isFile(desktop)) return 'no-desktop'
+    if (!await isFile(join(root, 'dist/web/index.html'))) return 'no-web'
     await start(process.execPath, [join(root, 'scripts/desktop.mjs'), '--binary', desktop,
       ...(action === 'settings' ? ['--settings'] : []), '--data-dir', dataDir])
     // Spawn acknowledged by the launcher, not evidence of a visible window.

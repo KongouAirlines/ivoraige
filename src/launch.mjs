@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
 import { mkdir, realpath, unlink, rmdir, readdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -22,7 +23,7 @@ async function removePairingDirectory(directory) {
   catch (error) { if (error.code !== 'ENOENT') throw error }
 }
 
-export async function createBrowserPairingPage(dataDir, url, credential) {
+export async function createBrowserPairingPage(dataDir, url, credential, settingsOnly = false) {
   const root = join(dataDir, '.browser-pairing')
   await ensurePrivateDirectory(root)
   // Reap only our expired, uniquely named pages. A crash cannot run a timer.
@@ -34,7 +35,7 @@ export async function createBrowserPairingPage(dataDir, url, credential) {
   const directory = join(root, `${Date.now()}-${randomUUID()}`)
   await ensurePrivateDirectory(directory)
   const path = join(directory, 'open.html')
-  const target = `${url}/#owner=${encodeURIComponent(credential)}`
+  const target = `${url}/${settingsOnly ? '?view=settings' : ''}#owner=${encodeURIComponent(credential)}`
   // The opener sees only a file URL. The credential stays in a private file
   // until the browser loads it and moves to the loopback page.
   const html = `<!doctype html><html><head><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'"></head><body><script>location.replace(${JSON.stringify(target)})</script></body></html>`
@@ -71,7 +72,7 @@ export function openBrowser(url) {
 
 export async function launch({ dataDir = defaultDataDirectory(), open = true, port = 0,
   appRoot = process.env.IVORAIGE_APP_ROOT ?? (isSea() ? dirname(process.execPath) : resolve(import.meta.dirname, '..')),
-  components = {}, opener = openBrowser, pairWindow, stderr = process.stderr, registryRoot,
+  components = {}, settingsOnly = false, shell = false, opener = openBrowser, pairWindow, stderr = process.stderr, registryRoot,
   pdfTools = process.env.IVORAIGE_PDF_TOOLS_PYTHON ? {
     command: process.env.IVORAIGE_PDF_TOOLS_PYTHON,
     ...(process.env.IVORAIGE_PDF_TOOLS_RUNNER ? { args: [process.env.IVORAIGE_PDF_TOOLS_RUNNER] } : {}),
@@ -80,12 +81,17 @@ export async function launch({ dataDir = defaultDataDirectory(), open = true, po
   dataDir = await realpath(dataDir)
   const app = await startHost({ store: join(dataDir, 'store.sqlite'), settingsDir: join(dataDir, 'settings'),
     components: { directory: join(dataDir, 'components'), ...components }, registryRoot, pdfTools },
-    { useResidentConfig: typeof pairWindow === 'function' && !Object.keys(components).length })
+    { useResidentConfig: (shell || typeof pairWindow === 'function') && !Object.keys(components).length })
   let pairing
   try {
     let url
     if (app.reused) {
-      const info = await app.client.request('transportInfo')
+      let info = await app.client.request('transportInfo')
+      // An owner may be registered before its loopback entry has bound.
+      for (let i = 0; !info.url && i < 30 && (shell || pairWindow); i++) {
+        await delay(100)
+        info = await app.client.request('transportInfo')
+      }
       if (!info.url) throw new KernelError('CONFLICT', 'The owner has no browser entry', { reason: 'owner-http-unavailable' })
       url = info.url
     } else {
@@ -95,9 +101,9 @@ export async function launch({ dataDir = defaultDataDirectory(), open = true, po
     if (open) {
       const bootstrap = app.reused ? await app.client.request('ownerBootstrap') : app.host.browserBootstrap()
       if (pairWindow) {
-        await pairWindow({ url, credential: bootstrap.credential })
+        await pairWindow({ url, credential: bootstrap.credential }, app.generation)
       } else {
-        pairing = await createBrowserPairingPage(dataDir, url, bootstrap.credential)
+        pairing = await createBrowserPairingPage(dataDir, url, bootstrap.credential, settingsOnly)
         try { await opener(pairing.url) }
         catch {
           await pairing.cleanup()
@@ -120,11 +126,14 @@ export async function launch({ dataDir = defaultDataDirectory(), open = true, po
 }
 
 export async function runLauncher(argv = process.argv.slice(2)) {
-  if (argv.length && !['--no-open', '--data-dir', '--port'].includes(argv[0])) return runCli(argv)
+  if (argv.length && !['--no-open', '--data-dir', '--port', '--web', '--web-settings'].includes(argv[0])) return runCli(argv)
   const options = {}
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]
-    if (arg === '--no-open') options.open = false
+    if (arg === '--web' || arg === '--web-settings') {
+      options.shell = true
+      options.settingsOnly = arg === '--web-settings'
+    } else if (arg === '--no-open') options.open = false
     else if (arg === '--data-dir' && argv[index + 1]) options.dataDir = argv[++index]
     else if (arg === '--port' && argv[index + 1]) options.port = Number(argv[++index])
     else throw new Error(`Unknown launcher option: ${arg}`)
