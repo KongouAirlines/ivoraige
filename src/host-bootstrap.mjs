@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { attachHost, hostConfigBinding, persistentHostBinding } from './host-client.mjs'
 export { attachHost, hostConfigBinding, persistentHostBinding }
 import { KernelError } from './errors.mjs'
-import { createHostDomain, hostRegistryDirectory } from './host-domain.mjs'
+import { createHostDomain, hostRegistryDirectory, readHostCandidate } from './host-domain.mjs'
 import { HostControl } from './host-control.mjs'
 import { createHostTransport } from './host-transport.mjs'
 import { createHostSession } from './host-session.mjs'
@@ -81,7 +81,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     }
     if (!domain) throw fail('CONFLICT', 'owner-unreachable')
   }
-  let app, transport, session, httpInfo = null, control
+  let app, transport, session, entryControl, httpInfo = null, control
   const directory = hostRegistryDirectory(registryRoot)
   let shutdownEntries = false, closed = false
   let resolveClosed
@@ -149,12 +149,13 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       get session() { return session },
       get info() { return httpInfo },
       handleControl,
-      bindHttp(origin) {
+      bindHttp(origin, entry) {
         if (lifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
         if (!app.events) throw fail('PRECONDITION_FAILED', 'event-bridge-required')
         if (session) throw fail('CONFLICT', 'owner-http-already-bound')
         session = createHostSession({ dataDomainRef: domain.dataDomainRef, generation, lifetime, origin,
           isOwnerHeld: () => control.storeOwnership === 'held' })
+        entryControl = entry
         httpInfo = { url: origin }
         return session
       },
@@ -184,6 +185,19 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       registrationId: domain.registrationId, generation, lifetime,
       getState: () => control.state(), getSession: () => session,
       getInfo: () => ({ ...httpInfo, ownerConfigBinding: binding }), handleControl,
+      async getSummary() {
+        // Native clients need not reproduce the migration journal. Verify the
+        // real identity, including pending source/target intents, in the owner.
+        const candidate = await readHostCandidate({ store: domain.canonicalStore, registryRoot })
+        if (!candidate || candidate.record.domainId !== domain.dataDomainRef ||
+            candidate.record.registrationId !== domain.registrationId ||
+            candidate.record.fileIdentity.dev !== domain.fileIdentity.dev ||
+            candidate.record.fileIdentity.ino !== domain.fileIdentity.ino)
+          throw fail('CONFLICT', 'domain-registration-mismatch')
+        const counts = control.accepting ? app.records?.activeTaskCounts() : null
+        return { mcp: entryControl?.entryStatus()?.mcp,
+          running: counts?.running ?? null, queued: counts?.queued ?? null }
+      },
       waitForAttempt: () => control.waitForAttempt(),
       handleBusiness: async (method, input, { signal } = {}) => {
         if (method === 'cli.invoke') {

@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <strsafe.h>
+#include "../native/windows/observer.h"
+#include <sstream>
 
 #include <memory>
 #include <mutex>
@@ -23,6 +25,7 @@ struct Completion {
 };
 
 struct Mailbox {
+  std::thread worker;
   std::mutex mutex;
   std::optional<Completion> result;
 };
@@ -42,7 +45,9 @@ struct Handle {
 
 struct Tray {
   std::wstring node, bridge, dataDir, desktop;
-  std::wstring generation;
+  std::wstring generation, summary;
+  HANDLE cancel = nullptr;
+  bool refreshing = false, closePending = false;
   const wchar_t* status = L"尚未查询";
   std::shared_ptr<Mailbox> mailbox = std::make_shared<Mailbox>();
   UINT taskbarCreated = 0;
@@ -112,7 +117,8 @@ NOTIFYICONDATAW iconData(HWND window, const Tray& tray) {
   icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   icon.uCallbackMessage = trayMessage;
   icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-  StringCchPrintfW(icon.szTip, ARRAYSIZE(icon.szTip), L"ivoraige: %s", tray.busy ? L"处理中" : tray.status);
+  StringCchPrintfW(icon.szTip, ARRAYSIZE(icon.szTip), L"ivoraige: %s%s", tray.busy ? L"处理中" : tray.status,
+                   tray.busy ? L"" : tray.summary.c_str());
   return icon;
 }
 
@@ -149,7 +155,7 @@ void begin(HWND window, Tray& tray, Menu action) {
   if (tray.busy) return;
   const wchar_t* command = nullptr;
   switch (action) {
-    case refresh: command = L"status"; break;
+    case refresh: break;
     case start: command = L"start"; break;
     case settings: command = L"settings"; break;
     case workbench: command = L"workbench"; break;
@@ -162,33 +168,43 @@ void begin(HWND window, Tray& tray, Menu action) {
       break;
     case quit: return;
   }
-  if (!command) return;
+  if (!command && action != refresh) return;
+  tray.refreshing = action == refresh;
+  if (tray.refreshing) ResetEvent(tray.cancel);
   tray.busy = true;
   updateIcon(window, tray);
   try {
-    std::thread([window, config = tray, command, action] {
+    tray.mailbox->worker = std::thread([window, config = tray, command, action] {
       Completion result{action, {}};
-      try { result.output = callBridge(config, command); } catch (...) {}
+      if (action == refresh) result.output = ivoraige::observer::observe(config.dataDir, config.cancel);
+      else try { result.output = callBridge(config, command); } catch (...) {}
       {
         const std::lock_guard guard(config.mailbox->mutex);
         config.mailbox->result.emplace(std::move(result));
       }
       // Never accept data or process pointers from a posted window message.
       PostMessageW(window, actionDone, 0, 0);
-    }).detach();
+    });
   } catch (...) {
-    tray.busy = false;
+    tray.busy = tray.refreshing = false;
     tray.status = L"无法提交操作";
     updateIcon(window, tray);
   }
 }
 
 void complete(HWND window, Tray& tray, const Completion& result) {
-  tray.busy = false;
-  const auto split = result.output.find(' ');
-  const auto state = result.output.substr(0, split);
-  const auto gen = split == std::string::npos ? std::string() : result.output.substr(split + 1);
-  tray.generation.assign(gen.begin(), gen.end()); // Bridge emits an ASCII UUID or no generation.
+  tray.mailbox->worker.join();
+  tray.busy = tray.refreshing = false;
+  if (tray.closePending) { DestroyWindow(window); return; }
+  std::istringstream fields(result.output);
+  std::string state, gen;
+  fields >> state >> gen;
+  if (!ivoraige::observer::uuid(gen)) gen.clear();
+  tray.generation.assign(gen.begin(), gen.end());
+  tray.summary.clear();
+  int mcp, running, queued;
+  if (state == "ready" && fields >> mcp >> running >> queued && running >= 0 && queued >= 0)
+    tray.summary = L" · 运行中 " + std::to_wstring(running) + L" · 排队 " + std::to_wstring(queued);
   tray.canStop = !tray.generation.empty() && (state == "ready" || state == "failed" || state == "draining" || state == "stopping");
   if (state == "ready") tray.status = L"宿主可用";
   else if (state == "absent") tray.status = L"没有已登记的宿主";
@@ -209,6 +225,13 @@ void complete(HWND window, Tray& tray, const Completion& result) {
     MessageBoxW(window, tray.status, L"ivoraige 宿主", MB_OK | MB_ICONINFORMATION);
 }
 
+void quitTray(HWND window, Tray& tray) {
+  if (tray.refreshing) {
+    tray.closePending = true;
+    SetEvent(tray.cancel);
+  } else if (!tray.busy) DestroyWindow(window);
+}
+
 void showMenu(HWND window, Tray& tray) {
   if (tray.inMenu) return;
   auto menu = CreatePopupMenu();
@@ -217,6 +240,7 @@ void showMenu(HWND window, Tray& tray) {
   const UINT enabled = tray.busy ? MF_GRAYED : MF_ENABLED;
   const UINT desktop = hasDesktop(tray) ? enabled : MF_GRAYED;
   AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.busy ? L"正在处理…" : tray.status);
+  if (!tray.summary.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.summary.c_str() + 3);
   AppendMenuW(menu, MF_STRING | enabled, refresh, L"刷新宿主状态");
   AppendMenuW(menu, MF_STRING | enabled, start, L"启动宿主");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -224,7 +248,7 @@ void showMenu(HWND window, Tray& tray) {
   AppendMenuW(menu, MF_STRING | desktop, settings, L"打开设置");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING | (tray.canStop ? enabled : MF_GRAYED), stop, L"停止宿主…");
-  AppendMenuW(menu, MF_STRING | enabled, quit, L"退出托盘（宿主继续运行）");
+  AppendMenuW(menu, MF_STRING | (tray.refreshing ? MF_ENABLED : enabled), quit, L"退出托盘（宿主继续运行）");
   POINT cursor{};
   GetCursorPos(&cursor);
   SetForegroundWindow(window);
@@ -234,7 +258,7 @@ void showMenu(HWND window, Tray& tray) {
   DestroyMenu(menu);
   auto icon = iconData(window, tray);
   Shell_NotifyIconW(NIM_SETFOCUS, &icon);
-  if (selected == quit && !tray.busy) DestroyWindow(window);
+  if (selected == quit) quitTray(window, tray);
   else if (selected >= refresh && selected <= stop) begin(window, tray, static_cast<Menu>(selected));
   tray.inMenu = false;
 }
@@ -270,7 +294,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_CLOSE:
-      if (!tray->busy && !tray->inMenu) DestroyWindow(window);
+      if (!tray->inMenu) quitTray(window, *tray);
       return 0;
     case WM_DESTROY: {
       KillTimer(window, iconRetry);
@@ -288,12 +312,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   int count = 0;
   auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!argv) return 1;
+  if (count == 3 && std::wstring_view(argv[1]) == L"--probe-status") {
+    const auto status = ivoraige::observer::observe(argv[2]) + "\n";
+    LocalFree(argv);
+    DWORD written{};
+    return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), status.data(), static_cast<DWORD>(status.size()),
+                     &written, nullptr) && written == status.size() ? 0 : 1;
+  }
   if (count != 7) {
     LocalFree(argv);
     MessageBoxW(nullptr, L"请通过 ivoraige 托盘启动器运行。", L"ivoraige", MB_OK | MB_ICONERROR);
     return 2;
   }
+  Handle cancelled(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  if (!cancelled.value) return 1;
   Tray tray;
+  tray.cancel = cancelled.value;
   tray.node = argv[1];
   tray.bridge = argv[2];
   tray.dataDir = argv[3];
@@ -327,5 +361,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     TranslateMessage(&message);
     DispatchMessageW(&message);
   }
+  SetEvent(tray.cancel);
+  if (tray.mailbox->worker.joinable()) tray.mailbox->worker.join();
   return result == -1 ? 1 : static_cast<int>(message.wParam);
 }
