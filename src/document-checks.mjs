@@ -28,20 +28,29 @@ function commaLocale(language) {
     return null
   }
 }
-function quantities(text, language) {
+const numberPatterns = new Map()
+function numberPattern(language) {
+  if (numberPatterns.has(language)) return numberPatterns.get(language)
   const group = commaLocale(language)
   const usesComma = group !== null
   // In comma locales, recognize only canonical triples as grouping. A dot
   // otherwise remains an accepted decimal point, as in scientific prose.
   const localeGroup = group === '.' ? /\./ : group === '\u202f' ? /\u202f/ : group === '\u00a0' ? /\u00a0/ : null
-  // Keep significant trailing zeroes, signs and leading zeroes. Associate each
-  // unit with its own value, even if the translation reordered the clauses.
-  const normalized = text.replace(marker, '').replace(/[−﹣－]/g, '-').replaceAll('％', '%')
-    .replaceAll('℃', '°C').replace(/百分之\s*([+-]?\d+(?:\.\d+)?)/g, '$1%')
   const grouped = localeGroup ? '(?<grouped>[1-9]\\d{0,2}(?:' + localeGroup.source + '\\d{3})+(?:,\\d+)?(?![.\\d]))|' : ''
   const numbers = usesComma
     ? new RegExp('[+-]?(?:' + grouped + '\\d+(?:,\\d+|\\.\\d+)?|[.,]\\d+)(?:[eE][+-]?\\d+)?', 'g')
     : /[+-]?(?:\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/g
+  const pattern = { group, usesComma, numbers }
+  if (numberPatterns.size >= 32) numberPatterns.delete(numberPatterns.keys().next().value)
+  numberPatterns.set(language, pattern)
+  return pattern
+}
+function quantities(text, language) {
+  const { group, usesComma, numbers } = numberPattern(language)
+  // Keep significant trailing zeroes, signs and leading zeroes. Associate each
+  // unit with its own value, even if the translation reordered the clauses.
+  const normalized = text.replace(marker, '').replace(/[−﹣－]/g, '-').replaceAll('％', '%')
+    .replaceAll('℃', '°C').replace(/百分之\s*([+-]?\d+(?:\.\d+)?)/g, '$1%')
   const found = []
   for (const match of normalized.matchAll(numbers)) {
     const suffix = normalized.slice(match.index + match[0].length, match.index + match[0].length + 32).trimStart()
@@ -95,15 +104,31 @@ function selection(records, input) {
     throw new KernelError('CONFLICT', 'The segment or its context changed. Refresh the checks.')
   return { record, unit, basis }
 }
-export function documentChecks(ctx, input) {
-  const records = ctx.get('ivoraige.records')
-  const record = loadRecord(records, input)
+const projections = new WeakMap()
+
+function checkProjection(ctx, records, record, targetLang) {
   const { document, sourceBinding } = record
-  const { targetLang, category } = input
-  const source = ctx.get('ivoraige.parse').reviewSource(sourceBinding, document, record.units)
+  const parser = ctx.get('ivoraige.parse')
+  const adapter = parser.adapters.get(sourceBinding.adapterId)
+  const terms = ctx.get('ivoraige.projectTerms')
+  const termKey = terms && document.projectId
+    ? digest(terms.freezeProject({ projectId: document.projectId }))
+    : null
+  // Storage returns an immutable record; edits and task updates replace it.
+  // Adapter registration and term revisions can change independently.
+  const cached = projections.get(record)
+  if (cached?.targetLang === targetLang && cached.parser === parser && cached.adapter === adapter
+      && cached.terms === terms && cached.termKey === termKey) return cached
+  const source = parser.reviewSource(sourceBinding, document, record.units)
   const { items } = records.currentTranslation(record, targetLang)
-  const all = []
+  const found = new Map()
   const byId = new Map(items.map(row => [row.unit.id, row]))
+  const add = ({ unitId, page, codes, ...details }) => {
+    const key = unitId ? 'unit:' + unitId : 'page:' + page
+    const previous = found.get(key)
+    found.set(key, { ...previous, ...(unitId ? { unitId } : {}), ...(page ? { page } : {}),
+      ...details, codes: [...new Set([...(previous?.codes ?? []), ...codes])] })
+  }
   for (const row of items) {
     const { unit, decision } = row
     if (!unit.translatable) continue
@@ -113,12 +138,24 @@ export function documentChecks(ctx, input) {
     if (decision.type === 'missing') codes.push('missing')
     if (decision.type === 'keepOriginal' && decision.reason && decision.reason !== 'not-needed') codes.push('failed')
     if (decision.type === 'revision') codes.push(...reported(unit.sourceText, row.text, document.language, targetLang))
-    if (codes.length) all.push({ unitId: unit.id, codes })
+    if (codes.length) add({ unitId: unit.id, codes })
   }
-  all.push(...source.issues)
+  for (const issue of source.issues) add(issue)
+  const all = [...found.values()]
   const counts = {}
   for (const row of all) for (const name of row.codes) counts[name] = (counts[name] ?? 0) + 1
   const flagged = new Map(all.filter(item => item.unitId).map(item => [item.unitId, item]))
+  const projection = { targetLang, parser, adapter, terms, termKey, source, items, byId, all, counts, flagged }
+  projections.set(record, projection)
+  return projection
+}
+
+export function documentChecks(ctx, input) {
+  const records = ctx.get('ivoraige.records')
+  const record = loadRecord(records, input)
+  const { document } = record
+  const { targetLang, category } = input
+  const { source, items, byId, all, counts, flagged } = checkProjection(ctx, records, record, targetLang)
   const filtered = category === 'segments' ? items.filter(row => row.unit.translatable)
     .map(({ unit }) => flagged.get(unit.id) ?? { unitId: unit.id, codes: [] }) :
     category ? all.filter(item => item.codes.includes(category)) : all

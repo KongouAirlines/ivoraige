@@ -165,9 +165,9 @@ export function DocumentChecks({ revision, tasks, layout, layoutNotes, ...props 
   const [selected, setSelected] = useState(0)
   const [refresh, setRefresh] = useState(0)
   const cursor = pages.at(-1)
-  const checks = useRemote(() => post('checkDocument', { projectId, docId, targetLang, limit: 20,
-    category: category || undefined, cursor }), [projectId, docId, targetLang, revision, tasks, category, cursor, refresh])
-  const report = checks.value
+  const checks = useRemote(() => open ? post('checkDocument', { projectId, docId, targetLang, limit: 20,
+    category: category || undefined, cursor }) : Promise.resolve(null), [open, projectId, docId, targetLang, revision, tasks, category, cursor, refresh])
+  const report = open ? checks.value : null
   const items = report?.items ?? []
   const layoutItems = (layout?.warnings ?? []).map(note => {
     const match = /^([^:]+): ([0-9, –…()]+)$/.exec(note)

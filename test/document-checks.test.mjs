@@ -72,11 +72,43 @@ test('checks recognize decimal commas without hiding wrong amounts or units', as
     ['West depth: -0.563 m.', 'Tiefe im Westen: -0,563 m.'],
     ['East depth: 1.250 m.', 'Tiefe im Osten: 1,251 m.'],
     ['Use 2.50 mg.', 'Verwenden Sie 2,50 g.'],
-    ['Cover 4,100 km.', 'Reisen Sie 4100 km.'],
+    ['Cover 4,100 km.', 'Reisen Sie 4.100 km.'],
+    ['Use 1.250 mm.', 'Verwenden Sie 1.250 mm.'],
   ], false, { targetLang: 'de-DE' })
   const result = await checks()
-  assert.deepEqual(result.counts, { number: 1, unit: 1 })
+  assert.deepEqual(result.counts, { number: 2, unit: 1 })
   assert.deepEqual(result.items[0].values, { source: '1.250 m', target: '1.251 m' })
+})
+
+test('combined source and revision findings survive filtering and page reuse', async t => {
+  const { app, checks, units } = await fixture(t, [
+    ['Keep the light on until dark.', 'Keep the light on until dark.'],
+    ['West depth: 2.0 m.', '2 m'],
+  ], false)
+  const parser = app.ctx.get('ivoraige.parse')
+  let scans = 0
+  parser.reviewSource = () => {
+    scans++
+    return { issues: [
+      { unitId: units[0].id, codes: ['figure-label'] },
+      { unitId: units[0].id, codes: ['figure-label'] },
+    ], positions: new Map([[units[0].id, { page: 2 }]]), pageCount: 2, canInspect: true }
+  }
+  const first = await checks({ limit: 1 })
+  assert.equal(first.total, 2)
+  assert.equal(first.counts['figure-label'], 1)
+  for (const category of ['source-text', 'figure-label', 'segments']) {
+    const row = (await checks({ category })).items.find(item => item.unitId === units[0].id)
+    assert.equal(row.page, 2)
+    assert.deepEqual(row.codes, ['source-text', 'figure-label'])
+  }
+  assert.equal((await checks({ limit: 1, cursor: first.nextCursor })).items[0].unitId, units[1].id)
+  assert.equal(scans, 1)
+  await app.records.writeRevision(units[0].id, {
+    ...lang, text: 'Rester allume.', baseRevisionId: first.items[0].baseRevisionId,
+  })
+  assert.deepEqual((await checks({ category: 'figure-label' })).items[0].codes, ['figure-label'])
+  assert.equal(scans, 2)
 })
 
 test('checks and single-segment proposals cannot commit, accept, or change other drafts', async t => {
