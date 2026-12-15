@@ -479,7 +479,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     </div>
     {includeTerms && <DocumentTerms key={targetLang} state={terms} projectId={projectId} docId={docId}
       sourceLang={document.language} targetLang={targetLang} disabled={busy || waiting || !!editing && editing !== termEditor}
-      canConfirm={has('confirmDocumentTerm')} open={termsOpen} setOpen={setTermsOpen}
+      canConfirm={has('confirmDocumentTerm')} open={termsOpen} setOpen={open => { terms.reset(); setTermsOpen(open) }}
       canRefresh={refreshable && canRetry && has('translate') && (!has('getSettings') || !!chosenService)}
       onRefresh={key => start(null, null, [], key)} onToggle={active => setEditing(active ? termEditor : null)}
       onDirtyChange={onWorkspaceDirtyChange} onChange={retry}

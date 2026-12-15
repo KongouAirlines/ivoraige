@@ -81,7 +81,14 @@ test('scan before translation, persist an explicit term and bound context within
     ['Mara Vale', 'name', 5, 2], ['North Cut', 'place', 2, 2], ['drift log', 'phrase', 2, 2],
   ])
   const narrow = await f.inspect({ limit: 1 })
-  assert.equal((await f.inspect({ limit: 1, cursor: narrow.nextCursor })).items[0].source, 'North Cut')
+  const terms = f.app.ctx.get('ivoraige.projectTerms')
+  const freeze = t.mock.method(terms, 'freezeProject', () => assert.fail('Paging rescanned the report'))
+  const second = await f.inspect({ limit: 1, cursor: narrow.nextCursor, scanId: narrow.scanId })
+  assert.equal(second.scanId, narrow.scanId)
+  assert.equal(second.items[0].source, 'North Cut')
+  await assert.rejects(f.inspect({ limit: 1, cursor: narrow.nextCursor, scanId: narrow.scanId, targetLang: 'ja' }),
+    { code: 'CONFLICT' })
+  freeze.mock.restore()
   assert.equal(f.version(), 4)
   assert.equal(f.calls.length, 0)
   await assert.rejects(f.inspect({ projectId: 'wrong' }), { code: 'NOT_FOUND' })

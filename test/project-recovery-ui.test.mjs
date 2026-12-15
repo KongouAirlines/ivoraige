@@ -41,7 +41,7 @@ async function fixture(t) {
   })
   app = await startHost({ store: join(root, 'records.sqlite'), registryRoot: join(root, 'registry') })
   server = await serve(app, { port: 0 })
-  function mount(hash, { bootstrap = false, savedTask, savedLocation, liveEvents = false } = {}) {
+  function mount(hash, { bootstrap = false, savedTask, savedLocation, liveEvents = false, beforeFetch } = {}) {
     const fragment = bootstrap ? '#owner=' + app.host.browserBootstrap().credential : hash
     const dom = new JSDOM(html, { url: server.url + '/' + fragment,
       runScripts: 'outside-only', pretendToBeVisual: true })
@@ -98,6 +98,7 @@ async function fixture(t) {
       if (options.method && options.method !== 'GET') headers.set('Origin', server.url)
       if (String(path) === '/api/documents/import') imports.push(JSON.parse(options.body))
       if (options.method && options.method !== 'GET') writes.push(String(path))
+      if (beforeFetch) await beforeFetch(String(path))
       const response = await fetch(new URL(path, server.url), { ...options, headers })
       // A second paired window can rotate CSRF; count admitted writes, not rejected retries.
       if (response.ok && /^\/api\/projects\/[^/]+\/documents$/.test(String(path)) && options.method === 'POST')
@@ -369,6 +370,35 @@ test('real project documents keep ownership and data while retired routes serve 
   assert.equal(f.app.records.getDocument(own.id).projectId, a.id)
   assert.equal(f.joins.length, 0)
   assert.equal(f.imports.length, 0)
+})
+
+test('ordinary translation does not wait for a terminology scan', async t => {
+  const f = await fixture(t)
+  const held = Promise.withResolvers()
+  t.after(() => { held.resolve() })
+  let calls = 0
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    translate() { calls++; return { text: '译文。' } }
+  }
+  await f.app.ctx.plugin(Model)
+  const { id: projectId } = await f.app.records.createProject('Terms on demand')
+  const { document: { id: docId } } = await f.app.records.importDocument(
+    { format: 'txt', content: 'Wind.\n\nRain.\n\nClouds.' }, { projectId, language: 'en' })
+  await pair(f)
+  const page = f.mount('#/projects/' + projectId + '/documents/' + docId, {
+    beforeFetch: url => url.endsWith('/inspectDocumentTerms') ? held.promise : undefined,
+  })
+  const start = () => [...page.doc.querySelectorAll('button')].find(button => button.textContent.trim() === '翻译全文' && !button.disabled)
+  await until(start)
+  const scans = () => f.writes.filter(url => url.endsWith('/inspectDocumentTerms')).length
+  assert.equal(scans(), 0)
+  page.doc.querySelector('.term-tools button').click()
+  await until(() => scans() === 1)
+  ;(await until(start)).click()
+  await until(() => calls > 0)
+  assert.ok(f.writes.some(url => url.endsWith('/translate')))
+  held.resolve()
 })
 
 test('previous task fills project gaps without translating again and conflicting edits stay in the editor', async t => {
