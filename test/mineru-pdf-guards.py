@@ -411,9 +411,9 @@ class RecoveryTest(unittest.TestCase):
             def model_copy(self, *, update):
                 return Block(**{**vars(self), **update})
 
-        def page(columns):
+        def page(columns, *, stagger=.07):
             return Struct(blocks=[Block(index=row*columns+col, type="text", anchor=None, continues_prev=False,
-                                 bbox=[.03+.32*col, y, .29+.32*col, y+.15],
+                                 bbox=[.03+.32*col, y + stagger*col, .29+.32*col, y+.15 + stagger*col],
                                  content=[Struct(type="text", content="A lengthy observation about the old port lane.")],
                                  origin=(col, row)) for row, y in enumerate((.1, .5)) for col in range(columns)])
         for n in (2, 3):
@@ -422,6 +422,16 @@ class RecoveryTest(unittest.TestCase):
             self.assertEqual([b.origin for b in target.blocks], [(c, r) for c in range(n) for r in range(2)])
             self.assertEqual([b.index for b in target.blocks], list(range(2*n)))
             self.assertFalse(reading_order(target))
+        paired = page(2, stagger=.012)
+        for block in paired.blocks:
+            col, row = block.origin
+            block.content[0].content = (
+                f"Question {row}: Which measurements agree with the published results?"
+                if col == 0 else
+                f"Answer {row}: The measurements from the second station match the report."
+            )
+        self.assertFalse(reading_order(paired))
+        self.assertEqual([b.origin for b in paired.blocks], [(0, 0), (1, 0), (0, 1), (1, 1)])
         bilingual = page(2)
         for block in bilingual.blocks[1::2]:
             block.content[0].content = "下班之前请确认夜间收集的所有读数已经记下。" * 3

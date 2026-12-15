@@ -218,6 +218,14 @@ def column_run(blocks):
             return None
     if min(band[-1].bbox[3] for band in bands) - max(band[0].bbox[1] for band in bands) < 0.23:
         return None
+    # Repeated seam-to-seam alignment may represent questions and answers,
+    # paired fields or facing prose, even when all columns use one script.
+    # Geometry alone cannot outweigh the parser's ordering in that case.
+    if len({len(band) for band in bands}) == 1 and all(
+            max(b.bbox[1] for b in row) - min(b.bbox[1] for b in row)
+            <= 0.25 * min(b.bbox[3] - b.bbox[1] for b in row)
+            for row in zip(*bands)):
+        return None
     # Parallel Han and Latin translations can deliberately alternate rows.
     # Do not convert such a facing-text layout to column-major order.
     scripts = []
