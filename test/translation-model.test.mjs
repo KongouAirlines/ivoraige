@@ -1,15 +1,19 @@
 import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
 import { brotliCompressSync } from 'node:zlib'
 import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { Context, LlmRuntime, LlmPiAi, LocalCredentialProvider } from '../dist/dsh.mjs'
 import { TranslationModel, PROMPT_VERSION } from '../src/translation-model.mjs'
 import { TRANSLATION_FEATURE, DEFAULT_TEMPLATE } from '../src/prompt-library.mjs'
-import { createApp } from '../src/app.mjs'
+import { createApp, startHost } from '../src/app.mjs'
 import { runCli } from '../src/cli.mjs'
 
 const basis = {
@@ -552,8 +556,9 @@ test('configured model reuses an applicable manual revision before term assembly
 test('unavailable frozen services require explicit partial retry', async t => {
   const bad = { text: 'Incomplete', finishReason: 'length' }
   const f = await fixture(t, [bad, bad, bad, bad, bad, bad, { text: '河流。' }])
-  const open = () => createApp({ store: join(f.directory, 'draft.sqlite'), settingsDir: join(f.directory, 'profile') })
-  let app = await open()
+  const store = join(f.directory, 'draft.sqlite')
+  const app = await startHost({ store, settingsDir: join(f.directory, 'settings'),
+    components: { directory: join(f.directory, 'components') }, entries: { http: false } })
   f.closeWithFixture(() => app.dispose())
   const primary = { connectionId: 'local-a', model: 'first' }
   const other = { connectionId: 'local-b', model: 'second' }
@@ -589,16 +594,45 @@ test('unavailable frozen services require explicit partial retry', async t => {
   const select = model.selectReference
   t.mock.method(model, 'selectReference', ref => ref.connectionId === other.connectionId ? null : select(ref))
   const retryFailedTaskIds = [a.id, b.id]
-  let available
-  await assert.rejects(app.operations.invoke('translate', { ...params, retryFailedTaskIds }), error => {
-    assert.equal(error.details.reason, 'blocked-retry-segments')
-    assert.deepEqual(error.details.blocked, [{ taskId: b.id, provider: 'local-b', model: 'second',
+  const input = { ...params, retryFailedTaskIds }
+  const available = [a.unitIds[0]]
+  const details = { reason: 'blocked-retry-segments', availableUnitIds: available,
+    blocked: [{ taskId: b.id, provider: 'local-b', model: 'second',
       configurationTag: b.modelAdmission.configurationId.slice(0, 8),
-      segments: [{ unitId: b.unitIds[0], number: 2 }] }])
-    available = error.details.availableUnitIds
-    assert.deepEqual(available, [a.unitIds[0]])
-    return true
+      segments: [{ unitId: b.unitIds[0], number: 2 }] }] }
+  await assert.rejects(app.operations.invoke('translate', input), { code: 'PRECONDITION_FAILED', details })
+  function assertRetryError(body) {
+    assert.equal(body.apiVersion, '2.0')
+    assert.equal(body.error.code, 'PRECONDITION_FAILED')
+    assert.doesNotMatch(JSON.stringify(body), /local-fixture-only|127\.0\.0\.1|Incomplete/)
+    assert.deepEqual(body.error.details, details)
+  }
+
+  const cli = join(import.meta.dirname, '..', 'src', 'cli.mjs')
+  const env = { ...process.env, IVORAIGE_DATA_DIR: f.directory }
+  const before = app.records.listTasks().map(task => task.id)
+  await t.test('attached CLI preserves structured retry details', async () => {
+    await assert.rejects(promisify(execFile)(process.execPath, [cli, 'translate', docId,
+      '--target-lang', params.targetLang, '--mode', params.mode, '--fill-missing',
+      '--retry-failed-tasks', retryFailedTaskIds.join(','), '--store', store, '--json'],
+    { env, timeout: 15_000, windowsHide: true }), error => {
+      assert.equal(error.code, 3, error.stderr)
+      assertRetryError(JSON.parse(error.stdout))
+      return true
+    })
   })
+  await t.test('attached stdio MCP preserves structured retry details', async () => {
+    const client = new Client({ name: 'batch-retry-test', version: '1' })
+    try {
+      await client.connect(new StdioClientTransport({ command: process.execPath,
+        args: [cli, 'mcp', '--stdio', '--store', store], env }), { timeout: 15_000 })
+      const result = await client.callTool({ name: 'ivoraige_translate', arguments: input }, undefined, { timeout: 15_000 })
+      assert.equal(result.isError, true)
+      assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
+      assertRetryError(result.structuredContent)
+    } finally { await client.close() }
+  })
+  assert.deepEqual(app.records.listTasks().map(task => task.id), before)
   assert.equal(f.requests.length, 6)
   const partial = await run({ retryFailedTaskIds, unitIds: available })
   assert.deepEqual(partial.retrySources, [a.id])

@@ -2043,7 +2043,14 @@
               "const": "2.0"
             },
             "error": {
-              "$ref": "#/$defs/HostError"
+              "$ref": "#/$defs/HostError",
+              "if": { "properties": {
+                "details": { "properties": { "reason": { "const": "blocked-retry-segments" } }, "required": ["reason"] }
+              }, "required": ["details"] },
+              "then": { "properties": {
+                "code": { "const": "PRECONDITION_FAILED" },
+                "details": { "$ref": "#/$defs/OwnerIPCRetryDetails" }
+              } }
             }
           },
           "required": [
@@ -2279,6 +2286,82 @@
               }
             }
           }
+        }
+      ]
+    },
+    "OwnerIPCRetryDetails": {
+      "description": "Only on an admitted draft retry. The receiver validates the document, segment numbering and selection against the request. A legacy, invalid or oversized selection carries the reason alone.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": { "const": "blocked-retry-segments" }
+          },
+          "required": ["reason"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": { "const": "blocked-retry-segments" },
+            "blocked": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}\\.[a-f0-9]{32}$"
+                  },
+                  "provider": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]+$"
+                  },
+                  "model": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]+$"
+                  },
+                  "configurationTag": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{8}$"
+                  },
+                  "segments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "unitId": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{32}\\.(?:0|[a-z1-9][a-z0-9]{0,10})$"
+                        },
+                        "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+                      },
+                      "required": ["unitId", "number"],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": ["taskId", "provider", "model", "segments"],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "availableUnitIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}\\.(?:0|[a-z1-9][a-z0-9]{0,10})$"
+              },
+              "minItems": 0
+            }
+          },
+          "required": ["reason", "blocked", "availableUnitIds"],
+          "additionalProperties": false
         }
       ]
     }

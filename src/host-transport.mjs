@@ -3,6 +3,7 @@ import { createServer, createConnection } from 'node:net'
 import { chmod, lstat, readFile, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
+import { hostErrorDetails } from './host-error-details.mjs'
 import { ERROR_STATUSES, KernelError } from './errors.mjs'
 import { assertPrivateDirectory, assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
 
@@ -14,6 +15,7 @@ import { acquireRegistryLockBounded } from './host-domain.mjs'
 export const HOST_INTERFACE_VERSION = 'HostControl@1'
 export const HOST_INTERFACE_MINOR = 0
 const MAX_FRAME = 1024 * 1024
+const MAX_FAILURE_DETAILS = MAX_FRAME - 256 // Fixed error envelope and terminating LF.
 // Bound an entire business result independently of the one-megabyte wire frame.
 const MAX_RESPONSE = 32 * 1024 * 1024
 const TRANSFER_CHUNK = 512 * 1024
@@ -141,15 +143,11 @@ async function removeOwnedRecord(directory, record) {
   finally { lease.release() }
 }
 
-export function formatHostFailure(error) {
+export function formatHostFailure(error, request) {
   const code = error instanceof KernelError && Object.hasOwn(ERROR_STATUSES, error.code) ? error.code : 'INTERNAL'
-  const reason = code !== 'INTERNAL' && id.safeParse(error.details?.reason).success
-    ? error.details.reason : 'internal-error'
-  // Never return raw exception text or a received frame; either could contain
-  // a browser bootstrap credential or business secret.
-  return { ok: false, apiVersion: '2.0', error: { code, message: 'Host control request failed',
-    details: { reason, ...(reason === 'interface-version-unsupported'
-      ? { supportedMinors: [HOST_INTERFACE_MINOR] } : {}) } } }
+  const details = hostErrorDetails(code, code === 'INTERNAL' ? undefined : error.details, request, MAX_FAILURE_DETAILS)
+  if (details.reason === 'interface-version-unsupported') details.supportedMinors = [HOST_INTERFACE_MINOR]
+  return { ok: false, apiVersion: '2.0', error: { code, message: 'Host control request failed', details } }
 }
 
 function equalSecret(a, b) {
@@ -505,7 +503,7 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
 
 export async function dispatchHostAction(socket, frame, { dataDomainRef, generation, capability,
   getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess, registrationId, getSummary } = {}) {
-  let businessController, cancelBusiness, releaseBusiness
+  let businessController, cancelBusiness, releaseBusiness, businessRequest
   guardSocket(socket)
   try {
     // Each connection is one authenticated action. The protected socket
@@ -565,6 +563,7 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
       if (state.storeOwnership !== 'held' || !state.acceptingBusiness || typeof handleBusiness !== 'function')
         throw fail('PRECONDITION_FAILED', 'host-draining')
       releaseBusiness = acquireBusiness?.()
+      businessRequest = parsed
       result = parsed.action === 'business'
         ? await handleBusiness(parsed.params.method, parsed.params.input, { signal: businessController.signal })
         : await handleBusiness(parsed.action, parsed.params, { signal: businessController.signal })
@@ -578,7 +577,7 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
           (parsed.action === 'business' || parsed.action.startsWith('mcp.')) })
     }
   } catch (error) {
-    if (!socket.destroyed) try { await sendFrame(socket, formatHostFailure(error)) } catch { socket.destroy() }
+    if (!socket.destroyed) try { await sendFrame(socket, formatHostFailure(error, businessRequest)) } catch { socket.destroy() }
   } finally {
     if (cancelBusiness) socket.off('close', cancelBusiness)
     releaseBusiness?.()
@@ -626,9 +625,8 @@ export async function exchangeHostFrame(address, frame, { timeoutMs, signal, pee
     if (!validResponse || frame.action === 'summary' && response.ok &&
         (Object.keys(response).length !== 2 || !summaryShape.safeParse(response.result).success))
       throw fail('CONFLICT', frame.action === 'attach' ? 'owner-unreachable' : 'outcome-unknown')
-    if (!response.ok) throw new KernelError(response.error?.code || 'CONFLICT',
-      'Host control request failed', { reason: response.error?.details?.reason,
-        ...(response.error?.details?.supportedMinors ? { supportedMinors: response.error.details.supportedMinors } : {}) })
+    if (!response.ok) throw new KernelError(response.error.code, 'Host control request failed',
+      hostErrorDetails(response.error.code, response.error.details, frame, MAX_FAILURE_DETAILS))
     if (frame.action === 'shellMcp') {
       const reply = response.result
       if (Object.keys(response).length !== 2 || !shellMcpReply.safeParse(reply).success ||
