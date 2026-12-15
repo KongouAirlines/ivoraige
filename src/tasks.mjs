@@ -145,7 +145,9 @@ export class Tasks extends Service {
             catch (error) {
               if (!['COMPONENT_MISSING', 'PRECONDITION_FAILED'].includes(error.code)) throw error
               const pinned = source.modelAdmission || source.promptSelection
-              const group = { taskId: id, provider: pinned?.provider ?? null, model: pinned?.model ?? null, segments: [] }
+              const group = { taskId: id, provider: pinned?.provider ?? null, model: pinned?.model ?? null,
+                ...(typeof pinned?.configurationId === 'string' && /^[a-f\d]{64}$/.test(pinned.configurationId)
+                  ? { configurationTag: pinned.configurationId.slice(0, 8) } : {}), segments: [] }
               sources.set(id, group)
               blocked.push(group)
             }

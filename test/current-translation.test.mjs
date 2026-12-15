@@ -199,7 +199,7 @@ test('one durable retry takes a fixed selection in document order and skips edit
   const offset = f.calls.length
   assert.equal(inspectRetentionDomain(f.store).version, 8)
   for (const extra of [{ retryFailedTaskIds: [] }, { retryFailedTaskIds: [original.id] },
-    { retryFailedTaskIds: [original.id, original.id] }, { retryFailedFrom: original.id }, { unitIds: [a] },
+    { retryFailedTaskIds: [original.id, original.id] }, { retryFailedFrom: original.id }, { unitIds: [] },
     { mode: 'direct' }, { timeoutMs: 500 }, { promptTemplateId: 'override' },
     { modelRef: { connectionId: 'other', model: 'other' } }])
     await assert.rejects(f.run({ retryFailedTaskIds, ...extra }), { code: 'INVALID_ARGUMENT' })

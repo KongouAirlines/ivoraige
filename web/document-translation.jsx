@@ -308,7 +308,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
         ...(confirmedUnitIds ? { unitIds: confirmedUnitIds } : {}),
       })) } catch (error) {
         if (current() && error.details?.reason === 'blocked-retry-segments')
-          setBlockedRetry({ retryFailedFrom, remaining, targetLang, ...error.details })
+          setBlockedRetry({ retryFailedFrom, remaining, path, resultId, ...error.details })
         else throw error
         return
       }
@@ -552,10 +552,11 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
               <dt>{t(label)}</dt><dd>{number(shown.coverage[key] ?? 0)}</dd>
             </div>)}
           </dl>
-          {blockedRetry?.targetLang === targetLang && <div role="status">
+          {blockedRetry?.path === path && blockedRetry.resultId === resultId &&
+            [blockedRetry.retryFailedFrom, ...blockedRetry.remaining].every(id => groups.some(group => group.taskId === id)) && <div role="status">
             <p>{t('These segments cannot use their original translation service:')}</p>
             <ul>{blockedRetry.blocked.map(group => <li key={group.taskId}>
-              {[group.provider, group.model].filter(Boolean).join(' / ') || t('Original service unavailable')}: {group.segments.map(segment => number(segment.number)).join(', ')}
+              {[group.provider, group.model, group.configurationTag].filter(Boolean).join(' / ') || t('Original service unavailable')}: {group.segments.map(segment => number(segment.number)).join(', ')}
             </li>)}</ul>
             {blockedRetry.availableUnitIds.length > 0 && <Button variant="secondary" disabled={!canRetry}
               onClick={() => start(blockedRetry.retryFailedFrom, undefined, blockedRetry.remaining, blockedRetry.availableUnitIds)}>
