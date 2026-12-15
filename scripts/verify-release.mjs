@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, join, posix, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
-import { guideDir, guideNames, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
+import { guideFiles, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
 import { readPortablePluginFiles } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
@@ -76,9 +76,8 @@ async function verifyNpmArchive(root, info, archive) {
     await compare(work)
     if (files.size) throw new Error(`Npm tarball includes unexpected files: ${[...files.keys()].join(', ')}`)
     // Re-render from committed Markdown instead of trusting an ignored dist directory.
-    for (const name of guideNames) {
-      const html = name.replace(/\.md$/, '.html')
-      const expected = guideHtml(await readFile(join(root, guideDir, name), 'utf8'), info, name)
+    for (const { source, html } of guideFiles) {
+      const expected = guideHtml(await readFile(join(root, source), 'utf8'), info, source)
       if (await readFile(join(root, 'dist/web', html), 'utf8') !== expected)
         throw new Error(`Generated ${html} differs from source Markdown`)
     }
@@ -111,7 +110,7 @@ function archived(archive, names, path) {
   return archiveCommand(['-xOf', archive, member])
 }
 async function checkArchiveDocs(root, info, archive, names) {
-  const docs = [...rootNames, ...guideNames.map(name => `${guideDir}/${name}`)]
+  const docs = [...rootNames, ...guideFiles.map(file => file.source)]
   for (const name of docs) {
     const content = archived(archive, names, `app/${name}`).toString('utf8')
     const expected = portableLinks(await readFile(join(root, name), 'utf8'), name, info)
@@ -156,7 +155,7 @@ async function checkArchiveWeb(root, archive, names) {
   const work = await mkdtemp(join(tmpdir(), 'ivoraige-release-web-'))
   try {
     for (const file of ['package.json', 'scripts/build-web.mjs', 'scripts/web-client-build.mjs',
-      'scripts/release-docs.mjs', 'src', 'web', guideDir, 'docs/assets/0.1.x/ui']) {
+      'scripts/release-docs.mjs', 'src', 'web', ...guideFiles.map(file => file.source), 'docs/assets/0.1.x/ui']) {
       const source = join(root, file)
       if (!existsSync(source)) continue
       const target = join(work, file)
@@ -178,15 +177,32 @@ async function checkArchiveWeb(root, archive, names) {
   } finally { await rm(work, { recursive: true, force: true }) }
 }
 
-export async function verifyRelease(root, tag, evidencePath) {
-  if (!tag || !evidencePath) throw new Error('Usage: verifyRelease(root, v<package-version>, build-evidence.json)')
+async function cleanSource(root) {
   const info = await releaseInfo(root)
   if (info.sourceTree !== 'clean') throw new Error(`Release source provenance must be a clean Git checkout; found ${info.sourceTree}`)
+  return info
+}
+
+export async function verifyCandidate(root, commit, evidencePath) {
+  if (!/^[0-9a-f]{40}$/.test(commit) || !evidencePath)
+    throw new Error('Candidate verification requires a full source commit and artifact build evidence')
+  const info = await cleanSource(root)
+  if (commit !== info.sourceCommit) throw new Error('Candidate commit differs from the source checkout')
+  return { scope: 'build-candidate', ...await verifyArtifact(root, info, evidencePath) }
+}
+
+export async function verifyRelease(root, tag, evidencePath) {
+  if (!tag || !evidencePath) throw new Error('Usage: verifyRelease(root, v<package-version>, build-evidence.json)')
+  const info = await cleanSource(root)
   if (tag !== `v${info.version}`) throw new Error(`Release tag ${tag} differs from package version ${info.version}`)
   const tagCommit = execFileSync('git', ['rev-list', '-n', '1', `refs/tags/${tag}`], { cwd: root, encoding: 'utf8' }).trim()
   if (tagCommit !== info.sourceCommit) throw new Error(`Tag ${tag} points to ${tagCommit}, but source is ${info.sourceCommit}`)
+  return { tag, ...await verifyArtifact(root, info, evidencePath) }
+}
+
+async function verifyArtifact(root, info, evidencePath) {
   const metadata = JSON.parse(await readFile(join(root, 'dist/web/release-info.json'), 'utf8'))
-  if (JSON.stringify(metadata) !== JSON.stringify(info)) throw new Error('Bundled guide metadata differs from release source; rebuild on tagged clean commit')
+  if (JSON.stringify(metadata) !== JSON.stringify(info)) throw new Error('Bundled guide metadata differs from release source; rebuild on the selected clean commit')
   const evidence = JSON.parse(await readFile(resolve(evidencePath), 'utf8'))
   if (evidence.version !== info.version || JSON.stringify(evidence.source) !== JSON.stringify(info))
     throw new Error('Artifact build evidence differs from release source/version')
@@ -194,7 +210,7 @@ export async function verifyRelease(root, tag, evidencePath) {
   const bytes = await readFile(archive)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   if ((await stat(archive)).size !== evidence.bytes || sha256 !== evidence.sha256) throw new Error('Artifact bytes differ from build evidence')
-  const result = { tag, version: info.version, sourceCommit: info.sourceCommit, sourceUrl: info.sourceUrl,
+  const result = { version: info.version, sourceCommit: info.sourceCommit, sourceUrl: info.sourceUrl,
     artifact: archive, bytes: evidence.bytes, sha256 }
   if (evidence.format === 'npm-tarball') {
     if (!bytes.subarray(0, 2).equals(Buffer.from([0x1f, 0x8b]))) throw new Error('Artifact is not a gzip npm tarball')
@@ -242,11 +258,10 @@ export async function verifyRelease(root, tag, evidencePath) {
   if (appManifest.version !== info.version) throw new Error('Release ZIP app package version differs from source')
   const embedded = JSON.parse(archived(archive, names, 'app/dist/web/release-info.json').toString('utf8'))
   if (JSON.stringify(embedded) !== JSON.stringify(info)) throw new Error('Release ZIP embeds stale or incorrect source metadata')
-  for (const name of guideNames) {
-    const html = name.replace(/\.md$/, '.html')
+  for (const { source, html } of guideFiles) {
     const packaged = archived(archive, names, `app/dist/web/${html}`)
-    const source = await readFile(join(root, guideDir, name), 'utf8')
-    const expected = Buffer.from(guideHtml(source, info, name))
+    const markdown = await readFile(join(root, source), 'utf8')
+    const expected = Buffer.from(guideHtml(markdown, info, source))
     const local = await readFile(join(root, 'dist/web', html))
     if (!local.equals(expected)) throw new Error(`Generated ${html} differs from source Markdown`)
     if (!packaged.equals(expected)) throw new Error(`Release ZIP embeds stale ${html}`)

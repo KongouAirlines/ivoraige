@@ -150,7 +150,7 @@ try {
     bytes: archiveStatAfter.size,
     sha256: await digest(archive),
     checks: ['bundled runtime starts with System32-only PATH', 'cmd wrapper help with isolated user profile', 'DSH settings and SQLite boot/dispose with isolated user profile'],
-    contents: ['app/src', 'app/dist including web assets and licenses', 'app/node_modules (production only)', 'app/docs/plan/0.1.0 user guides', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt', 'ivoraige.cmd'],
+    contents: ['app/src', 'app/dist including web assets and licenses', 'app/node_modules (production only)', 'app/docs/plan user guides', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt', 'ivoraige.cmd'],
   }
   await writeFile(join(distribution, 'build-evidence.json'), JSON.stringify(evidence, null, 2) + '\n')
   console.log(JSON.stringify(evidence, null, 2))

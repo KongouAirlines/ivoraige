@@ -7,7 +7,7 @@ import { spawnSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { smokePublicShellLaunchers, startServer, stopLiveServers } from './smoke-package-process.mjs'
 import assert from 'node:assert/strict'
-import { validatePackagedLinks } from './release-docs.mjs'
+import { guideFiles, validatePackagedLinks } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
 import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -137,12 +137,13 @@ try {
   if (packed.length !== 1) throw new Error(`Expected one package tarball; got ${packed.length}`)
   const files = new Set(packed[0].files.map(file => file.path.replaceAll('\\', '/')))
   const launchers = shellLauncherFiles()
-  const required = ['src/mcp.mjs', 'src/mcp-registry.mjs', 'docs/plan/0.1.0/mcp-guide.md',
-    'docs/plan/0.1.x/host-control-guide.md', 'src/host-bootstrap.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/http.mjs', 'dist/dsh.mjs',
+  const required = ['src/mcp.mjs', 'src/mcp-registry.mjs',
+    ...guideFiles.flatMap(({ source, html }) => [source, 'dist/web/' + html]),
+    'src/host-bootstrap.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/http.mjs', 'dist/dsh.mjs',
     'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css', 'dist/web/assets/tokens.css',
     'dist/web/assets/controls.css', 'dist/web/assets/symbols.svg', 'dist/web/assets/ivoraige-lockup-night.svg',
-    'dist/web/pdf-guide.html', 'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',
-    'CONTRIBUTING.md', 'SECURITY.md', 'docs/plan/0.1.0/capabilities.md',
+    'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',
+    'CONTRIBUTING.md', 'SECURITY.md',
     'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', ...hostNativeFiles(), ...launchers]
   for (const path of required) {
     if (!files.has(path)) throw new Error(`Package is missing required file: ${path}`)
@@ -243,7 +244,7 @@ try {
       ['/assets/tokens.css', 'text/css'], ['/assets/controls.css', 'text/css'], ['/assets/symbols.svg', 'image/svg'],
       ['/assets/watercolor-brush.webp', 'image/webp'], ['/assets/watercolor-sweep.webp', 'image/webp'],
       ['/assets/watercolor-grain.webp', 'image/webp'],
-      ['/pdf-guide.html', 'text/html'], ['/release-info.json', 'application/json']]) {
+      ...guideFiles.map(({ html }) => ['/' + html, 'text/html']), ['/release-info.json', 'application/json']]) {
       const response = await request(new URL(path, server.url))
       assert.equal(response.status, 200, `Packaged UI ${path}`)
       assert.match(response.headers.get('content-type'), new RegExp(type))
