@@ -191,9 +191,10 @@ try {
   report.packageArchive = archives[0].name
   const archive = join(input, report.packageArchive)
   const smoke = join(input, 'smoke-distribution.mjs')
+  const smokeProcess = join(input, 'smoke-package-process.mjs')
   const manifest = join(input, 'components-manifest.json')
   const fixture = join(input, 'fixture.pdf')
-  for (const path of [smoke, manifest]) {
+  for (const path of [smoke, smokeProcess, manifest]) {
     if (!(await statIfPresent(path))?.isFile()) throw new Error(`Missing ${path}`)
   }
   if (await statIfPresent(packageDirectory)) throw new Error(`Package directory must be fresh: ${packageDirectory}`)

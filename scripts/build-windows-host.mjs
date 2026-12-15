@@ -109,7 +109,8 @@ async function compile(tray) {
     ].join('\r\n'), 'ascii')
     run(path.join(system, 'cmd.exe'), ['/d', '/v:off', '/s', '/c', 'build.cmd'], {
       cwd: stage,
-      env: { ...process.env, IVORAIGE_VCVARS: vcvars },
+      // VsDevCmd otherwise starts an optional Windows PowerShell telemetry process.
+      env: { ...process.env, IVORAIGE_VCVARS: vcvars, VSCMD_SKIP_SENDTELEMETRY: '1' },
     })
 
     await mkdir(path.dirname(destination), { recursive: true })

@@ -7,11 +7,14 @@ import { Worker } from 'node:worker_threads'
 import { randomBytes } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { text } from 'node:stream/consumers'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { mkdtemp, mkdir, copyFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { dispatchHostAction, HOST_INTERFACE_MINOR, HOST_INTERFACE_VERSION } from '../src/host-transport.mjs'
 import { createWindowsPipeServer, connectWindowsPipe } from '../src/host-windows-pipe.mjs'
+import { windowsNative } from '../src/windows-native.mjs'
 import { runWindowsProbe, windowsProbe } from './fixtures/windows-probe.mjs'
 
 const windows = { skip: process.platform !== 'win32', timeout: 60_000 }
@@ -249,7 +252,6 @@ test('a slow native reader can consume the queued last frame after server close'
     socket.end(payload)
   }))
   // Deliberately keep the peer's first read out of the kernel until close.
-  const { windowsNative } = await import('../src/windows-native.mjs')
   const native = windowsNative()
   const { handle } = native.open(host.endpoint, false, false)
   try {
@@ -259,6 +261,68 @@ test('a slow native reader can consume the queued last frame after server close'
     assert.deepEqual(bytes, payload)
   } finally { native.close(handle); await host.close() }
 })
+
+for (const outcome of ['write completion', 'delivery timeout']) {
+  test(`Windows single-frame business reply holds its slot until ${outcome}`, { ...windows, timeout: 10_000 }, async t => {
+    const native = windowsNative()
+    const capability = randomBytes(32).toString('base64url')
+    const state = { dataDomainRef: 'test-domain', generation: 'test-generation', storeOwnership: 'held', acceptingBusiness: true }
+    const result = { text: 'x'.repeat(512 * 1024) }
+    const expected = Buffer.from(`${JSON.stringify({ ok: true, result })}\n`)
+    const handled = Promise.withResolvers()
+    let occupied = 0
+    let dispatch
+    const host = await listen(socket => {
+      const request = createInterface({ input: socket })
+      request.once('line', line => {
+        request.close()
+        dispatch = dispatchHostAction(socket, JSON.parse(line), {
+          dataDomainRef: state.dataDomainRef, generation: state.generation, capability, getState: () => state,
+          handleBusiness: () => { handled.resolve(socket); return result },
+          acquireBusiness: () => { occupied++; return () => { occupied-- } },
+        })
+      })
+    })
+    let handle
+    try {
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      handle = native.open(host.endpoint, false, false).handle
+      await native.write(handle, Buffer.from(`${JSON.stringify({
+        interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId: 'single-frame',
+        expectedGeneration: state.generation, capability, action: 'business', params: { method: 'test', input: {} },
+      })}\n`))
+      const socket = await handled.promise
+      const closed = once(socket, 'close', { signal: t.signal })
+      // Leave the kernel's inbound queue unread. The reply exceeds the 64 KiB pipe buffer.
+      await nextTurn()
+      assert.equal(socket.writableLength, expected.length)
+      assert.equal(occupied, 1, 'The pending Win32 write still owns a business slot')
+      t.mock.timers.tick(29_999)
+      assert.equal(occupied, 1)
+      assert.equal(socket.destroyed, false)
+      if (outcome === 'write completion') {
+        const chunks = []
+        for (let remaining = expected.length; remaining > 0;) {
+          const { bytes } = await native.read(handle)
+          assert.ok(bytes.length > 0, 'The pipe closed before delivering the complete reply')
+          chunks.push(bytes)
+          remaining -= bytes.length
+        }
+        assert.deepEqual(Buffer.concat(chunks), expected)
+      } else t.mock.timers.tick(1)
+      await dispatch
+      await closed
+      assert.equal(occupied, 0)
+    } finally {
+      if (handle) native.close(handle)
+      await host.close()
+      await dispatch
+      t.mock.timers.reset()
+    }
+    const replacement = await listen(undefined, host.endpoint)
+    await replacement.close()
+  })
+}
 
 test('terminating a Worker with a pending listener, read and write releases the pipe', windows, async t => {
   const endpoint = address()

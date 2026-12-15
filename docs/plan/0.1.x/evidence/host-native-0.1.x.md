@@ -18,7 +18,8 @@ Windows x64 开发机准备 MSVC、Windows SDK、锁定依赖和 DSH 后执行 `
 | --- | --- |
 | Windows 10.0.26300 x64，普通用户，Node 26.13.0 | 独立探针覆盖 SID、PID、匿名拒绝、错误 DACL 未收到字节、禁用 JS 子进程、无 SeImpersonatePrivilege、并发以及 9 MiB 流。慢读方在服务端关闭后仍读到完整末帧。强制终止含挂起监听和读写的 Worker 后可重新绑定。 |
 | Windows x64，Node 24.22.1 | 直接加载以 26.13.0 头文件构建的同一模块。权限和管道小套件共 27 项，24 项通过，两个非 Windows 用例和一个需提升权限的用例跳过。未做 Node 24 整包验收。 |
-| Windows x64，Node 26.13.0 全量与 npm 成品 | `npm test` 1117 项，1102 通过，15 跳过。`npm run smoke:package` 通过 141 文件的独立安装、同版离线重装、MCP、静态页面、冻结结果及两个安装目录的清理。首次安装使用 npm registry，离线重装使用刚生成的锁文件和缓存。连续两次 Visual Studio 18.6 开发构建的模块摘要相同。 |
+| Windows x64，Node 26.13.0 全量与 npm 成品 | `4a1ccd5` 的 `npm test` 1117 项，1102 通过，15 跳过。`npm run smoke:package` 通过 141 文件的独立安装、同版离线重装、MCP、静态页面、冻结结果及两个安装目录的清理。首次安装使用 npm registry，离线重装使用刚生成的锁文件和缓存。连续两次 Visual Studio 18.6 开发构建的模块摘要相同。 |
+| 交付、写锁和离线输入回归 | 真实 512 KiB 单帧停读时持有业务槽位，恢复读取或达到 30 秒发送期限后退场并重新绑定。两条测试均能在 `4a1ccd5` 复现问题。另一进程分别在 moveReplace 前和落盘但尚未交回结果时用 SQLite `BEGIN IMMEDIATE` 验证登记锁仍为 BUSY，迟到成功与失败都在写入者仍存活时恢复可用。长等待可用 `IVORAIGE_TEST_LONG_REGISTRY_FENCE=1` 复验。Sandbox 使用独立输入目录加载真实烟测及其依赖。 |
 | 本地便携包开发构建 | 锁定 npm 缓存离线构建，解包后以普通用户、隔离用户目录及登记根、仅 System32 的 PATH 执行核心烟测。13 项检查通过，三个宿主进程退出码为 0，重开后的冻结 Markdown 和 JSON 逐字节一致，模型调用为 0。此构建来源为上述基线加工作树改动。 |
 
 低完整性开发沙箱曾拒绝真实管道或目录访问，使用普通用户令牌复跑。测试临时目录应位于其他 Git 工作树之外，以保持源码归属夹具的非仓库前提。机器仍有 Windows PowerShell 5.1，缩小 PATH 和禁用 JS 子进程只验证各自的边界。

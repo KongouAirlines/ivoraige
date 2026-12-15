@@ -59,11 +59,8 @@ test('PDF helpers resolve paths from the source checkout and reject unsafe build
   })
 })
 
-test('Sandbox runner extracts a ZIP, forwards paths and retains smoke evidence on exit 0 and failure', { skip: !windowsX64 }, async t => {
-  const root = await isolatedRoot(t)
-  const input = join(root, 'mapped input')
+async function writeFixtureZip(root, input) {
   const stage = join(root, 'archive fixture')
-  await mkdir(input)
   await mkdir(join(stage, 'runtime'), { recursive: true })
   await copyFile(process.execPath, join(stage, 'runtime', 'node.exe'))
   const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
@@ -73,6 +70,14 @@ test('Sandbox runner extracts a ZIP, forwards paths and retains smoke evidence o
   })
   assert.ifError(createArchive.error)
   assert.equal(createArchive.status, 0, createArchive.stderr)
+}
+
+test('Sandbox runner extracts a ZIP, forwards paths and retains smoke evidence on exit 0 and failure', { skip: !windowsX64 }, async t => {
+  const root = await isolatedRoot(t)
+  const input = join(root, 'mapped input')
+  await mkdir(input)
+  await writeFixtureZip(root, input)
+  await copyFile(join(scripts, 'smoke-package-process.mjs'), join(input, 'smoke-package-process.mjs'))
   await writeFile(join(input, 'components-manifest.json'), '{}')
   await writeFile(join(input, 'fixture.pdf'), 'original fixture bytes')
   await writeFile(join(input, 'smoke-distribution.mjs'), `
@@ -123,6 +128,47 @@ test('Sandbox runner extracts a ZIP, forwards paths and retains smoke evidence o
   }
 })
 
+test('Sandbox runner preflights and loads the real smoke script from isolated input', { skip: !windowsX64 }, async t => {
+  const root = await isolatedRoot(t)
+  const input = join(root, 'mapped input')
+  const packageDirectory = join(root, 'package')
+  const work = join(root, 'work')
+  const manifest = join(input, 'components-manifest.json')
+  const smoke = join(input, 'smoke-distribution.mjs')
+  const runner = join(input, 'run-sandbox-acceptance.mjs')
+  await mkdir(input)
+  await writeFixtureZip(root, input)
+  await writeFile(manifest, '{}')
+  await copyFile(join(scripts, 'smoke-distribution.mjs'), smoke)
+  await copyFile(join(scripts, 'run-sandbox-acceptance.mjs'), runner)
+
+  const direct = invoke(smoke, [packageDirectory, work, manifest], root)
+  assert.equal(direct.status, 1)
+  assert.match(direct.stderr, /ERR_MODULE_NOT_FOUND/)
+  assert.match(direct.stderr, /smoke-package-process\.mjs/)
+
+  const args = ['--input-dir', input, '--package-dir', packageDirectory, '--work-dir', work]
+  const missingResults = join(root, 'missing results')
+  const missing = invoke(runner, [...args, '--results-dir', missingResults], root)
+  assert.equal(missing.status, 1, missing.stderr)
+  const missingReport = JSON.parse(await readFile(join(missingResults, 'report.json'), 'utf8'))
+  assert.equal(missingReport.failedAtStage, 'locating-package')
+  assert.equal(missingReport.smokeExitCode, -1)
+  assert.equal(missingReport.error, `Missing ${join(input, 'smoke-package-process.mjs')}`)
+
+  await copyFile(join(scripts, 'smoke-package-process.mjs'), join(input, 'smoke-package-process.mjs'))
+  const completeResults = join(root, 'complete results')
+  const complete = invoke(runner, [...args, '--results-dir', completeResults], root)
+  assert.equal(complete.status, 1, complete.stderr)
+  const completeReport = JSON.parse(await readFile(join(completeResults, 'report.json'), 'utf8'))
+  assert.equal(completeReport.failedAtStage, 'running-smoke')
+  assert.equal(completeReport.smokeExitCode, 1)
+  // The fixture ZIP only contains Node, so the real smoke stops at its first
+  // application-file check after its module graph loads successfully.
+  const stderr = await readFile(join(completeResults, 'smoke.stderr.log'), 'utf8')
+  assert.ok(stderr.includes(`Packaged file is missing: ${join(packageDirectory, 'app', 'src', 'launch.mjs')}`))
+})
+
 test('Sandbox runner retains extraction failures and ignores evidence from a non-fresh work directory', { skip: !windowsX64 }, async t => {
   const root = await isolatedRoot(t)
   const input = join(root, 'input')
@@ -133,6 +179,7 @@ test('Sandbox runner retains extraction failures and ignores evidence from a non
   await writeFile(join(input, 'ivoraige-corrupt-win32-x64.zip'), 'invalid ZIP')
   await writeFile(join(input, 'components-manifest.json'), '{}')
   await writeFile(join(input, 'smoke-distribution.mjs'), 'throw new Error("Must not run")')
+  await copyFile(join(scripts, 'smoke-package-process.mjs'), join(input, 'smoke-package-process.mjs'))
   const script = join(scripts, 'run-sandbox-acceptance.mjs')
   const args = ['--input-dir', input, '--package-dir', packageDirectory, '--work-dir', work]
   const extraction = invoke(script, [...args, '--results-dir', results], root)

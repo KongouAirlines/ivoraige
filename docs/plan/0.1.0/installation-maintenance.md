@@ -29,7 +29,7 @@ node scripts/build-pdf-component.mjs
 
 ### Windows Sandbox 验收
 
-准备专用输入目录，放入基础 ZIP、组件清单与两个组件归档、`scripts/run-sandbox-acceptance.mjs` 和 `scripts/smoke-distribution.mjs`。另将 ZIP 中已核对官方 SHA-256 的 `runtime/node.exe` 复制为输入目录根下的 `node.exe`，用于在解包前启动验收脚本。可放入原创 `fixture.pdf`，缺省使用脚本生成的单页样本。只读映射输入目录到沙盒 `C:\Input`，将独立的空结果目录可写映射到 `C:\Results`，并在 Sandbox 配置中关闭网络。不要映射账户配置或整个源码工作区。
+准备专用输入目录，放入基础 ZIP、组件清单与两个组件归档。将同一源码提交的 `scripts/run-sandbox-acceptance.mjs`、`scripts/smoke-distribution.mjs` 和 `scripts/smoke-package-process.mjs` 一起复制到输入目录根下。其中 `smoke-package-process.mjs` 是 smoke 脚本的本地导入依赖。另将 ZIP 中已核对官方 SHA-256 的 `runtime/node.exe` 复制为输入目录根下的 `node.exe`，用于在解包前启动验收脚本。可放入原创 `fixture.pdf`，缺省使用脚本生成的单页样本。只读映射输入目录到沙盒 `C:\Input`，将独立的空结果目录可写映射到 `C:\Results`，并在 Sandbox 配置中关闭网络。不要映射账户配置或整个源码工作区。
 
 使用以下沙盒 `LogonCommand`。脚本通过 Windows 自带的 `tar.exe` 解压到 `C:\Package`，核对解出的 Node 与输入目录中的副本一致后使用包内 Node 执行 smoke。数据写入 `C:\Acceptance`。每轮使用新沙盒。
 
