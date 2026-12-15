@@ -73,6 +73,8 @@ On Windows, open the shared welcome page in a Tauri 3/Wry window from a built so
 
 The [Windows tray preview](tray/README.md) is a separate source build. It opens the configured desktop workbench first, otherwise the built WebUI. Use `node scripts/tray.mjs --tray-only --no-host` for an icon without starting a host or renderer. Login startup is opt-in. Choose one startup view under **启动**. Window and exit behavior are separate.
 
+In **Settings → General**, a paired workbench can change startup and window behavior while the matching Windows tray is running.
+
 If the desktop browser opener fails, the launcher reports a warning but keeps the local owner running for CLI/MCP. Re-run the launcher from a browser-enabled session to pair the workbench. Sandboxed Linux browsers may be unable to read the private pairing file; this desktop path remains unverified. See the [host control guide](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits).
 
 ### Optional PDF and source plugins

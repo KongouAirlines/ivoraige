@@ -1,4 +1,5 @@
 import './runtime.mjs'
+import { desktopPreferences } from './desktop-preferences.mjs'
 import { randomUUID, createHash } from 'node:crypto'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -238,6 +239,8 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       throw fail('INVALID_ARGUMENT', 'invalid-request')
     }
     const host = {
+      desktopPreferences: basename(domain.canonicalStore) === 'store.sqlite'
+        ? command => desktopPreferences(dirname(domain.canonicalStore), command) : undefined,
       generation, dataDomainRef: domain.dataDomainRef, lifetime, control, whenClosed,
       get closed() { return closed },
       get session() { return session },

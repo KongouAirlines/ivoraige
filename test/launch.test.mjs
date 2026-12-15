@@ -71,6 +71,14 @@ test('Web settings reuses the configured owner without enabling MCP or exposing 
   defer(() => view.close())
   assert.equal(view.reused, true)
   assert.equal(view.generation, first.generation)
+  const target = new URL(JSON.parse(page.match(/location\.replace\((".+?")\)/)[1]))
+  const credential = new URLSearchParams(target.hash.slice(1)).get('owner')
+  const session = await fetch(first.url + '/api/host/session', { method: 'POST',
+    headers: { Origin: first.url, 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) })
+  assert.equal(session.status, 200)
+  const cookie = session.headers.get('set-cookie').split(';')[0]
+  const entries = await fetch(first.url + '/api/entries', { headers: { Cookie: cookie } })
+  assert.equal((await entries.json()).mcp.enabled, false)
   assert.ok(page.includes(first.url + '/?view=settings#owner='))
   const remote = await attachHost({ store: join(dataDir, 'store.sqlite') })
   defer(() => remote.dispose())

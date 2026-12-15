@@ -20,7 +20,7 @@ const capabilities = {
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
+function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -61,6 +61,11 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
     }
     let data
     if (path === '/capabilities') data = { ...capabilities, features, settingsPages, operations }
+    else if (path === '/settings/locale') data = { preference: null }
+    else if (path === '/desktop-preferences') {
+      if (options.method === 'POST') Object.assign(desktopPreferences, JSON.parse(options.body))
+      data = { preferences: desktopPreferences }
+    }
     else if (path === '/entries' || path === '/entries/mcp') {
       if (options.method === 'POST') mcpEnabled = JSON.parse(options.body).enabled
       data = { mcp: { available: true, enabled: mcpEnabled, busy: false,
@@ -1180,6 +1185,35 @@ test('service sidebar opens a full workspace page, not the settings dialog', asy
   } finally { app.close() }
 })
 
+
+test('workbench selects one startup view and refreshes available tray actions on focus', async () => {
+  const desktopPreferences = { desktop: true, web: true, startup: 'desktop', autoHost: true, login: false,
+    hide: false, minimize: false, desktopOnly: false }
+  const app = fixture({ hash: '#/settings/general', desktopPreferences,
+    settingsPages: [{ id: 'general', label: '常规', order: 1 }, ...capabilities.settingsPages] })
+  const { window, calls } = app
+  try {
+    const page = await until(() => window.document.querySelector('.settings-preference-page'), 'general settings')
+    const select = await until(() => page.querySelector('select[data-preference="startup"]:not(:disabled)'), 'startup views')
+    assert.deepEqual([...select.options].map(item => item.value), ['desktop', 'web', 'tray'])
+    assert.equal(select.value, 'desktop')
+    assert.doesNotMatch(page.textContent, /随托盘启动后台/)
+    select.value = 'tray'
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => page.textContent.includes('随托盘启动后台') && !select.disabled, 'host preference')
+    assert.deepEqual(writes(calls).map(call => JSON.parse(call.body)), [{ startup: 'tray' }])
+    const autoHost = page.querySelector('[data-preference="autoHost"]')
+    assert.equal(autoHost.getAttribute('aria-checked'), 'true')
+    click(window, autoHost)
+    await until(() => autoHost.getAttribute('aria-checked') === 'false' && !select.disabled, 'host setting did not save')
+    assert.deepEqual(JSON.parse(writes(calls)[1].body), { autoHost: false })
+    Object.assign(desktopPreferences, { desktop: false, startup: 'web' })
+    window.dispatchEvent(new window.Event('focus'))
+    await until(() => select.value === 'web', 'external preference changed')
+    assert.doesNotMatch(page.textContent, /隐藏到托盘|随托盘启动后台/)
+    assert.equal(writes(calls).length, 2)
+  } finally { app.close() }
+})
 
 test('interface settings reports the actual loopback MCP status and only changes it on an explicit action', async () => {
   const app = fixture({ hash: '#/settings/interfaces' })

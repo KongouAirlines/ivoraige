@@ -91,6 +91,13 @@ pub fn configure<'a, R: Runtime, M: tauri::Manager<R>>(
             }
             let result = match action {
                 "drag" => window.start_dragging(),
+                // The native title bar can minimize without a Resized event.
+                // Hide directly when the session tray owns the restore path.
+                "minimize"
+                    if window.label() == "workbench" && crate::instance::enabled("minimize") =>
+                {
+                    window.hide().or_else(|_| window.minimize())
+                }
                 "minimize" => window.minimize(),
                 "maximize" => window.is_maximized().and_then(|maximized| {
                     if maximized {
