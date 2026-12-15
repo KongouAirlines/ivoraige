@@ -1,15 +1,40 @@
 // SPDX-License-Identifier: MIT
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, win32 } from 'node:path'
+import { hostNativeFiles } from './host-artifacts.mjs'
 import { windowsNative } from './windows-native.mjs'
 
-// Existing desktop/tray session identity. This is only a wake-up key:
-// it never authenticates a request or names an owner generation.
+// Resolve existing aliases first. For a missing suffix, newly created
+// directories ordinarily inherit the nearest existing parent's case policy.
+export function windowsShellPath(dataDir, sensitivity) {
+  const { root } = win32.parse(dataDir)
+  let parent = root, identity = root.toLowerCase(), sensitive = false, missing = false
+  for (const part of dataDir.slice(root.length).split(win32.sep)) {
+    if (!part) continue
+    if (!missing) {
+      const actual = sensitivity(parent)
+      if (actual === undefined) missing = true
+      else sensitive = actual
+    }
+    parent = win32.join(parent, part)
+    identity = win32.join(identity, sensitive ? part : part.toLowerCase())
+  }
+  return identity
+}
+
+// A hint can wake an observer or select a window. It never authenticates a
+// request. A standalone icon build without a host retains the default Windows
+// spelling convention. An installed host must still pass all native checks.
 export function shellKey(dataDir) {
-  // Callers resolve existing aliases first. Windows can also have distinct
-  // case-sensitive siblings, so never fold an already canonical path again.
-  return createHash('sha256').update(userInfo().username).update('\0').update(dataDir).digest('hex')
+  let identity = dataDir
+  if (process.platform === 'win32') {
+    const [addon] = hostNativeFiles()
+    identity = existsSync(new URL('../' + addon, import.meta.url))
+      ? windowsShellPath(dataDir, windowsNative().directoryCaseSensitive) : dataDir.toLowerCase()
+  }
+  return createHash('sha256').update(userInfo().username).update('\0').update(identity).digest('hex')
 }
 
 export function trayNotifications(app, store, lifetime) {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { shellDomain } from '../scripts/shell-domain.mjs'
-import { shellKey } from '../src/host-notification.mjs'
+import { shellKey, windowsShellPath } from '../src/host-notification.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const capture = 'data:text/javascript,' + encodeURIComponent(`
@@ -54,7 +54,6 @@ test('shell-domain aliases share the canonical key and separate directories have
   assert.deepEqual(await shellDomain(alias), { dataDir, key: shellKey(dataDir) })
   assert.deepEqual(await shellDomain(join(alias, 'missing')), await shellDomain(join(dataDir, 'missing')))
   assert.notEqual((await shellDomain(second)).key, shellKey(dataDir))
-  assert.notEqual(shellKey(join(root, 'Mixed')), shellKey(join(root, 'mixed')))
   if (process.platform === 'win32') {
     const variant = join(root, 'first')
     const equivalent = await realpath(variant).catch(() => undefined)
@@ -62,6 +61,36 @@ test('shell-domain aliases share the canonical key and separate directories have
   }
   assert.deepEqual(await readdir(first), [])
   assert.deepEqual(await readdir(second), [])
+})
+
+test('Windows session hints preserve case-sensitive siblings under otherwise insensitive parents', () => {
+  const path = name => windowsShellPath(name, parent => {
+    if (parent === 'C:\\') return false
+    if (parent === 'C:\\Users') return true
+    if (parent === 'C:\\Users\\First') return false
+    return undefined
+  })
+  assert.equal(path('C:\\Users\\First\\DATA'), 'c:\\users\\First\\data')
+  assert.equal(path('C:\\Users\\Second\\DATA'), 'c:\\users\\Second\\DATA')
+  assert.notEqual(path('C:\\Users\\Mixed'), path('C:\\Users\\mixed'))
+})
+
+test('a tray opened before creation keeps the owner wake-up key for the same directory',
+  { skip: process.platform !== 'win32' }, async t => {
+  const root = await fixture(t)
+  const selected = join(root, 'Data', 'Directory')
+  const created = join(root, 'data', 'directory')
+  const tray = await shellDomain(selected)
+  assert.deepEqual(await readdir(root), [])
+  await mkdir(created, { recursive: true })
+  const owner = await shellDomain(created)
+  if (await realpath(selected).catch(() => undefined) === owner.dataDir) {
+    assert.equal(tray.key, owner.key)
+    assert.equal((await shellDomain(selected, tray.key)).key, owner.key)
+  } else {
+    await mkdir(selected, { recursive: true })
+    assert.notEqual((await shellDomain(selected)).key, owner.key)
+  }
 })
 
 test('desktop launcher normalizes native arguments for a binary and Cargo', async t => {

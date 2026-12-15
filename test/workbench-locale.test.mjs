@@ -86,7 +86,7 @@ test('two workbench windows adopt the committed locale and retain the open edito
   const pending = await app.records.createTranslationTask(document.id, { mode: 'fast', targetLang: 'ja' })
   const main = open('#/translate', ['ja-JP', 'en-US'])
   const settings = open('?view=desktop-settings#/settings/general', ['zh-CN'])
-  const chooser = page => page.document.querySelector('.settings-preference-page select:not([disabled])')
+  const chooser = page => page.document.querySelector('.settings-preference-page select:not([disabled]):has(option[value="zh"])')
   await until(() => chooser(settings) && main.document.querySelector('#ordinary-source:not([disabled])'), 'settings and editor load')
   assert.equal(main.document.documentElement.lang, 'en')
   assert.equal(settings.document.documentElement.lang, 'zh-CN')
@@ -100,8 +100,29 @@ test('two workbench windows adopt the committed locale and retain the open edito
     select.value = value
     select.dispatchEvent(new page.window.Event('change', { bubbles: true }))
   }
-  await choose(settings, 'zh')
+  const firstLocaleWrite = Promise.withResolvers()
+  const fetchSettings = settings.window.fetch
+  settings.window.fetch = async (url, options) => {
+    if (url === '/api/settings/locale' && options?.method === 'PATCH') await firstLocaleWrite.promise
+    return fetchSettings(url, options)
+  }
+  const mayUnload = () => settings.window.dispatchEvent(new settings.window.Event('beforeunload', { cancelable: true }))
+  const navigate = () => settings.window.dispatchEvent(new settings.window.CustomEvent('ivoraige:navigate', { detail: '/settings/appearance' }))
+  try {
+    await choose(settings, 'zh')
+    await until(() => settings.document.querySelector('.settings-preference-page select:disabled'), 'locale write did not start')
+    assert.equal(mayUnload(), false, 'the pending locale must block browser close')
+    navigate()
+    await new Promise(setImmediate)
+    assert.equal(settings.window.location.hash, '#/settings/general')
+    assert.equal(settings.document.querySelector('.settings-confirm'), null)
+  } finally { firstLocaleWrite.resolve() }
   await until(() => main.document.documentElement.lang === 'zh-CN', 'owner event reaches the main window')
+  await until(() => chooser(settings) && mayUnload(), 'completed locale write still blocks closing')
+  navigate()
+  await until(() => settings.window.location.hash === '#/settings/appearance', 'completed locale write still blocks navigation')
+  settings.window.dispatchEvent(new settings.window.CustomEvent('ivoraige:navigate', { detail: '/settings/general' }))
+  settings.window.fetch = fetchSettings
   assert.ok(main.document.querySelector('.workspace-nav [aria-label="项目"]'))
 
   const leavePrompts = []

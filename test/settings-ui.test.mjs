@@ -21,6 +21,7 @@ const modelSettings = { selected: null, savedModels: [], routes: {}, credentials
   revisions: { routes: 1, selected: 1 } }
 
 function fixture({ hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
+  deferWrite,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -51,6 +52,7 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
   window.fetch = async (url, options = {}) => {
     const path = String(url).replace(/^\/api/, '')
     calls.push({ path, method: options.method ?? 'GET', body: options.body })
+    if (options.method && options.method !== 'GET') await deferWrite?.(path)
     if (path.startsWith('/state?')) return new Promise(resolve => snapshots.push(value =>
       resolve({ ok: true, status: 200, json: async () => value })))
     if (path === '/settings/modelconfig' && failures-- > 0) {
@@ -671,6 +673,62 @@ const alternateService = { connectionId: independentConnection, model: 'same/mod
 const translationServiceFixtures = { ...twoConnections, selected: selectedService,
   savedModels: [...twoConnections.savedModels, selectedService] }
 
+for (const view of ['', '?view=desktop-settings']) {
+  test(`pending translation preferences block setting exits (${view ? 'desktop' : 'web'})`, async () => {
+    const write = Promise.withResolvers()
+    const app = fixture({ hash: `${view}#/settings/translation`, operations: translationOps,
+      languages: ['en-US'], deferWrite: path => path === '/settings/translation-entry' && write.promise })
+    const { window, calls } = app
+    const navigate = () => window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: '/settings/appearance' }))
+    try {
+      const select = await until(() => window.document.querySelector('.translation-entry-preferences select:not([disabled])'),
+        'translation preferences did not load')
+      select.value = 'ja'
+      select.dispatchEvent(new window.Event('change', { bubbles: true }))
+      await until(() => select.disabled && writes(calls).length === 1, 'preference write did not start')
+      assert.equal(mayUnload(window), false, 'the pending preference must block browser close')
+      window.document.querySelector('button[aria-label="Close settings"]')?.click()
+      navigate()
+      await new Promise(setImmediate)
+      assert.equal(window.location.hash, '#/settings/translation')
+      assert.equal(window.document.querySelector('.settings-confirm'), null)
+      write.resolve()
+      await until(() => !select.disabled && mayUnload(window), 'completed preference still blocks closing')
+      navigate()
+      await until(() => window.location.hash === '#/settings/appearance', 'completed preference still blocks navigation')
+    } finally { write.resolve(); app.close() }
+  })
+}
+
+test('two queued service preference changes guard closing until the last response', async () => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const waiting = [first.promise, second.promise]
+  const app = fixture({ hash: '#/translate', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures, deferWrite: path => path === '/settings/translation-entry' && waiting.shift() })
+  const { window, calls } = app
+  const key = ref => JSON.stringify([ref.connectionId ?? ref.provider, ref.model])
+  try {
+    const service = await until(() => {
+      const select = window.document.querySelector('.ordinary-service select:not([disabled])')
+      return select?.value === key(selectedService) && select
+    }, 'initial service did not load')
+    service.value = key(alternateService)
+    service.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => service.value === key(alternateService) && writes(calls).length === 1, 'first service write did not start')
+    service.value = key(selectedService)
+    service.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => service.value === key(selectedService), 'second service selection did not render')
+    assert.equal(writes(calls).length, 1, 'the second service write must wait for the first')
+    assert.equal(mayUnload(window), false, 'pending service changes must block closing outside settings too')
+    first.resolve()
+    await until(() => writes(calls).length === 2, 'queued service write did not start')
+    assert.equal(mayUnload(window), false, 'the first response must not release the last pending write')
+    second.resolve()
+    await until(() => mayUnload(window), 'both service writes settled but still block closing')
+  } finally { first.resolve(); second.resolve(); app.close() }
+})
+
 test('legacy preview settings link opens the preview category without a separate model chooser', async () => {
   const app = fixture({ hash: '#/settings/models?tab=preview', operations: translationOps, features: translationFeatures,
     initialSettings: translationServiceFixtures })
@@ -1210,8 +1268,10 @@ test('service sidebar opens a full workspace page, not the settings dialog', asy
 
 
 test('interface settings reports the actual loopback MCP status and only changes it on an explicit action', async () => {
-  const app = fixture({ hash: '#/settings/interfaces' })
+  const write = Promise.withResolvers()
+  const app = fixture({ hash: '#/settings/interfaces', deferWrite: path => path === '/entries/mcp' && write.promise })
   const { window, calls } = app
+  const navigate = () => window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: '/settings/appearance' }))
   try {
     const page = await until(() => window.document.querySelector('section[aria-label="本机接口"]'), 'interface settings did not mount')
     const button = await until(() => page.querySelector('[role="switch"]'), 'MCP control not available')
@@ -1219,10 +1279,20 @@ test('interface settings reports the actual loopback MCP status and only changes
     assert.equal(button.getAttribute('aria-checked'), 'false')
     assert.deepEqual(writes(calls), [])
     click(window, button)
+    await until(() => button.disabled && writes(calls).length === 1, 'MCP write did not start')
+    assert.equal(mayUnload(window), false, 'the pending MCP switch must block browser close')
+    navigate()
+    await new Promise(setImmediate)
+    assert.equal(window.location.hash, '#/settings/interfaces')
+    assert.equal(window.document.querySelector('.settings-confirm'), null)
+    write.resolve()
     await until(() => page.querySelector('input[readonly]')?.value === 'http://localhost/mcp', 'enabled address did not render')
     assert.equal(button.getAttribute('aria-checked'), 'true')
     assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]), [['/entries/mcp', { enabled: true }]])
-  } finally { app.close() }
+    await until(() => mayUnload(window), 'completed MCP write still blocks closing')
+    navigate()
+    await until(() => window.location.hash === '#/settings/appearance', 'completed MCP write still blocks navigation')
+  } finally { write.resolve(); app.close() }
 })
 
 test('locale negotiation, missing messages and legacy plugin labels have readable fallbacks', async t => {
