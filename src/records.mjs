@@ -291,6 +291,8 @@ export class Records {
     return parse.validateTranslation(record.sourceBinding, unit, text, record.document, options)
   }
   record(docId) { this.requireReady(); return this.table.get(docId) ?? missing('docId', docId) }
+  // A process-local cache key that changes only when DSH commits this record.
+  recordVersion(docId) { this.requireReady(); return this.indexedDocuments.get(docId)?.version }
   async update(docId, transform, { directTranslation = false } = {}) {
     this.record(docId)
     return this.table.update(docId, current => {
@@ -357,7 +359,7 @@ export class Records {
     }
     if (!previous || previous.record.accepted !== record?.accepted || previous.record.revisions !== record?.revisions)
       this.indexAccepted(docId, record)
-    if (record) this.indexedDocuments.set(docId, { record, entries })
+    if (record) this.indexedDocuments.set(docId, { record, entries, version: {} })
     else this.indexedDocuments.delete(docId)
   }
   indexImport(taskId, task) {

@@ -109,15 +109,17 @@ const projections = new WeakMap()
 function checkProjection(ctx, records, record, targetLang) {
   const { document, sourceBinding } = record
   const parser = ctx.get('ivoraige.parse')
-  const adapter = parser.adapters.get(sourceBinding.adapterId)
+  const adapters = parser.adapters
+  const adapter = adapters.get(sourceBinding.adapterId)
   const terms = ctx.get('ivoraige.projectTerms')
   const termKey = terms && document.projectId
     ? digest(terms.freezeProject({ projectId: document.projectId }))
     : null
-  // Storage returns an immutable record; edits and task updates replace it.
+  // DSH returns a fresh clone on reads. Use the committed-record token instead.
   // Adapter registration and term revisions can change independently.
-  const cached = projections.get(record)
-  if (cached?.targetLang === targetLang && cached.parser === parser && cached.adapter === adapter
+  const version = records.recordVersion(document.id)
+  const cached = projections.get(version)
+  if (cached?.targetLang === targetLang && cached.adapters === adapters && cached.adapter === adapter
       && cached.terms === terms && cached.termKey === termKey) return cached
   const source = parser.reviewSource(sourceBinding, document, record.units)
   const { items } = records.currentTranslation(record, targetLang)
@@ -145,8 +147,8 @@ function checkProjection(ctx, records, record, targetLang) {
   const counts = {}
   for (const row of all) for (const name of row.codes) counts[name] = (counts[name] ?? 0) + 1
   const flagged = new Map(all.filter(item => item.unitId).map(item => [item.unitId, item]))
-  const projection = { targetLang, parser, adapter, terms, termKey, source, items, byId, all, counts, flagged }
-  projections.set(record, projection)
+  const projection = { targetLang, adapters, adapter, terms, termKey, source, items, byId, all, counts, flagged }
+  if (version) projections.set(version, projection)
   return projection
 }
 
