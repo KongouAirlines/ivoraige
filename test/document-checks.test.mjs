@@ -18,7 +18,7 @@ const values = [
   ['Over 4,100 km in 300 h.', '300 小时内超过 4100 公里。'],
   ['Range: 12.4% to 36.2%.', '范围为百分之12.4到36.2％。'],
 ]
-async function fixture(t, pairs = values, model = true) {
+async function fixture(t, pairs = values, model = true, lang = { targetLang: 'zh-CN' }) {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-checks-'))
   const app = await createApp({ store: join(directory, 'records.sqlite') })
   t.after(async () => {
@@ -65,6 +65,18 @@ test('document checks group issues, paginate and preserve precision, signs, unit
   assert.equal(second.items.length, 3)
   assert.equal((await checks({ category: 'unit' })).items[0].excerpt, 'Use 1.25 mg.')
   assert.equal(calls.length, 0)
+})
+
+test('checks recognize decimal commas without hiding wrong amounts or units', async t => {
+  const { checks } = await fixture(t, [
+    ['West depth: -0.563 m.', 'Tiefe im Westen: -0,563 m.'],
+    ['East depth: 1.250 m.', 'Tiefe im Osten: 1,251 m.'],
+    ['Use 2.50 mg.', 'Verwenden Sie 2,50 g.'],
+    ['Cover 4,100 km.', 'Reisen Sie 4100 km.'],
+  ], false, { targetLang: 'de-DE' })
+  const result = await checks()
+  assert.deepEqual(result.counts, { number: 1, unit: 1 })
+  assert.deepEqual(result.items[0].values, { source: '1.250 m', target: '1.251 m' })
 })
 
 test('checks and single-segment proposals cannot commit, accept, or change other drafts', async t => {

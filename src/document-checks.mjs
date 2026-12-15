@@ -19,26 +19,45 @@ const units = new Map(Object.entries({
 }))
 const measure = /^(?:毫米|厘米|千米|公里|公分|米|千克|公斤|克|千瓦|毫秒|秒|小时|毫升|升|摄氏度|华氏度|千帕|帕|赫兹|%|(?:mm|cm|km|m|kg|g|mg|μg|h|s|ms|mL|L|kW|W|Hz|kHz|kPa|Pa|MPa|°C|°F|V|mV|A|mol)(?![a-zA-Z]))(?:[²³]|\/(?:s|h|kg|mL|L|秒|小时))?/u
 const marker = /<\/?[biuslf]\d+>/g
-function quantities(text) {
+function commaLocale(language) {
+  try {
+    const parts = new Intl.NumberFormat(language, { numberingSystem: 'latn' }).formatToParts(1234567.5)
+    if (parts.find(part => part.type === 'decimal')?.value !== ',') return null
+    return parts.find(part => part.type === 'group')?.value ?? ''
+  } catch {
+    return null
+  }
+}
+function quantities(text, language) {
+  const group = commaLocale(language)
+  const usesComma = group !== null
+  // In comma locales, recognize only canonical triples as grouping. A dot
+  // otherwise remains an accepted decimal point, as in scientific prose.
+  const localeGroup = group === '.' ? /\./ : group === '\u202f' ? /\u202f/ : group === '\u00a0' ? /\u00a0/ : null
   // Keep significant trailing zeroes, signs and leading zeroes. Associate each
   // unit with its own value, even if the translation reordered the clauses.
   const normalized = text.replace(marker, '').replace(/[−﹣－]/g, '-').replaceAll('％', '%')
     .replaceAll('℃', '°C').replace(/百分之\s*([+-]?\d+(?:\.\d+)?)/g, '$1%')
-    .replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
+  const grouped = localeGroup ? '(?<grouped>[1-9]\\d{0,2}(?:' + localeGroup.source + '\\d{3})+(?:,\\d+)?(?![.\\d]))|' : ''
+  const numbers = usesComma
+    ? new RegExp('[+-]?(?:' + grouped + '\\d+(?:,\\d+|\\.\\d+)?|[.,]\\d+)(?:[eE][+-]?\\d+)?', 'g')
+    : /[+-]?(?:\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/g
   const found = []
-  for (const match of normalized.matchAll(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/g)) {
+  for (const match of normalized.matchAll(numbers)) {
     const suffix = normalized.slice(match.index + match[0].length, match.index + match[0].length + 32).trimStart()
     const label = measure.exec(suffix)?.[0] ?? ''
     const canonical = label.replace(/[^/²³]+/gu, part => units.get(part) ?? part)
-    found.push([match[0], canonical])
+    const amount = match[0]
+    found.push([usesComma ? (match.groups.grouped ? amount.replaceAll(group, '') : amount).replace(',', '.')
+      : amount.replaceAll(',', ''), canonical])
   }
   return found
 }
 const bag = values => values.sort().join('\n')
-function changes(source, text) {
+function changes(source, text, sourceLang, targetLang) {
   const delta = new Map()
-  for (const [input, n] of [[source, 1], [text, -1]]) {
-    for (const pair of quantities(input)) {
+  for (const [input, n, language] of [[source, 1, sourceLang], [text, -1, targetLang]]) {
+    for (const pair of quantities(input, language)) {
       const value = pair.join(' ').trim()
       delta.set(value, (delta.get(value) ?? 0) + n)
     }
@@ -54,7 +73,7 @@ function reported(source, text, sourceLang, targetLang) {
       (before === after && (before.match(/\p{L}/gu)?.length ?? 0) >= 5 ||
        /^zh\b/i.test(targetLang) && /(?:[A-Za-z]{2,}[\s,;:.-]+){4}[A-Za-z]{2,}/.test(after)))
     issues.push('source-text')
-  const left = quantities(source), right = quantities(text)
+  const left = quantities(source, sourceLang), right = quantities(text, targetLang)
   if (bag(left.map(([amount]) => amount)) !== bag(right.map(([amount]) => amount))) issues.push('number')
   else if (bag(left.map(pair => pair.join(' '))) !== bag(right.map(pair => pair.join(' ')))) issues.push('unit')
   const formulas = s => (s.match(/<f\d+>|\$[^$\n]{1,320}\$|[≤≥≠±=<>^]|\b\w{1,6}_[a-zA-Z0-9]+/gu) ?? []).join('|')
@@ -114,7 +133,7 @@ export function documentChecks(ctx, input) {
         excerpt: unit.sourceText.slice(0, 220), translatable: unit.translatable,
         ...(decision.type === 'revision' ? { translation: row.text.slice(0, 350) } : {}),
         ...(item.codes.some(code => code === 'number' || code === 'unit') ?
-          { values: changes(unit.sourceText, row.text) } : {}),
+          { values: changes(unit.sourceText, row.text, document.language, targetLang) } : {}),
         ...(unit.translatable ? { baseRevisionId: decision.revisionId ?? null,
           basisKey: digest(records.basis(record, unit, targetLang)), origin: row.origin ?? null,
           accepted: decision.status === 'accepted' } : {}) }
