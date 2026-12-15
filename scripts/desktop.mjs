@@ -7,7 +7,7 @@ import { shellDomain, shellExecutable } from './shell-domain.mjs'
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
 const manifest = resolve(appRoot, 'desktop/Cargo.toml')
 
-export async function runDesktop(args, { source = false, stdout = process.stdout } = {}) {
+export async function runDesktop(args, { source = false, stdout = process.stdout, signal } = {}) {
   const usage = source ? 'Usage: node scripts/desktop.mjs [--binary <desktop.exe>] [--settings] [--data-dir <directory>]'
     : 'Usage: ivoraige desktop --binary <desktop.exe> [--settings] [--data-dir <directory>] (Windows x64)'
   if (args.length === 1 && args[0] === '--help') { stdout.write(usage + '\n'); return 0 }
@@ -32,6 +32,7 @@ export async function runDesktop(args, { source = false, stdout = process.stdout
   const { dataDir, key } = await shellDomain(options['--data-dir'])
   // The native entry recognizes --settings only as the first argument.
   const nativeArgs = [...(options['--settings'] ? ['--settings'] : []), '--data-dir', dataDir]
+  signal?.throwIfAborted()
   const result = spawnSync(command, useBinary ? nativeArgs : ['run', '--locked', '--manifest-path', manifest, '--', ...nativeArgs], {
     stdio: 'inherit',
     env: { ...process.env, IVORAIGE_APP_ROOT: appRoot, IVORAIGE_DESKTOP_KEY: key, IVORAIGE_DESKTOP_NODE: process.execPath, IVORAIGE_DESKTOP_APP_ROOT: appRoot },

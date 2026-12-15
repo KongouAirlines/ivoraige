@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { copyFile, cp, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+import childProcess, { spawnSync } from 'node:child_process'
+import fs, { copyFile, cp, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -41,6 +42,52 @@ function launcher(entry, cwd, args, appRoot = repository) {
       IVORAIGE_DESKTOP_NODE: join(cwd, 'inherited node.exe') },
   })
 }
+
+test('optional entry cancellation never exposes a caller-supplied abort reason', async () => {
+  const { runCli } = await import('../src/cli.mjs')
+  for (const name of ['desktop', 'tray']) {
+    let text = ''
+    const code = await runCli([name], { signal: AbortSignal.abort(new Error('private abort reason')),
+      stderr: { write(value) { text += value } } })
+    assert.equal(code, 5)
+    assert.doesNotMatch(text, /private abort reason/)
+  }
+})
+
+test('cancelling during directory resolution never creates an optional process',
+  { skip: !windowsX64 }, async t => {
+    const { runCli } = await import('../src/cli.mjs')
+    const root = await fixture(t)
+    const file = join(root, 'fixture.exe')
+    await writeFile(file, '')
+    const original = fs.realpath
+    let controller, starts = 0
+    const resolvePath = t.mock.method(fs, 'realpath', async name => {
+      const resolved = await original(name)
+      if (name === root) controller.abort()
+      return resolved
+    })
+    const unexpected = () => { starts++; throw new Error('Unexpected process launch') }
+    const run = t.mock.method(childProcess, 'spawnSync', unexpected)
+    const detach = t.mock.method(childProcess, 'spawn', unexpected)
+    syncBuiltinESMExports()
+    try {
+      for (const args of [['desktop'], ['tray', '--smoke'], ['tray']]) {
+        controller = new AbortController()
+        const code = await runCli([...args, '--binary', file, '--data-dir', root], {
+          signal: controller.signal, stderr: { write() {} },
+        })
+        assert.equal(controller.signal.aborted, true)
+        assert.equal(starts, 0)
+        assert.equal(code, 5)
+      }
+    } finally {
+      resolvePath.mock.restore()
+      run.mock.restore()
+      detach.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
 
 test('shell-domain resolution leaves a missing directory tree absent', async t => {
   const root = await fixture(t)

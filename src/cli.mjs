@@ -225,11 +225,15 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   try {
     if (argv[0] === 'desktop' || argv[0] === 'tray') {
       if (suppliedApp) throw new KernelError('INVALID_ARGUMENT', 'Launch an optional entry outside the supplied host')
-      requestSignal.throwIfAborted()
-      const run = argv[0] === 'desktop' ? (await import('../scripts/desktop.mjs')).runDesktop
-        : (await import('../scripts/tray.mjs')).runTray
-      try { return await run(argv.slice(1), { stdout }) }
-      catch (error) {
+      try {
+        requestSignal.throwIfAborted()
+        const run = argv[0] === 'desktop' ? (await import('../scripts/desktop.mjs')).runDesktop
+          : (await import('../scripts/tray.mjs')).runTray
+        requestSignal.throwIfAborted()
+        return await run(argv.slice(1), { stdout, signal: requestSignal })
+      } catch (error) {
+        if (requestSignal.aborted && Object.is(error, requestSignal.reason))
+          throw new KernelError('CONFLICT', 'Request canceled', { reason: 'request-cancelled' })
         if (error instanceof KernelError) throw error
         throw new KernelError('INVALID_ARGUMENT', error.message)
       }

@@ -48,9 +48,9 @@ async function abandon(f, store, diagnosis) {
 
 // Windows can deny the open between the ACL check and ReadFile while
 // another process is retiring its completed initialization intent.
-for (const transition of ['committed', 'still-pending', 'denied']) {
-  test(`a Windows intent read collision is rechecked without replaying a write (${transition})`,
-    { skip: process.platform !== 'win32' }, async t => {
+for (const transition of ['committed', 'disappeared', 'still-pending', 'denied']) {
+  test(`an intent read collision is rechecked without replaying a write (${transition})`,
+    { skip: process.platform !== 'win32' && transition !== 'disappeared' }, async t => {
       const f = await fixture(t)
       const owner = await create(f)
       const current = await registry(f)
@@ -64,15 +64,16 @@ for (const transition of ['committed', 'still-pending', 'denied']) {
       fs.readFile = async (name, ...args) => {
         if (name !== intent) return original(name, ...args)
         if (++attempts > 1 && transition !== 'denied') return original(name, ...args)
-        if (transition === 'committed') {
+        if (transition === 'committed' || transition === 'disappeared') {
           await writeFile(path, JSON.stringify(current))
           await rm(intent)
+          if (transition === 'disappeared') return original(name, ...args)
         }
         throw Object.assign(new Error('intent open denied'), { code: 'EPERM', syscall: 'open', path: name })
       }
       syncBuiltinESMExports()
       try {
-        if (transition === 'committed') {
+        if (transition === 'committed' || transition === 'disappeared') {
           const candidate = await readHostCandidate(f)
           assert.equal(candidate.record.registrationId, owner.registrationId)
           await candidate.confirm()

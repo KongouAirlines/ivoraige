@@ -5,7 +5,7 @@ import { shellDomain, shellExecutable } from './shell-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 
-export async function runTray(args, { source = false, stdout = process.stdout } = {}) {
+export async function runTray(args, { source = false, stdout = process.stdout, signal } = {}) {
   const usage = (source ? 'Usage: node scripts/tray.mjs [--binary <tray.exe>]' : 'Usage: ivoraige tray --binary <tray.exe>') +
     ' [--data-dir <directory>] [--desktop-binary <desktop.exe>] [--smoke] (Windows x64)'
   if (args.length === 1 && args[0] === '--help') { stdout.write(usage + '\n'); return 0 }
@@ -29,6 +29,7 @@ export async function runTray(args, { source = false, stdout = process.stdout } 
   delete env.IVORAIGE_DESKTOP_KEY
   delete env.IVORAIGE_DESKTOP_APP_ROOT
   delete env.IVORAIGE_DESKTOP_NODE
+  signal?.throwIfAborted()
   if (options['--smoke']) {
     const result = spawnSync(binary, nativeArgs, { cwd: root, env, stdio: 'inherit', windowsHide: true })
     if (result.error) throw result.error
