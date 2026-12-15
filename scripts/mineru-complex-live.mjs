@@ -108,7 +108,7 @@ async function checkTableLayout(app, name, calls) {
   const units = app.records.listUnits(docId, { targetLang })
   const tables = units.filter(u => u.locator.grid)
   assert.deepEqual(tables.map(u => u.locator.pageIndex), ledger ? [0] : [0, 1])
-  assert.equal(app.records.record(docId).sourceBinding.projectionVersion, ledger ? 4 : 3)
+  assert.equal(app.records.record(docId).sourceBinding.projectionVersion, 5)
   if (ledger) {
     assert.match(tables[0].sourceText, /129 \| East Pier \| 2\.217 \| 0\.563 \| Reset the float after the tide turns at noon\./)
     assert.doesNotMatch(JSON.stringify(ready.warnings ?? []), /no translatable text/)
@@ -150,7 +150,7 @@ try {
     const docId = task.result.document.id
     const { pagePlan, projectionVersion, sourcePath } = app.records.record(docId).sourceBinding
     assert.ok(input.equals(await readFile(sourcePath)))
-    assert.equal(projectionVersion, 3)
+    assert.equal(projectionVersion, 5)
     assert.deepEqual(pagePlan.ocr, [1, 3, 4, 5])
     assert.deepEqual(pagePlan.deskewed, [4])
     assert.deepEqual(pagePlan.rotations, [[0, 0], [3, 180], [4, 0]])

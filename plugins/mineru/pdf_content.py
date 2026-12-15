@@ -39,10 +39,70 @@ def is_prose(value):
     return True
 
 
-def inline(target, translated=None):
+def script_groups(spans):
+    """Keep a script with its base and short equations as one immutable slot.
+
+    A private object character stands for one typed script while matching.
+    Restore the exact list of original spans, including their style and order.
+    """
+    if len(spans) > 300 or not any(s.get("styles") for s in spans):
+        return spans
+    chunks, scripts = [], []
+    for span in spans:
+        value = span.get("content")
+        if span.get("type") != "text" or not isinstance(value, str) or "\ufffc" in value:
+            return spans
+        if not span.get("styles"):
+            chunks.append(value)
+        elif (span["styles"] in (["subscript"], ["superscript"]) and
+              re.fullmatch(r"[A-Za-z0-9+−-]{1,8}", value)):
+            scripts.append(span)
+            chunks.append("\ufffc")
+        else:
+            return spans
+    raw = "".join(chunks)
+    if len(raw) > 12000:
+        return spans
+    atom = r"(?:[A-Za-z]{1,3}|\d{1,8})(?:\ufffc{1,2}[A-Z]?)?"
+    expression = r"(?<![A-Za-z0-9])" + atom + r"(?:\s*[=+−*/≤≥-]\s*" + atom + r"){0,12}(?![A-Za-z0-9])"
+    result = []
+    last = index = 0
+    for match in re.finditer(expression, raw):
+        if "\ufffc" not in match.group():
+            continue
+        if "\ufffc" in raw[last:match.start()]:
+            return spans
+        if last < match.start():
+            result.append({"type": "text", "content": raw[last:match.start()]})
+        parts, readable = [], ""
+        for pos, fragment in enumerate(match.group().split("\ufffc")):
+            if pos:
+                script = scripts[index]
+                index += 1
+                parts.append(script)
+                sub = script["styles"] == ["subscript"]
+                digits = "₀₁₂₃₄₅₆₇₈₉₊₋₋" if sub else "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻"
+                v = script["content"]
+                readable += (("_" if sub else "^") + "{" + v + "}" if any(c.isalpha() for c in v)
+                             else v.translate(str.maketrans("0123456789+-−", digits)))
+            if fragment:
+                parts.append({"type": "text", "content": fragment})
+                readable += fragment
+        result.append({"type": "script_group", "content": readable, "parts": parts})
+        last = match.end()
+    if index != len(scripts):
+        return spans
+    if last < len(raw):
+        result.append({"type": "text", "content": raw[last:]})
+    return result
+
+
+def inline(target, translated=None, *, protect_scripts=False):
     spans = target.get("content")
     if not isinstance(spans, list) or not spans:
         return None
+    if protect_scripts:
+        spans = script_groups(spans)
     plain = "".join(visible(span) for span in spans)
     if not plain.strip():
         return None
@@ -68,7 +128,7 @@ def inline(target, translated=None):
             continue
         if span["type"] != "text" or any(style in ("subscript", "superscript") for style in styles):
             mark(f"<f{i}>", value)
-            slots.append(("fixed", span))
+            slots.append(("group" if span["type"] == "script_group" else "fixed", span))
             continue
         prose.append(value)
         if styles and len(spans) > 1 and value.strip():
@@ -104,6 +164,8 @@ def inline(target, translated=None):
                 if not value.strip():
                     raise ValueError("Styled content was lost")
                 result.append({**slot, "content": value})
+            elif role == "group":
+                result.extend(slot["parts"])
             else:
                 result.append(slot)
         if value := next(fields):
@@ -239,14 +301,14 @@ def index_entry(target, translated=None):
     return {"text": match[2], "editable": is_prose(match[2]), "affixes": [match[1], match[3]]}
 
 
-def projection_for(target, container=None, translated=None):
+def projection_for(target, container=None, translated=None, *, protect_scripts=False):
     if container == "index":
         return index_entry(target, translated)
     if target["type"] == "table":
         return table(target, translated)
     if target["type"] == "ref_text":
         return {"text": visible(target), "editable": False} if visible(target).strip() else None
-    return inline(target, translated)
+    return inline(target, translated, protect_scripts=protect_scripts)
 
 
 def split_evidence(left, right, previous, following, flags=None):
@@ -397,7 +459,57 @@ def table_joins(middle, items):
     return links
 
 
-def project(middle):
+def grid_layout(target):
+    """Keep cell anchors from the validated grid, including spans in body rows."""
+    from docvortex.render._internal.common.html_table import parse_html_tables
+
+    html = next(child["content"] for child in target["content"] if child["type"] == "table_body")
+    grid, = parse_html_tables(html)
+    rows = set(grid.header_rows)
+    headers = 1
+    while headers in rows:
+        headers += 1
+    spans = [[c.row, c.column, c.rowspan, c.colspan] for c in grid.cells if c.rowspan > 1 or c.colspan > 1]
+    if headers == 1 and any(not r and w > 1 for r, _, _, w in spans) and grid.row_count >= 3:
+        children = [c for c in grid.cells if c.row == 1]
+        if children and all(any(ch.isalpha() for ch in c.tag.get_text()) for c in children):
+            headers = 2
+    # HTML row groups cannot split a rowspan. Include every row it covers.
+    for r, _, h, _ in sorted(spans):
+        if r < headers:
+            headers = max(headers, r + h)
+    return {"headers": headers, "spans": spans}
+
+
+def text_joins(middle, items):
+    """One adjacent prose pair, with no intervening heading, illustration or footer."""
+    result, used = [], set()
+    for page, following in zip(middle["pages"], middle["pages"][1:]):
+        def body(p):
+            return [(f"{p['page_idx']}/{n}", block) for n, block in enumerate(p.get("blocks", []))
+                    if block["type"] not in {"page_number", "header", "footer", "page_footnote"}]
+        left, right = body(page), body(following)
+        if not left or not right:
+            continue
+        (a, last), (b, first) = left[-1], right[0]
+        if (a in used or last["type"] != "text" or first["type"] != "text" or
+                not last.get("bbox") or not first.get("bbox") or
+                last["bbox"][3] < 0.78 or first["bbox"][1] > 0.18 or
+                any(block.get("anchor") for block in (first, last)) or
+                any(not items.get(k, {}).get("editable") or items[k].get("markers") for k in (a, b))):
+            continue
+        before, after = (items[k]["text"].strip() for k in (a, b))
+        if (min(len(before), len(after)) < 24 or len(before) + len(after) > 4000 or
+                not re.search(r"[a-zA-Z,]$", before) or not re.match(r"[a-z]", after) or
+                not (first.get("continues_prev") or re.search(
+                    r"\b(?:a|an|the|and|or|to|that|of|with|in|which|for|from|by|as|when|if|while)$", before))):
+            continue
+        result.append({"from": a, "to": b})
+        used.update((a, b))
+    return result
+
+
+def project(middle, *, layout=False):
     items = {}
 
     def add_children(parent, key, container, depth=0):
@@ -407,7 +519,7 @@ def project(middle):
             child_key = f"{key}/{i}"
             if child["type"] == container:
                 add_children(child, child_key, container, depth + 1)
-            elif entry := projection_for(child, container):
+            elif entry := projection_for(child, container, protect_scripts=layout):
                 items[child_key] = entry
 
     for page in middle["pages"]:
@@ -417,30 +529,34 @@ def project(middle):
             if kind in {"list", "index"}:
                 add_children(block, key, kind)
             if kind in PROSE:
-                entry = inline(block)
+                entry = inline(block, protect_scripts=layout)
                 if entry:
                     items[key] = entry
             if kind == "table":
                 entry = table(block)
                 if entry:
+                    if layout:
+                        entry["layout"] = grid_layout(block)
                     items[key] = entry
             if kind in {"image", "chart", "table", "code"}:
                 for order, child in enumerate(block.get("content", [])):
                     if child["type"] in {kind + "_caption", kind + "_footnote"}:
-                        entry = inline(child)
+                        entry = inline(child, protect_scripts=layout)
                         if entry:
                             items[f"{key}/{order}"] = entry
     links = table_joins(middle, items)
+    if layout:
+        return {"version": 5, "items": items, "tableJoins": links, "textJoins": text_joins(middle, items)}
     if links:
         return {"version": 4, "items": items, "tableJoins": links}
     return {"version": 3, "items": items}
 
 
-def replace_content(target, row, container=None):
-    entry = projection_for(target, container)
+def replace_content(target, row, container=None, *, protect_scripts=False):
+    entry = projection_for(target, container, protect_scripts=protect_scripts)
     if (not entry or not entry.get("editable") or entry["text"] != row["sourceText"] or
             entry.get("markers", []) != row.get("markers", []) or
             entry.get("affixes") != row.get("affixes") or
             entry.get("grid", False) != row.get("grid", False)):
         raise ValueError("Frozen content disagrees with MinerU")
-    target["content"] = projection_for(target, container, row["text"])
+    target["content"] = projection_for(target, container, row["text"], protect_scripts=protect_scripts)

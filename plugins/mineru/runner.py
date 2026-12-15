@@ -79,6 +79,8 @@ def parse(params):
         except PdfInputError as exc:
             raise SidecarError(-32001, "Cannot read PDF", {"code": "PRECONDITION_FAILED",
                                                           "reason": str(exc)}) from exc
+        from pdf_recovery import recover_layout
+        labels = recover_layout(result, report, ocr_mode != "txt")
         result.save(FileBasedDataWriter(output))
     middle = json.loads((Path(output) / "middle_json.json").read_text(encoding="utf-8"))
     metadata = middle.get("metadata") if isinstance(middle, dict) else None
@@ -87,7 +89,7 @@ def parse(params):
             or not isinstance(producer, dict) or producer.get("version") != PIN):
         raise SidecarError(-32001, "MinerU MiddleJson version is incompatible")
     from pdf_content import project
-    projection = {**project(middle), "pagePlan": report}
+    projection = {**project(middle, layout=True), "pagePlan": report, "figureLabels": labels}
     (Path(output) / "projection.json").write_text(json.dumps(projection, ensure_ascii=False), encoding="utf-8")
     return {"doc": {"engineVersion": PIN, "schema": middle["schema"],
                     "projectionVersion": projection["version"],
@@ -145,14 +147,23 @@ def rebuild(params):
     if middle.get("schema") != "docvortex.middle" or middle.get("schema_version") != "2.0" or middle.get("metadata", {}).get("producer", {}).get("version") != PIN:
         raise SidecarError(-32001, "MinerU MiddleJson version is incompatible")
     projection = params.get("projectionVersion", 1)
-    if type(projection) is not int or projection not in (1, 2, 3, 4) or (projection >= 3) != ("projection.json" in recorded):
+    if type(projection) is not int or projection not in (1, 2, 3, 4, 5) or (projection >= 3) != ("projection.json" in recorded):
         raise SidecarError(-32001, "MinerU replay projection is incompatible")
     if projection >= 3:
         plan = saved_projection.get("pagePlan", {})
         if (saved_projection.get("version") != projection or plan.get("rotations") != params.get("rotations") or
                 plan.get("repaired") is not (repaired_source is not None)):
             raise SidecarError(-32001, "MinerU replay page plan changed")
-    if projection == 4:
+    if projection == 5:
+        from pdf_content import project
+        frozen_view = project(middle, layout=True)
+        if any(saved_projection.get(k) != v for k, v in frozen_view.items()):
+            raise SidecarError(-32001, "MinerU layout projection changed")
+        covered = {f"{r.get('pageIndex')}/{r.get('blockIndex')}" for r in replacements
+                   if isinstance(r, dict) and not r.get("part")}
+        if any((pair["from"] in covered) != (pair["to"] in covered) for pair in frozen_view["textJoins"]):
+            raise SidecarError(-32001, "MinerU prose continuation is incomplete")
+    if projection == 4 or (projection == 5 and saved_projection.get("tableJoins")):
         # A joined revision replaces every physical piece or none at all.
         joined = saved_projection.get("tableJoins")
         selected = {f"{row.get('pageIndex')}/{row.get('blockIndex')}" for row in replacements
@@ -164,6 +175,8 @@ def rebuild(params):
             raise SidecarError(-32001, "MinerU table continuation is incomplete")
     seen = set()
     translated_grids = {}
+    translated_labels = {}
+    drawn_labels = {}
     for row in replacements:
         if (not isinstance(row, dict) or type(row.get("pageIndex")) is not int or row["pageIndex"] < 0 or
                 type(row.get("blockIndex")) is not int or row["blockIndex"] < 0 or
@@ -172,7 +185,8 @@ def rebuild(params):
             raise SidecarError(-32001, "MinerU frozen text is invalid")
         page_index, block_index = row["pageIndex"], row["blockIndex"]
         part = row.get("part")
-        if part is not None and part not in {"caption", "footnote"} and not (projection >= 3 and part == "item"):
+        if (part is not None and part not in {"caption", "footnote"} and
+                not (projection >= 3 and part == "item") and not (projection == 5 and part == "label")):
             raise SidecarError(-32001, "MinerU frozen text part is invalid")
         item_path = row.get("itemPath", [])
         if (not isinstance(item_path, list) or len(item_path) > 32 or (part == "item") != bool(item_path) or
@@ -190,6 +204,14 @@ def rebuild(params):
             raise SidecarError(-32001, "MinerU frozen text position is invalid") from exc
         if block.get("index") != row.get("index") or block.get("bbox") != row.get("bbox"):
             raise SidecarError(-32001, "MinerU frozen block identity is incompatible")
+        if part == "label":
+            from pdf_recovery import bound_label
+            try:
+                label = bound_label(saved_projection, block, row)
+            except (KeyError, ValueError, IndexError, TypeError) as exc:
+                raise SidecarError(-32001, "MinerU frozen figure label is incompatible") from exc
+            translated_labels.setdefault((page_index, block_index, row["childOrder"]), []).append(label)
+            continue
         target = block
         if part is None:
             supported = {"text", "doc_title", "paragraph_title", "title", "paragraph", "caption", "list_item", "list-item", "footnote"}
@@ -240,8 +262,10 @@ def rebuild(params):
                     # fallback. Keep verified bytes only for measuring rules.
                     path = next((c.get("image_path") for c in target["content"]
                                  if c.get("type") == "table_body"), None)
-                    translated_grids[page_index, block_index] = verified_images.get(path)
-                replace_content(target, row, block["type"] if part == "item" else None)
+                    layout = saved_projection["items"][f"{page_index}/{block_index}"].get("layout", {})
+                    translated_grids[page_index, block_index] = (verified_images.get(path), layout.get("spans"))
+                replace_content(target, row, block["type"] if part == "item" else None,
+                                protect_scripts=projection == 5)
             except (ValueError, KeyError, TypeError, IndexError) as exc:
                 raise SidecarError(-32001, "MinerU frozen rich text is incompatible") from exc
             continue
@@ -274,15 +298,16 @@ def rebuild(params):
                 raise ValueError("MinerU PDF asset is unavailable")
             return verified_images[relative]
         warnings = set()
+        warning_pages = {}
         with collect_pdf_diagnostics() as diagnostics:
             if projection >= 3:
                 from pdf_render import render_original
-                rendered = render_original(document, asset_resolver, warnings, translated_grids)
+                rendered = render_original(document, asset_resolver, warnings, translated_grids,
+                                           translated_labels, drawn_labels, warning_pages)
             else:
                 rendered = render_pdf(document, asset_resolver=asset_resolver, layout=PdfLayout.ORIGINAL)
     if missing_assets or any(item.code == "pdf_image_unavailable" for item in diagnostics):
         raise SidecarError(-32001, "MinerU PDF image could not be replayed")
-    warning_pages = {}
     if projection >= 3:
         from pdf_render import restore_line_art
         rotations = params.get("rotations", [])
@@ -301,7 +326,7 @@ def rebuild(params):
                 warning_pages.setdefault(item.code, set()).add(item.page_index)
         try:
             from pdf_render import layout_warnings
-            layout_warnings(rendered, warning_pages)
+            layout_warnings(rendered, warning_pages, drawn_labels)
         except Exception:
             # An optional audit cannot invalidate successfully rendered bytes.
             warnings.add("pdf_inspection_partial")

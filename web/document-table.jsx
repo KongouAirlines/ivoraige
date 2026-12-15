@@ -5,9 +5,11 @@ import { useLocale } from './interface-locale.jsx'
 // The adapter already verified the grid and owns all decisions about page
 // breaks and spans. Only display its literal cells. Never parse embedded HTML.
 export function continuedTable({ unit, sourceText, text, readableText, decision, warning }) {
-  const { grid, pageIndex, continuations, headerSpans } = unit.locator ?? {}
-  if (!grid || !Number.isInteger(pageIndex) || !Array.isArray(continuations) || !continuations.length ||
-      !Array.isArray(headerSpans) || decision.type === 'missing') return
+  const { grid, pageIndex, continuations = [], gridLayout, headerSpans } = unit.locator ?? {}
+  if (!grid || !Number.isInteger(pageIndex) || !Array.isArray(continuations) ||
+      (!continuations.length && !gridLayout) || decision.type === 'missing') return
+  const layout = continuations.length ? headerSpans : gridLayout.spans
+  if (!Array.isArray(layout)) return
   const cells = value => {
     if (typeof value !== 'string') return
     const lines = value.trim().split(/\r?\n/).map(line => line.trim())
@@ -18,17 +20,18 @@ export function continuedTable({ unit, sourceText, text, readableText, decision,
     return rows
   }
   const source = cells(sourceText ?? unit.sourceText), target = cells(readableText ?? text)
-  const headers = continuations[0]?.headers, columns = source?.[0].length
+  const headers = continuations[0]?.headers ?? gridLayout?.headers, columns = source?.[0].length
   if (!columns || !target || !Number.isInteger(headers) || headers < 1 || headers >= source.length ||
       source.length * columns > 2500 || source.length !== target.length ||
       [...source, ...target].some(row => row.length !== columns) ||
       continuations.some((part, i) => part?.pageIndex !== pageIndex + i + 1 || part.headers !== headers ||
         !Number.isInteger(part.row) || part.row <= (continuations[i - 1]?.row ?? headers) || part.row > source.length)) return
   const spans = new Map()
-  for (const span of headerSpans) {
+  for (const span of layout) {
     if (!Array.isArray(span) || span.length !== 4 || !span.every(Number.isSafeInteger)) return
     const [r, c, rowSpan, colSpan] = span
-    if (r < 0 || c < 0 || rowSpan < 1 || colSpan < 1 || r + rowSpan > headers || c + colSpan > columns) return
+    if (r < 0 || c < 0 || rowSpan < 1 || colSpan < 1 || r + rowSpan > source.length ||
+        ((r < headers || continuations.length) && r + rowSpan > headers) || c + colSpan > columns) return
     for (let y = r; y < r + rowSpan; y++) {
       for (let x = c; x < c + colSpan; x++) {
         const key = y * columns + x
@@ -40,13 +43,13 @@ export function continuedTable({ unit, sourceText, text, readableText, decision,
   // PDF warnings count the header on every page. Bring the indicator back
   // to the one visible copy of that heading or split row.
   const kept = new Set()
-  for (const [, p, r, c] of (warning ?? '').matchAll(/P(\d+)R(\d+)C(\d+)/g)) {
+  for (const [, p, r, c] of (warning ?? '').matchAll(/(?:P(\d+))?R(\d+)C(\d+)/g)) {
     const part = continuations.find(item => item.pageIndex === Number(p) - 1)
     const offset = part && Number(r) > headers ? part.row - headers - 1 : 0
     kept.add((Number(r) - 1 + offset) * columns + Number(c) - 1)
   }
   const headings = target.slice(0, headers).map(row => row.slice())
-  for (const [r, c, , width] of headerSpans) headings[r].fill(target[r][c], c, c + width)
+  for (const [r, c, , width] of layout) if (r < headers) headings[r].fill(target[r][c], c, c + width)
   const labels = source[0].map((_, c) => headings.map(row => row[c]).filter(Boolean).join(' · '))
   return { source, target, kept, spans, labels, headers, columns, pageIndex, continuations }
 }
@@ -54,7 +57,8 @@ export function continuedTable({ unit, sourceText, text, readableText, decision,
 export function DocumentTable({ table, sourceLang, targetLang }) {
   const { t, number } = useLocale()
   const { source, target, kept, spans, labels, headers, columns, pageIndex, continuations } = table
-  const label = t('Table on pages {first}–{last}', {
+  const label = !continuations.length ? t('Table on page {page}', { page: number(pageIndex + 1) }) :
+    t('Table on pages {first}–{last}', {
     first: number(pageIndex + 1), last: number(continuations.at(-1).pageIndex + 1),
   })
   let page = pageIndex + 1, part = 0
@@ -64,8 +68,8 @@ export function DocumentTable({ table, sourceLang, targetLang }) {
     const pages = split ? number(page) + '–' + number(page + 1) : number(page)
     if (split) { page++; part++ }
     return <tr key={r} className={split ? 'document-table-split' : undefined}>
-      {!r && <th scope="col" rowSpan={headers}>{t('PDF page')}</th>}
-      {!heading && <td className="document-table-page" data-column={t('PDF page')}>{pages}</td>}
+      {continuations.length > 0 && !r && <th scope="col" rowSpan={headers}>{t('PDF page')}</th>}
+      {continuations.length > 0 && !heading && <td className="document-table-page" data-column={t('PDF page')}>{pages}</td>}
       {row.map((original, c) => {
         const key = r * columns + c, span = spans.get(key)
         if (span === null) return null
@@ -80,7 +84,8 @@ export function DocumentTable({ table, sourceLang, targetLang }) {
       })}
     </tr>
   })
-  return <div className="document-table-scroll" role="region" tabIndex={0} aria-label={label}>
+  const bodySpans = [...spans].some(([key]) => key >= headers * columns)
+  return <div className={'document-table-scroll' + (bodySpans ? ' has-body-spans' : '')} role="region" tabIndex={0} aria-label={label}>
     <table aria-label={label}>
       <thead>{rows.slice(0, headers)}</thead>
       <tbody>{rows.slice(headers)}</tbody>

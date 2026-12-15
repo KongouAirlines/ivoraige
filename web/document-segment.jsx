@@ -101,7 +101,12 @@ export function DocumentSegment({ row, sourceLang, targetLang, pdf, editing, can
   return <div className={table ? 'draft-target draft-table' : 'draft-target'}>
     <div className="draft-row-tools">
       <span>{t('Segment {number}', { number: n })} · {mark}
-        {table && <> · {t('Table on pages {first}–{last}', {
+        {unit.locator?.part === 'label' && <> · {t('Figure label on page {page}', { page: number(unit.locator.pageIndex + 1) })}</>}
+        {unit.locator?.nextPage && <> · {t('Sentence across pages {first}–{last}', {
+          first: number(unit.locator.pageIndex + 1), last: number(unit.locator.nextPage.pageIndex + 1),
+        })}</>}
+        {table && <> · {!table.continuations.length ? t('Table on page {page}', { page: number(table.pageIndex + 1) }) :
+          t('Table on pages {first}–{last}', {
           first: number(table.pageIndex + 1), last: number(table.continuations.at(-1).pageIndex + 1),
         })}</>}</span>
       {table && canEdit && unit.translatable &&

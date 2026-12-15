@@ -569,3 +569,22 @@ test('older keepOriginal decisions without reasons retain the original-kept labe
   assert.equal(doc.querySelector('.direct-result-failure'), null)
   assert.equal(doc.querySelector('.direct-coverage'), null)
 })
+
+test('single PDF grids show vertical body spans and retain the literal editor', async t => {
+  const sourceText = '| Region | Days |\n| --- | --- |\n| Coast | 42 |\n|  | 38 |'
+  const text = sourceText.replace('Region', '地区').replace('Days', '日数').replace('Coast', '海岸')
+  const locator = { grid: true, pageIndex: 1, gridLayout: { headers: 1, spans: [[1, 0, 2, 1]] } }
+  const row = { unit: { sourceText, id: 'u.1', order: 0, translatable: true, locator }, text,
+    decision: { type: 'revision', revisionId: 'r.1', status: 'draft' }, warning: 'Table cells kept the original text: R3C2' }
+  const { doc } = mount(t, prefix, 'succeeded', { currentPage: { outputFormats: ['pdf'], items: [row] } })
+  const table = await until(() => doc.querySelector('.has-body-spans table[aria-label="表格 · 第 2 页"]'))
+  assert.equal(table.querySelector('td[rowspan="2"] span').textContent, '海岸')
+  assert.equal(table.querySelector('td[rowspan="2"] .document-table-source').textContent, 'Coast')
+  assert.equal(table.querySelectorAll('tbody tr:last-child td').length, 1)
+  assert.equal(table.querySelector('.document-table-page'), null)
+  button(doc, '定位保留的原值').click()
+  assert.equal(doc.activeElement.querySelector('span').textContent, '38')
+  button(doc, '编辑译文').click()
+  const editor = await until(() => doc.querySelector('.draft-inline-editor textarea'))
+  assert.equal(editor.value, text)
+})
