@@ -178,7 +178,9 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
           return
         }
         if (checkAcceptance && parsed?.ok === true) {
-          if (!checkAcceptance(parsed.result)) { rejectFrame(invalidFrame()); return }
+          if (Object.keys(parsed).length !== 2 || !Object.hasOwn(parsed, 'result') || !checkAcceptance(parsed.result)) {
+            rejectFrame(invalidFrame()); return
+          }
           accepted = parsed
           continue // The receipt may share a read or arrive in a later read.
         }

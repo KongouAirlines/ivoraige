@@ -59,6 +59,9 @@ test('a forged or late acceptance is never treated as the submitted exit', async
     { accepted: false }, { receipt }])
     await assert.rejects(exchange([wire({ ok: true, result: { ...acceptance.result, ...edits } })]),
       { details: { reason: 'outcome-unknown' } })
+  for (const extra of [{ error: { code: 'CONFLICT' } }, { unexpected: true }])
+    await assert.rejects(exchange([wire({ ...acceptance, ...extra }), wire(receipt)]),
+      { details: { reason: 'outcome-unknown' } })
   await assert.rejects(exchange([wire(acceptance)], { serverPid: serverPid + 1 }),
     { details: { reason: 'stale-generation' } })
 })
