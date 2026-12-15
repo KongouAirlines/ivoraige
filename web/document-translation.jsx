@@ -175,6 +175,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
   const [page, setPage] = useState({ taskId: '', cursors: [], jumped: false })
   const [tick, setTick] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [blockedRetry, setBlockedRetry] = useState(null)
   const [complaint, setComplaint] = useState('')
   const running = useRef(false)
   const alive = useRef(true)
@@ -292,17 +293,25 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     catch (failure) { if (current()) setComplaint(failure.message) }
     finally { running.current = false; if (alive.current) setBusy(false) }
   }
-  function start(retryFailedFrom, unitId, remaining = []) {
+  function start(retryFailedFrom, unitId, remaining = [], confirmedUnitIds) {
     const background = supportsBatch && remaining.length > 0
     if (prior && !retryFailedFrom && !window.confirm(t('Translate without using the previous result? This may incur charges for text you have already translated.'))) return
+    setBlockedRetry(null)
     void perform(async current => {
-      const { taskId } = await post(path + '/translate', {
+      let taskId
+      try { ({ taskId } = await post(path + '/translate', {
         targetLang: currentView ? targetLang : job?.targetLang ?? targetLang,
         ...(currentView ? { mode: 'careful', fillMissing: true } : { mode: 'direct' }),
         ...(background ? { retryFailedTaskIds: [retryFailedFrom, ...remaining] } :
           retryFailedFrom ? { retryFailedFrom, ...(unitId ? { unitIds: [unitId] } : {}) } :
           canUseOverrides && chosenService ? { modelRef: modelReference(chosenService) } : {}),
-      })
+        ...(confirmedUnitIds ? { unitIds: confirmedUnitIds } : {}),
+      })) } catch (error) {
+        if (current() && error.details?.reason === 'blocked-retry-segments')
+          setBlockedRetry({ retryFailedFrom, remaining, targetLang, ...error.details })
+        else throw error
+        return
+      }
       if (current()) {
         setExportTaskId('')
         if (currentView) {
@@ -543,6 +552,16 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
               <dt>{t(label)}</dt><dd>{number(shown.coverage[key] ?? 0)}</dd>
             </div>)}
           </dl>
+          {blockedRetry?.targetLang === targetLang && <div role="status">
+            <p>{t('These segments cannot use their original translation service:')}</p>
+            <ul>{blockedRetry.blocked.map(group => <li key={group.taskId}>
+              {[group.provider, group.model].filter(Boolean).join(' / ') || t('Original service unavailable')}: {group.segments.map(segment => number(segment.number)).join(', ')}
+            </li>)}</ul>
+            {blockedRetry.availableUnitIds.length > 0 && <Button variant="secondary" disabled={!canRetry}
+              onClick={() => start(blockedRetry.retryFailedFrom, undefined, blockedRetry.remaining, blockedRetry.availableUnitIds)}>
+              {t('Retry only the {count} available segments', { count: number(blockedRetry.availableUnitIds.length) })}
+            </Button>}
+          </div>}
           {shown.coverage.failed > 0 && <>
             <p role="status">{t('{count} segments kept the original after a translation problem. Review them before using the result.',
               { count: number(shown.coverage.failed) })}</p>

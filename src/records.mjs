@@ -697,8 +697,8 @@ export class Records {
     const taskIds = retryFailedTaskIds ?? [retryFailedFrom]
     required(Array.isArray(taskIds) && taskIds.length >= (retryFailedTaskIds === undefined ? 1 : 2) &&
       taskIds.every(id => typeof id === 'string' && id) && new Set(taskIds).size === taskIds.length &&
-      (retryFailedTaskIds === undefined || retryFailedFrom === undefined && unitIds === undefined),
-    'Batch retry requires distinct draft tasks without a unit selection')
+      (retryFailedTaskIds === undefined || retryFailedFrom === undefined),
+    'Batch retry requires distinct draft tasks')
     const parents = new Map()
     for (const id of taskIds) {
       const parent = record.tasks?.find(task => task.id === id)
@@ -732,7 +732,7 @@ export class Records {
     required(['fast', 'careful', 'direct'].includes(mode), 'Invalid translation mode')
     required(mode !== 'direct' || unitIds === undefined, 'Direct translation runs on the entire document')
     required(fillMissing === undefined || (fillMissing === true && mode === 'careful' &&
-      (unitIds === undefined || retryFailedFrom !== undefined && unitIds?.length > 0)),
+      (unitIds === undefined || (retryFailedFrom !== undefined || retryFailedTaskIds !== undefined) && unitIds?.length > 0)),
     'Only a draft retry can select a nonempty set of failed segments')
     required(profileId === undefined, 'Translation profiles are deferred')
     required(promptTemplateId === undefined || (typeof promptTemplateId === 'string' && promptTemplateId.trim()),

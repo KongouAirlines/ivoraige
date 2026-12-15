@@ -57,7 +57,7 @@ export const parameters = {
     modelRef: modelReference.optional(),
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() })
     .refine(p => !p.fillMissing || p.mode === 'careful' && (p.unitIds === undefined ||
-      !!p.retryFailedFrom && p.unitIds.length > 0 && new Set(p.unitIds).size === p.unitIds.length),
+      (p.retryFailedFrom || p.retryFailedTaskIds) && p.unitIds.length > 0 && new Set(p.unitIds).size === p.unitIds.length),
       { message: 'Only a draft retry can select a nonempty set of failed segments' })
     .refine(p => !p.retryFailedTaskIds || p.fillMissing && !p.retryFailedFrom &&
       new Set(p.retryFailedTaskIds).size === p.retryFailedTaskIds.length && !p.promptTemplateId && !p.modelRef && !p.timeoutMs,
