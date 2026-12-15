@@ -61,7 +61,7 @@ You can still save and reopen a handwritten translation without a model. An exis
 
 Use Node.js **26.13.0** with npm by default (`.node-version`). Node 24 is retained only for compatibility; the supported range remains `>=24.22.1 <25 || >=26.12.1 <27`. Later stable patches within either supported major are suitable for source use; Node 25 and future majors are outside the current supported range. CI validates Node.js 26.13.0 on Linux, macOS, and Windows; Node 24 remains supported but no longer has a CI job. The DSH bundle targets Node 26. Windows portable builds require the official fixed Node.js 26.13.0 executable and its matching license.
 
-Windows owner IPC also requires built-in Windows PowerShell 5.1 and .NET Framework with FullLanguage and `Add-Type` permitted. Its fixed command does not change execution policy and remains subject to organizational application controls. It fails closed when native pipe permissions or peer identity cannot be verified; see the [owner control guide](docs/plan/0.1.x/host-control-guide.md).
+Windows x64 source builds require the MSVC C++ x64 tools and a Windows SDK. The build produces the Node-API v8 owner module at `dist/host/win32-x64/ivoraige.node`. Windows-enabled npm tarballs and portable ZIPs bundle this module so installation and owner IPC can run without PowerShell 5.1, PowerShell 7 or a local compiler. See the [development guide](docs/plan/0.1.0/development-guide.md) and [owner control guide](docs/plan/0.1.x/host-control-guide.md).
 
 1. Create a project and import a TXT or Markdown file.
 2. Choose a target language and translation service, then translate the document. You can also enter the text yourself.

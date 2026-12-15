@@ -1,30 +1,37 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, lstat, readFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
 import { promisify } from 'node:util'
 import { assertPrivateDirectory, assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from '../src/host-permissions.mjs'
-import { closeWindowsAclWorker, createWindowsAclClientForTesting, windowsFsOperation, windowsPowerShellPath } from '../src/host-windows-acl.mjs'
+import { windowsFsOperation } from '../src/host-windows-acl.mjs'
+import { runWindowsProbe } from './fixtures/windows-probe.mjs'
 
-const execFileAsync = promisify(execFile)
+const windows = { skip: process.platform !== 'win32', timeout: 60_000 }
+const everyone = 'S-1-1-0'
+const trustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+const permissionDenied = { code: 'PRECONDITION_FAILED', details: { reason: 'owner-permissions-unverified' } }
+const probe = async (...args) => (await runWindowsProbe(...args)).stdout.trim()
+
+async function temporaryDirectory(t) {
+  const root = await mkdtemp(join(tmpdir(), 'ivoraige-host-permissions-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  return root
+}
 
 test('private directory accepts a safe system-owned ancestor alias', { skip: process.platform !== 'darwin' }, async t => {
   // macOS commonly reports /var/folders/... for tmpdir while realpath expands
   // the root-owned /var -> /private/var alias.
-  const root = await mkdtemp(join(tmpdir(), 'ivoraige-host-permissions-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  const root = await temporaryDirectory(t)
   const directory = join(root, 'control')
   await ensurePrivateDirectory(directory)
   await assertPrivateDirectory(directory)
 })
 
 test('private directory rejects a user-owned ancestor symlink', { skip: process.platform === 'win32' }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'ivoraige-host-permissions-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  const root = await temporaryDirectory(t)
   const actual = join(root, 'actual')
   await ensurePrivateDirectory(actual)
   const alias = join(root, 'alias')
@@ -36,198 +43,135 @@ test('private directory rejects a user-owned ancestor symlink', { skip: process.
 })
 
 test('concurrent private creation publishes a directory safely and creates one file only', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'ivoraige-host-permissions-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  const root = await temporaryDirectory(t)
   const directory = join(root, 'control')
   await Promise.all(Array.from({ length: 4 }, () => ensurePrivateDirectory(directory)))
   await assertPrivateDirectory(directory)
   const file = join(directory, 'exclusive')
   const results = await Promise.allSettled(Array.from({ length: 4 }, (_, i) => createPrivateFile(file, String(i))))
-  assert.equal(results.filter(item => item.status === 'fulfilled').length, 1)
+  const winner = results.findIndex(item => item.status === 'fulfilled')
+  assert.notEqual(winner, -1)
   assert.equal(results.filter(item => item.status === 'rejected' && item.reason.code === 'EEXIST').length, 3)
-  assert.equal((await readFile(file, 'utf8')).length, 1)
+  assert.equal(await readFile(file, 'utf8'), String(winner))
   await assertPrivateFile(file)
+  if (process.platform === 'win32') {
+    const sid = await probe('sid')
+    assert.equal(await probe('assert-private-path', directory), sid)
+    assert.equal(await probe('assert-private-path', file), sid)
+  }
 })
 
-test('private Windows file rejects a foreign access rule', { skip: process.platform !== 'win32' }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'ivoraige-host-permissions-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  // The ACL probe must not depend on PowerShell's Security module autoload.
-  const previousModulePath = process.env.PSModulePath
-  process.env.PSModulePath = join(root, 'missing-modules')
-  await closeWindowsAclWorker()
-  t.after(() => {
-    if (previousModulePath === undefined) delete process.env.PSModulePath
-    else process.env.PSModulePath = previousModulePath
-  })
+test('private Windows file rejects a foreign access rule', windows, async t => {
+  const root = await temporaryDirectory(t)
   const directory = join(root, 'control')
   await ensurePrivateDirectory(directory)
   const file = join(directory, 'secret')
   await createPrivateFile(file, 'secret')
   await assertPrivateFile(file)
-  const literal = `'${file.replaceAll("'", "''")}'`
-  const script = `
-$ErrorActionPreference = 'Stop'
-$acl = [System.IO.File]::GetAccessControl(${literal})
-$everyone = [System.Security.Principal.SecurityIdentifier]::new('S-1-1-0')
-$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($everyone, [System.Security.AccessControl.FileSystemRights]::ReadData, [System.Security.AccessControl.AccessControlType]::Allow)
-[void]$acl.AddAccessRule($rule)
-[System.IO.File]::SetAccessControl(${literal}, $acl)
-`
-  await execFileAsync(windowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', script])
-  await assert.rejects(assertPrivateFile(file), { code: 'PRECONDITION_FAILED' })
+  await probe('allow-path-rule', file, everyone, 'ReadData')
+  await assert.rejects(assertPrivateFile(file), permissionDenied)
 })
 
-test('Windows ACL helper is reusable and does not keep an idle CLI alive', { skip: process.platform !== 'win32' }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'ivoraige-host-permissions-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  const directory = join(root, "control'; Write-Output 'unsafe")
-  await ensurePrivateDirectory(directory)
-  const pending = windowsFsOperation('assertDirectory', directory)
-  const closing = closeWindowsAclWorker()
-  await assert.rejects(pending, /worker closed/)
-  await closing
-  await assertPrivateDirectory(directory)
-  await closeWindowsAclWorker()
-  const script = `import { ensurePrivateDirectory } from './src/host-permissions.mjs';
-    await ensurePrivateDirectory(process.argv[1]); console.log('done');`
-  const { stdout } = await execFileAsync(process.execPath, ['--input-type=module', '-e', script, join(root, 'child')],
-    { cwd: new URL('..', import.meta.url), timeout: 15_000 })
-  assert.equal(stdout.trim(), 'done')
-})
-
-test('Windows ancestor replacement rights are rejected but create-only rights are not',
-  { skip: process.platform !== 'win32' }, async t => {
-    for (const [sid, right, rejected] of [
-      ['S-1-1-0', 'AppendData', false],
-      ['S-1-1-0', 'DeleteSubdirectoriesAndFiles', true],
-      ['S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', 'DeleteSubdirectoriesAndFiles', false],
-    ]) {
-      const root = await mkdtemp(join(tmpdir(), 'ivoraige-host-permissions-'))
-      t.after(() => rm(root, { recursive: true, force: true }))
-      const parent = join(root, 'parent')
-      const leaf = join(parent, 'leaf')
-      await ensurePrivateDirectory(parent)
-      await ensurePrivateDirectory(leaf)
-      const literal = `'${root.replaceAll("'", "''")}'`
-      const script = `
-$ErrorActionPreference = 'Stop'
-$acl = [System.IO.Directory]::GetAccessControl(${literal})
-$principal = [System.Security.Principal.SecurityIdentifier]::new('${sid}')
-$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($principal, [System.Security.AccessControl.FileSystemRights]::${right}, [System.Security.AccessControl.InheritanceFlags]::None, [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
-[void]$acl.AddAccessRule($rule)
-[System.IO.Directory]::SetAccessControl(${literal}, $acl)
-`
-      await execFileAsync(windowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', script])
-      if (rejected) await assert.rejects(assertPrivateDirectory(leaf), { code: 'PRECONDITION_FAILED' })
-      else await assertPrivateDirectory(leaf)
-    }
-  })
-
-test('faulted Windows ACL helper waits for observed exit before replacement', async () => {
-  const children = []
-  const spawnProcess = () => {
-    const child = new EventEmitter()
-    child.pid = 1000 + children.length
-    child.stdin = new PassThrough()
-    child.stdout = new PassThrough()
-    child.stderr = new PassThrough()
-    child.ref = () => { child.refs++; child.referenced = true }
-    child.unref = () => { child.unrefs++; child.referenced = false }
-    child.refs = 0
-    child.unrefs = 0
-    child.kills = 0
-    child.kill = () => { child.kills++; return false }
-    for (const pipe of [child.stdin, child.stdout, child.stderr]) {
-      pipe.ref = () => {}
-      pipe.unref = () => {}
-    }
-    child.requests = []
-    child.stdin.on('data', data => child.requests.push(JSON.parse(data.toString())))
-    children.push(child)
-    return child
+test('Windows ancestor ACL distinguishes immediate creation and ancestor replacement rights', windows, async t => {
+  for (const [location, sid, right, rejected] of [
+    ['root', everyone, 'AppendData', false],
+    ['parent', everyone, 'AppendData', true],
+    ['root', everyone, 'DeleteSubdirectoriesAndFiles', true],
+    ['root', trustedInstaller, 'DeleteSubdirectoriesAndFiles', false],
+  ]) {
+    const root = await temporaryDirectory(t)
+    const parent = join(root, 'parent')
+    const leaf = join(parent, 'leaf')
+    await ensurePrivateDirectory(parent)
+    await ensurePrivateDirectory(leaf)
+    await probe('allow-path-rule', location === 'root' ? root : parent, sid, right)
+    if (rejected) await assert.rejects(assertPrivateDirectory(leaf), permissionDenied)
+    else await assertPrivateDirectory(leaf)
   }
-  const client = createWindowsAclClientForTesting(spawnProcess)
-  const pending = client.operation('moveReplace', 'C:\\source', 'C:\\target')
-  assert.equal(children.length, 1)
-  assert.equal(children[0].requests[0].op, 'moveReplace')
-  children[0].stdout.write('not json\n')
-  await assert.rejects(pending, /invalid JSON/)
-  const closing = client.close()
-  assert.equal(children[0].kills, 1)
-  assert.equal(children[0].referenced, true)
-  let released = false
-  const deferredRelease = client.afterRetirement(() => { released = true })
-  assert.equal(released, false)
-  assert.ok(deferredRelease instanceof Promise)
-  await assert.rejects(client.operation('createFile', 'C:\\other'), /exit is pending/)
-  assert.equal(children.length, 1)
-  // A late success reply cannot certify that the old helper has stopped.
-  children[0].stdout.write(`${JSON.stringify({ id: children[0].requests[0].id, ok: true, code: 'ok' })}\n`)
-  await assert.rejects(client.operation('assertFile', 'C:\\other'), /exit is pending/)
-  assert.equal(children.length, 1)
-  assert.equal(released, false)
-  children[0].emit('exit', null, 'SIGTERM')
-  await closing
-  await deferredRelease
-  assert.equal(released, true)
-  assert.equal(children[0].referenced, false)
-  const recovered = client.operation('assertFile', 'C:\\other')
-  assert.equal(children.length, 2)
-  assert.equal(children[1].requests[0].op, 'assertFile')
-  children[1].stdout.write(`${JSON.stringify({ id: children[1].requests[0].id, ok: true, code: 'ok' })}\n`)
-  assert.equal(await recovered, 'ok')
-  assert.ok(children[1].refs > 0 && children[1].unrefs > 0)
-  const done = client.close()
-  children[1].emit('exit', null, 'SIGTERM')
-  await done
 })
 
-test('Windows ACL helper can restart after a spawn error with no child process', async () => {
-  let starts = 0
-  const client = createWindowsAclClientForTesting(() => {
-    starts++
-    const child = new EventEmitter()
-    child.stdin = new PassThrough()
-    child.stdout = new PassThrough()
-    child.stderr = new PassThrough()
-    child.ref = () => {}
-    child.unref = () => {}
-    child.kill = () => { throw new Error('no process') }
-    for (const pipe of [child.stdin, child.stdout, child.stderr]) {
-      pipe.ref = () => {}
-      pipe.unref = () => {}
-    }
-    queueMicrotask(() => child.emit('error', new Error('ENOENT')))
-    return child
-  })
-  await assert.rejects(client.operation('assertFile', 'C:\\file'), /ENOENT/)
-  await assert.rejects(client.operation('assertFile', 'C:\\file'), /ENOENT/)
-  assert.equal(starts, 2)
+test('Windows private directory rejects a junction anywhere in its ancestry', windows, async t => {
+  const root = await temporaryDirectory(t)
+  const actual = join(root, 'actual')
+  const leaf = join(actual, 'nested')
+  await ensurePrivateDirectory(actual)
+  await ensurePrivateDirectory(leaf)
+  const alias = join(root, 'alias')
+  await symlink(actual, alias, 'junction')
+  await assert.rejects(assertPrivateDirectory(join(alias, 'nested')), permissionDenied)
+  await assert.rejects(ensurePrivateDirectory(join(alias, 'new')), permissionDenied)
+  await assert.rejects(lstat(join(actual, 'new')), { code: 'ENOENT' })
 })
 
-test('preexisting Windows administrator-owned directory is never normalized', { skip: process.platform !== 'win32' }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'ivoraige-host-permissions-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+test('Windows permission failure completes independently of successful mutations and permits retry', windows, async t => {
+  const root = await temporaryDirectory(t)
+  const unsafe = join(root, 'unsafe')
+  await ensurePrivateDirectory(unsafe)
+  await probe('allow-path-rule', unsafe, everyone, 'DeleteSubdirectoriesAndFiles')
+  const blocked = join(unsafe, 'control')
+  const allowed = join(root, 'safe')
+  await Promise.all([
+    assert.rejects(ensurePrivateDirectory(blocked), permissionDenied),
+    ensurePrivateDirectory(allowed),
+  ])
+  await assert.rejects(lstat(blocked), { code: 'ENOENT' })
+  assert.match(await probe('assert-private-path', allowed), /^S-1-/)
+  await probe('remove-path-rule', unsafe, everyone, 'DeleteSubdirectoriesAndFiles')
+  await ensurePrivateDirectory(blocked)
+  assert.match(await probe('assert-private-path', blocked), /^S-1-/)
+})
+
+test('Windows asynchronous replacement settles after installing the complete private file', windows, async t => {
+  const root = await temporaryDirectory(t)
+  const directory = join(root, 'control')
+  await ensurePrivateDirectory(directory)
+  const active = join(directory, 'registration')
+  const staging = join(directory, 'staging')
+  await createPrivateFile(active, 'previous')
+  await createPrivateFile(staging, 'replacement')
+
+  await windowsFsOperation('moveReplace', staging, active)
+  await assert.rejects(lstat(staging), { code: 'ENOENT' })
+  assert.equal(await readFile(active, 'utf8'), 'replacement')
+  assert.match(await probe('assert-private-path', active), /^S-1-/)
+
+  await assert.rejects(windowsFsOperation('moveReplace', staging, active), { win32: 2 })
+  assert.equal(await readFile(active, 'utf8'), 'replacement')
+})
+
+test('Windows private creation finishes before a standalone process exits', windows, async t => {
+  const root = await temporaryDirectory(t)
+  const directory = join(root, "control'; literal [目录]")
+  const script = `import { createPrivateFile, ensurePrivateDirectory } from './src/host-permissions.mjs'
+    await ensurePrivateDirectory(process.argv[1])
+    await createPrivateFile(process.argv[1] + '/ready', 'done')
+    console.log('done')`
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, directory],
+    { cwd: new URL('..', import.meta.url), timeout: 15_000, windowsHide: true })
+  assert.equal(stdout.trim(), 'done')
+  const file = join(directory, 'ready')
+  assert.equal(await readFile(file, 'utf8'), 'done')
+  assert.match(await probe('assert-private-path', file), /^S-1-/)
+})
+
+test('preexisting Windows directory with inherited ACL is never normalized', windows, async t => {
+  const root = await temporaryDirectory(t)
   const directory = join(root, 'preexisting')
   await mkdir(directory)
-  const literal = `'${directory.replaceAll("'", "''")}'`
-  const setup = `
-$ErrorActionPreference = 'Stop'
-$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = [System.Security.Principal.WindowsPrincipal]::new($identity)
-if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Output 'not-elevated'; exit }
-$admin = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
-$acl = [System.IO.Directory]::GetAccessControl(${literal})
-$acl.SetOwner($admin)
-[System.IO.Directory]::SetAccessControl(${literal}, $acl)
-Write-Output 'elevated'
-`
-  const { stdout } = await execFileAsync(windowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', setup])
-  if (stdout.trim() === 'not-elevated') { t.skip('Current token is not elevated'); return }
-  assert.equal(stdout.trim(), 'elevated')
-  await assert.rejects(ensurePrivateDirectory(directory), { code: 'PRECONDITION_FAILED' })
-  const { stdout: owner } = await execFileAsync(windowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command',
-    `$acl = [System.IO.Directory]::GetAccessControl(${literal}); $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value`])
-  assert.equal(owner.trim(), 'S-1-5-32-544')
+  const before = await probe('path-sddl', directory)
+  await assert.rejects(ensurePrivateDirectory(directory), permissionDenied)
+  assert.equal(await probe('path-sddl', directory), before)
+})
+
+test('preexisting Windows administrator-owned directory is never normalized', windows, async t => {
+  const root = await temporaryDirectory(t)
+  const directory = join(root, 'preexisting')
+  await ensurePrivateDirectory(directory)
+  const result = await probe('set-administrator-owner', directory)
+  if (result === 'not-elevated') { t.skip('Current token is not elevated'); return }
+  assert.equal(result, 'elevated')
+  const before = await probe('path-sddl', directory)
+  assert.equal(await probe('path-owner', directory), 'S-1-5-32-544')
+  await assert.rejects(ensurePrivateDirectory(directory), permissionDenied)
+  assert.equal(await probe('path-sddl', directory), before)
 })

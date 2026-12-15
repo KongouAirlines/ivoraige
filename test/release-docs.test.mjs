@@ -55,7 +55,7 @@ async function archiveFixture(root) {
   await cp(join(root, 'dist/web'), join(stage, 'app/dist/web'), { recursive: true })
   // Placeholder files test archive validation only; they are not executable Windows evidence.
   for (const name of ['ivoraige.cmd', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt',
-    'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs',
+    'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs', 'app/dist/host/win32-x64/ivoraige.node',
     'app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css']) {
     await mkdir(join(stage, name, '..'), { recursive: true })
     await writeFile(join(stage, name), 'fixture')
@@ -65,6 +65,7 @@ async function archiveFixture(root) {
   run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', stage, '.'], root)
   const bytes = await readFile(archive)
   const evidence = { version: info.version, source: info, output: archive, bytes: bytes.length,
+    nativeHostSha256: createHash('sha256').update('fixture').digest('hex'),
     sha256: createHash('sha256').update(bytes).digest('hex') }
   const evidencePath = join(root, 'build-evidence.json')
   await writeFile(evidencePath, JSON.stringify(evidence))
@@ -179,6 +180,10 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
   try {
     await fixture(root)
     const { info, archive, evidencePath } = await archiveFixture(root)
+    const originalEvidence = JSON.parse(await readFile(evidencePath, 'utf8'))
+    await writeFile(evidencePath, JSON.stringify({ ...originalEvidence, nativeHostSha256: '0'.repeat(64) }))
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /host binding differs/)
+    await writeFile(evidencePath, JSON.stringify(originalEvidence))
     const members = execFileSync(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-tf', archive], { encoding: 'utf8' }).trim().split(/\r?\n/)
     for (const name of licenseNames) {
       assert.deepEqual(await readFile(join(root, 'stage/app', name)), await readFile(join(root, name)))
@@ -199,7 +204,7 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
     await rm(archive)
     run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', join(root, 'stage'), '.'], root)
     let changed = await readFile(archive)
-    await writeFile(evidencePath, JSON.stringify({ version: info.version, source: info, output: archive,
+    await writeFile(evidencePath, JSON.stringify({ ...originalEvidence,
       bytes: changed.length, sha256: createHash('sha256').update(changed).digest('hex') }))
     await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /Generated pdf-guide.html differs from source Markdown/)
     await writeFile(htmlPath, originalHtml)
@@ -210,7 +215,7 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
     await rm(archive)
     run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', join(root, 'stage'), '.'], root)
     changed = await readFile(archive)
-    await writeFile(evidencePath, JSON.stringify({ version: info.version, source: info, output: archive,
+    await writeFile(evidencePath, JSON.stringify({ ...originalEvidence,
       bytes: changed.length, sha256: createHash('sha256').update(changed).digest('hex') }))
     await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /ZIP embeds stale or incorrect source metadata/)
     await writeFile(join(root, 'stage/app/dist/web/release-info.json'), JSON.stringify(info))
@@ -218,7 +223,7 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
     await rm(archive)
     run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', join(root, 'stage'), '.'], root)
     changed = await readFile(archive)
-    await writeFile(evidencePath, JSON.stringify({ version: info.version, source: info, output: archive,
+    await writeFile(evidencePath, JSON.stringify({ ...originalEvidence,
       bytes: changed.length, sha256: createHash('sha256').update(changed).digest('hex') }))
     await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /Release ZIP embeds stale README.md/)
     await cp(join(root, 'README.md'), join(root, 'stage/app/README.md'))
@@ -226,7 +231,7 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
     await rm(archive)
     run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', join(root, 'stage'), '.'], root)
     changed = await readFile(archive)
-    await writeFile(evidencePath, JSON.stringify({ version: info.version, source: info, output: archive,
+    await writeFile(evidencePath, JSON.stringify({ ...originalEvidence,
       bytes: changed.length, sha256: createHash('sha256').update(changed).digest('hex') }))
     await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /Release ZIP is missing runtime\/node.exe/)
   } finally { await rm(root, { recursive: true, force: true }) }

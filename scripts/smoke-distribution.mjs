@@ -1,11 +1,13 @@
 // Artifact-isolation acceptance for the portable Windows distribution.
 // Usage: node scripts/smoke-distribution.mjs PACKAGE_DIRECTORY FRESH_WORK_DIRECTORY [COMPONENT_MANIFEST [ORIGINAL_PDF]]
-// This uses only the packaged runtime and HTTP entry. It is not clean-VM acceptance.
+// Artifact isolation evidence. Run in the target Windows environment for clean-VM acceptance.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { basename, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { stopServer as terminateChild } from './smoke-package-process.mjs'
 
 if (process.platform !== 'win32') throw new Error('Distribution smoke requires Windows')
 if (process.argv.length < 4 || process.argv.length > 6) {
@@ -13,7 +15,9 @@ if (process.argv.length < 4 || process.argv.length > 6) {
 }
 const packageDirectory = resolve(process.argv[2])
 const workDirectory = resolve(process.argv[3])
-if (workDirectory === packageDirectory || workDirectory.startsWith(`${packageDirectory}${sep}`)) {
+const workFromPackage = relative(packageDirectory, workDirectory)
+if (workFromPackage === '' || (!isAbsolute(workFromPackage) &&
+    workFromPackage !== '..' && !workFromPackage.startsWith(`..${sep}`))) {
   throw new Error('Work directory must be outside the package directory')
 }
 const componentManifest = process.argv[4] ? resolve(process.argv[4]) : undefined
@@ -22,10 +26,9 @@ if (originalPDF && !componentManifest) throw new Error('An original PDF requires
 if (await stat(workDirectory).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error))) {
   throw new Error(`Work directory must be fresh; refusing to overwrite ${workDirectory}`)
 }
-let activePackageDirectory = packageDirectory
 const runtime = join(packageDirectory, 'runtime', 'node.exe')
-const launcher = join(packageDirectory, 'app', 'src', 'launch.mjs')
-for (const path of [runtime, launcher, join(packageDirectory, 'app', 'dist', 'web', 'index.html')]) {
+for (const path of [runtime, join(packageDirectory, 'app', 'src', 'launch.mjs'),
+  join(packageDirectory, 'app', 'dist', 'web', 'index.html')]) {
   if (!(await stat(path).catch(() => null))?.isFile()) throw new Error(`Packaged file is missing: ${path}`)
 }
 if (componentManifest && !(await stat(componentManifest).catch(() => null))?.isFile()) {
@@ -34,10 +37,12 @@ if (componentManifest && !(await stat(componentManifest).catch(() => null))?.isF
 if (originalPDF && !(await stat(originalPDF).catch(() => null))?.isFile()) {
   throw new Error(`Original PDF is missing: ${originalPDF}`)
 }
-await mkdir(workDirectory, { recursive: true })
+await mkdir(dirname(workDirectory), { recursive: true })
+await mkdir(workDirectory)
 const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
 const profile = join(workDirectory, 'profile')
 const dataDirectory = join(workDirectory, 'data')
+const registryRoot = join(workDirectory, 'owner-registry')
 const temp = join(workDirectory, 'temp')
 for (const path of [profile, temp, join(profile, 'AppData', 'Local'), join(profile, 'AppData', 'Roaming')]) {
   await mkdir(path, { recursive: true })
@@ -53,30 +58,22 @@ const env = {
   APPDATA: join(profile, 'AppData', 'Roaming'),
   TEMP: temp,
   TMP: temp,
-  IVORAIGE_DATA_DIR: dataDirectory,
-  IVORAIGE_APP_ROOT: join(packageDirectory, 'app'),
+  IVORAIGE_HOST_REGISTRY_ROOT: registryRoot,
 }
-const args = [launcher, '--no-open', '--data-dir', dataDirectory, '--port', '0']
 const evidence = {
   startedAt: new Date().toISOString(), passed: false, kind: 'artifact-isolation-smoke',
   cleanVmAcceptance: false, packageDirectory, workDirectory,
   runtime: 'runtime/node.exe', entry: 'app/src/launch.mjs',
-  environment: { path: 'Windows System32 only', isolatedHome: true,
+  environment: { path: 'Windows System32 only', isolatedHome: true, registryRoot,
+    networkUse: 'loopback HTTP; optional PDF installation uses a local manifest and assets',
     cleared: ['PYTHONPATH', 'PYTHONHOME', 'NODE_PATH', 'NODE_OPTIONS'] },
   checks: [], launches: [], documents: {}, modelCalls: null,
 }
-let server
-
-const runtimeProbe = spawnSync(runtime, ['-p', 'process.versions.node'], {
-  cwd: workDirectory, env, encoding: 'utf8', windowsHide: true, timeout: 10_000,
-})
-assert.ifError(runtimeProbe.error)
-assert.equal(runtimeProbe.status, 0, `Packaged runtime probe failed: ${runtimeProbe.stderr}`)
-evidence.nodeVersion = runtimeProbe.stdout.trim()
-assert.equal(evidence.nodeVersion, '26.13.0', 'Portable smoke must use the validated bundled Node release')
-evidence.nodeSha256 = digest(await readFile(runtime))
-assert.equal(evidence.nodeSha256, '14319838b3f355e0398c13569a90270bce4fc68f25189f58c59b03dadae0e6d5',
-  'Portable runtime must match the official Windows x64 Node.js executable')
+const liveChildren = new Set()
+const liveOwners = new Set()
+const loopbackOrigin = /^http:\/\/127\.0\.0\.1:\d+$/
+const launchTimeoutMs = 45_000
+const exitBudgetMs = 30_000
 
 async function makePdfFixture(path) {
   const stream = 'BT /F1 18 Tf 72 720 Td (The sample remained stable.) Tj ET\n'
@@ -105,54 +102,178 @@ function check(name, details = {}) {
   console.log(JSON.stringify({ event: 'check', name, ...details }))
 }
 function digest(bytes) { return createHash('sha256').update(bytes).digest('hex') }
-function delay(ms) { return new Promise(done => setTimeout(done, ms)) }
-function command() {
-  const child = spawn(join(activePackageDirectory, 'runtime', 'node.exe'),
-    [join(activePackageDirectory, 'app', 'src', 'launch.mjs'), ...args.slice(1)],
-    { cwd: workDirectory, env, windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'] })
+function command(installation, dataDir, args) {
+  const child = spawn(join(installation, 'runtime', 'node.exe'), args, {
+    cwd: workDirectory, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...env, IVORAIGE_DATA_DIR: dataDir, IVORAIGE_APP_ROOT: join(installation, 'app') },
+  })
+  liveChildren.add(child)
   let stdout = '', stderr = ''
+  let spawnError
   child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk })
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
-  return { child, get stdout() { return stdout }, get stderr() { return stderr } }
+  child.on('error', error => { spawnError = error })
+  const closed = new Promise(done => child.once('close', (code, signal) => {
+    liveChildren.delete(child)
+    done({ code, signal, spawnError })
+  }))
+  return { child, closed, get stdout() { return stdout }, get stderr() { return stderr } }
 }
-async function startServer() {
-  const started = Date.now()
-  const process = command()
-  const url = await new Promise((done, fail) => {
-    const timer = setTimeout(() => fail(new Error(`Packaged launcher timed out: ${process.stderr}`)), 30_000)
-    const inspect = () => {
-      const match = /http:\/\/127\.0\.0\.1:\d+/.exec(process.stdout)
-      if (match) { clearTimeout(timer); done(match[0]) }
-    }
-    process.child.stdout.on('data', inspect)
-    process.child.once('error', error => { clearTimeout(timer); fail(error) })
-    process.child.once('exit', code => { clearTimeout(timer); fail(new Error(`Packaged launcher exited ${code}: ${process.stderr}`)) })
-    inspect()
-  }).catch(error => { process.child.kill('SIGTERM'); throw error })
-  const ready = await fetch(new URL('/api/instance', url), { signal: AbortSignal.timeout(10_000) })
-  assert.equal(ready.status, 200, 'Packaged launcher HTTP readiness')
-  const startupMs = Date.now() - started
-  evidence.launches.push({ packageDirectory: activePackageDirectory, startupMs })
-  evidence.startupMs ??= startupMs
-  console.log(JSON.stringify({ event: 'launcher-ready', packageDirectory: activePackageDirectory, startupMs }))
-  return { child: process.child, url, get stderr() { return process.stderr }, async close() {
-    if (process.child.exitCode !== null) return
-    await new Promise((done, fail) => {
-      const timer = setTimeout(() => {
-        process.child.kill('SIGKILL')
-        fail(new Error(`Launcher did not stop: ${process.stderr}`))
-      }, 15_000)
-      process.child.once('exit', () => { clearTimeout(timer); done() })
-      process.child.kill('SIGTERM')
-    })
-  } }
+
+function launch(installation, dataDir) {
+  return command(installation, dataDir, [join(installation, 'app', 'src', 'launch.mjs'),
+    '--no-open', '--data-dir', dataDir, '--port', '0'])
 }
-async function invoke(base, method, path, body) {
-  const response = await fetch(new URL(path, base), {
-    method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000),
+
+async function bounded(promise, timeoutMs, label) {
+  const deadline = new AbortController()
+  try {
+    return await Promise.race([promise, delay(timeoutMs, undefined, { signal: deadline.signal }).then(() => {
+      throw new Error(label + ' timed out')
+    })])
+  } finally { deadline.abort() }
+}
+
+function assertNormalExit(run, result, label) {
+  if (result.spawnError) throw new Error(label + ' could not start', { cause: result.spawnError })
+  assert.equal(result.code, 0, label + ' exited ' + (result.signal ?? result.code) + ': ' + run.stderr)
+  assert.equal(result.signal, null)
+}
+
+// Run local discovery under the packaged runtime and its isolated environment.
+// The controller only attaches. Exit targets the process created by launch().
+const ownerControl = String.raw`
+  import { join } from 'node:path'
+  import { pathToFileURL } from 'node:url'
+
+  const [modulePath, dataDir, pid, action, generation, dataDomainRef, budget] = process.argv.slice(1)
+  try {
+    const { attachHost, hostConfigBinding } = await import(pathToFileURL(modulePath).href)
+    const store = join(dataDir, 'store.sqlite')
+    const binding = await hostConfigBinding({ store, settingsDir: join(dataDir, 'settings'),
+      components: { directory: join(dataDir, 'components') } })
+    const attached = await attachHost({ store, binding })
+    try {
+      const state = attached.attached.state
+      if (attached.attached.ownerProcess?.pid !== Number(pid) ||
+          state.lifetime !== 'resident' || state.storeOwnership !== 'held')
+        throw new Error('Discovery did not identify the owned launcher')
+      if (action === 'bootstrap') {
+        if (state.state !== 'ready') throw new Error('Owner is not ready')
+        const grant = await attached.client.request('ownerBootstrap')
+        if (grant.generation !== attached.generation || grant.dataDomainRef !== attached.dataDomainRef)
+          throw new Error('Incorrect bootstrap identity')
+        process.stdout.write(JSON.stringify(grant))
+      } else if (action === 'exit') {
+        if (generation !== attached.generation || dataDomainRef !== attached.dataDomainRef)
+          throw new Error('Owner identity changed before exit')
+        const result = await attached.client.request('exit', { budgetMs: Number(budget) })
+        process.stdout.write(JSON.stringify(result))
+      } else throw new Error('Unknown smoke control action')
+    } finally { await attached.dispose() }
+  } catch (error) {
+    process.stderr.write((error.details?.reason ?? error.message) + '\n')
+    process.exitCode = 1
+  }
+`
+
+async function control(owner, action, ...args) {
+  const modulePath = join(owner.installation, 'app', 'src', 'host-bootstrap.mjs')
+  const run = command(owner.installation, owner.dataDir, ['--input-type=module', '--eval', ownerControl,
+    '--', modulePath, owner.dataDir, String(owner.launcher.child.pid), action, ...args])
+  const result = await bounded(run.closed, launchTimeoutMs, 'Packaged control ' + action)
+  assertNormalExit(run, result, 'Packaged control ' + action)
+  try { return JSON.parse(run.stdout) }
+  catch { throw new Error('Invalid packaged control response for ' + action) }
+}
+
+function request(origin, path, options = {}, timeoutMs = 10_000) {
+  return fetch(new URL(path, origin), {
+    ...options, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
   })
+}
+
+async function pairOwner(owner, grant) {
+  assert.equal(grant.origin, owner.origin, 'Owner bootstrap origin must match launcher output')
+  assert.ok(/^[A-Za-z0-9_-]{43}$/.test(grant.credential), 'Invalid owner bootstrap credential')
+  const response = await request(owner.origin, '/api/host/session', {
+    method: 'POST', headers: { Origin: owner.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ credential: grant.credential }),
+  })
+  assert.equal(response.status, 200, 'Packaged owner pairing failed')
+  const cookie = response.headers.get('set-cookie')?.split(';')[0]
+  const { apiVersion, generation, dataDomainRef, csrfToken } = await response.json()
+  assert.equal(apiVersion, '2.0')
+  assert.equal(generation, owner.generation)
+  assert.equal(dataDomainRef, owner.dataDomainRef)
+  assert.ok(/^ivoraige_owner_[a-f0-9]{32}=[A-Za-z0-9_-]{43}$/.test(cookie), 'Invalid owner session cookie')
+  assert.ok(/^[A-Za-z0-9_-]{43}$/.test(csrfToken), 'Invalid owner CSRF token')
+  Object.assign(owner, { cookie, csrfToken })
+}
+
+async function startServer(installation, dataDir) {
+  const started = performance.now()
+  const launcher = launch(installation, dataDir)
+  let onData
+  const printed = new Promise(done => {
+    onData = () => {
+      const lines = launcher.stdout.split(/\r?\n/)
+      lines.pop() // The trailing fragment may still grow.
+      const origin = lines.find(line => loopbackOrigin.test(line))
+      if (origin) done(origin)
+    }
+    launcher.child.stdout.on('data', onData)
+    onData()
+  })
+  const earlyClose = launcher.closed.then(result => {
+    assertNormalExit(launcher, result, 'Packaged launcher')
+    throw new Error('Packaged launcher exited before reporting its origin')
+  })
+  let origin
+  try { origin = await bounded(Promise.race([printed, earlyClose]), launchTimeoutMs, 'Packaged launcher') }
+  finally { launcher.child.stdout.off('data', onData) }
+  const owner = { launcher, installation, dataDir, origin }
+  const grant = await control(owner, 'bootstrap')
+  Object.assign(owner, { generation: grant.generation, dataDomainRef: grant.dataDomainRef })
+  liveOwners.add(owner)
+  await pairOwner(owner, grant)
+  const startupMs = Math.round(performance.now() - started)
+  const ready = { packageDirectory: installation, dataDirectory: dataDir, startupMs,
+    pid: launcher.child.pid, origin, generation: owner.generation, dataDomainRef: owner.dataDomainRef }
+  evidence.launches.push(ready)
+  evidence.startupMs ??= startupMs
+  console.log(JSON.stringify({ event: 'launcher-ready', ...ready }))
+  return owner
+}
+
+async function stopOwner(owner) {
+  owner.stop ??= (async () => {
+    const accepted = await control(owner, 'exit', owner.generation, owner.dataDomainRef, String(exitBudgetMs))
+    assert.equal(accepted.accepted, true, 'Packaged owner did not accept exit')
+    assert.equal(accepted.generation, owner.generation)
+    assert.match(accepted.operationId, /^[a-f0-9-]{36}$/)
+    const exit = await bounded(owner.launcher.closed, exitBudgetMs + 5_000, 'Packaged launcher exit')
+    assertNormalExit(owner.launcher, exit, 'Packaged launcher')
+    liveOwners.delete(owner)
+    check('owner-exited', { dataDomainRef: owner.dataDomainRef, generation: owner.generation,
+      operationId: accepted.operationId, pid: owner.launcher.child.pid, exitCode: exit.code })
+  })()
+  await owner.stop
+}
+
+function ownerFetch(owner, method, path, body, timeoutMs = 60_000) {
+  const write = !['GET', 'HEAD', 'OPTIONS'].includes(method)
+  return request(owner.origin, path, {
+    method,
+    headers: { Cookie: owner.cookie,
+      ...(write ? { Origin: owner.origin, 'X-Ivoraige-CSRF': owner.csrfToken } : {}),
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }, timeoutMs)
+}
+
+async function invoke(owner, method, path, body) {
+  const response = await ownerFetch(owner, method, path, body)
   const value = await response.json()
   assert.equal(value.apiVersion, '2.0', `${method} ${path} API version`)
   if (!response.ok) throw new Error(`${method} ${path} failed (${response.status}): ${JSON.stringify(value)}`)
@@ -163,7 +284,7 @@ async function waitTask(base, taskId, timeoutMs = 120_000) {
   while (Date.now() < until) {
     const { task } = await invoke(base, 'GET', `/api/tasks/${encodeURIComponent(taskId)}?waitSeconds=2`)
     if (task.state === 'succeeded') return task
-    if (['failed', 'canceled', 'paused'].includes(task.state)) {
+    if (['failed', 'canceled', 'paused', 'abandoned'].includes(task.state)) {
       throw new Error(`Task ${taskId} ended ${task.state}: ${JSON.stringify(task.error)}`)
     }
   }
@@ -192,9 +313,9 @@ async function page(base, path) {
   return items
 }
 let downloadIndex = 0
-async function download(base, artifact) {
-  const response = await fetch(new URL(`/api/artifacts/${encodeURIComponent(artifact.id)}/download`, base),
-    { signal: AbortSignal.timeout(120_000) })
+async function download(owner, artifact) {
+  const response = await ownerFetch(owner, 'GET', `/api/artifacts/${encodeURIComponent(artifact.id)}/download`,
+    undefined, 120_000)
   assert.equal(response.status, 200, `Download ${artifact.id}`)
   const bytes = Buffer.from(await response.arrayBuffer())
   assert.ok(bytes.length > 0, `Artifact ${artifact.id} is empty`)
@@ -259,108 +380,145 @@ async function assertNoModelCalls(base) {
   const settings = await invoke(base, 'GET', '/api/settings/modelconfig')
   assert.equal(settings.settings.selected, null, 'Smoke must run without a model')
   const tasks = await page(base, '/api/tasks?limit=500')
-  const calls = tasks.reduce((sum, task) => sum + (task.stats?.llmCalls ?? 0), 0)
+  assert.ok(tasks.length > 0, 'Expected recorded import and export tasks')
+  const calls = tasks.reduce((sum, task) => sum + task.stats.llmCalls, 0)
   assert.equal(calls, 0, 'Model calls must remain zero')
   evidence.modelCalls = calls
   check('no-model-calls', { taskCount: tasks.length, modelCalls: calls })
 }
 
+async function expectStatus(origin, path, status, options) {
+  const response = await request(origin, path, options)
+  await response.arrayBuffer()
+  assert.equal(response.status, status, path)
+}
+
+async function verifyReopened(previous, next) {
+  assert.equal(next.dataDomainRef, previous.dataDomainRef, 'A restart must preserve the data domain')
+  assert.notEqual(next.generation, previous.generation, 'A restart must use a new owner generation')
+  await expectStatus(next.origin, '/api/capabilities', 401, { headers: { Cookie: previous.cookie } })
+  check('owner-reopened', { dataDomainRef: next.dataDomainRef,
+    previousGeneration: previous.generation, generation: next.generation })
+}
+
+async function restartOwner(owner) {
+  await stopOwner(owner)
+  const next = await startServer(owner.installation, owner.dataDir)
+  await verifyReopened(owner, next)
+  return next
+}
+
+let failure
 try {
-  server = await startServer()
-  const firstUrl = server.url
-  const initial = await invoke(firstUrl, 'GET', '/api/capabilities')
+  const runtimeProbe = spawnSync(runtime, ['-p', 'process.versions.node'], {
+    cwd: workDirectory, env, encoding: 'utf8', windowsHide: true, timeout: 10_000,
+  })
+  assert.ifError(runtimeProbe.error)
+  assert.equal(runtimeProbe.status, 0, `Packaged runtime probe failed: ${runtimeProbe.stderr}`)
+  evidence.nodeVersion = runtimeProbe.stdout.trim()
+  assert.equal(evidence.nodeVersion, '26.13.0', 'Portable smoke must use the validated bundled Node release')
+  evidence.nodeSha256 = digest(await readFile(runtime))
+  assert.equal(evidence.nodeSha256, '14319838b3f355e0398c13569a90270bce4fc68f25189f58c59b03dadae0e6d5',
+    'Portable runtime must match the official Windows x64 Node.js executable')
+
+  const first = await startServer(packageDirectory, dataDirectory)
+  await expectStatus(first.origin, '/api/capabilities', 401)
+  await expectStatus(first.origin, '/api/host-control', 403, {
+    method: 'POST', headers: { Origin: first.origin, Cookie: first.cookie },
+  })
+  check('owner-authentication-required')
+  const initial = await invoke(first, 'GET', '/api/capabilities')
   assert.ok(initial.inputFormats.includes('txt') && initial.inputFormats.includes('md'))
   assert.ok(initial.outputFormats.includes('md') && initial.outputFormats.includes('json'))
   assert.ok(!initial.inputFormats.includes('pdf') && !initial.outputFormats.includes('pdf'))
-  const componentStatus = await invoke(firstUrl, 'GET', '/api/components')
+  const componentStatus = await invoke(first, 'GET', '/api/components')
   assert.equal(componentStatus.installed, null)
   check('initial-text-only-capabilities', { inputFormats: initial.inputFormats, outputFormats: initial.outputFormats })
-  const index = await fetch(new URL('/', firstUrl), { signal: AbortSignal.timeout(10_000) })
+  const index = await request(first.origin, '/')
   assert.equal(index.status, 200)
   assert.match(index.headers.get('content-type'), /text\/html/)
   assert.match(await index.text(), /<html/i)
   check('packaged-static-ui')
 
-  const second = command()
-  const reuse = await new Promise((done, fail) => {
-    const timer = setTimeout(() => fail(new Error('Instance reuse timed out')), 15_000)
-    second.child.once('error', error => { clearTimeout(timer); fail(error) })
-    second.child.once('exit', code => {
-      clearTimeout(timer)
-      if (code === 0) done(second.stdout.trim())
-      else fail(new Error(`Second launch failed ${code}: ${second.stderr}`))
-    })
-  })
-  assert.equal(reuse, firstUrl)
-  check('instance-reuse', { url: firstUrl })
+  const reuse = launch(packageDirectory, dataDirectory)
+  assertNormalExit(reuse, await bounded(reuse.closed, launchTimeoutMs, 'Same-domain launch'), 'Same-domain launch')
+  assert.equal(reuse.stdout.trim(), first.origin)
+  check('instance-reuse', { url: first.origin, generation: first.generation })
 
-  const imported = await invoke(firstUrl, 'POST', '/api/documents/import', {
+  const imported = await invoke(first, 'POST', '/api/documents/import', {
     contentBase64: Buffer.from('The sample remained stable.\n\nA second paragraph records the result.').toString('base64'),
     format: 'txt', language: 'en', sourceId: 'distribution:txt', title: 'Distribution smoke text',
   })
-  await waitTask(firstUrl, imported.taskId)
+  await waitTask(first, imported.taskId)
   const textDocId = imported.document.id
-  const acceptedText = await humanAcceptAll(firstUrl, textDocId)
-  const firstText = await exportFormats(firstUrl, textDocId, ['md', 'json'])
+  const acceptedText = await humanAcceptAll(first, textDocId)
+  const firstText = await exportFormats(first, textDocId, ['md', 'json'])
   assert.match(firstText.artifacts.find(item => item.format === 'md').content, /译文/)
   evidence.documents.text = { docId: textDocId, unitCount: acceptedText.length, initial: evidenceExport(firstText) }
   check('text-import-human-accept-and-export', { docId: textDocId, snapshotId: firstText.snapshotId })
 
-  await server.close(); server = undefined
+  const secondary = await startServer(packageDirectory, join(workDirectory, 'other-data'))
+  assert.notEqual(secondary.dataDomainRef, first.dataDomainRef)
+  assert.notEqual(secondary.generation, first.generation)
+  assert.notEqual(secondary.origin, first.origin)
+  await expectStatus(secondary.origin, '/api/documents', 401, { headers: { Cookie: first.cookie } })
+  assert.deepEqual(await page(secondary, '/api/documents'), [])
+  await stopOwner(secondary)
+  assert.equal((await invoke(first, 'GET', `/api/documents/${encodeURIComponent(textDocId)}`)).document.id, textDocId)
+  check('data-domains-isolated', { primary: first.dataDomainRef, secondary: secondary.dataDomainRef })
+
+  await stopOwner(first)
   const replacement = join(workDirectory, 'replacement-app')
   await cp(packageDirectory, replacement, { recursive: true, force: false, errorOnExist: true })
-  activePackageDirectory = replacement
-  env.IVORAIGE_APP_ROOT = join(replacement, 'app')
-  server = await startServer()
+  let server = await startServer(replacement, dataDirectory)
+  await verifyReopened(first, server)
   check('same-version-program-directory-replacement', { replacement,
     preservedDataDirectory: dataDirectory, sameVersionOnly: true })
-  const textDoc = await invoke(server.url, 'GET', `/api/documents/${encodeURIComponent(textDocId)}`)
+  const textDoc = await invoke(server, 'GET', `/api/documents/${encodeURIComponent(textDocId)}`)
   assert.equal(textDoc.document.sourceId, 'distribution:txt')
-  assert.equal((await invoke(server.url, 'GET', '/api/settings/modelconfig')).settings.selected, null)
-  await editAccepted(server.url, acceptedText)
-  const textReplay = await exportFormats(server.url, textDocId, ['md', 'json'], firstText.snapshotId)
+  assert.equal((await invoke(server, 'GET', '/api/settings/modelconfig')).settings.selected, null)
+  await editAccepted(server, acceptedText)
+  const textReplay = await exportFormats(server, textDocId, ['md', 'json'], firstText.snapshotId)
   compareFrozen(firstText, textReplay)
   evidence.documents.text.replayed = evidenceExport(textReplay)
   check('text-restart-and-frozen-replay', { snapshotId: firstText.snapshotId })
 
   if (componentManifest) {
-    const requested = await invoke(server.url, 'POST', '/api/components/local', { path: componentManifest })
+    const requested = await invoke(server, 'POST', '/api/components/local', { path: componentManifest })
     console.log(JSON.stringify({ event: 'component-install-started', taskId: requested.taskId }))
-    const installation = await waitComponent(server.url, requested.taskId)
+    const installation = await waitComponent(server, requested.taskId)
     check('local-pdf-install', { taskId: requested.taskId, state: installation.state,
       manifest: basename(componentManifest) })
-    await server.close(); server = undefined
-    server = await startServer()
-    const enabled = await invoke(server.url, 'GET', '/api/capabilities')
+    server = await restartOwner(server)
+    const enabled = await invoke(server, 'GET', '/api/capabilities')
     assert.ok(enabled.inputFormats.includes('pdf') && enabled.outputFormats.includes('pdf'))
-    const installed = await invoke(server.url, 'GET', '/api/components')
+    const installed = await invoke(server, 'GET', '/api/components')
     assert.ok(installed.installed, 'PDF component was not retained after restart')
     check('pdf-capabilities-after-restart', { installed: installed.installed.version })
 
     {
       const pdfPath = originalPDF ?? join(workDirectory, 'fixture.pdf')
       if (!originalPDF) await makePdfFixture(pdfPath)
-      const pdfImport = await invoke(server.url, 'POST', '/api/documents/import', {
+      const pdfImport = await invoke(server, 'POST', '/api/documents/import', {
         path: pdfPath, format: 'pdf', language: 'en', sourceId: 'distribution:pdf',
         title: 'Distribution smoke PDF',
       })
       console.log(JSON.stringify({ event: 'pdf-import-started', taskId: pdfImport.taskId }))
-      const pdfTask = await waitTask(server.url, pdfImport.taskId, 10 * 60_000)
+      const pdfTask = await waitTask(server, pdfImport.taskId, 10 * 60_000)
       const pdfDocId = pdfTask.result.document.id
-      const acceptedPdf = await humanAcceptAll(server.url, pdfDocId)
-      const firstPdf = await exportFormats(server.url, pdfDocId, ['pdf', 'md', 'json'])
+      const acceptedPdf = await humanAcceptAll(server, pdfDocId)
+      const firstPdf = await exportFormats(server, pdfDocId, ['pdf', 'md', 'json'])
       const pdfBytes = firstPdf.artifacts.find(item => item.format === 'pdf')
       assert.ok(pdfBytes.bytes > 100 && pdfBytes.sha256)
       assert.equal(pdfBytes.pdfHeader, '%PDF-')
-      await server.close(); server = undefined
-      server = await startServer()
-      const retained = await invoke(server.url, 'GET', `/api/documents/${encodeURIComponent(pdfDocId)}/snapshots/${encodeURIComponent(firstPdf.snapshotId)}`)
+      server = await restartOwner(server)
+      const retained = await invoke(server, 'GET', `/api/documents/${encodeURIComponent(pdfDocId)}/snapshots/${encodeURIComponent(firstPdf.snapshotId)}`)
       assert.equal(retained.snapshot.id, firstPdf.snapshotId)
-      const stillInstalled = await invoke(server.url, 'GET', '/api/components')
+      const stillInstalled = await invoke(server, 'GET', '/api/components')
       assert.ok(stillInstalled.installed)
       check('pdf-snapshot-and-component-survive-restart', { snapshotId: firstPdf.snapshotId })
-      await editAccepted(server.url, acceptedPdf)
-      const pdfReplay = await exportFormats(server.url, pdfDocId, ['pdf', 'md', 'json'], firstPdf.snapshotId)
+      await editAccepted(server, acceptedPdf)
+      const pdfReplay = await exportFormats(server, pdfDocId, ['pdf', 'md', 'json'], firstPdf.snapshotId)
       assert.equal(pdfReplay.artifacts.find(item => item.format === 'pdf').pdfHeader, '%PDF-')
       compareFrozen(firstPdf, pdfReplay, ['md', 'json'])
       evidence.documents.pdf = { docId: pdfDocId, unitCount: acceptedPdf.length,
@@ -370,19 +528,30 @@ try {
         byteIdenticalFormats: ['md', 'json'], pdfBytesValidated: true })
     }
   }
-  await assertNoModelCalls(server.url)
+  await assertNoModelCalls(server)
+  await stopOwner(server)
   evidence.passed = true
 } catch (error) {
+  failure = error
   evidence.error = { name: error.name, message: error.message, stack: error.stack }
-  if (server?.stderr) evidence.launcherStderr = server.stderr
-  throw error
 } finally {
-  if (server) {
-    try { await server.close() }
-    catch (error) { evidence.closeError = error.message; evidence.passed = false }
+  const cleanupErrors = []
+  for (const owner of liveOwners) {
+    try { await stopOwner(owner) }
+    catch (error) { cleanupErrors.push(error.message) }
+  }
+  for (const child of liveChildren) {
+    try { await terminateChild(child) }
+    catch (error) { cleanupErrors.push(error.message) }
+  }
+  if (cleanupErrors.length) {
+    evidence.cleanupErrors = cleanupErrors
+    evidence.passed = false
+    failure ??= new Error('Could not stop every owned child process')
   }
   evidence.finishedAt = new Date().toISOString()
   await writeFile(join(workDirectory, 'evidence.json'), JSON.stringify(evidence, null, 2) + '\n')
   console.log(JSON.stringify({ passed: evidence.passed, evidence: join(workDirectory, 'evidence.json'),
     checks: evidence.checks.map(item => item.name), modelCalls: evidence.modelCalls }))
 }
+if (failure) throw failure

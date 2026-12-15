@@ -15,7 +15,7 @@ import { Context, Storage, StorageDomain, StorageSqlite, z } from '../dist/dsh.m
 import { KernelError } from './errors.mjs'
 import { acquireStoreLock, canonicalStorePath } from './store-lock.mjs'
 import { assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
-import { afterWindowsAclWorkerRetirement, windowsFsOperation } from './host-windows-acl.mjs'
+import { windowsFsOperation } from './host-windows-acl.mjs'
 
 const spec = StorageDomain.defineDomain({ name: 'ivoraige_host', version: 1, layout: 'per-record',
   tables: { identity: StorageDomain.domainTable(z.object({ domainId: z.string().uuid(),
@@ -265,7 +265,7 @@ async function acquireRegistryLock(dir) {
 }
 export async function acquireRegistryLockBounded(dir) {
   // Prove the file private once. Retrying creation and ACL checks on each
-  // SQLite busy result spawns many PowerShell processes under contention.
+  // SQLite busy result needlessly repeats the same filesystem work.
   const db = await acquireRegistryLock(dir)
   const end = performance.now() + 20_000
   try {
@@ -283,17 +283,9 @@ export async function acquireRegistryLockBounded(dir) {
   let released = false
   return { release() {
     if (released) return
-    // On a helper timeout/protocol fault, the operation reports failure
-    // promptly, but its native filesystem mutation may still be running.
-    // Keep the SQLite registry lease until the child has actually exited.
-    const deferred = process.platform === 'win32' ? afterWindowsAclWorkerRetirement(() => db.close()) : null
-    if (process.platform !== 'win32') db.close()
-    released = true
-    if (deferred) void deferred.catch(error => {
-      // A failed close is unconfirmed ownership; never silently drop it.
-      unconfirmedLeases.add(db)
-      process.emitWarning(error, 'Windows registry lock release failed')
-    })
+    // All native filesystem mutations are awaited through actual completion.
+    try { db.close(); released = true }
+    catch (error) { unconfirmedLeases.add(db); throw error }
   } }
 }
 async function fileIdentity(path) {
@@ -422,7 +414,7 @@ export async function findHostDomain({ store, registryRoot, verifyOwner } = {}) 
               timer = setTimeout(() => {
                 controller.abort()
                 reject(fail('CONFLICT', 'owner-unreachable'))
-              }, process.platform === 'win32' ? 30_000 : 5000)
+              }, 5000)
             })
             const owner = await Promise.race([work, expired])
             if (owner?.dataDomainRef !== found.domainId || owner?.registrationId !== found.registrationId)

@@ -46,7 +46,7 @@ P1～P4 的 Windows 原生 PDF 流程已走通。P5 的验证结果单独报告�
 - [注入维护方案](../mvp/m3/injection-maintenance.md)：固定官方依赖＋专用进程内薄适配；内部位置 hook 需要版本适配验证。
 - [v2.0 设计](../../requirements/v2.0/01_design_v2.0.md)：BabelDOC 自身来源路线、可选 sidecar 与冻结输出约束。
 
-旧实验为方法参考，不计入本分支验收。当前 sidecar 源码位于 `sidecars/babeldoc/`，依赖锁和 Windows 准备脚本分别位于 `requirements.lock` 与 `scripts/setup-pdf.ps1`；使用步骤见 [PDF 工作台指南](pdf-guide.md)。
+旧实验为方法参考，不计入本分支验收。当前 sidecar 源码位于 `sidecars/babeldoc/`，依赖锁和 Windows 准备脚本分别位于 `requirements.lock` 与 `scripts/setup-pdf.mjs`；使用步骤见 [PDF 工作台指南](pdf-guide.md)。
 
 ## Windows 本机实际验证（2026-10-06）
 

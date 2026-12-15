@@ -2,7 +2,7 @@ import { cp, mkdir, mkdtemp, readdir, rm, writeFile, readFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { x as extractTar } from 'tar'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { startServer, stopLiveServers } from './smoke-package-process.mjs'
 import assert from 'node:assert/strict'
@@ -53,33 +53,28 @@ function run(command, args, cwd) {
 }
 
 async function pairOwner(cli, store, settingsDir, origin) {
-  const bootstrapModule = pathToFileURL(join(dirname(cli), 'host-bootstrap.mjs')).href
-  const { attachHost, hostConfigBinding } = await import(bootstrapModule)
-  const binding = await hostConfigBinding({ store, settingsDir,
-    components: { directory: join(dirname(store), 'components') } })
-  const attached = await attachHost({ store, binding })
-  try {
-    assert.equal(attached.reused, true)
-    const bootstrap = await attached.client.request('ownerBootstrap')
-    assert.equal(bootstrap.origin, origin)
-    const response = await request(new URL('/api/host/session', origin), {
-      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ credential: bootstrap.credential }), redirect: 'error',
-    })
-    if (!response.ok) throw new Error(`Packaged owner pairing failed (${response.status})`)
-    const cookie = response.headers.get('set-cookie')?.split(';')[0]
-    const { csrfToken } = await response.json()
-    assert.match(cookie, /^ivoraige_owner_[a-f0-9]{32}=[A-Za-z0-9_-]{43}$/)
-    assert.match(csrfToken, /^[A-Za-z0-9_-]{43}$/)
-    const refreshed = await request(new URL('/api/host/session/refresh', origin), {
-      method: 'POST', headers: { Origin: origin, Cookie: cookie }, redirect: 'error',
-    })
-    assert.equal(refreshed.status, 200)
-    const nextCsrfToken = (await refreshed.json()).csrfToken
-    assert.match(nextCsrfToken, /^[A-Za-z0-9_-]{43}$/)
-    assert.notEqual(nextCsrfToken, csrfToken)
-    return { origin, cookie, csrfToken: nextCsrfToken }
-  } finally { await attached.dispose() }
+  const result = spawnSync(process.execPath,
+    [join(root, 'scripts/smoke-package-client.mjs'), cli, store, settingsDir, origin],
+    { windowsHide: true, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] })
+  if (result.status !== 0 || !/^[A-Za-z0-9_-]{43}$/.test(result.stdout))
+    throw new Error(`Package client bootstrap failed (${result.error?.code ?? result.status}): ${result.stderr}`)
+  const response = await request(new URL('/api/host/session', origin), {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ credential: result.stdout }), redirect: 'error',
+  })
+  if (!response.ok) throw new Error(`Packaged owner pairing failed (${response.status})`)
+  const cookie = response.headers.get('set-cookie')?.split(';')[0]
+  const { csrfToken } = await response.json()
+  assert.match(cookie, /^ivoraige_owner_[a-f0-9]{32}=[A-Za-z0-9_-]{43}$/)
+  assert.match(csrfToken, /^[A-Za-z0-9_-]{43}$/)
+  const refreshed = await request(new URL('/api/host/session/refresh', origin), {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie }, redirect: 'error',
+  })
+  assert.equal(refreshed.status, 200)
+  const nextCsrfToken = (await refreshed.json()).csrfToken
+  assert.match(nextCsrfToken, /^[A-Za-z0-9_-]{43}$/)
+  assert.notEqual(nextCsrfToken, csrfToken)
+  return { origin, cookie, csrfToken: nextCsrfToken }
 }
 
 function ownerFetch(owner, method, path, body) {
@@ -124,10 +119,12 @@ try {
     'dist/web/pdf-guide.html', 'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',
     'CONTRIBUTING.md', 'SECURITY.md', 'docs/plan/0.1.0/capabilities.md',
     'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt']
+  if (process.platform === 'win32') required.push('dist/host/win32-x64/ivoraige.node')
   for (const path of required) {
     if (!files.has(path)) throw new Error(`Package is missing required file: ${path}`)
   }
   for (const path of files) {
+    assert.doesNotMatch(path, /^(?:dist\/test|test|native)\/|\.(?:ps1|cs)$/i)
     if (/^(?:experiments|vendor|evaluation\/private|evaluation\/runs)(?:\/|$)/.test(path)) {
       throw new Error(`Package unexpectedly includes excluded path: ${path}`)
     }
@@ -318,7 +315,7 @@ try {
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), originalArtifacts.get(artifact.id))
     }
   } finally { await server.close() }
-  console.log(`Package smoke passed: ${packed[0].filename}; ${files.size} files; isolated parsing, same-version reinstall with complete data backup, saved settings, frozen snapshot and original exports, MCP discovery/call and static UI`)
+  console.log(`Verified ${packed[0].filename} (${files.size} files), parsing, offline reinstall, saved settings, frozen exports, MCP and static UI`)
 } finally {
   // Never remove the installation while an owned server might still use it.
   await stopLiveServers()
@@ -328,3 +325,4 @@ try {
   }
   await rm(resolvedWork, { recursive: true, force: true })
 }
+console.log('Package smoke passed, including removal of both installations')

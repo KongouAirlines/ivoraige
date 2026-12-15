@@ -44,8 +44,8 @@ uv pip install --python evaluation/runs/babeldoc-runtime-0.7.1/.venv/bin/python 
 ```
 
 On Windows use `Scripts/python.exe` instead of `bin/python`; prepare the wheel
-first, then `scripts/setup-pdf.ps1 -WheelDir <wheel-directory>`. That helper
-installs the full lock and prepares assets; `-CheckOnly` verifies the derived
+first, then run `node scripts/setup-pdf.mjs --wheel-dir "<wheel-directory>"`. That helper
+installs the full lock and prepares assets. Use `--check-only` to verify the derived
 package version, native bridge marker and asset presence. The Windows builder
 has been updated but has not been run for this derived version. Do not reuse a
 0.6.4 PyInstaller output. No release binaries are provided by this change.
@@ -59,7 +59,7 @@ Node and DSH remain on the repository's existing baseline.
 
 The active runtime lock pins **Pillow 13.0.0**. Reinstall the entire lock in
 existing environments, then rebuild frozen components. Use
-`scripts/build-pdf-component.ps1 -WheelDir <derived-wheel-directory>` on Windows.
+`node scripts/build-pdf-component.mjs --wheel-dir "<derived-wheel-directory>"` on Windows.
 The build checks Python 3.13 and the loaded dependency versions in both the
 build interpreter and the actual frozen executable, including native policy markers.
 `--reuse-pyinstaller-build` is rejected for this policy migration. Newly built

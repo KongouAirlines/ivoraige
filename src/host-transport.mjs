@@ -21,9 +21,7 @@ const TRANSFER_CHUNK = 512 * 1024
 const TRANSFER_TIMEOUT_MS = 30_000
 const MAX_CONNECTIONS = 64
 const MAX_BUSINESS_CONNECTIONS = 56
-// The native Windows broker may need its existing 20-second cold start before
-// the pipe can connect; its own connect deadline is 25 seconds.
-const CONNECT_TIMEOUT_MS = process.platform === 'win32' ? 25_000 : 5000
+const CONNECT_TIMEOUT_MS = 5000
 const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/)
 const shape = fields => z.object(fields).strict()
 const empty = shape({})
@@ -140,7 +138,7 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
     const timer = timeoutMs === undefined ? undefined : setTimeout(() => socket.destroy(fail('CONFLICT', timeoutReason)), timeoutMs)
     const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); socket.off('data', data); socket.off('error', error); socket.off('end', end); socket.off('close', end) }
     const rejectFrame = cause => { cleanup(); reject(cause) }
-    // Native broker failures are KernelErrors, not necessarily network errno.
+    // Native transport failures are KernelErrors, not necessarily network errno.
     // Once waiting for a reply, any local transport failure leaves delivery
     // uncertain. Keep received failure frames and local input errors separate.
     const error = cause => rejectFrame(socketErrorReason
@@ -261,7 +259,7 @@ async function sendFrame(socket, frame, { allowTransfer = false } = {}) {
     return
   }
   // A disconnect can race the write even after destroyed was checked. The
-  // lifetime error observer contains asynchronous EPIPE/broker errors.
+  // lifetime error observer contains asynchronous EPIPE/transport errors.
   try { socket.end(bytes) } catch { socket.destroy() }
 }
 
