@@ -107,7 +107,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
           app.components?.stopAccepting()
           app.resources?.stopAccepting()
         }
-        signalTray()
+        if (lifetime === 'resident') signalTray()
         app.events?.publish('host.changed', { ownerOnly: true })
       },
       stages: {
@@ -195,8 +195,8 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       getState: () => control.state(), getSession: () => session,
       getInfo: () => ({ ...httpInfo, ownerConfigBinding: binding }), handleControl,
       async getSummary() {
-        // Native clients need not reproduce the migration journal. Verify the
-        // real identity, including pending source/target intents, in the owner.
+        // Confirm the resident identity and pending source/target intents in
+        // the owner, even when a native client already checked discovery.
         const candidate = await readHostCandidate({ store: domain.canonicalStore, registryRoot })
         if (!candidate || candidate.record.domainId !== domain.dataDomainRef ||
             candidate.record.registrationId !== domain.registrationId ||
@@ -220,6 +220,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     })
     await transport.start()
     notifications = trayNotifications(app, domain.canonicalStore, lifetime)
+    if (lifetime === 'ephemeral') signalTray()
     control.ready()
     return app
   } catch (error) {

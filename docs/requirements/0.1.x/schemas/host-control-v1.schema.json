@@ -1410,6 +1410,10 @@
             "running": { "type": ["integer", "null"], "minimum": 0, "maximum": 2147483647 },
             "queued": { "type": ["integer", "null"], "minimum": 0, "maximum": 2147483647 }
           },
+          "if": { "properties": { "status": { "const": "ready" } } },
+          "else": {
+            "properties": { "mcp": { "type": "null" }, "running": { "type": "null" }, "queued": { "type": "null" } }
+          },
           "required": [
             "dataDomainRef", "registrationId", "generation", "requestId", "lifetime", "storeOwnership",
             "ownerPid", "status", "mcp", "running", "queued"

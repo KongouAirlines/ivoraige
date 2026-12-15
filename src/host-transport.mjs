@@ -33,7 +33,8 @@ const summaryShape = shape({
   status: z.enum(['starting', 'ready', 'draining', 'stopping', 'failed']),
   mcp: shape({ available: z.boolean(), enabled: z.boolean(), busy: z.boolean() }).nullable(),
   running: count, queued: count,
-})
+}).refine(value => value.status === 'ready' ||
+  value.mcp === null && value.running === null && value.queued === null)
 const actions = {
   summary: shape({ dataDomainRef: id, registrationId: id }),
   state: empty,
@@ -610,7 +611,8 @@ export async function exchangeHostFrame(address, frame, { timeoutMs, signal, pee
       : response?.ok === false && response.apiVersion === '2.0' &&
         Object.hasOwn(ERROR_STATUSES, response.error?.code) && typeof response.error?.message === 'string' &&
         id.safeParse(response.error?.details?.reason).success
-    if (!validResponse || frame.action === 'summary' && response.ok && Object.keys(response).length !== 2)
+    if (!validResponse || frame.action === 'summary' && response.ok &&
+        (Object.keys(response).length !== 2 || !summaryShape.safeParse(response.result).success))
       throw fail('CONFLICT', frame.action === 'attach' ? 'owner-unreachable' : 'outcome-unknown')
     if (!response.ok) throw new KernelError(response.error?.code || 'CONFLICT',
       'Host control request failed', { reason: response.error?.details?.reason,
@@ -668,7 +670,9 @@ async function readEndpoint(directory, dataDomainRef) {
 }
 
 async function confirmEndpoint(directory, record) {
-  const current = await readRecord(directory, record.dataDomainRef)
+  const current = await readRecord(directory, record.dataDomainRef).catch(() => {
+    throw fail('CONFLICT', 'owner-unreachable')
+  })
   if (current.generation !== record.generation || current.address !== record.address ||
       current.lifetime !== record.lifetime) throw fail('CONFLICT', 'owner-unreachable')
 }
@@ -679,18 +683,24 @@ export async function requestHostSummary({ directory, dataDomainRef, registratio
   const { record, capability } = await readEndpoint(directory, dataDomainRef)
   const requestId = randomUUID()
   let serverPid
-  const summary = summaryShape.safeParse(await exchangeHostFrame(record.address, {
-    interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId,
-    action: 'summary', expectedGeneration: record.generation,
-    params: { dataDomainRef, registrationId }, ...(capability ? { capability } : {}),
-  }, { timeoutMs: 5000, signal, peer: pid => { serverPid = pid } }))
-  if (!summary.success || summary.data.requestId !== requestId || summary.data.generation !== record.generation ||
-      summary.data.dataDomainRef !== dataDomainRef || summary.data.registrationId !== registrationId ||
-      process.platform === 'win32' && summary.data.ownerPid !== serverPid)
-    throw fail('CONFLICT', 'owner-unreachable')
-  await confirmEndpoint(directory, record)
-  const { status, generation, mcp, running, queued, ownerPid } = summary.data
-  return { status, generation, mcp, running, queued, ownerPid }
+  try {
+    const summary = await exchangeHostFrame(record.address, {
+      interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId,
+      action: 'summary', expectedGeneration: record.generation,
+      params: { dataDomainRef, registrationId }, ...(capability ? { capability } : {}),
+    }, { timeoutMs: 5000, signal, peer: pid => { serverPid = pid } })
+    if (summary.requestId !== requestId || summary.generation !== record.generation ||
+        summary.dataDomainRef !== dataDomainRef || summary.registrationId !== registrationId ||
+        process.platform === 'win32' && summary.ownerPid !== serverPid)
+      throw fail('CONFLICT', 'owner-unreachable')
+    await confirmEndpoint(directory, record)
+    const { status, generation, mcp, running, queued, ownerPid } = summary
+    return { status, generation, mcp, running, queued, ownerPid }
+  } catch {
+    // Once a resident was discovered, neither a retired publication nor an
+    // old peer's invalid-request is evidence of absence or bad CLI input.
+    throw fail('CONFLICT', signal?.aborted ? 'request-cancelled' : 'owner-unreachable')
+  }
 }
 
 export async function connectHostTransport({ directory, dataDomainRef, expectedRegistrationId, signal, requiredLifetime = 'resident' } = {}) {

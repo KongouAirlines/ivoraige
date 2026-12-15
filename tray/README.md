@@ -54,7 +54,11 @@ of -1 means unknown. This diagnostic cannot issue any control action.
 On the development machine, `node scripts/build-windows-probe.mjs` builds the
 tray and the test-only monitors. `node --import ./test/fixtures/host-test-env.mjs --test test/host-tray-windows.test.mjs`
 checks the cumulative process count for each probe with a Windows Job Object.
-See the [measurement record](../docs/plan/0.1.x/evidence/tray-observer-0.1.x.md)
+On an interactive Windows desktop, `node test/native/tray-resident-windows.mjs`
+verifies repeated refreshes in the same process, coalesced notifications, owner
+handoff and quitting during a pending read. The monitor closes only the window
+it started. `node test/native/tray-observation-windows.mjs` records cold and
+resident timings. See the [measurement record](../docs/plan/0.1.x/evidence/tray-observer-0.1.x.md)
 for the tested scope. Ship only the matching tray executable with an installation
 that supports the direct summary. Existing owners without the extension can be
 controlled through their matching CLI.

@@ -2,15 +2,17 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import { startHost, createApp } from '../src/app.mjs'
+import { observeHostSummary } from '../src/host-client.mjs'
 import { shellKey } from '../src/host-notification.mjs'
+import { createPrivateFile, ensurePrivateDirectory } from '../src/host-permissions.mjs'
 import { windowsNative } from '../src/windows-native.mjs'
-import { acquireStoreLock } from '../src/store-lock.mjs'
+import { acquireStoreLock, canonicalStorePath } from '../src/store-lock.mjs'
 import { createHostTransport } from '../src/host-transport.mjs'
 import { hostRegistryDirectory, readHostCandidate } from '../src/host-domain.mjs'
 import { serve } from '../src/http.mjs'
@@ -20,7 +22,10 @@ const run = promisify(execFile)
 const windows = { skip: process.platform !== 'win32', timeout: 60_000 }
 const executable = resolve(import.meta.dirname, '../dist/tray/ivoraige-tray.exe')
 const monitor = resolve(import.meta.dirname, '../dist/test/windows-tray-probe.exe')
-const hashed = value => createHash('sha256').update(value).digest('hex').slice(0, 24)
+const digest = value => createHash('sha256').update(value).digest('hex')
+const hashed = value => digest(value).slice(0, 24)
+const intentName = store => `domain-intent-${digest(store)}.json`
+const intentLayout = { version: 3, layout: 'per-store' }
 
 async function fixture(t) {
   const cleanup = createCleanup(t)
@@ -49,6 +54,33 @@ async function fixture(t) {
   return { root, data, registryRoot, directory, start, query }
 }
 
+async function assertStatus(f, status, data = f.data, registryRoot = f.registryRoot) {
+  assert.deepEqual(await observeHostSummary({ store: join(data, 'store.sqlite'), registryRoot }), { status })
+  await f.query(status, data, registryRoot)
+}
+
+async function emptyRegistry(f) {
+  await mkdir(f.registryRoot)
+  await ensurePrivateDirectory(f.directory)
+}
+
+async function journalTarget(data) {
+  await mkdir(data)
+  const store = join(data, 'store.sqlite')
+  await writeFile(store, '', { flag: 'wx' })
+  const canonicalStore = await canonicalStorePath(store)
+  const info = await stat(canonicalStore, { bigint: true })
+  return { canonicalStore, fileIdentity: {
+    platform: process.platform, dev: String(info.dev), ino: String(info.ino),
+    ...(info.birthtimeNs > 0n ? { birthtimeNs: String(info.birthtimeNs) } : {}),
+  } }
+}
+
+function registration(canonicalStore, fileIdentity) {
+  return { canonicalStore, fileIdentity, domainId: randomUUID(), registrationId: randomUUID(),
+    ownerConfigBinding: '0'.repeat(64), status: 'completed' }
+}
+
 test('the native tray can check a fresh or temporary store without a child, database or launcher', windows, async t => {
   const f = await fixture(t)
   const info = await f.query('absent')
@@ -60,6 +92,90 @@ test('the native tray can check a fresh or temporary store without a child, data
   await f.query('unknown', f.data, 'relative')
   await f.start(createApp)
   await f.query('temporary')
+})
+
+test('the native observer checks prepared and writing journals before registry publication', windows, async t => {
+  const f = await fixture(t)
+  const other = join(f.root, 'independent-data')
+  const { canonicalStore, fileIdentity } = await journalTarget(f.data)
+  await mkdir(other)
+  await emptyRegistry(f)
+  await createPrivateFile(join(f.directory, 'domain-intent.json'), JSON.stringify(intentLayout))
+  const journal = join(f.directory, intentName(canonicalStore))
+  const pending = { version: 3, mode: 'initialize', transactionId: randomUUID(), phase: 'prepared',
+    record: registration(canonicalStore, fileIdentity), source: null, targetBefore: null }
+  await createPrivateFile(journal, JSON.stringify(pending))
+  await assertStatus(f, 'unknown')
+  await assertStatus(f, 'absent', other)
+  const writing = JSON.stringify({ ...pending, phase: 'writing' })
+  await writeFile(journal, writing)
+  await assertStatus(f, 'unknown')
+  // An existing parent still identifies the target when no database can be opened.
+  await rm(canonicalStore)
+  await assertStatus(f, 'unknown')
+  await assertStatus(f, 'absent', other)
+  assert.deepEqual(await readdir(f.data), [])
+  await rm(f.data, { recursive: true })
+  await assertStatus(f, 'unknown')
+  await assertStatus(f, 'absent', other)
+  await assert.rejects(stat(f.data), { code: 'ENOENT' })
+  assert.deepEqual(await readdir(other), [])
+  assert.equal(await readFile(journal, 'utf8'), writing)
+  await assert.rejects(stat(join(f.directory, 'domains.json')), { code: 'ENOENT' })
+})
+
+test('the native observer checks migration journals before reporting a temporary owner', windows, async t => {
+  const f = await fixture(t)
+  await f.start(createApp)
+  await assertStatus(f, 'temporary')
+  const { record: source } = await readHostCandidate({ store: join(f.data, 'store.sqlite'), registryRoot: f.registryRoot })
+  const target = join(f.root, 'migration-target')
+  const targetRecord = { ...source, ...await journalTarget(target) }
+  const other = join(f.root, 'independent-data')
+  await mkdir(other)
+  const pending = { version: 3, mode: 'migrate', phase: 'writing', transactionId: randomUUID(),
+    record: targetRecord, source, targetBefore: null }
+  const journal = join(f.directory, intentName(targetRecord.canonicalStore))
+  await createPrivateFile(journal, JSON.stringify(pending))
+  try {
+    await assertStatus(f, 'unknown')
+    await assertStatus(f, 'unknown', target)
+    await assertStatus(f, 'absent', other)
+    const copied = { ...targetRecord, domainId: randomUUID(), registrationId: randomUUID() }
+    await writeFile(journal, JSON.stringify({ ...pending, mode: 'copy', record: copied }))
+    await assertStatus(f, 'temporary')
+    await assertStatus(f, 'unknown', target)
+  } finally { await rm(journal) }
+  await assertStatus(f, 'temporary')
+  await assertStatus(f, 'absent', target)
+})
+
+test('the native observer distinguishes legacy journals, corruption and unpublished journal files', windows, async t => {
+  const f = await fixture(t)
+  const other = join(f.root, 'independent-data')
+  await mkdir(f.data)
+  await mkdir(other)
+  await emptyRegistry(f)
+  const canonicalStore = await canonicalStorePath(join(f.data, 'store.sqlite'))
+  const current = intentName(canonicalStore)
+  const legacy = join(f.directory, 'domain-intent.json')
+  await createPrivateFile(join(f.directory, `.${current}.${randomUUID()}.tmp`), '{')
+  await assertStatus(f, 'absent')
+  const pending = { version: 1, mode: 'initialize', transactionId: randomUUID(),
+    beforeRevision: digest(JSON.stringify({ schemaVersion: 1, domains: [] })),
+    record: registration(canonicalStore, null), source: null }
+  await createPrivateFile(legacy, JSON.stringify(pending))
+  await assertStatus(f, 'unknown')
+  await assertStatus(f, 'absent', other)
+  await writeFile(legacy, '{')
+  await assertStatus(f, 'unknown', other)
+  await writeFile(legacy, JSON.stringify(intentLayout))
+  await assertStatus(f, 'absent')
+  await createPrivateFile(join(f.directory, current), JSON.stringify({ ...pending, phase: 'writing', version: 3 }))
+  await assertStatus(f, 'unknown', other)
+  await assertStatus(f, 'absent', other, join(f.root, 'independent-registry'))
+  assert.deepEqual(await readdir(f.data), [])
+  assert.deepEqual(await readdir(other), [])
 })
 
 test('the shipped tray authenticates one narrow summary, separates directories and rediscovers after exit', windows, async t => {
@@ -138,6 +254,10 @@ test('Windows task and owner notifications only wake the matching session for a 
     await change(() => app.records.createImportTask('This task title is private'))
     await f.query(['ready', app.generation, 0, 0, 1, process.pid].join(' '))
     await change(() => app.dispose())
+    await f.query('absent')
+    const temporary = await change(() => f.start(createApp))
+    await f.query('temporary')
+    await change(() => temporary.dispose())
     await f.query('absent')
   })
 
