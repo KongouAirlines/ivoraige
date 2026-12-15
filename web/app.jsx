@@ -358,7 +358,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     revision: snapshot?.state?.settings?.find(row => row.namespace === 'locale')?.revision,
     settingsOnly,
   })
-  const { t } = locale
+  const { t, eventText } = locale
   const features = capabilities.value?.features || []
   const hasTasks = !settingsOnly && features.includes('tasks')
   const ordinarySettingsVersion = JSON.stringify([settingsTick, snapshot?.generation,
@@ -496,13 +496,13 @@ function App({ dataDomainRef, ownerGeneration }) {
     if (confirmationRef.current || guardRef.current.busy) return false
     return (
       !guardRef.current.dirty ||
-      (await confirmDiscard(t('Discard unsaved settings and leave?')))
+      (await confirmDiscard(eventText('Discard unsaved settings and leave?')))
     )
-  }, [confirmDiscard])
+  }, [confirmDiscard, eventText])
 
   const allowWorkspaceExit = useCallback((current, next) =>
     current.background === next.background || !workspaceDirty.current ||
-    window.confirm(t('Discard unsaved text and leave?')), [t])
+    window.confirm(eventText('Discard unsaved text and leave?')), [eventText])
 
   const moveSettings = useCallback(
     async (next, { replace = false, confirmed = false } = {}) => {

@@ -468,7 +468,11 @@ for (const identity of ['new', 'changed']) {
         setInput(window, window.document.querySelector('.credential-form input:not([type="password"])'), 'TEST_KEY_REF')
         setInput(window, secret, 'test-only-unsaved-secret')
         click(window, await until(() => button(action)?.disabled === false && button(action), 'save not enabled'))
-        await until(() => window.location.hash.includes('provider=target-provider') && window.document.querySelector('[role="status"]'), 'saved detail missing')
+        // The route can change while the old form still shows its pending
+        // state. A status elsewhere on the page says nothing about this save.
+        await until(() => window.location.hash.includes('provider=target-provider') &&
+          [...window.document.querySelectorAll('dialog .hint')].some(node => node.textContent.includes('API Key 尚未保存')),
+        'saved detail did not preserve the unsubmitted credential warning')
         assert.equal(window.document.querySelector('input[type="password"]').value, 'test-only-unsaved-secret')
         assert.equal(window.document.querySelector('.credential-form input:not([type="password"])').value, 'TEST_KEY_REF')
         assert.match(window.document.body.textContent, /API Key 尚未保存/)

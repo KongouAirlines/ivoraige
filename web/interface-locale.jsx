@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from './client.mjs'
 import { workbenchLocale } from './locale.mjs'
 
@@ -20,7 +20,13 @@ export function useInterfaceLocale({ available, generation, revision, settingsOn
     window.addEventListener('languagechange', changed)
     return () => window.removeEventListener('languagechange', changed)
   }, [])
+  // Native navigation listeners can fire as soon as the new layout is
+  // visible, before passive effects rebind. Keep their translator aligned
+  // with the committed language, including during a render that is abandoned.
+  const committed = useRef(locale.t)
+  const eventText = useCallback((...args) => committed.current(...args), [])
   useLayoutEffect(() => {
+    committed.current = locale.t
     document.documentElement.lang = locale.lang
     document.title = settingsOnly ? locale.t('ivoraige Settings') : locale.t('ivoraige · Translation workbench')
   }, [locale, settingsOnly])
@@ -45,5 +51,5 @@ export function useInterfaceLocale({ available, generation, revision, settingsOn
     catch (cause) { setError(cause.message) }
     finally { setSaving(false) }
   }
-  return { ...locale, preference, loaded, saving, error, choose, retry: () => retry(value => value + 1) }
+  return { ...locale, eventText, preference, loaded, saving, error, choose, retry: () => retry(value => value + 1) }
 }
