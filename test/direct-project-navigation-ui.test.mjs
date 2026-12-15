@@ -317,9 +317,12 @@ test('unsaved project review edits are guarded when leaving via a workspace link
   const { doc, window, writes } = mount(t, prefix + '/review')
   const editor = await until(() => doc.querySelector('textarea[aria-label="译文编辑"]'))
   const setValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+  const mayUnload = () => window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }))
+  assert.equal(mayUnload(), true)
   setValue.call(editor, 'unsaved')
   editor.dispatchEvent(new window.Event('input', { bubbles: true }))
   await until(() => doc.body.textContent.includes('尚未保存'))
+  assert.equal(mayUnload(), false, 'Project review must protect drafts on native and browser close')
   let confirmed = false
   window.confirm = () => { confirmed = true; return false }
   const workspace = await until(() => doc.querySelector('.workspace-nav a[href="#/translate"]'))
@@ -327,6 +330,7 @@ test('unsaved project review edits are guarded when leaving via a workspace link
   await until(() => confirmed)
   assert.equal(window.location.hash, prefix + '/review')
   assert.equal(editor.value, 'unsaved')
+  assert.equal(mayUnload(), false)
   assert.deepEqual(writes, [])
 })
 

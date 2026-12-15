@@ -96,7 +96,7 @@ export async function launch({ dataDir = defaultDataDirectory(), open = true, po
     if (open) {
       const bootstrap = app.reused ? await app.client.request('ownerBootstrap') : app.host.browserBootstrap()
       if (pairWindow) {
-        await pairWindow({ url, credential: bootstrap.credential })
+        await pairWindow({ url, credential: bootstrap.credential }, app.generation)
       } else {
         pairing = await createBrowserPairingPage(dataDir, url, bootstrap.credential)
         try { await opener(pairing.url) }

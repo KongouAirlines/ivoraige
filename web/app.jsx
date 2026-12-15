@@ -700,9 +700,8 @@ function App({ dataDomainRef, ownerGeneration }) {
   }, [])
 
   useEffect(() => {
-    if (!settingsOnly) return
     const guardClose = event => {
-      if (!guardRef.current.dirty && !guardRef.current.busy) return
+      if (!guardRef.current.dirty && !guardRef.current.busy && !workspaceDirty.current) return
       event.preventDefault()
       event.returnValue = true
     }

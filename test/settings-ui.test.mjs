@@ -169,6 +169,9 @@ function setInput(window, node, value) {
   setter.call(node, value)
   node.dispatchEvent(new window.Event('input', { bubbles: true }))
 }
+function mayUnload(window) {
+  return window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }))
+}
 function writes(calls) { return calls.filter(call => call.method !== 'GET') }
 
 test('settings overlay preserves Workbench draft and suspends its shortcuts', async () => {
@@ -176,12 +179,14 @@ test('settings overlay preserves Workbench draft and suspends its shortcuts', as
   const { window, calls } = app
   try {
     const editor = await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench editor did not load')
+    assert.equal(mayUnload(window), true)
     setInput(window, editor, 'Unsaved translation')
     await until(() => window.document.body.textContent.includes('尚未保存'), 'draft was not marked dirty')
     click(window, window.document.querySelector('a[title="设置"]'))
     await until(() => window.document.querySelector('dialog[open] .settings-navigation button'), 'settings did not open')
     assert.equal(window.document.querySelector('textarea[aria-label="译文编辑"]'), editor)
     assert.equal(editor.value, 'Unsaved translation')
+    assert.equal(mayUnload(window), false, 'Opening settings must not hide an unsaved workbench draft')
     for (const modifier of ['ctrlKey', 'metaKey']) {
       assert.equal(key(window, 'Enter', modifier).defaultPrevented, false)
       assert.equal(key(window, 'r', modifier).defaultPrevented, false)
@@ -192,6 +197,7 @@ test('settings overlay preserves Workbench draft and suspends its shortcuts', as
     assert.equal(key(window, 'Enter').defaultPrevented, true)
     await until(() => writes(calls).some(call => call.path === '/units/unit-1' && call.method === 'PATCH'), 'save shortcut did not resume')
     await until(() => window.document.body.textContent.includes('草稿已保存'), 'save did not finish')
+    await until(() => mayUnload(window), 'the saved draft still blocks closing')
     assert.equal(key(window, 'r').defaultPrevented, true)
     await until(() => writes(calls).some(call => call.path === '/documents/doc/translate'), 'Workbench shortcut did not resume')
   } finally { app.close() }
@@ -437,14 +443,17 @@ test('a pending model save blocks Back without a discard prompt', async () => {
     setInput(window, window.document.querySelector('dialog input[placeholder="服务实际支持的模型 ID"]'), 'model')
     const save = await until(() => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === '仅保存' && !button.disabled), 'save did not enable')
     const detailHash = window.location.hash
+    assert.equal(mayUnload(window), false, 'The unsaved setting must block a close')
     click(window, save)
     await until(() => calls.some(call => call.path === '/settings/modelconfig' && call.method === 'PATCH'), 'save request did not start')
     window.history.back()
     await until(() => window.location.hash === detailHash, 'busy Back was not reversed')
+    assert.equal(mayUnload(window), false, 'A pending setting save must block a close')
     assert.equal(window.document.querySelector('.settings-confirm'), null)
     assert.equal(calls.filter(call => call.path === '/settings/modelconfig' && call.method === 'PATCH').length, 1)
     app.releaseSave()
     await until(() => window.location.hash.includes('provider=provider'), 'save did not settle before teardown')
+    await until(() => mayUnload(window), 'a completed setting save still blocks closing')
   } finally { app.releaseSave(); app.close() }
 })
 

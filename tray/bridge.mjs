@@ -3,12 +3,11 @@ import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { isHostUuid, stopHostGeneration } from '../src/host-shell.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const phases = new Set(['starting', 'ready', 'draining', 'stopping', 'failed'])
 const observeLocal = async options => (await import('../src/host-client.mjs')).observeHost(options)
-const stopLocal = async options => (await import('../src/host-client.mjs')).exitAndObserve(options)
 
 function startProcess(file, args) {
   return new Promise((resolveResult, reject) => {
@@ -26,14 +25,14 @@ async function localFile(path) {
 
 // The bridge is an action client. It never starts another CLI to poll state.
 export async function trayAction({ action, dataDir, desktop = '', generation = '' }, {
-  observe = observeLocal, stop = stopLocal, start = startProcess, isFile = localFile,
+  observe = observeLocal, stop, start = startProcess, isFile = localFile,
   pause = sleep, now = Date.now,
 } = {}) {
   const store = join(dataDir, 'store.sqlite')
   async function readState(timeoutMs) {
     const state = await observe({ store, timeoutMs })
     if (state?.status === 'absent' || state?.status === 'temporary') return state.status
-    if (!phases.has(state?.status) || typeof state.generation !== 'string' || !uuid.test(state.generation)) return 'unknown'
+    if (!phases.has(state?.status) || !isHostUuid(state.generation)) return 'unknown'
     return state.status + ' ' + state.generation
   }
 
@@ -64,18 +63,8 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     // Spawn acknowledged by the launcher, not evidence of a visible window.
     return 'opening'
   }
-  if (action !== 'stop' || !uuid.test(generation)) return 'unknown'
-  try {
-    const answer = await stop({ store, expectedGeneration: generation, budgetMs: 15_000 })
-    const proof = answer?.exitObservation
-    if (answer?.accepted !== true || answer.generation !== generation || !uuid.test(answer.operationId) ||
-        proof?.generation !== generation || proof.operationId !== answer.operationId) return 'unknown'
-    if (answer.operationStatus === 'blocked') return 'blocked'
-    if (proof.observation !== 'stopped' || !proof.processExited || !proof.ownerReleased) return 'pending-stop'
-    return proof.cleanupOutcome === 'confirmed' ? 'stopped' : 'stopped-unconfirmed'
-  } catch (error) {
-    return error.details?.reason === 'stale-generation' ? 'changed' : 'unknown'
-  }
+  if (action !== 'stop') return 'unknown'
+  return stopHostGeneration({ store, expectedGeneration: generation }, stop)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

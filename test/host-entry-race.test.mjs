@@ -286,7 +286,7 @@ test('a staged update yields to one owner across desktop, tray, web, CLI and MCP
     assert.equal(serverOrigin, origin)
     assert.equal(trayOrigin, origin)
     assert.equal(pairing.done, false, desktop.stderr)
-    const { url, credential } = JSON.parse(pairing.value)
+    const { url, credential, generation } = JSON.parse(pairing.value)
     assert.equal(url, origin)
     const session = await fetch(origin + '/api/host/session', {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
@@ -299,6 +299,7 @@ test('a staged update yields to one owner across desktop, tray, web, CLI and MCP
     const { state, ownerProcess } = app.attached
     await app.dispose()
     assert.equal(state.storeOwnership, 'held')
+    assert.equal(generation, state.generation)
     assert.equal(status, 'ready ' + state.generation)
     const owner = starters.find(run => run.child.pid === ownerProcess.pid)
     assert.ok(owner)

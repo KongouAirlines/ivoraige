@@ -212,6 +212,10 @@ Windows x64 构建、运行及成品核验共用 `hostNativeFiles()`。任何使
 
 常驻启动器通过已认证本机通道获取一次性 bootstrap 凭证，候选 TTL 60 秒，绑定域/generation/真实 origin，重放原子拒绝。首轮默认最多保留 64 个未兑换凭证与 64 个活动会话：签发时清理过期凭证并淘汰最旧的超额条目，会话满额时淘汰最旧会话；不能让常驻 owner 的内存随打开管理页次数无限增长。WebUI 只从 fragment 接收、立即清除 fragment，再同源 POST 交换；不放 query/日志/Referer/连接地址或长期存储。浏览器仅持有 HttpOnly、SameSite=Strict 的 host-only 会话 cookie，HTTPS 加 Secure；写操作另有 CSRF 校验与完整 Origin/Host 验证。CSRF 刷新会改变服务端状态，A3 接线只允许 POST 且必须核验完整 request Origin 与本页 origin 相同，不能由带 cookie 的跨端口 GET 触发。同浏览器多页面共享 cookie，但 CSRF token 各自仅存内存。HTTP 鉴权在业务分发前确认 token 不匹配时返回 `403`、`owner-csrf-stale` 及 `X-Ivoraige-CSRF-Refresh: required`；页面只对该信号同源刷新并重试原请求一次。业务层的 403 或同名 reason 不带该信号，不能自动重试；再次冲突保留编辑器与未保存内容。401 才视为会话失效并要求配对。会话在重启、owner 撤销时失效；网络断连本身不升级身份。
 
+桌面启动器把同一数据目录解析成绝对路径。未创建的路径保留尚不存在的后缀，不创建目录。已存在的路径采用实际文件系统拼写，不再统一改成小写。会话提示键仅用于选窗、唤醒和拒绝目录变更，不能代替本机鉴权。桌面子进程仅通过私有管道交回 `{ url, credential, generation }`，窗口应保留原代次供显式退出使用。凭据不放进参数、日志或提示键。旧窗口配对后发生重启时，显式停止必须拒绝操作新一代宿主。
+
+桌面和托盘共用 `stopHostGeneration`，只提交一次目标代次的退出请求。必须同时证实同次受理、同一代次和 operationId、进程已退出、写锁已释放且清理已确认，才可向用户报告完整退出。操作受阻、清理未知和结果未知都不自动重发。关窗、最小化和仅退托盘不会触发该请求。页面通过可取消的 `beforeunload` 事件提供编辑与设置保存保护，原生宿主需在销毁 WebView 前征询页面并尊重取消。启动参数只确定初始视图，不能代替当前任务或退出状态。
+
 交换端点只消费已有凭证，不能匿名签发；其成功/失败都不返回密钥。生产日志、导出诊断及 schema fixtures 不含真实 credential/token。无配对页面仅显示本机授权步骤，不提供私有快照。临时 CLI owner 无管理页会话。
 
 启用 A 管理页时必须同步鉴权/关闭 componentInstall、组件本地导入、通用 call 管理操作、HTTP 管理、`/api/events`/state 与产物下载。旧匿名 HTTP-MCP 默认关闭；配置遵循 [EntryControl 的初始设置与运行配置边界](control-admission-rfc.md#首次启用身份与旧入口迁移)。EntryControl@1 另细化路由开关，不能调用共享 HttpEntry.close。未实现的入站 OpenAI 一直 unavailable、地址 null。
