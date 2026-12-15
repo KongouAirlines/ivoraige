@@ -5,7 +5,7 @@ import { x as extractTar } from 'tar'
 import { fileURLToPath } from 'node:url'
 import { spawnSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { startServer, stopLiveServers } from './smoke-package-process.mjs'
+import { smokePublicShellLaunchers, startServer, stopLiveServers } from './smoke-package-process.mjs'
 import assert from 'node:assert/strict'
 import { validatePackagedLinks } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
@@ -55,41 +55,11 @@ function run(command, args, cwd) {
 }
 
 async function smokeShellLaunchers(cli) {
-  const cwd = join(work, 'shell launcher 目录')
+  const cwd = join(work, 'shell launcher 中文')
   await mkdir(cwd)
-  const profile = join(cwd, 'profile')
-  const data = join(cwd, 'selected data 数据')
-  const missing = join(cwd, 'missing native 程序.exe')
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
-  const env = {
-    ...(process.platform === 'win32' ? { SystemRoot: systemRoot, WINDIR: systemRoot } : {}),
-    PATH: cwd, HOME: profile, USERPROFILE: profile, LOCALAPPDATA: profile, XDG_DATA_HOME: profile,
-    TMPDIR: cwd, TEMP: cwd, TMP: cwd,
-    IVORAIGE_DATA_DIR: join(cwd, 'default data 数据'),
-    IVORAIGE_HOST_REGISTRY_ROOT: join(cwd, 'owner registry'),
-  }
-  for (const entry of ['desktop', 'tray']) {
-    for (const args of [['--help'], [], ['--data-dir', data, '--binary', missing]]) {
-      const label = [entry, ...args].join(' ')
-      const result = spawnSync(process.execPath, [cli, entry, ...args], {
-        cwd, env, encoding: 'utf8', windowsHide: true, timeout: 10_000,
-      })
-      assert.ifError(result.error)
-      assert.equal(result.signal, null, label)
-      if (args[0] === '--help') {
-        assert.equal(result.status, 0, label + ': ' + result.stderr)
-        assert.match(result.stdout, new RegExp(`\\b${entry}\\b`, 'i'), label)
-        assert.match(result.stdout, /--binary/, label)
-      } else {
-        assert.ok(Number.isInteger(result.status) && result.status !== 0, label + ' must fail')
-        assert.match(result.stderr, process.platform === 'win32' ? /--binary/ : /--binary|Windows/i, label)
-        assert.doesNotMatch(result.stderr, /unknown (?:command|option)|ERR_MODULE_NOT_FOUND|Cargo on PATH/i, label)
-        assert.equal(result.stdout, '', label)
-      }
-      assert.deepEqual(await readdir(cwd), [], label + ' must leave the data and owner registry absent')
-    }
-  }
-  console.log('[package smoke] public desktop and tray launchers passed with no native executable or toolchain')
+  const executable = join(work, 'node_modules', '.bin', process.platform === 'win32' ? 'ivoraige.cmd' : 'ivoraige')
+  await smokePublicShellLaunchers({ executable, nodeEntry: cli, cwd, nodeDirectory: dirname(process.execPath) })
+  console.log('[package smoke] installed npm launcher help, argument forwarding and binary rejection passed')
 }
 
 async function pairOwner(cli, store, settingsDir, origin) {

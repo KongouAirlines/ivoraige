@@ -8,7 +8,7 @@ import { cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { stopServer as terminateChild } from './smoke-package-process.mjs'
+import { smokePublicShellLaunchers, stopServer as terminateChild } from './smoke-package-process.mjs'
 
 if (process.platform !== 'win32') throw new Error('Distribution smoke requires Windows')
 if (process.argv.length < 4 || process.argv.length > 6) {
@@ -29,7 +29,7 @@ if (await stat(workDirectory).catch(error => error.code === 'ENOENT' ? null : Pr
 }
 const runtime = join(packageDirectory, 'runtime', 'node.exe')
 for (const path of [runtime, join(packageDirectory, 'app', 'src', 'launch.mjs'),
-  join(packageDirectory, 'app', 'dist', 'web', 'index.html')]) {
+  join(packageDirectory, 'app', 'dist', 'web', 'index.html'), join(packageDirectory, 'ivoraige.cmd')]) {
   if (!(await stat(path).catch(() => null))?.isFile()) throw new Error(`Packaged file is missing: ${path}`)
 }
 if (componentManifest && !(await stat(componentManifest).catch(() => null))?.isFile()) {
@@ -124,34 +124,10 @@ async function smokeShellLaunchers(installation) {
 
   const cwd = join(workDirectory, 'shell launcher 目录')
   await mkdir(cwd)
-  const profile = join(cwd, 'profile')
-  const shellEnv = { ...env, PATH: cwd, HOME: profile, USERPROFILE: profile, LOCALAPPDATA: profile, APPDATA: profile,
-    TEMP: cwd, TMP: cwd, IVORAIGE_APP_ROOT: app, IVORAIGE_DATA_DIR: join(cwd, 'default data 数据'),
-    IVORAIGE_HOST_REGISTRY_ROOT: join(cwd, 'owner registry') }
-  const data = join(cwd, 'selected data 数据')
-  const missing = join(cwd, 'missing native 程序.exe')
-  for (const entry of ['desktop', 'tray']) {
-    for (const args of [['--help'], [], ['--data-dir', data, '--binary', missing]]) {
-      const label = [entry, ...args].join(' ')
-      const result = spawnSync(join(installation, 'runtime', 'node.exe'), [join(app, 'src/launch.mjs'), entry, ...args], {
-        cwd, env: shellEnv, encoding: 'utf8', windowsHide: true, timeout: 10_000,
-      })
-      assert.ifError(result.error)
-      assert.equal(result.signal, null, label)
-      if (args[0] === '--help') {
-        assert.equal(result.status, 0, label + ': ' + result.stderr)
-        assert.match(result.stdout, new RegExp(`\\b${entry}\\b`, 'i'), label)
-        assert.match(result.stdout, /--binary/, label)
-      } else {
-        assert.ok(Number.isInteger(result.status) && result.status !== 0, label + ' must fail')
-        assert.match(result.stderr, /--binary/, label)
-        assert.doesNotMatch(result.stderr, /unknown (?:command|option)|ERR_MODULE_NOT_FOUND|Cargo on PATH/i, label)
-        assert.equal(result.stdout, '', label)
-      }
-      assert.deepEqual(await readdir(cwd), [], label + ' must leave the data and owner registry absent')
-    }
-  }
-  check('public-shell-launchers', { commands: ['desktop', 'tray'], nativeExecutableRequired: true,
+  await smokePublicShellLaunchers({ executable: join(installation, 'ivoraige.cmd'),
+    nodeEntry: join(app, 'src', 'launch.mjs'), cwd })
+  check('public-shell-launchers', { entry: 'ivoraige.cmd', commands: ['help', 'desktop', 'tray'],
+    exactArgumentPassthrough: true, nativeExecutableRequired: true,
     missingAndInvalidBinaryRejected: true, dataAndRegistryUntouched: true })
 }
 
