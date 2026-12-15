@@ -64,6 +64,10 @@ jobs:
       - name: Kernel and cross-platform regression tests
         timeout-minutes: 10
         run: npm run test:ci
+      - name: Resident tray refresh, process handoff and cancellation
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        run: node test/native/tray-resident-windows.mjs
       - name: Isolated package install and reinstall acceptance
         timeout-minutes: 10
         run: npm run smoke:package

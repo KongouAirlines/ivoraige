@@ -5,20 +5,25 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-// Development-only observer for the tray's --probe-status entry point.
+// Development-only observer and resident driver for the Windows tray.
 public static class WindowsTrayProbe {
     const int DeadlineMs = 10000;
     const uint CreateSuspended = 0x4;
     const uint CreateNoWindow = 0x08000000;
     const uint ExtendedStartupInfoPresent = 0x00080000;
     const uint StartfUseStdHandles = 0x100;
+    const uint StartfUseShowWindow = 0x1;
     const uint KillOnJobClose = 0x2000;
     const int BasicAccounting = 1;
     const int ExtendedLimits = 9;
     const uint WaitTimeout = 258;
+    const uint CloseMessage = 0x10;
     static readonly IntPtr HandleList = new IntPtr(0x00020002);
+    delegate bool WindowCallback(IntPtr window, IntPtr parameter);
 
     [StructLayout(LayoutKind.Sequential)]
     struct SecurityAttributes {
@@ -101,9 +106,19 @@ public static class WindowsTrayProbe {
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern uint WaitForSingleObject(SafeFileHandle handle, uint timeout);
     [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool waitAll, uint timeout);
+    [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetExitCodeProcess(SafeFileHandle process, out uint code);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool TerminateProcess(SafeFileHandle process, uint code);
+    [DllImport("user32.dll")]
+    static extern bool EnumThreadWindows(uint thread, WindowCallback callback, IntPtr parameter);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int GetClassNameW(IntPtr window, StringBuilder name, int limit);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    static extern bool PostMessageW(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
 
     static int Size<T>() { return Marshal.SizeOf(typeof(T)); }
 
@@ -125,7 +140,7 @@ public static class WindowsTrayProbe {
         return "\"" + path + new string('\\', path.Length - path.TrimEnd('\\').Length) + "\"";
     }
 
-    static ProcessInfo StartSuspended(string executable, string directory, SafeFileHandle writer, SafeFileHandle nul) {
+    static ProcessInfo StartSuspended(string executable, string arguments, SafeFileHandle writer, SafeFileHandle nul) {
         IntPtr size = IntPtr.Zero;
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
         Check(size != IntPtr.Zero, "Size process attribute list");
@@ -135,19 +150,21 @@ public static class WindowsTrayProbe {
         try {
             Check(InitializeProcThreadAttributeList(list, 1, 0, ref size), "Initialize process attribute list");
             initialized = true;
-            handles = Marshal.AllocHGlobal(2 * IntPtr.Size);
-            Marshal.WriteIntPtr(handles, writer.DangerousGetHandle());
-            Marshal.WriteIntPtr(handles, IntPtr.Size, nul.DangerousGetHandle());
-            Check(UpdateProcThreadAttribute(list, 0, HandleList, handles, new IntPtr(2 * IntPtr.Size),
+            int bytes = (writer == null ? 1 : 2) * IntPtr.Size;
+            handles = Marshal.AllocHGlobal(bytes);
+            Marshal.WriteIntPtr(handles, nul.DangerousGetHandle());
+            if (writer != null) Marshal.WriteIntPtr(handles, IntPtr.Size, writer.DangerousGetHandle());
+            Check(UpdateProcThreadAttribute(list, 0, HandleList, handles, new IntPtr(bytes),
                 IntPtr.Zero, IntPtr.Zero), "Restrict inherited process handles");
             var startup = new StartupInfoEx {
                 Info = new StartupInfo {
-                    Size = Size<StartupInfoEx>(), Flags = StartfUseStdHandles, StdOutput = writer.DangerousGetHandle(),
+                    Size = Size<StartupInfoEx>(), Flags = StartfUseStdHandles | StartfUseShowWindow,
+                    StdOutput = (writer ?? nul).DangerousGetHandle(),
                     StdInput = nul.DangerousGetHandle(), StdError = nul.DangerousGetHandle()
                 },
                 Attributes = list
             };
-            var command = new StringBuilder(QuotePath(executable) + " --probe-status " + QuotePath(directory));
+            var command = new StringBuilder(QuotePath(executable) + " " + arguments);
             ProcessInfo info;
             Check(CreateProcessW(executable, command, IntPtr.Zero, IntPtr.Zero, true,
                 CreateSuspended | CreateNoWindow | ExtendedStartupInfoPresent, IntPtr.Zero, null, ref startup, out info),
@@ -158,6 +175,43 @@ public static class WindowsTrayProbe {
             Marshal.FreeHGlobal(handles);
             Marshal.FreeHGlobal(list);
         }
+    }
+
+    static SafeFileHandle CreateTrayJob() {
+        var job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+        try {
+            Check(!job.IsInvalid, "Create tray job");
+            var limits = new JobLimits { Basic = new JobBasicLimits { Flags = KillOnJobClose } };
+            Check(SetInformationJobObject(job, ExtendedLimits, ref limits, Size<JobLimits>()), "Configure tray job");
+            return job;
+        } catch {
+            job.Dispose();
+            throw;
+        }
+    }
+
+    static void AssignToJob(SafeFileHandle job, SafeFileHandle process) {
+        if (AssignProcessToJobObject(job, process)) return;
+        int error = Marshal.GetLastWin32Error();
+        TerminateProcess(process, 1);
+        throw new IOException("Cannot assign suspended tray to the observer job (Win32 " + error + ")");
+    }
+
+    static JobAccounting Accounting(SafeFileHandle job) {
+        JobAccounting accounting;
+        Check(QueryInformationJobObject(job, BasicAccounting, out accounting, Size<JobAccounting>(), IntPtr.Zero),
+            "Query tray job process count");
+        return accounting;
+    }
+
+    static ulong PeakCommit(SafeFileHandle job) {
+        JobLimits limits;
+        Check(QueryInformationJobObject(job, ExtendedLimits, out limits, Size<JobLimits>(), IntPtr.Zero),
+            "Query tray job peak process memory");
+        // Peak private memory commit of any process associated with this job, in bytes.
+        ulong peak = limits.PeakProcessMemoryUsed.ToUInt64();
+        if (peak == 0) throw new IOException("Tray job peak process commit is unavailable");
+        return peak;
     }
 
     static string ReadStatus(SafeFileHandle reader) {
@@ -182,10 +236,7 @@ public static class WindowsTrayProbe {
     }
 
     static string Observe(string executable, string directory) {
-        using (var job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero)) {
-            Check(!job.IsInvalid, "Create tray job");
-            var limits = new JobLimits { Basic = new JobBasicLimits { Flags = KillOnJobClose } };
-            Check(SetInformationJobObject(job, ExtendedLimits, ref limits, Size<JobLimits>()), "Configure tray job");
+        using (var job = CreateTrayJob()) {
             var security = new SecurityAttributes { Size = Size<SecurityAttributes>(), Inherit = 1 };
             SafeFileHandle reader, writer;
             Check(CreatePipe(out reader, out writer, ref security, 4096), "Create tray output pipe");
@@ -194,14 +245,10 @@ public static class WindowsTrayProbe {
             using (var nul = CreateFileW("NUL", 0xc0000000, 3, ref security, 3, 0, IntPtr.Zero)) {
                 Check(!nul.IsInvalid, "Open null standard input and error");
                 var clock = Stopwatch.StartNew();
-                var info = StartSuspended(executable, directory, writer, nul);
+                var info = StartSuspended(executable, "--probe-status " + QuotePath(directory), writer, nul);
                 using (var process = new SafeFileHandle(info.Process, true))
                 using (var thread = new SafeFileHandle(info.Thread, true)) {
-                    if (!AssignProcessToJobObject(job, process)) {
-                        int error = Marshal.GetLastWin32Error();
-                        TerminateProcess(process, 1);
-                        throw new IOException("Cannot assign suspended tray to the observer job (Win32 " + error + ")");
-                    }
+                    AssignToJob(job, process);
                     writer.Dispose();
                     if (ResumeThread(thread) != 1) throw new IOException("Cannot resume suspended tray exactly once");
                     long remaining = DeadlineMs - clock.ElapsedMilliseconds;
@@ -214,18 +261,12 @@ public static class WindowsTrayProbe {
                     Check(GetExitCodeProcess(process, out exit), "Read tray exit code");
                     if (exit != 0) throw new IOException("Tray status returned exit code " + exit);
                 }
-                JobAccounting accounting;
                 // Compare the cumulative count so a child that already exited still fails the check.
-                Check(QueryInformationJobObject(job, BasicAccounting, out accounting, Size<JobAccounting>(), IntPtr.Zero),
-                    "Query tray job process count");
+                var accounting = Accounting(job);
                 if (accounting.TotalProcesses != 1 || accounting.ActiveProcesses != 0)
                     throw new IOException("Expected one completed process in the tray job. Observed " + accounting.TotalProcesses
                         + " total and " + accounting.ActiveProcesses + " active");
-                Check(QueryInformationJobObject(job, ExtendedLimits, out limits, Size<JobLimits>(), IntPtr.Zero),
-                    "Query tray job peak process memory");
-                // Peak private memory commit of any process associated with this job, in bytes.
-                ulong peakPrivateBytes = limits.PeakProcessMemoryUsed.ToUInt64();
-                if (peakPrivateBytes == 0) throw new IOException("Tray job peak process commit is unavailable");
+                ulong peakPrivateBytes = PeakCommit(job);
                 string output = ReadStatus(reader).Replace("\\", "\\\\").Replace("\"", "\\\"");
                 return String.Format(CultureInfo.InvariantCulture,
                     "{{\"output\":\"{0}\",\"processes\":{1},\"peakPrivateBytes\":{2},\"elapsedMs\":{3:0.###}}}",
@@ -234,8 +275,123 @@ public static class WindowsTrayProbe {
         }
     }
 
+    static bool IsTrayWindow(IntPtr window, ProcessInfo info) {
+        uint pid;
+        if (GetWindowThreadProcessId(window, out pid) != info.ThreadId || pid != info.ProcessId) return false;
+        var name = new StringBuilder(64);
+        return GetClassNameW(window, name, name.Capacity) != 0 && name.ToString() == "ivoraige.Tray";
+    }
+
+    static IntPtr FindTrayWindow(ProcessInfo info) {
+        IntPtr found = IntPtr.Zero;
+        EnumThreadWindows(info.ThreadId, (window, parameter) => {
+            if (!IsTrayWindow(window, info)) return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    static void WaitForTrayWindow(ProcessInfo info, SafeFileHandle process) {
+        var deadline = Stopwatch.StartNew();
+        while (deadline.ElapsedMilliseconds < DeadlineMs) {
+            uint status = WaitForSingleObject(process, 20);
+            if (status == 0) throw new IOException("Tray exited before its notification window appeared");
+            Check(status == WaitTimeout, "Wait for tray notification window");
+            if (FindTrayWindow(info) != IntPtr.Zero) return;
+        }
+        throw new TimeoutException("Tray notification window did not appear within 10 seconds");
+    }
+
+    static bool ReadCloseCommand() {
+        using (var stdin = Console.OpenStandardInput()) {
+            foreach (char character in "close") if (stdin.ReadByte() != character) return false;
+            int ending = stdin.ReadByte();
+            return ending == '\n' || ending == '\r' && stdin.ReadByte() == '\n';
+        }
+    }
+
+    static IOException EarlyTrayExit(SafeFileHandle process, string message) {
+        uint exit;
+        Check(GetExitCodeProcess(process, out exit), "Read early tray exit code");
+        return new IOException(String.Format(CultureInfo.InvariantCulture, "{0} (exit code 0x{1:X8})", message, exit));
+    }
+
+    static string WaitForCloseCommand(SafeFileHandle process) {
+        // The long-running reader is a background thread. Closing the job and
+        // exiting the driver also works when this reader has no input or EOF.
+        var command = Task.Factory.StartNew<bool>(ReadCloseCommand, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var finished = ((IAsyncResult)command).AsyncWaitHandle;
+        uint status = WaitForMultipleObjects(2,
+            new[] { process.DangerousGetHandle(), finished.SafeWaitHandle.DangerousGetHandle() }, false, 60000);
+        GC.KeepAlive(finished);
+        if (status == 0) throw EarlyTrayExit(process, "Tray exited before the close command");
+        if (status == WaitTimeout) return "Tray driver stdin exceeded 60 seconds";
+        Check(status == 1, "Wait for tray driver stdin");
+        using (command) {
+            try { return command.GetAwaiter().GetResult() ? null : "Expected a close line on tray driver stdin"; }
+            catch (IOException) { return "Could not read the close command on tray driver stdin"; }
+        }
+    }
+
+    static int DriveResident(string[] args) {
+        string executable = AbsolutePath(args[1]);
+        string node = AbsolutePath(args[2]);
+        string bridge = AbsolutePath(args[3]);
+        string directory = AbsolutePath(args[4]);
+        string key = args[5];
+        if (!System.Text.RegularExpressions.Regex.IsMatch(key, @"\A[a-f0-9]{64}\z"))
+            throw new ArgumentException("Expected a lowercase 64-hex tray shell key");
+        if (!File.Exists(node) || !File.Exists(bridge) || !Directory.Exists(directory))
+            throw new ArgumentException("The Node executable, bridge script and data directory must exist");
+        string arguments = String.Join(" ", QuotePath(node), QuotePath(bridge), QuotePath(directory), "\"\"", key, "run");
+        var security = new SecurityAttributes { Size = Size<SecurityAttributes>(), Inherit = 1 };
+        using (var job = CreateTrayJob())
+        using (var nul = CreateFileW("NUL", 0xc0000000, 3, ref security, 3, 0, IntPtr.Zero)) {
+            Check(!nul.IsInvalid, "Open null tray standard handles");
+            double closeMs;
+            uint exit;
+            string failure;
+            var info = StartSuspended(executable, arguments, null, nul);
+            using (var process = new SafeFileHandle(info.Process, true))
+            using (var thread = new SafeFileHandle(info.Thread, true)) {
+                AssignToJob(job, process);
+                if (ResumeThread(thread) != 1) throw new IOException("Cannot resume suspended tray exactly once");
+                WaitForTrayWindow(info, process);
+                Console.WriteLine("{{\"ready\":true,\"pid\":{0}}}", info.ProcessId);
+                Console.Out.Flush();
+                failure = WaitForCloseCommand(process);
+                var window = FindTrayWindow(info);
+                if (window == IntPtr.Zero || WaitForSingleObject(process, 0) != WaitTimeout || !IsTrayWindow(window, info))
+                    throw new IOException("The owned tray notification window disappeared before close");
+                var close = Stopwatch.StartNew();
+                Check(PostMessageW(window, CloseMessage, IntPtr.Zero, IntPtr.Zero), "Post WM_CLOSE to the owned tray window");
+                uint waited = WaitForSingleObject(process, DeadlineMs);
+                if (waited == WaitTimeout) throw new TimeoutException("Tray did not exit within 10 seconds of WM_CLOSE");
+                Check(waited == 0, "Wait for owned tray to exit");
+                closeMs = close.Elapsed.TotalMilliseconds;
+                Check(GetExitCodeProcess(process, out exit), "Read tray exit code");
+            }
+            var accounting = Accounting(job);
+            if (accounting.TotalProcesses == 0 || accounting.ActiveProcesses != 0)
+                throw new IOException("Tray job still has unconfirmed process cleanup");
+            if (failure != null) throw new IOException(failure);
+            Console.WriteLine(String.Format(CultureInfo.InvariantCulture,
+                "{{\"processes\":{0},\"exitCode\":{1},\"closeMs\":{2:0.###},\"peakPrivateBytes\":{3}}}",
+                accounting.TotalProcesses, exit, closeMs, PeakCommit(job)));
+            Console.Out.Flush();
+            return exit == 0 ? 0 : 1;
+        }
+    }
+
     static int Main(string[] args) {
         try {
+            if (args.Length > 0 && args[0] == "--resident") {
+                if (args.Length != 6) throw new ArgumentException(
+                    "Usage: windows-tray-probe --resident <tray.exe> <node.exe> <bridge.mjs> <data directory> <shellKey>");
+                return DriveResident(args);
+            }
             if (args.Length != 2) throw new ArgumentException("Usage: windows-tray-probe <absolute tray exe> <absolute data directory>");
             if (args[0] == "--wait-hint") {
                 if (!System.Text.RegularExpressions.Regex.IsMatch(args[1], @"\A[a-f0-9]{64}\z")) return 2;

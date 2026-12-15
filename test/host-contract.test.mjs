@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { Duplex } from 'node:stream'
 import Ajv2020 from 'ajv/dist/2020.js'
 import { createHostSession } from '../src/host-session.mjs'
-import { dispatchHostAction, formatHostFailure, validateHostAttach, validateHostRequest } from '../src/host-transport.mjs'
+import { dispatchHostAction, exchangeHostFrame, formatHostFailure, validateHostAttach, validateHostRequest } from '../src/host-transport.mjs'
 
 const base = new URL('../docs/requirements/0.1.x/', import.meta.url)
 const schema = JSON.parse(await readFile(new URL('schemas/host-control-v1.schema.json', base), 'utf8'))
@@ -138,6 +138,23 @@ test('summary dispatch emits a strictly limited, request-bound OwnerIPC success 
     lifetime: 'resident', storeOwnership: 'held', ownerPid: process.pid, status: 'ready', mcp, running: 2, queued: 0 } })
   assert.equal(validate({ ...frame, capability }), false)
   assert.equal(validate({ ...frame, result: { ...frame.result, status: 'draining', mcp: null, running: null, queued: null } }), true)
+  for (const status of ['starting', 'draining', 'stopping', 'failed']) {
+    const hidden = { ...frame.result, status, mcp: null, running: null, queued: null }
+    for (const extra of [{ mcp }, { running: 0 }, { queued: 0 }]) {
+      const malformed = { ok: true, result: { ...hidden, ...extra } }
+      assert.equal(validate(malformed), false)
+      const createSocket = () => {
+        const socket = new Duplex({ read() {}, write(_data, _encoding, done) {
+          this.push(JSON.stringify(malformed) + '\n')
+          done()
+        } })
+        queueMicrotask(() => socket.emit('connect'))
+        return socket
+      }
+      await assert.rejects(exchangeHostFrame('fixture', summaryRequest, { timeoutMs: 1000, createSocket }),
+        { code: 'CONFLICT' })
+    }
+  }
   for (const extra of [
     { requestId: '' }, { registrationId: undefined }, { ownerPid: 0 }, { status: 'unknown' },
     { lifetime: 'ephemeral' }, { storeOwnership: 'released' },

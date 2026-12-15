@@ -12,12 +12,15 @@ export function shellKey(dataDir) {
 }
 
 export function trayNotifications(app, store, lifetime) {
-  if (process.platform !== 'win32' || lifetime !== 'resident' || basename(store) !== 'store.sqlite') return
+  if (process.platform !== 'win32' || basename(store).toLowerCase() !== 'store.sqlite') return
   let key
   try { key = shellKey(dirname(store)) } catch { return }
   const signal = () => {
     try { windowsNative().signalTray(key) } catch { /* The tray is optional. */ }
   }
+  // A one-shot owner has no endpoint to watch. Signal only publication
+  // and removal of its temporary marker. It needs no task subscriptions.
+  if (lifetime === 'ephemeral') return { signal, close() {} }
   let detach
   if (app.records?.activeTaskCounts) {
     let last = app.records.activeTaskCounts()

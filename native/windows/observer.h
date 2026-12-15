@@ -12,6 +12,7 @@
 #include <cmath>
 #include <optional>
 #include <set>
+#include <string_view>
 
 namespace ivoraige::observer {
 using pipe::Handle;
@@ -22,7 +23,13 @@ namespace files = win::private_files;
 
 struct Apartment {
   Apartment() { winrt::init_apartment(winrt::apartment_type::multi_threaded); }
-  ~Apartment() { winrt::uninit_apartment(); }
+  ~Apartment() {
+    // This executable runs one refresh at a time on short-lived workers.
+    // Release cached JsonObject factories before the last MTA thread exits.
+    // A later refresh can otherwise reuse a factory from a retired apartment.
+    winrt::clear_factory_cache();
+    winrt::uninit_apartment();
+  }
 };
 
 inline std::wstring environment(const wchar_t* key) {
@@ -55,12 +62,12 @@ inline std::string hex(const BYTE* bytes, size_t length) {
   return value;
 }
 
-inline std::wstring hashed(const std::string& value) {
+inline std::wstring hashed(const std::string& value, bool full = false) {
   BYTE digest[32]{};
   require(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0,
                      reinterpret_cast<PUCHAR>(const_cast<char*>(value.data())),
                      static_cast<ULONG>(value.size()), digest, sizeof(digest)) == 0);
-  const auto name = hex(digest, 12);
+  const auto name = hex(digest, full ? sizeof(digest) : 12);
   return {name.begin(), name.end()};
 }
 
@@ -156,6 +163,31 @@ struct Registration {
   std::string domain, registration;
 };
 
+inline bool sha256(std::wstring_view value) {
+  return value.size() == 64 && value.find_first_not_of(L"0123456789abcdef") == std::wstring_view::npos;
+}
+
+// Validate the same registry fields even on a path with no live owner.
+inline std::wstring checkedPath(const JsonObject& record, bool allowMissing = false) {
+  id(record, L"domainId");
+  id(record, L"registrationId");
+  require(record.GetNamedString(L"status") == L"completed" && sha256(record.GetNamedString(L"ownerConfigBinding")));
+  if (record.HasKey(L"ownerConfigFields"))
+    for (const auto& field : record.GetNamedObject(L"ownerConfigFields")) require(sha256(field.Value().GetString()));
+  const auto file = record.GetNamedValue(L"fileIdentity");
+  if (!allowMissing || file.ValueType() != JsonValueType::Null) {
+    const auto identity = file.GetObject();
+    require(identity.GetNamedString(L"platform") == L"win32" &&
+            identity.GetNamedValue(L"ino").ValueType() == JsonValueType::String &&
+            identity.GetNamedValue(L"dev").ValueType() == JsonValueType::String);
+    if (identity.HasKey(L"birthtimeNs")) {
+      const std::wstring birth(identity.GetNamedString(L"birthtimeNs"));
+      require(!birth.empty() && birth.find_first_not_of(L"0123456789") == std::wstring::npos);
+    }
+  }
+  return std::wstring(record.GetNamedString(L"canonicalStore"));
+}
+
 inline Registration findStore(const std::string& bytes, const Store& store) {
   const auto registry = JsonObject::Parse(winrt::to_hstring(bytes));
   require(registry.GetNamedNumber(L"schemaVersion") == 1);
@@ -164,14 +196,12 @@ inline Registration findStore(const std::string& bytes, const Store& store) {
   std::set<std::string> domains;
   for (const auto& item : registry.GetNamedArray(L"domains")) {
     const auto record = item.GetObject();
-    const auto domain = id(record, L"domainId");
-    const auto registration = id(record, L"registrationId");
-    const std::wstring path(record.GetNamedString(L"canonicalStore"));
-    const auto identity = record.GetNamedObject(L"fileIdentity");
-    require(record.GetNamedString(L"status") == L"completed" &&
-            identity.GetNamedString(L"platform") == L"win32" &&
-            paths.insert(path).second && domains.insert(domain).second);
+    const auto path = checkedPath(record);
+    const auto domain = winrt::to_string(record.GetNamedString(L"domainId"));
+    require(paths.insert(path).second && domains.insert(domain).second);
     if (store.path != path) continue;
+    const auto registration = winrt::to_string(record.GetNamedString(L"registrationId"));
+    const auto identity = record.GetNamedObject(L"fileIdentity");
     require(store.handle != nullptr);
     require(winrt::to_string(identity.GetNamedString(L"dev")) == store.dev &&
             winrt::to_string(identity.GetNamedString(L"ino")) == store.ino);
@@ -192,6 +222,69 @@ struct Deadline {
     return static_cast<DWORD>(until - now);
   }
 };
+
+// No endpoint can authenticate an absent or temporary result. Check only
+// published journals here, including a migration whose *source* is this
+// store. Never infer safety from a missing publication or repair any files.
+inline void checkIntent(const JsonObject& value, const std::wstring& store, bool global) {
+  const auto version = value.GetNamedNumber(L"version");
+  if (global && version == 3 && value.Size() == 2 && value.GetNamedString(L"layout") == L"per-store") return;
+  require(version == 1 || version == 2 || version == 3);
+  id(value, L"transactionId");
+  const auto mode = value.GetNamedString(L"mode");
+  require(mode == L"initialize" || mode == L"migrate" || mode == L"copy" || mode == L"adopt-copy" ||
+          mode == L"refresh-identity" || mode == L"repair-registration");
+  require(checkedPath(value.GetNamedObject(L"record"), version < 3) != store);
+  const auto source = value.GetNamedValue(L"source");
+  if (source.ValueType() != JsonValueType::Null) {
+    const auto origin = checkedPath(source.GetObject());
+    require(mode != L"migrate" || origin != store);
+  }
+  if (version == 1) require(sha256(value.GetNamedString(L"beforeRevision")));
+  else {
+    const auto prior = value.GetNamedValue(L"targetBefore");
+    if (prior.ValueType() != JsonValueType::Null) checkedPath(prior.GetObject());
+  }
+  if (mode == L"adopt-copy") {
+    require(version == 3 && source.ValueType() == JsonValueType::Null &&
+            value.GetNamedValue(L"targetBefore").ValueType() == JsonValueType::Null);
+    const auto metadata = value.GetNamedObject(L"metadataBefore");
+    require(metadata.Size() == 3 && metadata.GetNamedNumber(L"bindingVersion") == 1);
+    id(metadata, L"domainId");
+    id(metadata, L"registrationId");
+  }
+  if (version == 3) {
+    const auto phase = value.GetNamedString(L"phase");
+    require(phase == L"writing" || (phase == L"prepared" && mode == L"initialize"));
+  }
+}
+
+inline void checkIntents(const std::wstring& dir, const Store& store, const Deadline& deadline) {
+  WIN32_FIND_DATAW entry{};
+  const auto handle = FindFirstFileW((dir + L"\\domain-intent*.json").c_str(), &entry);
+  if (handle == INVALID_HANDLE_VALUE) {
+    const auto error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND) return;
+    pipe::fail(error);
+  }
+  struct Search { HANDLE value; ~Search() { FindClose(value); } } search{handle};
+  const auto target = L"domain-intent-" + hashed(winrt::to_string(store.path), true) + L".json";
+  size_t scanned = 0;
+  do {
+    deadline.remaining();
+    require(++scanned <= 128);
+    const std::wstring name(entry.cFileName);
+    const bool global = name == L"domain-intent.json";
+    constexpr std::wstring_view prefix = L"domain-intent-";
+    if (!global && (!name.starts_with(prefix) || !name.ends_with(L".json") ||
+        name.size() != prefix.size() + 64 + 5 || !sha256(name.substr(prefix.size(), 64)))) continue;
+    const auto raw = readPrivate(dir + L"\\" + name, 64 * 1024);
+    if (!raw) continue;
+    require(name != target);
+    checkIntent(JsonObject::Parse(winrt::to_hstring(*raw)), store.path, global);
+  } while (FindNextFileW(handle, &entry));
+  require(GetLastError() == ERROR_NO_MORE_FILES);
+}
 
 inline DWORD transfer(HANDLE channel, void* buffer, DWORD length, bool write, const Deadline& deadline) {
   const DWORD left = deadline.remaining();
@@ -300,20 +393,24 @@ inline std::string query(const std::wstring& dataDir, const Deadline& deadline, 
   constexpr DWORD registryLimit = 8 * 1024 * 1024;
   const auto registryFile = dir + L"\\domains.json";
   const auto registry = readPrivate(registryFile, registryLimit);
-  if (!registry) return "absent";
   Apartment apartment;
+  const auto unpublished = [&](const char* status) {
+    checkIntents(dir, store, deadline);
+    return std::string(status);
+  };
+  if (!registry) return unpublished("absent");
   const auto selected = findStore(*registry, store);
-  if (selected.domain.empty()) return "absent";
+  if (selected.domain.empty()) return unpublished("absent");
   const auto prefix = dir + L"\\host-" + hashed(selected.domain);
   const auto publication = readPrivate(prefix + L".json", 4096);
-  if (!publication) return "absent";
+  if (!publication) return unpublished("absent");
   const auto record = JsonObject::Parse(winrt::to_hstring(*publication));
   require(record.Size() == 5 && id(record, L"dataDomainRef") == selected.domain);
   const auto generation = id(record, L"generation");
   if (record.GetNamedString(L"lifetime") == L"ephemeral") {
     require(record.GetNamedString(L"kind") == L"in-process" &&
             record.GetNamedValue(L"address").ValueType() == JsonValueType::Null);
-    return "temporary";
+    return unpublished("temporary");
   }
   require(record.GetNamedString(L"kind") == L"pipe-capability" && record.GetNamedString(L"lifetime") == L"resident");
   const std::wstring address(record.GetNamedString(L"address"));

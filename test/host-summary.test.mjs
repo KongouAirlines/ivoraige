@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { renameSync } from 'node:fs'
+import { KernelError } from '../src/errors.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -174,4 +176,36 @@ test('cancelling summary during real owner projection does not report absence or
       assert.equal(observe.mock.callCount(), 1)
     } finally { observe.mock.restore() }
     assert.deepEqual(await f.cli('summary'), response(ready(app)))
+  })
+
+test('a resident that rejects summary or retires in flight is unverifiable, not absent',
+  { timeout: 30_000 }, async t => {
+    const f = await fixture(t)
+    const app = await f.start()
+    const { directory } = await readHostCandidate(f)
+    const publication = join(directory, (await readdir(directory)).find(name => /^host-[a-f0-9]{24}\.json$/.test(name)))
+    const retired = publication + '.retired'
+    let moved = false
+    for (const reason of ['invalid-request', 'owner-absent', 'request-cancelled', 'retired']) {
+      const count = t.mock.method(app.records, 'activeTaskCounts', () => {
+        if (reason === 'retired') {
+          renameSync(publication, retired)
+          moved = true
+          return { running: 0, queued: 0 }
+        }
+        // An older owner rejects the unknown action at the protocol boundary.
+        throw new KernelError('INVALID_ARGUMENT', reason, { reason })
+      })
+      try {
+        assert.deepEqual(await f.cli('summary', { code: 3 }), response({ status: 'unknown' }))
+        assert.equal(count.mock.callCount(), 1)
+      } finally {
+        count.mock.restore()
+        if (moved) renameSync(retired, publication)
+      }
+    }
+    await assert.rejects(observeHostSummary({ ...f, timeoutMs: 0 }), { code: 'INVALID_ARGUMENT' })
+    assert.deepEqual(await f.cli('summary'), response(ready(app)))
+    await app.dispose()
+    assert.deepEqual(await f.cli('summary'), response({ status: 'absent' }))
   })
