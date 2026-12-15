@@ -291,6 +291,8 @@ export class Records {
     return parse.validateTranslation(record.sourceBinding, unit, text, record.document, options)
   }
   record(docId) { this.requireReady(); return this.table.get(docId) ?? missing('docId', docId) }
+  // A process-local cache key that changes only when DSH commits this record.
+  recordVersion(docId) { this.requireReady(); return this.indexedDocuments.get(docId)?.version }
   async update(docId, transform, { directTranslation = false } = {}) {
     this.record(docId)
     return this.table.update(docId, current => {
@@ -357,7 +359,7 @@ export class Records {
     }
     if (!previous || previous.record.accepted !== record?.accepted || previous.record.revisions !== record?.revisions)
       this.indexAccepted(docId, record)
-    if (record) this.indexedDocuments.set(docId, { record, entries })
+    if (record) this.indexedDocuments.set(docId, { record, entries, version: {} })
     else this.indexedDocuments.delete(docId)
   }
   indexImport(taskId, task) {
@@ -1077,7 +1079,7 @@ export class Records {
     return { task: clone(committed), ...(revision ? { revision: this.viewRevision(next, revision) } : {}), reused: committed.checkpoints.at(-1).reused }
   }
 
-  async writeRevision(unitId, { targetLang, text, baseRevisionId, origin = 'human', modelId, promptVersion } = {}) {
+  async writeRevision(unitId, { targetLang, text, baseRevisionId, origin = 'human', modelId, promptVersion, expectedBasisKey } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
     required(typeof text === 'string' && text.trim(), 'text must be nonempty')
@@ -1097,7 +1099,9 @@ export class Records {
       if (baseRevisionId !== latestId) throw new KernelError('CONFLICT', 'Latest revision changed',
         { latestRevision: current.revisions.find(r => r.id === latestId) ?
           this.viewRevision(current, current.revisions.find(r => r.id === latestId)) : null })
-      const basis = this.basis(current, unit, targetLang)
+      const basis = this.basis(current, unit, targetLang, { rejectConflicts: expectedBasisKey !== undefined })
+      if (expectedBasisKey !== undefined && expectedBasisKey !== digest(basis))
+        throw new KernelError('CONFLICT', 'The segment context changed. Refresh the checks.')
       created = { id: `${docId}.${unit.order.toString(36)}.${id()}`, unitId, targetLang, text,
         origin, ...(modelId ? { modelId } : {}), ...(promptVersion ? { promptVersion } : {}),
         reuseKey: basis.reuseKey, basis, createdAt: now() }

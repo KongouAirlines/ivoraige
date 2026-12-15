@@ -299,6 +299,12 @@ def rebuild(params):
             warnings.add(item.code)
             if item.page_index is not None:
                 warning_pages.setdefault(item.code, set()).add(item.page_index)
+        try:
+            from pdf_render import layout_warnings
+            layout_warnings(rendered, warning_pages)
+        except Exception:
+            # An optional audit cannot invalidate successfully rendered bytes.
+            warnings.add("pdf_inspection_partial")
         warnings.update(warning_pages)
     with open(output, "xb") as stream:
         stream.write(rendered)
@@ -306,6 +312,54 @@ def rebuild(params):
             **({"warnings": sorted(warnings)} if warnings else {}),
             **({"warningPages": {code: sorted(pages) for code, pages in warning_pages.items()}}
                if warning_pages else {})}
+
+
+def inspect_page(params):
+    """Read one immutable page. Never return filenames or act on extracted text."""
+    if not CONFIGURED:
+        raise SidecarError(-32002, "MinerU sidecar is not configured")
+    from base64 import b64encode
+    from contextlib import closing
+    from io import BytesIO
+    from math import isfinite
+    import pypdfium2 as pdfium
+    from docvortex.document.pdf.pdfium import pdfium_guard
+
+    path = Path(params["path"])
+    number, rotation, box = params.get("page"), params.get("rotation"), params.get("region")
+    if (path.name not in {"source.pdf", "repaired.pdf"} or not path.is_file() or path.resolve() != path or
+            type(number) is not int or number < 1 or rotation is not None and
+            (type(rotation) is not int or rotation not in (0, 90, 180, 270))):
+        raise SidecarError(-32001, "Invalid page request")
+    if box is not None and (not isinstance(box, list) or len(box) != 4 or
+                            not all(type(v) in (int, float) and isfinite(v) and 0 <= v <= 1 for v in box)
+                            or box[2] - box[0] < 0.005 or box[3] - box[1] < 0.005):
+        raise SidecarError(-32001, "Invalid page crop")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != params.get("sha256"):
+        raise SidecarError(-32001, "Source page changed", {"code": "PRECONDITION_FAILED"})
+    with contextlib.redirect_stdout(sys.stderr), pdfium_guard(), closing(pdfium.PdfDocument(data)) as doc:
+        if number > len(doc):
+            raise SidecarError(-32001, "Page out of range", {"code": "PRECONDITION_FAILED"})
+        with closing(doc[number - 1]) as page:
+            if rotation is not None:
+                page.set_rotation(rotation)
+            width, height = page.get_size()
+            if not 0 < min(width, height) <= max(width, height) < 100000:
+                raise SidecarError(-32001, "Invalid page size")
+            # Cap total pixels even on engineering drawings and pathological media boxes.
+            scale = (2400 if box else 1350) / max(width, height)
+            with closing(page.render(scale=scale, draw_annots=False)) as bitmap:
+                image = bitmap.to_pil().convert("RGB")
+        result = {}
+        if box:
+            from pdf_pages import read_region
+            result["text"] = read_region(image, box)
+        image.thumbnail((1350, 1350))
+        buf = BytesIO()
+        image.save(buf, format="PNG")
+        result.update(png=b64encode(buf.getvalue()).decode("ascii"), width=image.width, height=image.height)
+        return result
 
 
 def dispatch(request):
@@ -325,6 +379,8 @@ def dispatch(request):
         return configure(params)
     if method == "parse":
         return parse(params)
+    if method == "inspectPage":
+        return inspect_page(params)
     if method == "rebuild":
         return rebuild(params)
     if method == "shutdown":

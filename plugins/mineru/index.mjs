@@ -590,6 +590,41 @@ async function inventory(root, prefix = '') {
   return files.sort((a, b) => a.path.localeCompare(b.path))
 }
 
+function reviewSource(binding, units, coverage) {
+  const positions = new Map(), issues = [], plan = binding.pagePlan ?? {}
+  const deskewed = new Set(plan.deskewed)
+  let pageCount = coverage?.pageCount ?? 0
+  const position = loc => {
+    const page = loc.pageIndex + 1
+    pageCount = Math.max(pageCount, page)
+    const box = loc.childBbox ?? loc.bbox
+    // A deskewed capture is not an exact rectangle on the original scan.
+    const exact = !deskewed.has(loc.pageIndex) && Array.isArray(box) && box.length === 4 &&
+      box.every(n => Number.isFinite(n) && n >= 0 && n <= 1) &&
+      box[2] - box[0] >= 0.005 && box[3] - box[1] >= 0.005
+    return { page, ...(exact ? { region: box } : {}) }
+  }
+  for (const unit of units) {
+    const loc = unit.locator
+    const place = position(loc)
+    if (loc.continuations) place.more = loc.continuations.map(position)
+    positions.set(unit.id, place)
+    if (unit.translatable || loc.part) continue
+    if (unit.sourceText === '[table]') issues.push({ unitId: unit.id, codes: ['table-image'] })
+    else if (/^\[(?:image|chart|figure)\]$/.test(unit.sourceText))
+      issues.push({ unitId: unit.id, codes: ['image'] })
+  }
+  for (const [key, code] of [['uncertain', 'orientation'], ['unconfirmed', 'image-text'],
+    ['overlap', 'columns'], ['ocr', 'ocr']]) {
+    for (const index of plan[key] ?? []) {
+      pageCount = Math.max(pageCount, index + 1)
+      issues.push({ page: index + 1, codes: [code] })
+    }
+  }
+  for (const index of coverage?.pagesWithoutText ?? []) issues.push({ page: index + 1, codes: ['no-text'] })
+  return { pageCount, positions, issues }
+}
+
 export function MinerUSource(ctx, config = {}) {
   const { directory, command = 'python', tier = 'flash', ocrTier, ocrMode = 'auto', timeoutMs = 600_000,
     runner: selectedRunner = runner } = config
@@ -792,7 +827,9 @@ export function MinerUSource(ctx, config = {}) {
         for (const unit of result.units) {
           for (const page of unit.locator.continuations ?? []) translatedPages.add(page.pageIndex)
         }
-        report('MinerU found no translatable text on pages', middle.pages.map(p => p.page_idx).filter(i => !translatedPages.has(i)))
+        const pagesWithoutText = middle.pages.map(p => p.page_idx).filter(i => !translatedPages.has(i))
+        result.sourceCoverage = { pageCount: middle.pages.length, pagesWithoutText }
+        report('MinerU found no translatable text on pages', pagesWithoutText)
         if (warnings.length) result.warnings = warnings
         result.sourceBinding.pagePlan = plan
       }
@@ -866,6 +903,28 @@ export function MinerUSource(ctx, config = {}) {
       /\.pdf$/i.test(file.path ?? file.name ?? '') ? 0.9 : 0,
     parse: () => fail('PRECONDITION_FAILED', 'Use document import to retain MinerU resources'),
     import: (file, persist, isReferenced) => parse(file, persist, isReferenced),
+    reviewSource,
+    async inspectSourcePage(binding, { page, region, signal }) {
+      await verifyMineruBundle(binding, { directory: root, storePath })
+      const path = binding.pagePlan?.repaired ? 'repaired.pdf' : 'source.pdf'
+      const file = binding.files.find(row => row.path === path)
+      if (!file || path === 'source.pdf' && file.sha256 !== binding.sourceDigest)
+        fail('PRECONDITION_FAILED', 'MinerU source file does not match the saved document')
+      const rotation = binding.pagePlan?.rotations?.find(([i]) => i === page - 1)?.[1]
+      const result = await client.request('inspectPage', {
+        path: join(binding.bundlePath, path), sha256: file.sha256, page, rotation, region,
+      }, { signal })
+      if (typeof result?.png !== 'string' || result.png.length > 8_000_000 ||
+          !result.png.startsWith('iVBORw0KGgo') || ![result.width, result.height].every(
+            n => Number.isSafeInteger(n) && n > 0 && n <= 1350) ||
+          (region ? typeof result.text !== 'string' || result.text.length > 32768 : result.text !== undefined))
+        fail('UPSTREAM_FAILURE', 'MinerU page preview is invalid')
+      const png = Buffer.from(result.png, 'base64')
+      if (png.length < 33 || png.toString('base64') !== result.png || png.toString('ascii', 12, 16) !== 'IHDR' ||
+          png.readUInt32BE(16) !== result.width || png.readUInt32BE(20) !== result.height)
+        fail('UPSTREAM_FAILURE', 'MinerU page preview is invalid')
+      return { png: result.png, width: result.width, height: result.height, ...(region ? { text: result.text } : {}) }
+    },
     validateTranslation: checkedText,
     recoverCandidate,
     readableText,

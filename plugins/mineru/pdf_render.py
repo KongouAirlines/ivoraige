@@ -368,6 +368,62 @@ def line_art(page, blocks, dimensions, native):
     return None
 
 
+def layout_warnings(data, warning_pages):
+    """Inspect the actual output. Findings are page-level review aids, never edits."""
+    from math import hypot
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+    from docvortex.document.pdf.pdfium import pdfium_guard
+
+    def flag(code):
+        warning_pages.setdefault(code, set()).add(idx)
+
+    with pdfium_guard(), closing(pdfium.PdfDocument(data)) as pdf:
+        for idx in range(len(pdf)):
+            with closing(pdf[idx]) as page:
+                left, bottom, right, top = page.get_bbox()
+                area = (right - left) * (top - bottom)
+                rectangles = []
+                for i, obj in enumerate(page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT, raw.FPDF_PAGEOBJ_IMAGE])):
+                    if i >= 25000:
+                        flag("pdf_inspection_partial")
+                        break
+                    if obj.level:  # Form coordinates are local.
+                        flag("pdf_inspection_partial")
+                        continue
+                    x, y, r, t = obj.get_bounds()
+                    w, h = r - x, t - y
+                    if w < 0.5 or h < 0.5:
+                        continue
+                    picture = obj.type == raw.FPDF_PAGEOBJ_IMAGE
+                    if picture and w * h >= 0.88 * area:  # inert page underlay
+                        continue
+                    if not picture:
+                        matrix = obj.get_matrix()
+                        if obj.get_font_size() * hypot(matrix.c, matrix.d) < 5.99:
+                            flag("pdf_layout_small_text")
+                        if x < left - 1 or y < bottom - 1 or r > right + 1 or t > top + 1:
+                            flag("pdf_layout_outside_page")
+                    rectangles.append((y, t, x, r, picture, w * h))
+                active = []
+                for box in sorted(rectangles):
+                    y, t, x, r, picture, size = box
+                    active = [a for a in active if a[1] > y + 1]
+                    if len(active) > 512:
+                        flag("pdf_inspection_partial")
+                        break
+                    for _, other_top, other_x, other_r, other_picture, other_area in active:
+                        if picture and other_picture:
+                            continue
+                        width = min(r, other_r) - max(x, other_x)
+                        if width < 1.5:
+                            continue
+                        overlap = width * (min(t, other_top) - y)
+                        if overlap > min(size, other_area) * 0.42:
+                            flag("pdf_layout_image_text" if picture or other_picture else "pdf_layout_text_overlap")
+                    active.append(box)
+
+
 def restore_line_art(rendered, source, document, rotations, warning_pages, ocr_pages):
     """Underlay inert artwork omitted by structured PDF rendering.
 

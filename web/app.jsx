@@ -52,6 +52,9 @@ const route = () => {
 
 function PdfCoverage({ coverage, warnings = [] }) {
   const { t } = useLocale()
+  // Page diagnostics have their own source viewer. Callback counts are only
+  // meaningful for captures which actually provide them.
+  if (coverage?.pagesWithoutText) coverage = null
   if (!coverage && !warnings.length) return null
   const summary = coverage?.summary
   const callbackCount = summary?.callbackCount ?? coverage?.called ?? '—'

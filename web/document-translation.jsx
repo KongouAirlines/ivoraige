@@ -8,6 +8,7 @@ import { Button, ErrorBox, Icon, Select, status, useRemote } from './ui.jsx'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import { translationLanguages } from '../src/translation-languages.mjs'
 import { DocumentSegment } from './document-segment.jsx'
+import { DocumentChecks } from './document-checks.jsx'
 import { continuedTable, DocumentTable } from './document-table.jsx'
 import { Workbench } from './project-document-review.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
@@ -20,6 +21,10 @@ const active = new Set(['queued', 'running'])
 const retryable = new Set(['paused', 'failed'])
 const post = (path, body) => api(path, { method: 'POST', body })
 const layoutNotes = new Map([
+  ['pdf_layout_outside_page', 'Text may extend beyond the page.'],
+  ['pdf_layout_image_text', 'An image may overlap text.'],
+  ['pdf_layout_text_overlap', 'Text may overlap other text.'],
+  ['pdf_inspection_partial', 'Some layout checks could not be completed.'],
   ['pdf_layout_scaled', 'Some blocks were scaled to fit the source layout.'],
   ['pdf_layout_font_exception', 'The size of a heading was adjusted locally.'],
   ['pdf_layout_small_text', 'Some text is smaller than 6 pt. Check the exported PDF.'],
@@ -505,6 +510,14 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
         onRetry={exportJob.error || savedExports.error ? retry : undefined} />
       {latestFiles.length > 0 && downloadLinks(latestFiles)}
       {earlierFiles.length > 0 && <details><summary>{t('Previous exports')}</summary>{downloadLinks(earlierFiles)}</details>}
+      {currentView && !waiting && has('checkDocument') && <DocumentChecks key={docId + resultId}
+        projectId={projectId} docId={docId} targetLang={targetLang} sourceLang={document.language}
+        revision={tick} tasks={translationStates} disabled={!!editing || busy}
+        layout={files.find(file => file.format === 'pdf')} layoutNotes={layoutNotes}
+        canSuggest={has('suggestSegmentTranslation') && (!canUseOverrides || !!chosenService)}
+        modelRef={canUseOverrides && chosenService ? modelReference(chosenService) : undefined}
+        canSave={has('saveSegmentCorrection')} onLocate={aroundUnitId => setPage({ taskId: resultId, aroundUnitId, cursors: [] })}
+        onSaved={order => { setNotice({ saved: order + 1 }); setExportTaskId(''); retry() }} />}
       {result.loading && !shown && <p role="status">{t('Loading translation…')}</p>}
       <ErrorBox message={result.error} onRetry={retry} />
       {shown && <>
