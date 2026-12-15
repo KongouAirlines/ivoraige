@@ -89,7 +89,7 @@ MinerU 4.0.10 在本机逐页检查文字方向、图像覆盖和不可见文字
 
 ### 本地环境装配与操作命令
 
-先按[独立插件指南](installation-guide.md#offline-independent-source-plugins)准备本地包和运行环境。已有 MinerU 4.0.10 环境及模型时，也可在宿主关闭后将源码插件复制到数据目录的 `settings/node_modules/@ivoraige/mineru-source/`，保留 `package.json`、`index.mjs`、`runner.py`、`pdf_pages.py`、`pdf_content.py`、`pdf_render.py`、`pdf_tagged.py`、`cordis.patch.yml` 和 `LICENSE`。在 `settings/cordis.patch.yml` 的现有补丁列表追加下列条目，保留其他补丁。
+先按[独立插件指南](installation-guide.md#offline-independent-source-plugins)准备本地包和运行环境。已有 MinerU 4.0.10 环境及模型时，也可在宿主关闭后将源码插件复制到数据目录的 `settings/node_modules/@ivoraige/mineru-source/`，保留 `package.json`、`index.mjs`、`runner.py`、`pdf_pages.py`、`pdf_content.py`、`pdf_recovery.py`、`pdf_render.py`、`pdf_tagged.py`、`cordis.patch.yml` 和 `LICENSE`。在 `settings/cordis.patch.yml` 的现有补丁列表追加下列条目，保留其他补丁。
 
 ```yaml
 - insert:

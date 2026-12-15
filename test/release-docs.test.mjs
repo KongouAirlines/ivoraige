@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { buildWebGuides, copyUserDocs, guideDir, guideFiles, guideHtml, guideNames, licenseNames, releaseInfo, rootNames } from '../scripts/release-docs.mjs'
+import { buildWebGuides, copyUserDocs, guideDir, guideFiles, guideHtml, guideNames, licenseNames, releaseInfo, rootNames, validateWebGuideLinks } from '../scripts/release-docs.mjs'
 import { verifyCandidate, verifyRelease } from '../scripts/verify-release.mjs'
 import { stageNpmPackage } from '../scripts/pack-npm.mjs'
 import { stagePortablePlugins } from '../scripts/portable-plugins.mjs'
@@ -134,6 +134,27 @@ test('bundled Markdown renders guide structure and keeps heading anchors', () =>
   assert.match(html, /<pre><code class="language-powershell">foo/)
   assert.match(html, /href="#开始前"/)
   assert.doesNotMatch(html, /源码 null/)
+})
+
+test('offline guide links resolve to real sections and only empty anchor markers survive HTML escaping', async () => {
+  const out = await mkdtemp(join(tmpdir(), 'ivoraige-guide-links-'))
+  try {
+    const info = { version: '1.2.3', sourceTree: 'unavailable' }
+    for (const { html } of guideFiles) await writeFile(join(out, html), guideHtml('# Guide\n', info))
+    const install = join(out, 'installation-guide.html')
+    const pdf = join(out, 'pdf-guide.html')
+    await writeFile(install, guideHtml('# Guide\n\n[PDF](pdf-guide.md#mineru-pdf)\n\n[Jump](#%E8%AE%BE%E7%BD%AE)\n\n## 设置\n', info, 'installation-guide.md'))
+    const rendered = guideHtml('# PDF\n\n<a id="mineru-pdf"></a>\n\n[Here](#mineru-pdf)\n\n<a id="other" title="extra"></a>\n\n' +
+      '~~~html\n<a id="example"></a>\n~~~\n', info)
+    assert.match(rendered, /<a id="mineru-pdf"><\/a>/)
+    assert.doesNotMatch(rendered, /<a id="(?:other|example)"/)
+    await writeFile(pdf, rendered)
+    await validateWebGuideLinks(out)
+    await writeFile(pdf, rendered.replace('id="mineru-pdf"', 'id="changed"'))
+    await assert.rejects(validateWebGuideLinks(out), error =>
+      error.message.includes('installation-guide.html: missing pdf-guide.html#mineru-pdf') &&
+      error.message.includes('pdf-guide.html: missing #mineru-pdf'))
+  } finally { await rm(out, { recursive: true, force: true }) }
 })
 
 test('the npm manifest and release renderer ship the same eight guides', async () => {

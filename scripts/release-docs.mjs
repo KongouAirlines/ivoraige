@@ -58,6 +58,11 @@ export function guideHtml(markdown, info, name = 'pdf-guide.md') {
       const label = this.parser.parseInline(tokens)
       return `<a href="${escapeHtml(target)}"${linkTitle ? ` title="${escapeHtml(linkTitle)}"` : ''}>${label}</a>`
     },
+    // Keep only standalone, empty anchor markers. Raw HTML and examples
+    // inside fenced code retain the normal escaping rules.
+    paragraph({ text }) {
+      return /^<a id="[a-z][a-z0-9-]*"><\/a>$/.test(text) ? text + '\n' : false
+    },
     html({ text }) { return escapeHtml(text) },
   } })
   parser.use(gfmHeadingId())
@@ -82,17 +87,21 @@ export async function buildWebGuides(root, outdir) {
   return info
 }
 
-
 export async function validateWebGuideLinks(outdir) {
   const failures = []
-  for (const { html: name } of guideFiles) {
-    const content = await readFile(join(outdir, name), 'utf8')
-    for (const match of content.matchAll(/href=\"([^\"]+)\"/g)) {
-      const href = match[1].split('#')[0]
-      if (!href || /^(?:https?:|mailto:)/.test(href)) continue
-      const target = resolve(outdir, href)
-      if (!target.startsWith(`${resolve(outdir)}${sep}`)) { failures.push(`${name}: escapes bundle: ${href}`); continue }
-      try { await readFile(target) } catch { failures.push(`${name}: missing ${href}`) }
+  const pages = new Map()
+  for (const { html } of guideFiles) {
+    const content = await readFile(join(outdir, html), 'utf8')
+    const ids = new Set(Array.from(content.matchAll(/<[^>]+ id="([^"]+)"/g), match => match[1]))
+    pages.set(html, { content, ids })
+  }
+  for (const [name, { content }] of pages) {
+    for (const [, href] of content.matchAll(/href="([^"]+)"/g)) {
+      if (/^(?:https?:|mailto:)/.test(href)) continue
+      const [file, fragment] = href.split('#', 2)
+      const target = pages.get(file || name)
+      if (!target || (fragment && !target.ids.has(decodeURIComponent(fragment))))
+        failures.push(`${name}: missing ${href}`)
     }
   }
   if (failures.length) throw new Error(`Bundled HTML guides have broken links:\n${failures.join('\n')}`)
