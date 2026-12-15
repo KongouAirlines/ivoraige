@@ -257,7 +257,7 @@ A1/A2 的测试可并行设计，合入需保持现有入口可用且不暴露�
 
 ## 10. 这次检查与尚待定案
 
-[Windows 托盘切片](../../plan/0.1.x/evidence/tray-lifecycle-0.1.x.md)在本机 Owner 连接上加入只读 `shellStatus` 和明确设置 `shellMcp({enabled})`，只支持当前宿主的 HTTP MCP 运行态。保存值、其他入站服务与完整 H12 验收仍待实现。
+[Windows 托盘切片](../../plan/0.1.x/evidence/tray-lifecycle-0.1.x.md)在本机 Owner 连接上加入只读 `shellStatus` 和明确设置 `shellMcp({enabled})`，只支持当前宿主的 HTTP MCP 运行态。只读结果限于 `generation`、`running`、`queued` 和 `mcp.{available,busy,enabled}`。未取得的任务数为 `null`。开关返回更新后的 `mcp`，结果不确定时只回读，不重发。Windows 同会话下的无载荷事件仅提示重新查询。服务端不因事件创建托盘，客户端不据此认定宿主身份或启动后台。保存值、其他入站服务与完整 H12 验收仍待实现。
 
 原设计检查只做静态源码核对、机器 schema/正反例、文档链接与 diff 检查，未运行新的宿主代码、真实跨进程/DSH/Windows 安装测试。执行结果见[设计检查记录](../../plan/0.1.x/evidence/host-control-design.md)。不据此标 D01、D05、P04 或 A 已完成。
 

@@ -48,7 +48,10 @@ from its signed channel. Ordinary source checkouts have no configured feed.
   Login launch is opt-in via the user's Startup folder. A registered shortcut
   does not guarantee Windows will run it. Remove the entry before moving a
   checkout. Overrides on a single launch are never written to the shortcut.
-- **刷新状态** reads the current task counts and HTTP MCP state. Opening a
+- Hover for the last check time, running and queued counts and HTTP MCP state.
+  The plain mark means idle or no resident host. A blue clock marks activity
+  and a red diamond flags an unsuccessful operation or uncertain status.
+  **刷新状态** queries the existing host. A temporary CLI owner is left alone. Opening a
   workbench or settings does not enable MCP. Turning MCP off leaves the host,
   WebUI and external stdio callers in place.
 - **退出托盘** reveals hidden views and removes the icon. **停止后台** requests
@@ -56,6 +59,13 @@ from its signed channel. Ordinary source checkouts have no configured feed.
   **退出 ivoraige** also exits the tray after confirmed registry release.
   **退出时仅关闭桌面** changes that last command to leave tray and host running.
   The tray does not terminate processes or close browser tabs.
+
+The resident owner signals changes to the Windows tray for the same user
+and data directory. The signal carries no data. A short-lived helper reads
+the authenticated summary after a burst of changes. Older owners can miss
+notifications. Use **刷新状态** to check again. An open menu shows a snapshot.
+A service switch requires a known state and the same host generation.
+The menu omits unavailable views and services.
 
 ## Workbench settings
 
@@ -77,8 +87,15 @@ WebView2 profile with a local debugging port and a loopback model fixture.
 
 ```bat
 cl.exe /nologo /std:c++17 /utf-8 /EHsc /MT /W4 /DUNICODE /D_UNICODE test\native\tray-driver.cpp /Fo:dist\tray\driver.obj /link /OUT:dist\tray\driver.exe User32.lib
+dist\tray\driver.exe samples dist\tray\samples.png
+node test/native/tray-status-windows.mjs
 node test/native/tray-lifecycle-windows.mjs
 ```
+
+The status probe needs no desktop build. Optionally pass screen coordinates
+as separate arguments, e.g. `1000,700 4400,800` for a suitable two-monitor
+layout. This saves just the test menu at each point.
+See the [status, DPI and resource measurements](../docs/plan/0.1.x/evidence/tray-status-0.1.x.md).
 
 The smaller `node scripts/tray.mjs --smoke --data-dir "<fresh directory>"`
 checks just icon registration/removal. [Results and gaps](../docs/plan/0.1.x/evidence/tray-lifecycle-0.1.x.md)

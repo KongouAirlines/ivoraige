@@ -71,7 +71,7 @@ Windows owner IPC 还需要内置 Windows PowerShell 5.1 与 .NET Framework，�
 
 Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。在首页选择文件后，先选已有项目再确认，导入由宿主在后台继续处理。主题和水纹在**设置 → 外观**。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
-[Windows 托盘预览](tray/README.md) 需要单独编译。普通图形启动优先打开已配置的桌面工作台，否则打开已构建的 WebUI。只要图标可执行 `node scripts/tray.mjs --tray-only --no-host`，不拉起后台和渲染进程。登录自启默认关闭。「启动」中单选启动界面，「窗口与退出」单独设置关窗行为。
+[Windows 托盘预览](tray/README.md) 需要单独编译。普通图形启动优先打开已配置的桌面工作台，否则打开已构建的 WebUI。只要图标可执行 `node scripts/tray.mjs --tray-only --no-host`，不拉起后台和渲染进程。悬停查看运行和排队数量、HTTP MCP 状态与上次检查时间。蓝色时钟表示忙碌，红色菱形表示异常。登录自启默认关闭。「启动」中单选启动界面，「窗口与退出」单独设置关窗行为。
 
 同一数据目录的 Windows 托盘运行时，可在已配对工作台的「设置 → 常规」中调整启动和关窗行为。
 
