@@ -125,6 +125,19 @@ export async function attachHost(options) {
   return facade((await discover(options)).client)
 }
 
+// The resident publishes its transport before the chosen HTTP entry binds.
+// A racing launcher may wait briefly for that entry, but never changes owner.
+export async function residentHttp(client, { signal, timeoutMs = 2000 } = {}) {
+  const deadline = performance.now() + timeoutMs
+  while (true) {
+    const remaining = Math.ceil(deadline - performance.now())
+    if (remaining <= 0) throw fail('CONFLICT', 'owner-http-unavailable')
+    const info = await client.request('transportInfo', {}, { signal, timeoutMs: remaining })
+    if (info?.url) return info
+    await delay(Math.min(50, remaining), undefined, { signal })
+  }
+}
+
 // An absent discovery record is a snapshot, never authority to write or to
 // activate an update. Unknown or inaccessible owners must remain distinct.
 export async function observeHost(options) {
@@ -171,7 +184,7 @@ async function releasedAfterExit({ candidate, client, registryRoot, signal, rema
 
 // Issue exactly one exit. A lost acceptance remains an unknown request
 // outcome. After acceptance, failed observation can only return unknown.
-export async function exitAndObserve({ store, registryRoot, expectedGeneration, budgetMs = 15_000,
+export async function exitAndObserve({ store, registryRoot, expectedGeneration, expectedDomain, expectedPid, budgetMs = 15_000,
   timeoutMs = budgetMs + 5000, signal } = {}) {
   if (!Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > 120_000 ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
@@ -181,7 +194,9 @@ export async function exitAndObserve({ store, registryRoot, expectedGeneration, 
   const { candidate, client } = await discover({ store, registryRoot, signal, timeoutMs: Math.min(timeoutMs, 5000) })
   let processWatch
   try {
-    if (expectedGeneration !== undefined && expectedGeneration !== client.generation)
+    if ((expectedGeneration !== undefined && expectedGeneration !== client.generation) ||
+        (expectedDomain !== undefined && expectedDomain !== client.attached.dataDomainRef) ||
+        (expectedPid !== undefined && expectedPid !== client.attached.ownerProcess?.pid))
       throw fail('CONFLICT', 'stale-generation')
     if (!remaining()) throw fail('CONFLICT', 'owner-unreachable')
     processWatch = watchHostProcess(client.attached.ownerProcess)

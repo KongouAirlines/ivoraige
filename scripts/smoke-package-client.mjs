@@ -16,9 +16,12 @@ try {
     assert.equal(attached.reused, true)
     grant = await attached.client.request('ownerBootstrap')
     assert.equal(grant.origin, origin)
+    assert.equal(grant.generation, attached.generation)
+    assert.equal(grant.dataDomainRef, attached.dataDomainRef)
     assert.ok(/^[A-Za-z0-9_-]{43}$/.test(grant.credential))
   } finally { await attached.dispose() }
-  process.stdout.write(grant.credential)
+  process.stdout.write(JSON.stringify({ generation: grant.generation, dataDomainRef: grant.dataDomainRef,
+    credential: grant.credential }))
 } catch (error) {
   console.error('Packaged host bootstrap failed', error.details?.reason ?? error.code ?? 'unknown')
   process.exitCode = 1

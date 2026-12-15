@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { x as extractTar } from 'tar'
 import { fileURLToPath } from 'node:url'
-import { spawnSync } from 'node:child_process'
+import { spawnSync, execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { startServer, stopLiveServers } from './smoke-package-process.mjs'
 import assert from 'node:assert/strict'
 import { validatePackagedLinks } from './release-docs.mjs'
@@ -56,11 +57,13 @@ async function pairOwner(cli, store, settingsDir, origin) {
   const result = spawnSync(process.execPath,
     [join(root, 'scripts/smoke-package-client.mjs'), cli, store, settingsDir, origin],
     { windowsHide: true, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] })
-  if (result.status !== 0 || !/^[A-Za-z0-9_-]{43}$/.test(result.stdout))
+  if (result.status !== 0)
     throw new Error(`Package client bootstrap failed (${result.error?.code ?? result.status}): ${result.stderr}`)
+  const { generation, dataDomainRef, credential } = JSON.parse(result.stdout)
+  assert.ok(/^[A-Za-z0-9_-]{43}$/.test(credential))
   const response = await request(new URL('/api/host/session', origin), {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ credential: result.stdout }), redirect: 'error',
+    body: JSON.stringify({ credential }), redirect: 'error',
   })
   if (!response.ok) throw new Error(`Packaged owner pairing failed (${response.status})`)
   const cookie = response.headers.get('set-cookie')?.split(';')[0]
@@ -74,7 +77,19 @@ async function pairOwner(cli, store, settingsDir, origin) {
   const nextCsrfToken = (await refreshed.json()).csrfToken
   assert.match(nextCsrfToken, /^[A-Za-z0-9_-]{43}$/)
   assert.notEqual(nextCsrfToken, csrfToken)
-  return { origin, cookie, csrfToken: nextCsrfToken }
+  return { origin, cookie, csrfToken: nextCsrfToken, generation, dataDomainRef }
+}
+
+async function stopPackagedOwner(cli, store, owner) {
+  // Keep this parent asynchronous so POSIX can reap the owned server.
+  const { stdout } = await promisify(execFile)(process.execPath,
+    [cli, 'host', 'exit', '--wait', '--json', '--store', store, '--expected-generation', owner.generation],
+    { windowsHide: true, timeout: 30_000 })
+  const stopped = JSON.parse(stdout)
+  assert.equal(stopped.accepted, true)
+  assert.deepEqual(stopped.exitObservation, { generation: owner.generation, dataDomainRef: owner.dataDomainRef,
+    operationId: stopped.operationId, processExited: true, ownerReleased: true,
+    observation: 'stopped', cleanupOutcome: 'confirmed' })
 }
 
 function ownerFetch(owner, method, path, body) {
@@ -278,6 +293,7 @@ try {
     }
     const markdown = task.artifacts.find(item => item.format === 'md')
     assert.match(originalArtifacts.get(markdown.id).toString('utf8'), /译文/)
+    await stopPackagedOwner(cli, store, owner)
   } finally { await server.close() }
   // Preserve the complete isolated user directory after the server releases SQLite.
   const backup = join(work, 'user-data-backup')
@@ -314,6 +330,7 @@ try {
       assert.equal(response.status, 200)
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), originalArtifacts.get(artifact.id))
     }
+    await stopPackagedOwner(replacementCli, store, owner)
   } finally { await server.close() }
   console.log(`Verified ${packed[0].filename} (${files.size} files), parsing, offline reinstall, saved settings, frozen exports, MCP and static UI`)
 } finally {

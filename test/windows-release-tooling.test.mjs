@@ -86,8 +86,12 @@ test('Sandbox runner extracts a ZIP, forwards paths and retains smoke evidence o
     import { join } from 'node:path'
     const [packageDirectory, work, manifest, fixture] = process.argv.slice(2)
     assert.equal(process.cwd(), packageDirectory)
-    assert.equal(await readFile(manifest, 'utf8'), '{}')
-    assert.equal(await readFile(fixture, 'utf8'), 'original fixture bytes')
+    if (work.endsWith('core success')) {
+      assert.deepEqual(process.argv.slice(2), [packageDirectory, work])
+    } else {
+      assert.equal(await readFile(manifest, 'utf8'), '{}')
+      assert.equal(await readFile(fixture, 'utf8'), 'original fixture bytes')
+    }
     const passed = work.endsWith('success')
     const evidence = { passed, checks: [{ name: 'fixture-check' }] }
     if (!passed) evidence.error = { message: 'fixture failure' }
@@ -99,22 +103,24 @@ test('Sandbox runner extracts a ZIP, forwards paths and retains smoke evidence o
     console.error('stderr output')
     process.exitCode = passed ? 0 : 7
   `)
-  for (const { label, passed, smokeExitCode } of [
+  for (const { label, passed, smokeExitCode, coreOnly } of [
     { label: 'success', passed: true, smokeExitCode: 0 },
     { label: 'failure', passed: false, smokeExitCode: 7 },
+    { label: 'core success', passed: true, smokeExitCode: 0, coreOnly: true },
   ]) {
     const results = join(root, `results ${label}`)
     const pkg = join(root, `package ${label}`)
     const work = join(root, `work ${label}`)
-    const result = invoke(join(scripts, 'run-sandbox-acceptance.mjs'), [
-      '--input-dir', input, '--results-dir', results, '--package-dir', pkg, '--work-dir', work,
-    ], root)
+    const args = ['--input-dir', input, '--results-dir', results, '--package-dir', pkg, '--work-dir', work]
+    if (coreOnly) args.push('--core-only')
+    const result = invoke(join(scripts, 'run-sandbox-acceptance.mjs'), args, root)
     assert.equal(result.status, passed ? 0 : 1, result.stderr)
     const read = name => readFile(join(results, name), 'utf8')
     const report = JSON.parse(await read('report.json'))
     const environment = JSON.parse(await read('environment.json'))
     assert.equal(environment.bootstrapNode.version, process.version)
     assert.ok(environment.powershell || environment.toolQueryError)
+    assert.equal(report.scope, coreOnly ? 'core-only' : 'core-and-pdf')
     assert.equal(report.passed, passed)
     assert.equal(report.failedAtStage, passed ? null : 'running-smoke')
     assert.equal(report.smokeExitCode, smokeExitCode)
@@ -138,29 +144,40 @@ test('Sandbox runner preflights and loads the real smoke script from isolated in
   const runner = join(input, 'run-sandbox-acceptance.mjs')
   await mkdir(input)
   await writeFixtureZip(root, input)
-  await writeFile(manifest, '{}')
   await copyFile(join(scripts, 'smoke-distribution.mjs'), smoke)
   await copyFile(join(scripts, 'run-sandbox-acceptance.mjs'), runner)
 
-  const direct = invoke(smoke, [packageDirectory, work, manifest], root)
+  const direct = invoke(smoke, [packageDirectory, work], root)
   assert.equal(direct.status, 1)
   assert.match(direct.stderr, /ERR_MODULE_NOT_FOUND/)
   assert.match(direct.stderr, /smoke-package-process\.mjs/)
 
   const args = ['--input-dir', input, '--package-dir', packageDirectory, '--work-dir', work]
   const missingResults = join(root, 'missing results')
-  const missing = invoke(runner, [...args, '--results-dir', missingResults], root)
+  const missing = invoke(runner, [...args, '--results-dir', missingResults, '--core-only'], root)
   assert.equal(missing.status, 1, missing.stderr)
   const missingReport = JSON.parse(await readFile(join(missingResults, 'report.json'), 'utf8'))
   assert.equal(missingReport.failedAtStage, 'locating-package')
+  assert.equal(missingReport.scope, 'core-only')
   assert.equal(missingReport.smokeExitCode, -1)
   assert.equal(missingReport.error, `Missing ${join(input, 'smoke-package-process.mjs')}`)
 
   await copyFile(join(scripts, 'smoke-package-process.mjs'), join(input, 'smoke-package-process.mjs'))
+
+  const defaultResults = join(root, 'default results')
+  const required = invoke(runner, [...args, '--results-dir', defaultResults], root)
+  assert.equal(required.status, 1, required.stderr)
+  const requiredReport = JSON.parse(await readFile(join(defaultResults, 'report.json'), 'utf8'))
+  assert.equal(requiredReport.scope, 'core-and-pdf')
+  assert.equal(requiredReport.failedAtStage, 'locating-package')
+  assert.equal(requiredReport.smokeExitCode, -1)
+  assert.equal(requiredReport.error, `Missing ${manifest}`)
+
   const completeResults = join(root, 'complete results')
-  const complete = invoke(runner, [...args, '--results-dir', completeResults], root)
+  const complete = invoke(runner, [...args, '--results-dir', completeResults, '--core-only'], root)
   assert.equal(complete.status, 1, complete.stderr)
   const completeReport = JSON.parse(await readFile(join(completeResults, 'report.json'), 'utf8'))
+  assert.equal(completeReport.scope, 'core-only')
   assert.equal(completeReport.failedAtStage, 'running-smoke')
   assert.equal(completeReport.smokeExitCode, 1)
   // The fixture ZIP only contains Node, so the real smoke stops at its first

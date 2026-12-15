@@ -29,17 +29,21 @@ node scripts/build-pdf-component.mjs
 
 ### Windows Sandbox 验收
 
-准备专用输入目录，放入基础 ZIP、组件清单与两个组件归档。将同一源码提交的 `scripts/run-sandbox-acceptance.mjs`、`scripts/smoke-distribution.mjs` 和 `scripts/smoke-package-process.mjs` 一起复制到输入目录根下。其中 `smoke-package-process.mjs` 是 smoke 脚本的本地导入依赖。另将 ZIP 中已核对官方 SHA-256 的 `runtime/node.exe` 复制为输入目录根下的 `node.exe`，用于在解包前启动验收脚本。可放入原创 `fixture.pdf`，缺省使用脚本生成的单页样本。只读映射输入目录到沙盒 `C:\Input`，将独立的空结果目录可写映射到 `C:\Results`，并在 Sandbox 配置中关闭网络。不要映射账户配置或整个源码工作区。
+准备专用输入目录，放入基础 ZIP。将同一源码提交的 `scripts/run-sandbox-acceptance.mjs`、`scripts/smoke-distribution.mjs` 和 `scripts/smoke-package-process.mjs` 一起复制到输入目录根下。其中 `smoke-package-process.mjs` 是 smoke 脚本的本地导入依赖。另将 ZIP 中已核对官方 SHA-256 的 `runtime/node.exe` 复制为输入目录根下的 `node.exe`，用于在解包前启动验收脚本。只读映射输入目录到沙盒 `C:\Input`，将独立的空结果目录可写映射到 `C:\Results`，并在 Sandbox 配置中关闭网络。不要映射账户配置或整个源码工作区。
 
-使用以下沙盒 `LogonCommand`。脚本通过 Windows 自带的 `tar.exe` 解压到 `C:\Package`，核对解出的 Node 与输入目录中的副本一致后使用包内 Node 执行 smoke。数据写入 `C:\Acceptance`。每轮使用新沙盒。
+默认验收基础包和 PDF 组件。请在输入目录放入 `components-manifest.json` 及清单对应的两个归档；缺清单会在解包前报错。可选放入原创 `fixture.pdf`，缺省使用脚本生成的单页样本。使用以下沙盒 `LogonCommand`。
 
 ```cmd
 C:\Input\node.exe C:\Input\run-sandbox-acceptance.mjs
 ```
 
+单独验收基础包时显式追加 `--core-only`。这轮可只准备基础 ZIP、Node 引导副本和三个脚本。PDF 清单、归档和样本在这个模式下不参与验收。
+
+脚本通过 Windows 自带的 `tar.exe` 解压到 `C:\Package`，核对解出的 Node 与输入目录中的副本一致后使用包内 Node 执行 smoke。数据写入 `C:\Acceptance`。每轮使用新沙盒。
+
 验收无 PowerShell 的发行环境时，使用确认未装 PowerShell 5.1 和 7 的 Windows 沙盒或虚拟机，以普通用户运行，并在命令后加 `--require-no-powershell`。用 `--input-dir` 和 `--results-dir` 指定挂载目录。普通用户可用 `--package-dir "%TEMP%\ivoraige-package" --work-dir "%TEMP%\ivoraige-acceptance"` 把解包和工作目录移到可写位置。两目录在本轮开始前均须不存在。脚本记录 PATH 和标准安装位置的检查结果，镜像配置另行留证。
 
-`C:\Results` 自动回传阶段进度 `report.json`、`environment.json`、分离的 stdout／stderr、退出码、`evidence.json` 和已下载的产物。失败时也会回传已有证据。`report.json` 的 `passed` 为真且进程退出码为零表示这轮通过。脚本进程被强制终止时可能仅有未完成的进度记录。基础 smoke 的 `cleanVmAcceptance: false` 是其默认环境标签，是否为真实沙盒须结合运行环境记录确认。
+`C:\Results` 自动回传阶段进度 `report.json`、`environment.json`、分离的 stdout／stderr、退出码、`evidence.json` 和已下载的产物。失败时也会回传已有证据。`report.json` 的 `scope` 为 `core-and-pdf` 或 `core-only`。`passed` 为真且进程退出码为零表示所记录的范围通过。脚本进程被强制终止时可能仅有未完成的进度记录。基础 smoke 的 `cleanVmAcceptance: false` 是其默认环境标签，是否为真实沙盒须结合运行环境记录确认。
 
 ## 发布前的文档核对
 

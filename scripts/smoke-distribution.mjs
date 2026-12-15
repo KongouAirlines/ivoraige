@@ -148,29 +148,30 @@ const ownerControl = String.raw`
 
   const [modulePath, dataDir, pid, action, generation, dataDomainRef, budget] = process.argv.slice(1)
   try {
-    const { attachHost, hostConfigBinding } = await import(pathToFileURL(modulePath).href)
+    const { attachHost, hostConfigBinding, exitAndObserve } = await import(pathToFileURL(modulePath).href)
     const store = join(dataDir, 'store.sqlite')
-    const binding = await hostConfigBinding({ store, settingsDir: join(dataDir, 'settings'),
-      components: { directory: join(dataDir, 'components') } })
-    const attached = await attachHost({ store, binding })
-    try {
-      const state = attached.attached.state
-      if (attached.attached.ownerProcess?.pid !== Number(pid) ||
-          state.lifetime !== 'resident' || state.storeOwnership !== 'held')
-        throw new Error('Discovery did not identify the owned launcher')
-      if (action === 'bootstrap') {
-        if (state.state !== 'ready') throw new Error('Owner is not ready')
-        const grant = await attached.client.request('ownerBootstrap')
-        if (grant.generation !== attached.generation || grant.dataDomainRef !== attached.dataDomainRef)
-          throw new Error('Incorrect bootstrap identity')
-        process.stdout.write(JSON.stringify(grant))
-      } else if (action === 'exit') {
-        if (generation !== attached.generation || dataDomainRef !== attached.dataDomainRef)
-          throw new Error('Owner identity changed before exit')
-        const result = await attached.client.request('exit', { budgetMs: Number(budget) })
-        process.stdout.write(JSON.stringify(result))
-      } else throw new Error('Unknown smoke control action')
-    } finally { await attached.dispose() }
+    if (action === 'exit') {
+      const result = await exitAndObserve({ store, budgetMs: Number(budget),
+        expectedGeneration: generation, expectedDomain: dataDomainRef, expectedPid: Number(pid) })
+      process.stdout.write(JSON.stringify(result))
+    } else {
+      const binding = await hostConfigBinding({ store, settingsDir: join(dataDir, 'settings'),
+        components: { directory: join(dataDir, 'components') } })
+      const attached = await attachHost({ store, binding })
+      try {
+        const state = attached.attached.state
+        if (attached.attached.ownerProcess?.pid !== Number(pid) ||
+            state.lifetime !== 'resident' || state.storeOwnership !== 'held')
+          throw new Error('Discovery did not identify the owned launcher')
+        if (action === 'bootstrap') {
+          if (state.state !== 'ready') throw new Error('Owner is not ready')
+          const grant = await attached.client.request('ownerBootstrap')
+          if (grant.generation !== attached.generation || grant.dataDomainRef !== attached.dataDomainRef)
+            throw new Error('Incorrect bootstrap identity')
+          process.stdout.write(JSON.stringify(grant))
+        } else throw new Error('Unknown smoke control action')
+      } finally { await attached.dispose() }
+    }
   } catch (error) {
     process.stderr.write((error.details?.reason ?? error.message) + '\n')
     process.exitCode = 1
@@ -178,7 +179,7 @@ const ownerControl = String.raw`
 `
 
 async function control(owner, action, ...args) {
-  const modulePath = join(owner.installation, 'app', 'src', 'host-bootstrap.mjs')
+  const modulePath = join(owner.installation, 'app', 'src', 'host-client.mjs')
   const run = command(owner.installation, owner.dataDir, ['--input-type=module', '--eval', ownerControl,
     '--', modulePath, owner.dataDir, String(owner.launcher.child.pid), action, ...args])
   const result = await bounded(run.closed, launchTimeoutMs, 'Packaged control ' + action)
@@ -252,11 +253,14 @@ async function stopOwner(owner) {
     assert.equal(accepted.accepted, true, 'Packaged owner did not accept exit')
     assert.equal(accepted.generation, owner.generation)
     assert.match(accepted.operationId, /^[a-f0-9-]{36}$/)
+    assert.deepEqual(accepted.exitObservation, { dataDomainRef: owner.dataDomainRef, generation: owner.generation,
+      operationId: accepted.operationId, processExited: true, ownerReleased: true,
+      observation: 'stopped', cleanupOutcome: 'confirmed' })
     const exit = await bounded(owner.launcher.closed, exitBudgetMs + 5_000, 'Packaged launcher exit')
     assertNormalExit(owner.launcher, exit, 'Packaged launcher')
     liveOwners.delete(owner)
     check('owner-exited', { dataDomainRef: owner.dataDomainRef, generation: owner.generation,
-      operationId: accepted.operationId, pid: owner.launcher.child.pid, exitCode: exit.code })
+      operationId: accepted.operationId, cleanup: accepted.exitObservation.cleanupOutcome, pid: owner.launcher.child.pid, exitCode: exit.code })
   })()
   await owner.stop
 }

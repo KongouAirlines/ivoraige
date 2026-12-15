@@ -379,7 +379,28 @@ function checkRecord(record, meta, identity, binding) {
   if (record.ownerConfigBinding !== binding) throw fail('CONFLICT', 'owner-config-mismatch')
 }
 
-// Protected read only: used before opening a busy store to locate its owner IPC.
+// Read each pending intent once, including migration sources. Do not inspect
+// document data or call an API that can create the registry or store.
+async function registeredStore(directory, path) {
+  if (!directory) return null
+  const registry = await readRegistry(directory)
+  const target = intentName(path)
+  for (const name of await readdir(directory)) {
+    if (name !== INTENT && !/^domain-intent-[a-f0-9]{64}\.json$/.test(name)) continue
+    const pending = await parseIntent(await privateRead(join(directory, name)), name === INTENT)
+    if (!pending) continue
+    if (name === target && pending.record.canonicalStore !== path)
+      throw fail('PRECONDITION_FAILED', 'registry-corrupt')
+    if (pending.record.canonicalStore === path || pending.mode === 'migrate' && pending.source?.canonicalStore === path)
+      throw fail('CONFLICT', 'registry-intent-pending')
+  }
+  const record = findByStore(registry, path)
+  if (!record) return null
+  const identity = await fileIdentity(path)
+  if (!sameIdentity(record.fileIdentity, identity)) throw fail('CONFLICT', 'domain-registration-mismatch')
+  return { record, identity }
+}
+
 // Observation never takes a SQLite lease or opens a DSH context. The caller
 // must verify the registration with the live generation before using it.
 export async function readHostCandidate({ store, registryRoot } = {}) {
@@ -392,23 +413,12 @@ export async function readHostCandidate({ store, registryRoot } = {}) {
     throw error
   }
   const directory = await secureDirectory(registryRoot, false)
-  if (!directory) return null
-  const read = async () => {
-    const registry = await readRegistry(directory)
-    if (await readIntent(directory, path)) throw fail('CONFLICT', 'registry-intent-pending')
-    await assertSourceNotMigrating(directory, path)
-    const record = findByStore(registry, path)
-    if (!record) return null
-    const identity = await fileIdentity(path)
-    if (!sameIdentity(record.fileIdentity, identity)) throw fail('CONFLICT', 'domain-registration-mismatch')
-    return { record, identity }
-  }
-  const before = await read()
+  const before = await registeredStore(directory, path)
   if (!before) return null
   return { directory, record: before.record, async confirm() {
     if (await canonicalStorePath(store) !== path) throw fail('CONFLICT', 'domain-registration-mismatch')
     await assertPrivateDirectory(directory)
-    const after = await read()
+    const after = await registeredStore(directory, path)
     if (!after || !sameRecord(before.record, after.record) || !sameIdentity(before.identity, after.identity))
       throw fail('CONFLICT', 'domain-registration-mismatch')
   } }
@@ -417,13 +427,10 @@ export async function readHostCandidate({ store, registryRoot } = {}) {
 export async function findHostDomain({ store, registryRoot, verifyOwner } = {}) {
   const path = await canonicalStorePath(store)
   const dir = await secureDirectory(registryRoot, false)
-  const registry = await readRegistry(dir)
-  if (await readIntent(dir, path)) throw fail('CONFLICT', 'registry-intent-pending')
-  await assertSourceNotMigrating(dir, path)
-  const found = findByStore(registry, path) ?? null
+  const match = await registeredStore(dir, path)
+  const found = match?.record ?? null
   if (found) {
-    const observedIdentity = await fileIdentity(path)
-    if (!sameIdentity(found.fileIdentity, observedIdentity)) throw fail('CONFLICT', 'domain-registration-mismatch')
+    const observedIdentity = match.identity
     // Older registrations did not record creation time. Windows can also
     // retain a deleted path's creation time when that path is quickly
     // recreated. In either case, verify the DSH registration before attach.

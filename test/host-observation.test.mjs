@@ -61,6 +61,10 @@ test('real launch and CLI observe one generation without DSH or SQLite and prove
   { timeout: 60_000 }, async t => {
     const f = await fixture(t)
     assert.deepEqual((await f.cli('observe')).observation, { status: 'absent' })
+    const wrapper = await execute(process.execPath, ['--import', './test/fixtures/host-observation-guard.mjs',
+      'src/launch.mjs', 'host', 'observe', '--store', f.store, '--json'],
+    { cwd: root, env: { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: f.registryRoot }, timeout: 15_000, windowsHide: true })
+    assert.deepEqual(JSON.parse(wrapper.stdout).observation, { status: 'absent' })
     assert.deepEqual(await readdir(f.directory), [])
     await mkdir(dirname(f.store))
     assert.deepEqual((await f.cli('observe')).observation, { status: 'absent' })
@@ -148,3 +152,66 @@ test('one discovery deadline cancels pending proof and cannot publish a late suc
   gate.resolve('ignored')
   await delay(0)
 })
+
+test('a live temporary writer stays exclusive and a crashed temporary marker does not block explicit restart', async t => {
+  const f = await fixture(t)
+  await mkdir(dirname(f.store))
+  const options = { store: f.store, registryRoot: f.registryRoot }
+  const writer = await createApp(options)
+  try {
+    await assert.rejects(startHost(options), { details: { reason: 'temporary-owner' } })
+    await assert.rejects(acquireStoreLock(f.store), { code: 'CONFLICT' })
+  } finally { await writer.dispose() }
+  await execute(process.execPath, ['--input-type=module', '--eval', `
+    import { createApp } from './src/app.mjs'
+    await createApp(JSON.parse(process.argv[1]))
+    process.exit(0)
+  `, JSON.stringify(options)], { cwd: root, timeout: 30_000, windowsHide: true })
+  assert.deepEqual(await observeHost(f), { status: 'temporary' })
+  const replacement = await startHost(options)
+  try {
+    assert.equal(replacement.reused, false)
+    assert.equal((await observeHost(f)).generation, replacement.generation)
+  } finally { await replacement.dispose() }
+})
+
+test('a verified replacement can own the same store while the previous process finishes exiting',
+  { timeout: 60_000 }, async t => {
+    const f = await fixture(t)
+    await mkdir(dirname(f.store))
+    const options = { store: f.store, registryRoot: f.registryRoot }
+    const child = spawn(process.execPath, ['--input-type=module', '--eval', `
+      import { startHost } from './src/app.mjs'
+      const app = await startHost(JSON.parse(process.argv[1]))
+      process.stdout.write(app.generation + '\\n')
+      await app.host.whenClosed
+      process.stdout.write('released\\n')
+      await new Promise(done => process.stdin.once('data', done))
+      process.stdin.destroy()
+    `, JSON.stringify(options)], { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const lines = createInterface({ input: child.stdout })
+    const exited = once(child, 'exit')
+    const nextLine = () => Promise.race([once(lines, 'line', { signal: t.signal }).then(([line]) => line),
+      exited.then(() => { throw new Error('Controlled owner disappeared early') })])
+    let next
+    try {
+      const generation = await nextLine()
+      const released = nextLine()
+      const pending = exitAndObserve({ ...options, expectedGeneration: generation })
+      await Promise.race([released.then(line => assert.equal(line, 'released')),
+        pending.then(() => { throw new Error('Process exit reported before the process was released') })])
+      next = await startHost(options)
+      assert.notEqual(next.generation, generation)
+      child.stdin.end('exit')
+      assert.deepEqual(await exited, [0, null])
+      const result = await pending
+      assert.equal(result.generation, generation)
+      assert.equal(result.exitObservation.cleanupOutcome, 'confirmed')
+      assert.equal(result.exitObservation.observation, 'stopped')
+      assert.deepEqual(await observeHost(options), { status: 'ready', generation: next.generation })
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill()
+      await exited
+      await next?.dispose()
+    }
+  })

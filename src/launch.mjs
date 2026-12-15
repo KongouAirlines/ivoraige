@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { mkdir, realpath, unlink, rmdir, readdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
@@ -6,8 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { defaultDataDirectory } from './data-directory.mjs'
 import { KernelError } from './errors.mjs'
 import { isSea } from 'node:sea'
-import { startHost } from './app.mjs'
-import { serve } from './http.mjs'
+import { residentHttp } from './host-client.mjs'
 import { runCli } from './cli.mjs'
 import { assertPrivateDirectory, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
 
@@ -57,7 +55,8 @@ export async function createBrowserPairingPage(dataDir, url, credential) {
   }
 }
 
-export function openBrowser(url) {
+export async function openBrowser(url) {
+  const { spawn } = await import('node:child_process')
   // Only a private local file URL reaches the platform opener.
   const [command, args] = process.platform === 'win32'
     ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
@@ -78,6 +77,7 @@ export async function launch({ dataDir = defaultDataDirectory(), open = true, po
   } : undefined } = {}) {
   await mkdir(dataDir, { recursive: true })
   dataDir = await realpath(dataDir)
+  const { startHost } = await import('./app.mjs')
   const app = await startHost({ store: join(dataDir, 'store.sqlite'), settingsDir: join(dataDir, 'settings'),
     components: { directory: join(dataDir, 'components'), ...components }, registryRoot, pdfTools },
     { useResidentConfig: typeof pairWindow === 'function' && !Object.keys(components).length })
@@ -85,10 +85,11 @@ export async function launch({ dataDir = defaultDataDirectory(), open = true, po
   try {
     let url
     if (app.reused) {
-      const info = await app.client.request('transportInfo')
+      const info = await residentHttp(app.client)
       if (!info.url) throw new KernelError('CONFLICT', 'The owner has no browser entry', { reason: 'owner-http-unavailable' })
       url = info.url
     } else {
+      const { serve } = await import('./http.mjs')
       const server = await serve(app, { port, staticDir: join(appRoot, 'dist', 'web'), mcp: false })
       url = server.url
     }

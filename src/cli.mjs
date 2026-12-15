@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { defaultDataDirectory } from './data-directory.mjs'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
-import { attachHost, exitAndObserve, hostConfigBinding, observeHost, persistentHostBinding } from './host-client.mjs'
+import { attachHost, exitAndObserve, hostConfigBinding, observeHost, persistentHostBinding, residentHttp } from './host-client.mjs'
 import { inspectHostDomain, recoverHostDomain } from './host-domain.mjs'
 import { serialize, errorEnvelope } from './protocol-envelope.mjs'
 import { KernelError } from './errors.mjs'
@@ -300,7 +300,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       const { startHost } = await import('./app.mjs')
       app = await startHost(await localOptions())
       if (app.reused) {
-        const info = await app.client.request('transportInfo')
+        const info = await residentHttp(app.client, { signal: requestSignal })
         if (!info.url) throw new KernelError('CONFLICT', 'Resident owner has no HTTP view', { reason: 'owner-http-unavailable' })
         stdout.write(`${info.url}\n`)
         return 0

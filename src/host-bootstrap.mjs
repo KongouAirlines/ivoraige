@@ -50,7 +50,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     catch (error) {
       // A crashed one-shot command can leave a marker. Only the real store
       // lease, acquired below, can distinguish it from a live temporary writer.
-      if (!['owner-absent', 'owner-unreachable', 'temporary-owner'].includes(error.details?.reason) &&
+      if (!['owner-absent', 'owner-unreachable', 'temporary-owner', 'registry-intent-pending'].includes(error.details?.reason) &&
           !['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error
     }
   }
@@ -68,10 +68,12 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     const deadline = performance.now() + 5000
     while (performance.now() < deadline) {
       await new Promise(done => setTimeout(done, 50))
-      try { return await attachHost(attachment) }
+      const timeoutMs = Math.ceil(deadline - performance.now())
+      if (timeoutMs <= 0) break
+      try { return await attachHost({ ...attachment, timeoutMs }) }
       catch (cause) {
         if (cause.details?.reason === 'temporary-owner' || cause.details?.reason === 'owner-config-mismatch') throw cause
-        if (!['owner-absent', 'owner-unreachable'].includes(cause.details?.reason) &&
+        if (!['owner-absent', 'owner-unreachable', 'registry-intent-pending'].includes(cause.details?.reason) &&
             !['ENOENT', 'ECONNREFUSED'].includes(cause.code)) throw cause
       }
     }

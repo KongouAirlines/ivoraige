@@ -631,6 +631,13 @@ export async function connectHostTransport({ directory, dataDomainRef, expectedR
     attached.generation !== record.generation || attached.dataDomainRef !== dataDomainRef ||
     attached.state?.generation !== record.generation || attached.state?.dataDomainRef !== dataDomainRef ||
     attached.state?.storeOwnership !== 'held') throw fail('CONFLICT', 'owner-unreachable')
+  if (expectedRegistrationId !== undefined) {
+    // An owner can release and be replaced during a delayed attach. A stale
+    // reply must not be published as the current generation.
+    const current = await readRecord(directory, dataDomainRef)
+    if (current.generation !== record.generation || current.address !== record.address ||
+        current.lifetime !== record.lifetime) throw fail('CONFLICT', 'owner-unreachable')
+  }
   async function requestExit({ budgetMs, signal, timeoutMs }) {
     if (attached.exitObservation !== 1 || !id.safeParse(attached.ownerProcess?.nonce).success)
       throw fail('PRECONDITION_FAILED', 'exit-observation-unavailable')

@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module'
 registerHooks({
   resolve(specifier, context, next) {
     if (['node:sqlite', 'node:child_process'].includes(specifier) ||
-        /\/(?:dsh|app|http|launch)\.mjs$/.test(specifier))
+        /\/(?:dsh|app|http)\.mjs$/.test(specifier))
       throw new Error('Unexpected observation dependency: ' + specifier)
     return next(specifier, context)
   },

@@ -72,7 +72,7 @@ bootstrap 只取得一次 store lease，并将它交给同一长寿命 host 组�
 
 `start` 与 `attach` 都须核对域登记、实际 store/owner 配置和已认证握手。锁忙且握手不可核实时返回 `CONFLICT/owner-unreachable`，不删除锁或发现记录。start 竞争失败者释放登记锁后有界等待、重查；等待耗尽返回冲突。`attach` 没有已验证 owner 且锁空闲时为 NOT_FOUND。
 
-只有握手中的 storeOwnership=held 才可作为当前 owner 返回。对活跃库附加不能为核对元数据反复整库备份；Windows/旧登记需额外核对时，优先在取得独占 store lease 后读元数据，否则通过受信本机握手核对 `registrationId` 与域 ID，前后重验文件身份。未提供或不匹配的登记证明必须拒绝，三端验证预算均为 5 秒；超时不返回未经验证的候选。OwnerIPC attach 响应可增加 `registrationId`，生产 owner 提供它，严格附加客户端必须核对；只带旧握手形状的 owner 在需要该证明时安全拒绝。业务并发上限须低于总连接上限，为管理查询/退出预留容量；未完成握手同样有界等待。released 的旧 generation 只接受原操作的查询/最终清理，不签发 ownerBootstrap/新会话、不接业务、不代新 host 执行动作；unknown 保持诊断阻塞。新控制器在取得已释放的锁后可创建下一 generation，旧地址还存活不能阻止或冒充新 owner；整个核验同时受 generation 和实际锁结果约束。
+只有握手中的 storeOwnership=held 才可作为当前 owner 返回。对活跃库附加不能为核对元数据反复整库备份；只读发现和附加使用同一次受信本机握手核对 `registrationId`、域 ID 和 generation，前后重验文件身份、登记与迁移意图。此路径不创建目录、SQLite 锁文件或数据库，也不加载 DSH。显式诊断和恢复仍可在取得独占 store lease 后核对持久元数据。未提供或不匹配的登记证明必须拒绝，三端验证预算均为 5 秒；超时不返回未经验证的候选。OwnerIPC attach 响应可增加 `registrationId`，生产 owner 提供它，严格附加客户端必须核对；只带旧握手形状的 owner 在需要该证明时安全拒绝。业务并发上限须低于总连接上限，为管理查询/退出预留容量；未完成握手同样有界等待。released 的旧 generation 只接受原操作的查询/最终清理，不签发 ownerBootstrap/新会话、不接业务、不代新 host 执行动作；unknown 保持诊断阻塞。新控制器在取得已释放的锁后可创建下一 generation，旧地址还存活不能阻止或冒充新 owner；整个核验同时受 generation 和实际锁结果约束。
 
 最小传输候选：POSIX 使用用户私有目录内的 socket，目录 0700、socket 0600，依赖内核 DAC 拒绝其他用户访问；这一实现不读取 peer credentials，不能声称核验了实际 peer。优先选择已核验的用户运行时/用户私有目录，路径过长或不可用时可在共享临时目录下原子创建随机的 0700 私有叶目录，并将实际地址写入受保护的发现记录；不得依赖可预测的共享 `/tmp` 子目录，也不得改 chmod 接管不属于自己的现有目录。须实测目录、socket 属主和权限，以及目录被抢占或删除后的行为。Windows 使用仅当前用户 SID 可连接的 named pipe，验证 DACL、客户端身份与远程连接拒绝，并在帧内验证本 generation 的 `capability`。不能用随机管道名或 capability 替代权限验证。具体跨平台绑定/API 必须由 A1 原生探针选择，无法保证时不能宣称已支持，不能退回匿名 loopback。
 
@@ -149,6 +149,8 @@ drain-only 完成第 4 步后停在 `phase=quiescent,status=drained,safeToExit=t
 控制器单独产生 ExitObservation，含原 dataDomainRef/generation/operationId、`observation=stopped|unknown`、processExited、ownerReleased 与 cleanupOutcome。它在 attach/start 的可信握手中保存实际进程身份/句柄与控制地址，不能事后仅查 PID。只有该进程已退出，且规范 store 锁可取得后立即释放，或同 store 的新 generation 已通过可信握手，才可判原 owner 已释放并显示 stopped。旧进程死亡不能证明正常收尾：未收到可核实的完成事实时 cleanupOutcome=unknown，后续任务以持久记录恢复。锁/身份无法核实时 observation=unknown，停止等待可以返回未知但不得改为成功。该 DTO 不加入活 host 的 State、不创建第二生命周期或事件计数。
 
 “可核实的完成事实”具体是释放锁且发现清理完成/因新 generation 而安全跳过后，在尚存的已认证本机控制连接上发送 FinalizationReceipt（域、generation、operationId、storeOwnership=released）。它是一次管理响应，不是 P04 事件；控制器将其与原操作及进程身份匹配，之后才可填 cleanupOutcome=confirmed。通知丢失或仅见进程退出仍是 unknown，不补造收据。纯浏览器无本机进程/锁证据时只能显示退出已受理或连接已断开，提示用本机入口确认。
+
+[本机控制器](../../plan/0.1.x/evidence/host-controller-0.1.x.md)在 `HostControl@1` minor 0 中以 attach 返回的 `exitObservation: 1` 协商等待能力。其 OwnerIPC exit 帧额外携带 `expectedProcess`，取自已认证握手的进程 nonce。服务端先核对 nonce 和 generation，受理响应及最终回执都回送该连接的 `requestId`。等待方核对请求、操作、代次与域，允许两个响应同读或分读。旧客户端仍可只收受理。旧宿主未声明能力时新客户端拒绝发送等待式退出，普通退出命令保持可用。Windows 跟踪经过管道 PID 及用户身份核验的进程句柄。POSIX 在握手后先核实 PID 存活，再用同一进程 nonce 提交请求，随后只有 ESRCH 证明退出。PID 复用或权限不明均不据此声称成功。
 
 强退是另一条有确认的恢复路径。challenge 有效期候选 60 秒，单次、绑定域/generation/operation 与残留工作摘要；状态发生实质变化须重新展示并取 challenge。收到 forceExit 时再次验证 OS 身份、代际与 worker 归属，再终止本实例拥有的进程树；不能先删锁。平台不能可靠证明归属时返回 `PRECONDITION_FAILED/force-unavailable`，交由用户处理，不按名称/复用 PID 猜杀。正常超时绝不自动走强退。
 
