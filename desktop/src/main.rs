@@ -105,7 +105,7 @@ fn window_url(settings_only: bool) -> Result<Url, Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     // Optional diagnostic milestones contain neither the URL nor its pairing fragment.
     let diagnostics = env::var_os("IVORAIGE_DESKTOP_DIAGNOSTICS").is_some();
-    if diagnostics { eprintln!("ivoraige desktop: requesting owner pairing"); }
+    if diagnostics { eprintln!("ivoraige desktop: requesting owner pairing (pid {})", std::process::id()); }
     let settings_only = env::args_os().nth(1).is_some_and(|arg| arg == OsStr::new("--settings"));
     let url = window_url(settings_only)?;
     if diagnostics { eprintln!("ivoraige desktop: owner handed off pairing"); }

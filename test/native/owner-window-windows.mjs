@@ -1,19 +1,22 @@
 // Hosted Windows may suppress WebView2 debugging. The real windows, owner,
 // detached translation and natural close can be exercised without a debugger.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { copyFile, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { createApp } from '../../src/app.mjs'
 import { attachHost, observeHostSummary, residentHttp } from '../../src/host-client.mjs'
 import { createCleanup } from '../fixtures/cleanup.mjs'
 import { bounded, loopbackModel, pairView, seedTranslation, submitTranslation } from '../fixtures/view-lifecycle.mjs'
 
 assert.equal(process.platform, 'win32')
-const binary = resolve(process.argv[2] || 'desktop/target/debug/ivoraige-desktop.exe')
+const controlWindow = promisify(execFile)
+const imageName = '测试窗口 desktop.exe'
+const sourceBinary = resolve(process.argv[2] || 'desktop/target/debug/ivoraige-desktop.exe')
 // Optional installed app and runtime exercise the public command in the actual
 // package. The test-only window driver is always built outside that installation.
 const application = resolve(process.argv[3] ?? '.')
@@ -22,9 +25,10 @@ const entry = join(application, 'src/launch.mjs')
 execFileSync(process.execPath, ['scripts/build-windows-probe.mjs', '--desktop'], { windowsHide: true, stdio: 'inherit' })
 
 async function open(data, env, view, cleanup) {
-  const child = spawn(runtime, [entry, 'desktop', '--binary', resolve('dist/test/windows-desktop-probe.exe'),
+  const binary = join(data, imageName)
+  const child = spawn(runtime, [entry, 'desktop', '--binary', binary,
     '--data-dir', data, ...(view === 'settings' ? ['--settings'] : [])], {
-    env: { ...env, IVORAIGE_DESKTOP_DIAGNOSTICS: '1', IVORAIGE_TEST_DESKTOP_EXECUTABLE: binary,
+    env: { ...env, IVORAIGE_DESKTOP_DIAGNOSTICS: '1',
       WEBVIEW2_USER_DATA_FOLDER: join(data, 'profile') },
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
   })
@@ -32,7 +36,11 @@ async function open(data, env, view, cleanup) {
   let failure
   child.on('error', err => { failure = err })
   child.stdin.on('error', err => { failure = err })
-  child.stderr.on('data', bytes => { log = (log + bytes.toString()).slice(-16000) })
+  let windowPid
+  child.stderr.on('data', bytes => {
+    log = (log + bytes.toString()).slice(-16000)
+    windowPid ??= /^ivoraige desktop: requesting owner pairing \(pid ([1-9]\d*)\)$/m.exec(log)?.[1]
+  })
   child.stdout.resume()
   // The window can close while its resident keeps translating. A caller
   // collecting output must still see both EOFs and child_process 'close'.
@@ -40,7 +48,10 @@ async function open(data, env, view, cleanup) {
   const closed = new Promise(done => child.once('close', done))
   let closing
   const close = () => closing ??= (async () => {
-    child.stdin.end('close\n')
+    assert.ok(windowPid, 'Missing PID from the fixture desktop')
+    child.stdin.end()
+    await controlWindow(resolve('dist/test/windows-desktop-probe.exe'), [windowPid, binary],
+      { timeout: 22_000, windowsHide: true })
     assert.deepEqual(await bounded(exited, 'Desktop exit', 22_000), { code: 0, signal: null })
     assert.equal(await bounded(closed, 'Desktop launcher stream closure', 5000), 0)
     assert.ok(child.stdout.readableEnded && child.stderr.readableEnded, 'Desktop output pipes must reach EOF')
@@ -62,6 +73,7 @@ test('Windows closes and reopens the native workbench during one detached transl
   const cleanup = createCleanup(t)
   const data = await mkdtemp(join(await realpath(tmpdir()), 'ivoraige-owner-window-'))
   cleanup(() => rm(data, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }))
+  await copyFile(sourceBinary, join(data, imageName))
   const location = { store: join(data, 'store.sqlite'), registryRoot: join(data, 'registry') }
   const env = { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: location.registryRoot,
     IVORAIGE_APP_ROOT: application, PATH: join(process.env.SystemRoot, 'System32') }
