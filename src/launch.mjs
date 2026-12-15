@@ -95,7 +95,15 @@ export async function launch({ dataDir = defaultDataDirectory(), open = true, po
       if (!info.url) throw new KernelError('CONFLICT', 'The owner has no browser entry', { reason: 'owner-http-unavailable' })
       url = info.url
     } else {
-      const server = await serve(app, { port, staticDir: join(appRoot, 'dist', 'web'), mcp: false })
+      let updates
+      if (process.env.IVORAIGE_CHANNEL_ROOT) {
+        try {
+          const { openUpdates } = await import('./shell-updates.mjs')
+          updates = await openUpdates({ base: process.env.IVORAIGE_CHANNEL_ROOT, dataDir,
+            variant: process.env.IVORAIGE_CHANNEL_VARIANT })
+        } catch { stderr.write('Managed updates unavailable. Check the installation channel.\n') }
+      }
+      const server = await serve(app, { port, staticDir: join(appRoot, 'dist', 'web'), mcp: false, updates })
       url = server.url
     }
     if (open) {

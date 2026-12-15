@@ -22,7 +22,10 @@ int wmain(int argc, wchar_t** argv) {
   setlocale(LC_ALL, ".UTF8");
   auto window = find(L"ivoraige.Tray");
   if (!window) return 2;
+  if (!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(window), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+    return 8;
   if (!wcscmp(argv[2], L"close")) return PostMessageW(window, WM_CLOSE, 0, 0) ? 0 : 2;
+  std::printf("PMv2 dpi=%u\n", GetDpiForWindow(window));
   UINT desired = wcstoul(argv[2], nullptr, 10);
   PostMessageW(window, WM_APP+1, 0, WM_CONTEXTMENU);
   for (int tick = 0; tick < 200; ++tick) {
@@ -39,6 +42,12 @@ int wmain(int argc, wchar_t** argv) {
       const auto id = GetMenuItemID(menu, i);
       const auto state = GetMenuState(menu, i, MF_BYPOSITION);
       std::printf("%u %s %ls\n", id, state & (MF_GRAYED|MF_DISABLED) ? "-" : "+", label);
+      if (auto submenu = GetSubMenu(menu, i); !desired && submenu) {
+        for (int item = 0; item < GetMenuItemCount(submenu); ++item) {
+          GetMenuStringW(submenu, item, label, 160, MF_BYPOSITION);
+          std::printf("   %s %ls\n", GetMenuState(submenu, item, MF_BYPOSITION) & MF_CHECKED ? "*" : "-", label);
+        }
+      }
       if (state & MF_SEPARATOR) continue;
       if (id == desired && desired && !(state & (MF_GRAYED|MF_DISABLED))) { found = true; index = i; break; }
     }

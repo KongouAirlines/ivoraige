@@ -71,7 +71,7 @@ Windows owner IPC 还需要内置 Windows PowerShell 5.1 与 .NET Framework，�
 
 Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。在首页选择文件后，先选已有项目再确认，导入由宿主在后台继续处理。主题和水纹在**设置 → 外观**。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
-[Windows 托盘预览](tray/README.md) 需要单独编译。普通图形启动优先打开已配置的桌面工作台，否则打开已构建的 WebUI。只要图标可执行 `node scripts/tray.mjs --tray-only --no-host`，不拉起后台和渲染进程。登录自启默认关闭。菜单可分别退出托盘、停止后台或完整退出。
+[Windows 托盘预览](tray/README.md) 需要单独编译。普通图形启动优先打开已配置的桌面工作台，否则打开已构建的 WebUI。只要图标可执行 `node scripts/tray.mjs --tray-only --no-host`，不拉起后台和渲染进程。登录自启默认关闭。「启动」中单选启动界面，「窗口与退出」单独设置关窗行为。[受管更新](docs/plan/0.1.x/evidence/managed-update-0.1.x.md)需要安装方提供签名渠道，源码检出没有默认更新源。
 
 桌面浏览器打开程序失败时，启动器会提示警告，但保留本地 owner 供 CLI/MCP 使用。请在有浏览器的会话中重新运行启动器进行配对。Linux 沙箱浏览器可能无法读取私有配对页，该桌面路径仍待实测，详见[主机控制指南](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits)。
 

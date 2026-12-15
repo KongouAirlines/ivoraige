@@ -34,14 +34,17 @@ directory. Use `--binary` to select a tray executable outside `dist/tray`.
 The source shell detects a matching desktop placed in `dist/native` or accepts
 the explicit path above. Both window types currently need `dist/web/index.html`.
 With just the built WebUI, browser launch is the default. Without either UI the
-tray offers status and host control. No download or installation is attempted.
+tray offers status and host control. A managed install can add a workbench
+from its signed channel. Ordinary source checkouts have no configured feed.
 
 - Graphical startup prefers desktop when available. Choose `--desktop`, `--web`
   or `--tray-only` for this launch. Opening either workbench needs an owner.
 - Icon-only startup starts or reuses the owner by default. Add `--no-host` to
   avoid starting it, or `--host` to override a saved opt-out. Explicit menu
   commands can always start the host. CLI and stdio startup are independent.
-- **启动与关闭** stores preferences per Windows user and canonical data path.
+- **启动** selects a single startup view. The host toggle appears only for
+  tray-only startup. **窗口与退出** contains the desktop behavior preferences.
+  Choices are scoped to the Windows user and canonical data path.
   Login launch is opt-in via the user's Startup folder. A registered shortcut
   does not guarantee Windows will run it. Remove the entry before moving a
   checkout. Overrides on a single launch are never written to the shortcut.
@@ -53,6 +56,43 @@ tray offers status and host control. No download or installation is attempted.
   **退出 ivoraige** also exits the tray after confirmed registry release.
   **退出时仅关闭桌面** changes that last command to leave tray and host running.
   The tray does not terminate processes or close browser tabs.
+
+## Managed application updates
+
+An installation can provide `desktop-channel.json` beside its base
+`package.json`. Set `manifest` to a fixed HTTPS URL and `publicKey` to the PEM
+encoding of a trusted Ed25519 SPKI key. Provision this file with the trusted
+bootstrap. Never take the key from a download, an imported store or a browser.
+A normal checkout has no channel. No official package is published by this PR.
+
+The **更新** menu and paired workbench share preferences. Reminders default on.
+Automatic download, next-start installation and Windows notifications default
+off. A manual install queues a verified package for the next safe cold start.
+Finish active tasks and quit the application before reopening it. Starting
+a second window, refreshing the browser or leaving the host running cannot
+activate the update. The bootstrap, tray executable and Node runtime stay in
+place. The selected application directory includes the host and chosen UI.
+
+For a controlled release, assemble a clean app directory with the matching
+package files, production dependencies, src, plugins, built dist, and license
+files. A desktop bundle additionally needs the matching native binary in
+`dist/native` and the desktop scripts. In an isolated signing environment, set
+`IVORAIGE_RELEASE_KEY_FILE` to an Ed25519 private key file outside that tree.
+Use only variants supported by the assembled application.
+
+```text
+node scripts/build-managed-update.mjs APP NEW_OUTPUT_DIR core web desktop
+```
+
+Review the generated archives before distributing them. The builder writes
+versioned tarballs and a signed `current.json` envelope valid for 30 days.
+The envelope holds a base64 payload and its base64 Ed25519 signature. Publish
+the assets alongside the manifest on the same origin, without redirects.
+Renew the signed metadata before expiry. The build command never uploads.
+
+After a source build, `node test/native/managed-update.mjs` exercises packaging,
+signature checks, deferred activation and startup of the resulting WebUI
+in a disposable directory. See the [scope and evidence](../docs/plan/0.1.x/evidence/managed-update-0.1.x.md).
 
 ## Opt-in acceptance
 

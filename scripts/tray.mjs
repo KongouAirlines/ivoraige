@@ -33,9 +33,18 @@ async function main(args) {
   // The current native shell also serves the local web build.
   const desktop = !web ? '' : configured ? await executable(resolve(configured), 'Desktop')
     : await stat(installed).then(s => s.isFile() ? installed : '', () => '')
+  let installedView
+  if ((options['--desktop'] && !desktop) || (options['--web'] && !web)) {
+    if (await stat(join(root, 'desktop-channel.json')).then(s => s.isFile(), () => false)) {
+      const { openUpdates } = await import('../src/shell-updates.mjs')
+      const channel = await openUpdates({ base: root, dataDir, variant: desktop ? 'desktop' : web ? 'web' : 'core' })
+      installedView = (await channel.run('status')).variant
+    }
+  }
   const initial = ['--web', '--desktop', '--tray-only'].filter(name => options[name])
   if (initial.length > 1 || (options['--no-host'] && options['--host']) ||
-      (options['--desktop'] && !desktop) || (options['--web'] && !web)) throw new Error(usage)
+      (options['--desktop'] && !desktop && installedView !== 'desktop') ||
+      (options['--web'] && !web && !['desktop', 'web'].includes(installedView))) throw new Error(usage)
   const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, key,
     options['--smoke'] ? 'smoke' : 'run', web ? 'web' : 'none', initial[0] ?? '',
     options['--no-host'] ? 'off' : options['--host'] ? 'on' : 'default']

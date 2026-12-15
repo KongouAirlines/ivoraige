@@ -1,0 +1,228 @@
+// Managed graphical installs only. The bootstrap and trust anchor stay outside
+// release directories. Never run an installer or metadata from the data store.
+import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { DatabaseSync } from 'node:sqlite'
+import semver from 'semver'
+import * as tar from 'tar'
+import { ensurePrivateDirectory } from './host-permissions.mjs'
+
+const maxBytes = 512 * 1024 * 1024
+const version = value => typeof value === 'string' && /^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(value) && semver.valid(value)
+const requireValid = ok => { if (!ok) throw new Error('Invalid release') }
+const sha = value => createHash('sha256').update(value).digest('hex')
+const json = async path => JSON.parse(await readFile(path, 'utf8'))
+const defaults = { download: false, nextStart: false, remind: true, windows: false }
+export const updateCommands = ['check', 'download', 'install', 'web', 'desktop',
+  ...Object.keys(defaults).flatMap(k => [k + '-on', k + '-off'])]
+
+function verified(envelope, key, variant, now) {
+  const bytes = Buffer.from(envelope.payload, 'base64')
+  requireValid(verify(null, bytes, key, Buffer.from(envelope.signature, 'base64')))
+  const manifest = JSON.parse(bytes)
+  requireValid(manifest.product === 'ivoraige' && manifest.format === 1 && version(manifest.version) &&
+    manifest.platform === process.platform && manifest.arch === process.arch &&
+    Number.isSafeInteger(manifest.expires) && manifest.expires > now)
+  const asset = manifest.assets[variant]
+  requireValid(asset && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}\.tgz$/.test(asset.file) &&
+    /^[a-f0-9]{64}$/.test(asset.sha256) && Number.isSafeInteger(asset.bytes) &&
+    asset.bytes > 0 && asset.bytes <= maxBytes)
+  return { ...asset, version: manifest.version }
+}
+
+async function unpack(file, directory, variant, expected) {
+  // Reject links, special files, path aliases, traversal and oversized entries
+  // before extraction. Nothing from the package executes during installation.
+  const names = new Set()
+  let size = 0, invalid = false
+  await tar.t({ file, strict: true, onReadEntry(entry) {
+    const name = entry.path.replace(/\/$/, '')
+    size += entry.size
+    if (!['File', 'Directory'].includes(entry.type) || names.size >= 100000 ||
+        entry.linkpath || size > 2 * 1024 ** 3 || names.has(name.toLowerCase()) ||
+        name.split('/').some(s => !s || /[\\:\x00-\x1f]|[. ]$/.test(s) ||
+          /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s))) invalid = true
+    names.add(name.toLowerCase())
+  } })
+  requireValid(!invalid)
+  await tar.x({ file, cwd: directory, strict: true, preserveOwner: false, noChmod: true })
+  const pkg = await json(join(directory, 'package.json'))
+  requireValid(pkg.name === 'ivoraige' && pkg.version === expected && semver.satisfies(process.version, pkg.engines?.node ?? ''))
+  requireValid(pkg.engines?.node && pkg.dependencies && typeof pkg.dependencies === 'object')
+  const files = ['src/launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'dist/dsh.mjs']
+  for (const dependency of Object.keys(pkg.dependencies)) {
+    requireValid(/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(dependency))
+    files.push('node_modules/' + dependency + '/package.json')
+  }
+  if (variant !== 'core') files.push('dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css')
+  if (variant === 'desktop') files.push('scripts/desktop.mjs', 'scripts/desktop-owner.mjs', 'scripts/shell-domain.mjs', 'dist/native/ivoraige-desktop.exe')
+  for (const name of files) requireValid((await lstat(join(directory, name))).isFile())
+}
+
+async function response(fetcher, url) {
+  const res = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(120000), cache: 'no-store' })
+  requireValid(res.ok && res.body)
+  return res.body
+}
+
+async function fetchManifest(fetcher, url) {
+  const chunks = []
+  let length = 0
+  for await (const chunk of await response(fetcher, url)) {
+    requireValid((length += chunk.length) <= 65536)
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks))
+}
+
+async function transfer(body, asset, destination) {
+  const hash = createHash('sha256')
+  let length = 0
+  await pipeline(body, async function * (source) {
+    for await (const chunk of source) {
+      requireValid((length += chunk.length) <= asset.bytes)
+      hash.update(chunk)
+      yield chunk
+    }
+  }, createWriteStream(destination, { flags: 'wx', mode: 0o600 }))
+  requireValid(length === asset.bytes && hash.digest('hex') === asset.sha256)
+}
+
+// A private user-owned directory, separate from documents, even for a copied store.
+export async function openUpdates({ base, dataDir, variant, fetcher = fetch, now = Date.now,
+  parent = process.platform === 'win32' ? process.env.LOCALAPPDATA : homedir() }) {
+  const config = await json(join(base, 'desktop-channel.json'))
+  const url = new URL(config.manifest)
+  const key = createPublicKey(config.publicKey)
+  requireValid(url.protocol === 'https:' && !url.username && !url.password && !url.hash &&
+    key.asymmetricKeyType === 'ed25519' && ['desktop', 'web', 'core'].includes(variant))
+  const original = (await json(join(base, 'package.json'))).version
+  requireValid(version(original))
+  const path = resolve(base) + '\0' + resolve(dataDir)
+  const id = sha(process.platform === 'win32' ? path.toLowerCase() : path)
+  const root = join(parent, '.ivoraige-updates-' + id)
+  await ensurePrivateDirectory(root)
+  const dbPath = join(root, 'state.sqlite')
+  const db = new DatabaseSync(dbPath)
+  try { db.exec('CREATE TABLE IF NOT EXISTS channel (id INTEGER PRIMARY KEY, value TEXT NOT NULL)') }
+  finally { db.close() }
+
+  const read = connection => JSON.parse(connection.prepare('SELECT value FROM channel WHERE id=1').get()?.value ?? '{}')
+  const active = state => state.active?.version && semver.gte(state.active.version, original) ? state.active : null
+  function view(state) {
+    const current = active(state)
+    return { available: true, current: current?.version ?? original, variant: current?.variant ?? variant,
+      version: state.candidate?.version ?? null, phase: state.phase ?? 'idle', error: state.error ?? false,
+      checked: state.checked ?? null, ...defaults, ...state.preferences }
+  }
+  function snapshot() {
+    const reader = new DatabaseSync(dbPath, { readOnly: true })
+    try { return read(reader) } finally { reader.close() }
+  }
+  function location() {
+    const current = active(snapshot())
+    if (!current) return base
+    requireValid(/^release-[a-f0-9-]{36}$/.test(current.directory))
+    return join(root, current.directory)
+  }
+
+  async function run(action, { canActivate } = {}) {
+    if (action === 'status') return view(snapshot())
+    requireValid(updateCommands.includes(action) || action === 'tick' || action === 'boot')
+    const writer = new DatabaseSync(dbPath)
+    try {
+      // A second UI or tray action must not start the same transfer again.
+      try { writer.exec('BEGIN IMMEDIATE') } catch { return { ...view(read(writer)), busy: true } }
+      const state = read(writer)
+      const before = view(state)
+      const save = () => {
+        writer.prepare('INSERT OR REPLACE INTO channel VALUES (1, ?)').run(JSON.stringify(state))
+        writer.exec('COMMIT')
+        return view(state)
+      }
+      const preference = action.split('-')[0]
+      if (action.includes('-') && Object.hasOwn(defaults, preference)) {
+        state.preferences = { ...state.preferences, [preference]: action.endsWith('-on') }
+        return save()
+      }
+      if (action === 'tick' && ((!before.download && !before.remind) ||
+          (state.checked && now() - state.checked < 6 * 3600000))) return before
+      if (action === 'boot' && !(state.phase === 'pending' || (state.phase === 'ready' && before.nextStart))) return before
+      state.error = false
+      let temporary, consumed
+      try {
+        const adding = action === 'desktop' || action === 'web'
+        if (adding) requireValid(before.variant === 'core')
+        if (action === 'check' || action === 'tick' || adding) {
+          const envelope = await fetchManifest(fetcher, url)
+          const target = adding ? action : before.variant
+          const asset = verified(envelope, key, target, now())
+          requireValid(semver.gte(asset.version, before.current))
+          state.checked = now()
+          if (state.candidate && semver.lt(asset.version, state.candidate.version)) throw new Error('Older manifest')
+          if (asset.version === before.current && !adding && !state.candidate) {
+            state.phase = 'current'
+            return save()
+          }
+          if (state.candidate && state.candidate.version === asset.version && state.candidate.variant === target) {
+            requireValid(state.candidate.digest === asset.sha256)
+            state.candidate.envelope = envelope
+          } else {
+            // Never supersede an explicit staged choice during an automatic check.
+            if (state.phase === 'pending' || (state.phase === 'ready' && action === 'tick') ||
+                (state.candidate && state.candidate.variant !== target && !adding)) return save()
+            state.candidate = { version: asset.version, digest: asset.sha256, envelope, variant: target }
+            state.phase = 'available'
+          }
+          if (!adding && (!before.download || state.phase !== 'available')) return save()
+        }
+        const candidate = state.candidate
+        const asset = verified(candidate.envelope, key, candidate.variant, now())
+        requireValid(asset.version === candidate.version && candidate.digest === asset.sha256 &&
+          (semver.gt(asset.version, before.current) ||
+            (asset.version === before.current && before.variant === 'core' && candidate.variant !== 'core')))
+        const archive = join(root, asset.sha256 + '.tgz')
+        if (action === 'boot') {
+          if (!canActivate || !await canActivate()) return save()
+          temporary = await mkdtemp(join(root, 'stage-'))
+          const verifiedFile = join(temporary, 'release.tgz')
+          await transfer(createReadStream(archive), asset, verifiedFile)
+          const app = join(temporary, 'app')
+          await mkdir(app)
+          await unpack(verifiedFile, app, candidate.variant, asset.version)
+          if (!await canActivate()) return save()
+          const directory = 'release-' + randomUUID()
+          await rename(app, join(root, directory))
+          state.previous = state.active
+          state.active = { directory, version: asset.version, variant: candidate.variant }
+          state.phase = 'current'
+          delete state.candidate
+          consumed = archive
+        } else if (action === 'install') {
+          requireValid(state.phase === 'ready' || state.phase === 'pending')
+          state.phase = 'pending'
+        } else if (state.phase === 'available') {
+          temporary = await mkdtemp(join(root, 'download-'))
+          const file = join(temporary, 'download')
+          await transfer(await response(fetcher, new URL(asset.file, url)), asset, file)
+          await rename(file, archive)
+          state.phase = adding ? 'pending' : 'ready'
+        }
+      } catch {
+        state.error = true
+        if (action === 'boot') state.phase = 'available'
+        if (action === 'tick') state.checked = now()
+      } finally {
+        if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {})
+      }
+      const result = save()
+      if (consumed) await rm(consumed, { force: true }).catch(() => {})
+      return result
+    } finally { writer.close() }
+  }
+  return { location, run }
+}

@@ -50,7 +50,9 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
   const app = ownerApp()
   let server
   try {
-    try { server = await serve(app, { port: 0 }) }
+    const commands = []
+    const updates = { run: async action => { commands.push(action); return { available: true } } }
+    try { server = await serve(app, { port: 0, updates }) }
     catch (error) {
       if (!process.env.CI && ['EPERM', 'EACCES'].includes(error.code)) {
         t.skip('Local sandbox does not permit loopback listening'); return
@@ -61,10 +63,10 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     const request = (path, options = {}) => fetch(`${origin}${path}`, { cache: 'no-store', ...options })
     for (const path of ['/api/instance', '/api/host/state?expectedGeneration=generation-a',
       '/api/events', '/api/events/state', '/api/state', '/api/operations',
-      '/api/artifacts/one/download', '/mcp']) {
+      '/api/artifacts/one/download', '/api/desktop-updates', '/mcp']) {
       assert.equal((await request(path)).status, 401, path)
     }
-    for (const path of ['/api/components/install', '/api/components/local',
+    for (const path of ['/api/components/install', '/api/components/local', '/api/desktop-updates',
       '/api/operations/componentInstall', '/api/host-control']) {
       assert.equal((await request(path, { method: 'POST', headers: { Origin: origin,
         'Content-Type': 'application/json' }, body: '{}' })).status, 401, path)
@@ -84,6 +86,16 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
         ...(token ? { 'X-Ivoraige-CSRF': token } : {}), 'Content-Type': 'application/json' },
         body: JSON.stringify({ interfaceVersion: 'HostControl@1', minor: 0, requestId: 'test-request',
           action, expectedGeneration: generation, params }) })
+    const update = (body, token = csrfToken) => request('/api/desktop-updates', {
+      method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json',
+        ...(token ? { 'X-Ivoraige-CSRF': token } : {}) }, body: JSON.stringify(body),
+    })
+    assert.equal((await update({ action: 'install' }, null)).status, 403)
+    assert.equal((await update({ action: 'check', manifest: 'https://example.invalid/' })).status, 400)
+    assert.equal((await update({ action: 'boot' })).status, 400)
+    assert.deepEqual(commands, [])
+    assert.equal((await update({ action: 'download-on' })).status, 200)
+    assert.deepEqual(commands, ['download-on'])
     const missingCsrf = await control('state', {}, null)
     assert.equal(missingCsrf.status, 403)
     assert.equal(missingCsrf.headers.get('X-Ivoraige-CSRF-Refresh'), 'required')

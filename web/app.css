@@ -234,6 +234,9 @@ p {
   justify-content: flex-start;
 }
 
+.update-notice { display: grid; gap: 4px; overflow-wrap: anywhere; font-size: var(--ui-small-label); }
+.sidebar .update-notice { padding: 4px 8px; color: var(--rail-muted); }
+.collapsed .update-notice { display: none; }
 .sidebar-footer {
   font: 400 var(--ui-small-label)/1.45 var(--ui);
   color: var(--rail-muted);

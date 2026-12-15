@@ -1,3 +1,4 @@
+import { UpdateNotice } from './update-notice.jsx'
 import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
@@ -40,5 +41,6 @@ export function EntrySettings() {
         <input data-ui="input" readOnly value={row.address} />
       </SettingRow>}
     </>}
+    <UpdateNotice settings />
   </section>
 }

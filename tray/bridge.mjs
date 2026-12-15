@@ -1,15 +1,55 @@
 import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-const root = resolve(import.meta.dirname, '..')
+const bootstrap = resolve(import.meta.dirname, '..')
+let root = bootstrap
 const exec = promisify(execFile)
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const version = 'HostControl@1'
 const phases = new Set(['starting', 'ready', 'draining', 'stopping', 'failed'])
+
+// Each helper handles a single native request, then exits. A missing channel
+// must not load npm modules or create update storage in the icon-only path.
+async function managedAction(action, dataDir, desktop, generation) {
+  const configured = existsSync(join(bootstrap, 'desktop-channel.json'))
+  const update = action.startsWith('update-')
+  if (!configured && (update || action === 'boot')) return 'unavailable'
+  if (configured) {
+    const { openUpdates } = await import('../src/shell-updates.mjs')
+    const variant = desktop && await localFile(desktop) ? 'desktop'
+      : await localFile(join(bootstrap, 'dist/web/index.html')) ? 'web' : 'core'
+    const channel = await openUpdates({ base: bootstrap, dataDir, variant }).catch(() => null)
+    if (!channel) {
+      if (update || action === 'active' || action === 'boot') return 'unavailable'
+      // A broken feed must not prevent the base install from controlling its owner.
+      return trayAction({ action, dataDir, desktop, generation })
+    }
+    root = channel.location()
+    if (action === 'active') return root === bootstrap ? 'base' : (await channel.run('status')).variant
+    if (action === 'boot') {
+      const status = await channel.run('boot', { canActivate: async () =>
+        await trayAction({ action: 'summary', dataDir }) === 'absent' })
+      return channel.location() === bootstrap ? 'base' : status.variant
+    }
+    if (update) {
+      const status = await channel.run(action.slice(7))
+      return [status.busy ? 'busy' : status.error ? 'failed' : status.phase,
+        status.version ?? '-', +status.download, +status.nextStart, +status.remind, +status.windows].join(' ')
+    }
+    process.env.IVORAIGE_CHANNEL_ROOT = bootstrap
+    process.env.IVORAIGE_CHANNEL_VARIANT = variant
+    if (root !== bootstrap) {
+      process.env.IVORAIGE_APP_ROOT = root
+      desktop = join(root, 'dist/native/ivoraige-desktop.exe')
+    }
+  }
+  return trayAction({ action, dataDir, desktop, generation })
+}
 
 async function invoke(args) {
   try {
@@ -154,7 +194,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const [action, dataDir, desktop, generation, ...extra] = process.argv.slice(2)
   let result = 'unknown'
   if (dataDir && !extra.length) {
-    try { result = await trayAction({ action, dataDir, desktop, generation }) } catch {}
+    try { result = await managedAction(action, dataDir, desktop, generation) } catch {}
   }
   process.stdout.write(`${result}\n`)
 }
