@@ -207,8 +207,10 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", fillMissing?: true, retryFailedFrom?: Id, retryFailedTaskIds?: Id[] }`，默认快速模式 | `{ taskId: Id }` |
+| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", fillMissing?: true, retryFailedFrom?: Id, retryFailedTaskIds?: Id[], documentContext?: true, termPreviewKey?: string }`，默认快速模式 | `{ taskId: Id }` |
 | GET | `/api/documents/{docId}/direct-translations/{taskId}/units` | `?cursor=&limit=`，默认 100，最多 500 | `{ items, targetLang, outputFormats, coverage, nextCursor?, firstFailureCursor?, nextFailureCursor? }` |
+| POST | `/api/operations/inspectDocumentTerms` | `{ projectId, docId, targetLang, cursor?, limit?, scanId? }`，仅宿主所有者 | `{ items, total, flagged, partial, chapters, canSetContext, reviewKey, refresh, scanId, nextCursor? }` |
+| POST | `/api/operations/confirmDocumentTerm` | `{ projectId, docId, targetLang, reviewKey, source, target, scope: "source" \| "project" }`，仅宿主所有者 | `{ libraryId, revisionId, entryId }` |
 | POST | `/api/operations/applyDirectTranslation` | `{ projectId, docId, translationTaskId, targetLang }` | `{ added, existing, outdated, preserved }`，分别表示新增草稿、已有译文、已失效和保留原文的数量 |
 | POST | `/api/translate-text` | `{ text: string, sourceLang?: "auto" \| string, targetLang: string, profileId?: string }` | `{ documentId: Id, unitId: Id, revision: Revision }`（文本翻译页首轮） |
 | POST | `/api/translate-text/regenerate` | `{ unitId: Id, targetLang: string, profileId?: string, previousRevisionId: Id }` | `{ documentId: Id, unitId: Id, revision: Revision }`（同一原文生成新修订，不改旧） |
@@ -216,12 +218,16 @@ interface RagChunk {
 | POST | `/api/revisions/{revisionId}/accept` | `{ expectedAcceptedRevisionId: Id \| null }`（无 accepted 时为 null） | `{ accepted: Revision }` |
 | POST | `/api/units/{unitId}/unaccept` | `{ targetLang: string, expectedAcceptedRevisionId: Id \| null }` | `{ accepted: null }`；保留修订历史 |
 
-翻译操作沿用 API 2.0。快速和精细模式省略 `unitIds` 和 `fillMissing` 时选择全部可译单元。直接翻译初次处理整篇，禁止传入 `unitIds`。请求级 `profileId` 尚未装配。项目术语按受理时的选择冻结，无法装配的约束显式失败。独立的 `/api/translate-text` 与 regenerate 路径仍是设计目标。
+翻译操作沿用 API 2.0。快速和精细模式省略 `unitIds`、`fillMissing` 和 `termPreviewKey` 时选择全部可译单元。直接翻译初次处理整篇，禁止传入 `unitIds`。请求级 `profileId` 尚未装配。项目术语按受理时的选择冻结，无法装配的约束显式失败。独立的 `/api/translate-text` 与 regenerate 路径仍是设计目标。
 
 **当前译稿**　能力 `current-translation` 启用以下增量。无 `view` 的单位列表、既有任务、修订锁、SSE 事件形状及默认导出模式保持原义。
 
 - `listUnits` 的 `view: "current"` 返回当前语言的最新普通修订，必要时回退到已接受修订。每项带 `unit`、可编辑的 `text`、`decision`，按需返回 `origin`、`outdated`、保留原文的 `taskId` 和来源适配器提供的 `sourceText`、`readableText`。未翻译项标为 `{type:"missing"}`，其原文仅供阅读。覆盖总数在下述五项外另计 `missing` 与 `outdated`，失效修订不重复计入 `translated`。指定 `aroundUnitId` 时返回该段所在页，不允许同时提供游标。未知段落返回 `NOT_FOUND`。
 - `mode: "careful", fillMissing: true` 只允许在有 `retryFailedFrom` 时传 `unitIds`。没有指定补译来源时只选择空白段以及未完成任务遗留、没有单独补译入口的失败段。并发保存时优先保留仍适用的同段修订。任务检查点与普通草稿一起写入，接受映射不变。对不合格响应沿用直接翻译的一次额外尝试和原文保留规则。凭据或传输失败仍会中止任务。
+- 支持 `document-context` 的宿主允许在项目文档首次 `careful + fillMissing` 时传 `documentContext: true`。不得搭配补译。当前目标语言已有修订或任务时返回 `CONFLICT`。未显式设置约束的标题与正文将同章上下文写入原有 `effectiveContext`。省略标记保持旧行为。
+- `inspectDocumentTerms` 不请求模型。前端仅在打开术语检查时扫描；翻页续用返回的 scanId，不重扫文档。已过期或作用域不同的 scanId 返回 CONFLICT，需重新检查。普通翻译通过当前译稿页的 canSetContext 元数据独立判断是否可启用上下文。`limit` 范围为 1–50，默认 12。每项含 `source,kind,count,chapters,expected,variants,issue,missing,examples,editable` 和可选的 `entryId,scope`。例句以 `unitId` 和从零起算的 `order` 定位。`issue` 为 `variants`、`mismatch`、`conflict` 或 `null`。`partial` 表示候选扫描触及大小限制。未归属所选项目的文档返回 `NOT_FOUND`。
+- `confirmDocumentTerm` 要求同一次检查的 `reviewKey`，选择已列出的可编辑词形和 1–240 字符的译法。默认界面传 `source`，同时限制项目与来源。`project` 在当前项目内使用。修订或词库变化、规则不可编辑或试图改变已有条目范围均返回 `CONFLICT`。保存不提交翻译。
+- `refresh` 带 `key,count,orders,protectedCount,protectedOrders,firstProtectedUnitId?,conflictCount`。数量按全文计算，两个序号列表各最多 12 个，均从零开始。宿主声明 `document-term-refresh` 后，向原翻译操作传 `mode: "careful"` 和 `termPreviewKey: refresh.key`，可传本次模型引用与超时。不能混用 `unitIds`、补空白、补译、`documentContext` 或显式提示词模板。范围为空或过期返回 `CONFLICT`，字段组合非法返回 `INVALID_ARGUMENT`。共用原任务状态，任务视图返回 `termRefresh: true`，不返回内部逐段校验数据。
 - `retryGroups` 按已完成的补空白任务返回 `{taskId,count}`。补译时将 `retryFailedFrom` 设为该编号，传相同模式、标记和语言，沿用原模型、提示词及术语，跳过已经手改或成功补译的段落。没有可处理的段落返回 `PRECONDITION_FAILED`。
 - 宿主声明 `draft-segment-retry` 时，补空白任务的补译请求可再传 `unitIds`（非空、无重复）。受理时每一项必须仍是该文档、目标语言和原任务的未修复失败段。任一不符即整体拒绝，返回 `PRECONDITION_FAILED`，不发模型请求。省略时处理该组全部剩余失败段。CLI 可用 `translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-from TASK --units ID`，MCP 使用相同的 `unitIds`。直接翻译继续拒绝选段。
 - 宿主声明 `draft-batch-retry` 时，`careful + fillMissing` 可传 `retryFailedTaskIds`，列出至少两个不同的同文档、同目标语言的已完成补空白任务。可附 `unitIds` 精确选择非空且仍失败的段集合；与 `retryFailedFrom`、模型、超时及提示词覆盖互斥。参数冲突报 `INVALID_ARGUMENT`，未知或非本文件的草稿任务报 `NOT_FOUND`，来源未成功、语言不符或已无失败段报 `PRECONDITION_FAILED`。只收下指定任务仍持有的未解决失败段。如果任何冻结服务不可用，返回 PRECONDITION_FAILED（details.reason 为 blocked-retry-segments），列明每组不可用来源及段号，并提供 availableUnitIds。这次请求不创建任务；用户确认后可用 unitIds 只补译可用段。CLI 使用 `translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-tasks A,B`，MCP 使用同名数组字段。

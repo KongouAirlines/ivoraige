@@ -510,9 +510,9 @@ export class Tasks extends Service {
       // A concurrent save can land during preflight or after a rejected
       // response. Do not send another request for that segment.
       const task = this.records.getTask(taskId)
-      if (task.fillMissing) {
-        const view = this.records.getUnit(commit.unitId, { targetLang: task.targetLang })
-        const saved = view.draft ?? view.accepted
+      if (task.fillMissing || task.termRefresh) {
+        const view = task.fillMissing && this.records.getUnit(commit.unitId, { targetLang: task.targetLang })
+        const saved = task.termRefresh ? this.records.refreshReplacement(task, task.cursor) : view.draft ?? view.accepted
         if (saved) return this.records.commitTaskUnit(taskId, { ...commit, reusedRevisionId: saved.id })
       }
       const previousStats = task.stats
@@ -593,7 +593,7 @@ export class Tasks extends Service {
         const commit = { unitId, expectedBasis: basis, baseRevisionId, expectedAcceptedRevisionId }
         let outcome
         const allowPreservation = task.mode === 'direct' || task.fillMissing
-        if (task.fillMissing && baseRevisionId) {
+        if ((task.fillMissing && baseRevisionId) || (task.termRefresh && this.records.refreshReplacement(task, index))) {
           outcome = await this.records.commitTaskUnit(taskId, { ...commit, reusedRevisionId: baseRevisionId })
         } else if (allowPreservation && !basis.effectiveTerms && this.records.shouldKeepOriginal(unitId)) {
           outcome = await this.records.commitTaskUnit(taskId, { ...commit, keepOriginal: 'not-needed' })
@@ -784,6 +784,9 @@ export class Tasks extends Service {
       'Translation profiles are not implemented')
     if (!['paused', 'failed'].includes(task.state)) throw new KernelError('PRECONDITION_FAILED', 'Task cannot be resumed')
     const admission = (async () => {
+      if (task.termRefresh) {
+        for (let i = task.cursor; i < task.unitIds.length; i++) this.records.refreshReplacement(task, i)
+      }
       if (task.retrySources) {
         const sources = new Map()
         for (let i = task.cursor; i < task.unitIds.length; i++) {

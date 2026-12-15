@@ -54,11 +54,17 @@ export const parameters = {
   translate: shape({ ...document, targetLang: lang, mode: z.enum(['fast', 'careful', 'direct']).default('fast'),
     unitIds: z.array(id).optional(), promptTemplateId: id.optional(), retryFailedFrom: id.optional(),
     fillMissing: z.literal(true).optional(), retryFailedTaskIds: z.array(id).min(2).optional(),
+    documentContext: z.literal(true).optional(), termPreviewKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     modelRef: modelReference.optional(),
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() })
     .refine(p => !p.fillMissing || p.mode === 'careful' && (p.unitIds === undefined ||
       (p.retryFailedFrom || p.retryFailedTaskIds) && p.unitIds.length > 0 && new Set(p.unitIds).size === p.unitIds.length),
       { message: 'Only a draft retry can select a nonempty set of failed segments' })
+    .refine(p => !p.documentContext || p.fillMissing && !p.retryFailedTaskIds && !p.retryFailedFrom,
+      { message: 'Document context requires a fresh project draft' })
+    .refine(p => !p.termPreviewKey || p.mode === 'careful' && !p.fillMissing && !p.unitIds &&
+      !p.retryFailedTaskIds && !p.retryFailedFrom && !p.promptTemplateId,
+      { message: 'Term refresh requires the previewed draft selection' })
     .refine(p => !p.retryFailedTaskIds || p.fillMissing && !p.retryFailedFrom &&
       new Set(p.retryFailedTaskIds).size === p.retryFailedTaskIds.length && !p.promptTemplateId && !p.modelRef && !p.timeoutMs,
       { message: 'Batch retry requires distinct draft tasks and no overrides' }),
@@ -172,6 +178,7 @@ export const results = {
     targetLang: lang.optional(), outputFormats: z.array(z.string()).optional(),
     coverage: directCoverage.extend({ missing: segmentCount, outdated: segmentCount }).optional(),
     retryGroups: z.array(shape({ taskId: id, count: segmentCount })).optional(),
+    canSetContext: z.boolean().optional(),
     firstOutdatedUnitId: id.optional(), firstFailureCursor: id.optional(), nextFailureCursor: id.optional(), previousCursor: id.optional(),
   }), getUnit: result({ unit: z.object({ id }).passthrough(),
     directSuggestion: shape({ translationTaskId: id, text: z.string() }).optional() }), listRevisions: pageResult,
@@ -242,7 +249,8 @@ export function paginate(items, { cursor, limit = 100 }) {
 }
 
 export function taskView(task) {
-  const { mode, unitIds, checkpoints, retrySources, profileId, outputs, preparedDocId, ...view } = task
+  const { mode, unitIds, checkpoints, retrySources, termRefresh, profileId, outputs, preparedDocId, ...view } = task
+  if (termRefresh) view.termRefresh = true
   if (retrySources) view.batchRetry = true
-  return mode === 'direct' || task.fillMissing ? { ...view, mode } : view
+  return mode === 'direct' || task.fillMissing || termRefresh ? { ...view, mode } : view
 }

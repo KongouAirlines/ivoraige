@@ -138,7 +138,8 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
         activateProjectTerms: retentionDomain.activateProjectTerms,
         activateDirectRecovery: retentionDomain.activateDirectRecovery,
         activateCurrentTranslation: retentionDomain.activateCurrentTranslation,
-        activateDraftBatchRetry: retentionDomain.activateDraftBatchRetry })
+        activateDraftBatchRetry: retentionDomain.activateDraftBatchRetry,
+        activateTermRefresh: retentionDomain.activateTermRefresh })
       await ctx.get('ivoraige.records').ready
       await ctx.plugin(ProjectTerms)
       await ctx.plugin(ResourceAccess, { maxArtifactBytes })

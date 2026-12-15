@@ -10,6 +10,7 @@ import { documentRequiresRetention, importRequiresRetention } from './retention-
 import { pageCursor, paginate } from './protocol.mjs'
 import { directIndex, failurePages, isFallback, preservationReasons } from './direct-translation.mjs'
 import { managedPathKey } from './managed-path.mjs'
+import { canSetContext, documentWindows, termChanges } from './document-context.mjs'
 import { projectTermsSnapshotSchema } from './project-terms.mjs'
 
 const clone = value => structuredClone(value)
@@ -57,6 +58,7 @@ const taskSchema = z.object({
   cursor: z.number(), checkpoints: z.array(checkpointSchema),
   retryFailedFrom: z.string().optional(), fillMissing: z.literal(true).optional(),
   retrySources: z.array(z.string().min(1)).nonempty().optional(),
+  termRefresh: z.array(z.object({ revisionId: z.string().min(1), basisKey: z.string().length(64) })).nonempty().optional(),
   stats: z.object({ stageDurationsMs: z.record(z.string(), z.number()), llmCalls: z.number(),
     reusedUnits: z.number(), reuseRatio: z.number(), tokens: z.record(z.string(),
       z.object({ input: z.number().nullable(), output: z.number().nullable() })) }),
@@ -68,16 +70,17 @@ const taskSchema = z.object({
   workflowAttempt: workflowAttemptSchema.optional(),
   profileId: z.string().optional(), error: z.object({ stage: z.string(), unitId: z.string().optional(), message: z.string(), traceId: z.string().optional() }).optional(),
 })
-const operationTaskSchema = taskSchema.omit({ fillMissing: true, retryFailedFrom: true, retrySources: true,
+const operationTaskSchema = taskSchema.omit({ fillMissing: true, retryFailedFrom: true, retrySources: true, termRefresh: true,
   mode: true, unitIds: true, checkpoints: true, profileId: true, modelAdmission: true, termsSnapshot: true })
   .extend({ kind: z.enum(['import', 'export']), targetLang: z.string().optional(),
     adapterId: z.string().optional(), adapterVersion: z.string().optional(),
     snapshotId: z.string().optional(), outputs: z.array(z.object({ format: z.string(), adapterId: z.string().optional(),
       adapterVersion: z.string().optional(),
       out: z.string().optional(), parameters: z.record(z.string(), z.unknown()).optional() })).optional() })
+const defaultTarget = () => ({ purpose: 'scientific translation', style: 'faithful' })
 const defaultConstraints = (units, index) => ({
   effectiveContext: { before: units[index - 1]?.sourceText ?? null, after: units[index + 1]?.sourceText ?? null },
-  effectiveTarget: { purpose: 'scientific translation', style: 'faithful' },
+  effectiveTarget: defaultTarget(),
   termConstraintSetId: 'none',
 })
 function assertJson(value, path = '$', seen = new Set()) {
@@ -162,8 +165,8 @@ export class Records {
   static inject = ['storageDomain']
 
   constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace, activateProjects, activateDirectTranslation,
-    activateProjectTerms, activateDirectRecovery, activateCurrentTranslation, activateDraftBatchRetry } = {}) {
-    if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(storageVersion) ||
+    activateProjectTerms, activateDirectRecovery, activateCurrentTranslation, activateDraftBatchRetry, activateTermRefresh } = {}) {
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(storageVersion) ||
         (storageVersion === 1 && typeof activateRetention !== 'function') ||
         (activateRetention !== undefined && typeof activateRetention !== 'function') ||
         (activatePromptTrace !== undefined && typeof activatePromptTrace !== 'function') ||
@@ -171,6 +174,7 @@ export class Records {
         (activateDirectTranslation !== undefined && typeof activateDirectTranslation !== 'function') ||
         (activateDirectRecovery !== undefined && typeof activateDirectRecovery !== 'function') ||
         (activateCurrentTranslation !== undefined && typeof activateCurrentTranslation !== 'function') ||
+        (activateTermRefresh !== undefined && typeof activateTermRefresh !== 'function') ||
         (activateDraftBatchRetry !== undefined && typeof activateDraftBatchRetry !== 'function') ||
         (activateProjectTerms !== undefined && typeof activateProjectTerms !== 'function')) {
       throw new KernelError('INVALID_ARGUMENT', 'Records storage version and retention activation are invalid')
@@ -197,6 +201,9 @@ export class Records {
     })
     this.activateDraftBatchRetry = activateDraftBatchRetry ?? (storageVersion >= 9 ? () => {} : () => {
       throw new KernelError('PRECONDITION_FAILED', 'Batch draft retries require a Records storage gate')
+    })
+    this.activateTermRefresh = activateTermRefresh ?? (storageVersion >= 10 ? () => {} : () => {
+      throw new KernelError('PRECONDITION_FAILED', 'Term refresh requires a Records storage gate')
     })
     this.directCheckpointIndexes = new WeakMap()
     this.warningIndexes = new WeakMap()
@@ -336,6 +343,8 @@ export class Records {
       }
       assertJson(next)
       recordSchema.parse(next)
+      // A v9 reader could resume a refresh as an unrestricted rewrite.
+      if (next.tasks?.some(task => task.termRefresh)) this.activateTermRefresh()
       // A v8 reader would drop the per-unit model, prompt and terms lineage.
       if (next.tasks?.some(task => task.retrySources)) this.activateDraftBatchRetry()
       if (next.tasks?.some(task => task.fillMissing) || next.revisions.some(row => row.copiedFromRevisionId) ||
@@ -725,7 +734,7 @@ export class Records {
     return clone({ promptTemplateId, promptSelection, modelAdmission, termsSnapshot })
   }
   async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', fillMissing, retryFailedFrom,
-    retryFailedTaskIds, checkedRetryPlan, profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot,
+    retryFailedTaskIds, checkedRetryPlan, documentContext, termPreviewKey, profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot,
     workflowAttempt, workflowPromptSelection, workflowTermsSnapshot } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
@@ -734,6 +743,11 @@ export class Records {
     required(fillMissing === undefined || (fillMissing === true && mode === 'careful' &&
       (unitIds === undefined || (retryFailedFrom !== undefined || retryFailedTaskIds !== undefined) && unitIds?.length > 0)),
     'Only a draft retry can select a nonempty set of failed segments')
+    if (documentContext !== undefined) required(documentContext === true && fillMissing && !retryFailedFrom &&
+      !retryFailedTaskIds && !workflowAttempt, 'Document context requires a fresh project draft')
+    if (termPreviewKey !== undefined) required(mode === 'careful' && typeof termPreviewKey === 'string' &&
+      /^[0-9a-f]{64}$/.test(termPreviewKey) && !fillMissing && !retryFailedFrom && !retryFailedTaskIds &&
+      !workflowAttempt && !unitIds && !promptTemplateId, 'Term refresh requires the previewed draft selection')
     required(profileId === undefined, 'Translation profiles are deferred')
     required(promptTemplateId === undefined || (typeof promptTemplateId === 'string' && promptTemplateId.trim()),
       'promptTemplateId must be a nonempty string')
@@ -765,6 +779,26 @@ export class Records {
       }
       const existing = (current.tasks ?? []).find(task => task.kind === 'translate' && activeTask(task.state))
       if (existing) throw new KernelError('CONFLICT', 'Translation task already active', { taskId: existing.id })
+      if (documentContext) {
+        if (!canSetContext(current, targetLang))
+          throw new KernelError('CONFLICT', 'A translation already exists for this language. Refresh the document.')
+        const constraints = { ...current.constraints }
+        for (const [unitId, effectiveContext] of documentWindows(current.units)) {
+          const key = keyFor(unitId, targetLang)
+          constraints[key] ??= { effectiveContext, effectiveTarget: defaultTarget(), termConstraintSetId: 'none' }
+        }
+        current = { ...current, constraints }
+      }
+      let termRefresh
+      if (termPreviewKey) {
+        if (!current.document.projectId || !this.ctx.get('ivoraige.projectTerms'))
+          throw new KernelError('PRECONDITION_FAILED', 'Refresh requires a project with terminology enabled')
+        const changes = termChanges(this, current, targetLang)
+        if (changes.key !== termPreviewKey || !changes.selected.length)
+          throw new KernelError('CONFLICT', 'The affected drafts changed. Refresh the term check.')
+        unitIds = changes.selected.map(row => row.unitId)
+        termRefresh = changes.selected.map(({ revisionId, basisKey }) => ({ revisionId, basisKey }))
+      }
       let parent, failures, retrySources
       const draftRetry = fillMissing && (retryFailedFrom || retryFailedTaskIds)
       if (draftRetry) {
@@ -823,6 +857,7 @@ export class Records {
       created = { id: `${docId}.${id()}`, kind: 'translate', docId, targetLang, mode,
         ...(fillMissing ? { fillMissing: true } : {}),
         ...(retrySources ? { retrySources } : {}),
+        ...(termRefresh ? { termRefresh } : {}),
         ...(retryFailedFrom ? { retryFailedFrom } : {}),
         ...(parent ? {
           ...(parent.promptSelection ? { promptSelection: parent.promptSelection } : {}),
@@ -996,6 +1031,7 @@ export class Records {
         updated.mode === tasks[index].mode && updated.profileId === tasks[index].profileId &&
         updated.fillMissing === tasks[index].fillMissing && updated.retryFailedFrom === tasks[index].retryFailedFrom &&
         isDeepStrictEqual(updated.retrySources, tasks[index].retrySources) &&
+        isDeepStrictEqual(updated.termRefresh, tasks[index].termRefresh) &&
         isDeepStrictEqual(updated.modelAdmission, tasks[index].modelAdmission) &&
         updated.promptTemplateId === tasks[index].promptTemplateId &&
         updated.cursor === tasks[index].cursor &&
@@ -1017,6 +1053,29 @@ export class Records {
         tasks: tasks.map((task, i) => i === index ? updated : task) }
     })
     return clone(updated)
+  }
+  // Check again before dispatch and inside the write transaction. A fresher
+  // applicable revision wins, including a manual edit while the model runs.
+  refreshReplacement(task, index, record = this.record(task.docId)) {
+    const unitId = task.unitIds[index]
+    const guard = task.termRefresh?.[index]
+    const unit = record.units.find(u => u.id === unitId)
+    const key = keyFor(unitId, task.targetLang)
+    const latestId = record.latest[key] ?? record.accepted[key]
+    const row = record.revisions.find(r => r.id === latestId)
+    if (!guard || !unit || !unit.translatable || task.mode !== 'careful' || task.fillMissing || task.retrySources ||
+        task.termRefresh.length !== task.unitIds.length || !row || row.directTaskId ||
+        row.unitId !== unitId || row.targetLang !== task.targetLang ||
+        guard.basisKey !== digest(this.basis(record, unit, task.targetLang, { rejectConflicts: true })) ||
+        guard.basisKey !== digest(this.basis(record, unit, task.targetLang, {
+          termsSnapshot: task.termsSnapshot ?? null, rejectConflicts: true,
+        })))
+      throw new KernelError('CONFLICT', 'Terminology or context changed. Refresh the term check.', { unitId })
+    if (latestId !== guard.revisionId && guard.basisKey === digest(row.basis)) return row
+    if (latestId !== guard.revisionId || row.origin !== 'machine' || row.copiedFromRevisionId ||
+        record.accepted[key] === latestId)
+      throw new KernelError('CONFLICT', 'The edited segment requires review.', { unitId })
+    return null
   }
   async incrementTaskCall(taskId) {
     return this.updateTask(taskId, task => {
@@ -1067,7 +1126,8 @@ export class Records {
       const direct = task.mode === 'direct'
       // A save while queued or while awaiting the model wins this segment.
       // It stays local to its unit, never becoming a reusable accepted draft.
-      const saved = task.fillMissing && latestId ? current.revisions.find(row => row.id === latestId) : null
+      const saved = task.termRefresh ? this.refreshReplacement(task, task.cursor, current) :
+        task.fillMissing && latestId ? current.revisions.find(row => row.id === latestId) : null
       if (task.fillMissing && latestId && (!saved || saved.directTaskId || saved.unitId !== unitId ||
           saved.targetLang !== task.targetLang || !sameBasis(saved.basis, basis)))
         throw new KernelError('CONFLICT', 'The saved translation needs review', { unitId })
@@ -1353,6 +1413,7 @@ export class Records {
     const first = page.items[0]?.unit.order ?? rows.length
     return { ...page, targetLang, coverage, ...(firstOutdatedUnitId ? { firstOutdatedUnitId } : {}),
       retryGroups: [...retries].map(([taskId, count]) => ({ taskId, count })),
+      ...(paging ? { canSetContext: canSetContext(record, targetLang) } : {}),
       ...(paging && first > 0 ? { previousCursor: pageCursor(Math.max(0, first - limit)) } : {}),
       ...(paging ? failurePages({ failures }, first, limit) : {}) }
   }
