@@ -1,7 +1,14 @@
 // Test-only menu driver. Target only the tray PID created by this fixture.
 // No system-wide keyboard/mouse input and no extra command path in the app.
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
+#include <psapi.h>
+#include "../../tray/icon.h"
+#pragma comment(lib, "Shell32.lib")
+#pragma comment(lib, "Gdi32.lib")
+#pragma comment(lib, "Advapi32.lib")
 #include <cstdio>
 #include <clocale>
 #include <string>
@@ -17,8 +24,58 @@ HWND find(const wchar_t* type) {
   return nullptr;
 }
 
+// Save only the fixture's popup. Never capture the desktop or other windows.
+bool saveBitmap(HBITMAP bitmap, const wchar_t* path) {
+  Gdiplus::Bitmap image(bitmap, nullptr);
+  const CLSID png = {0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+  return image.Save(path, &png) == Gdiplus::Ok;
+}
+
+bool snapshot(HWND popup, const wchar_t* path) {
+  notification::GraphicsRuntime runtime;
+  RECT r{};
+  if (!runtime.token || !GetWindowRect(popup, &r)) return false;
+  HDC screen = GetDC(popup), dc = CreateCompatibleDC(screen);
+  HBITMAP bitmap = CreateCompatibleBitmap(screen, r.right-r.left, r.bottom-r.top);
+  const auto old = SelectObject(dc, bitmap);
+  const bool drawn = PrintWindow(popup, dc, 0) != FALSE;
+  SelectObject(dc, old);
+  const bool saved = drawn && saveBitmap(bitmap, path);
+  DeleteObject(bitmap);
+  DeleteDC(dc);
+  ReleaseDC(popup, screen);
+  return saved;
+}
+
+int samples(const wchar_t* path) {
+  notification::GraphicsRuntime runtime;
+  if (!runtime.token) return 9;
+  HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+  HBITMAP bitmap = CreateCompatibleBitmap(screen, 216, 108);
+  const auto old = SelectObject(dc, bitmap);
+  bool drawn = true;
+  for (int row = 0; row < 3; ++row) {
+    const int size = GetSystemMetricsForDpi(SM_CXSMICON, 96 + 24 * row);
+    for (int col = 0; col < 6; ++col) {
+      RECT r{36*col,36*row,36*(col+1),36*(row+1)};
+      FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(col < 3 ? WHITE_BRUSH : BLACK_BRUSH)));
+      const auto icon = notification::render(size, static_cast<notification::Mark>(col % 3), col < 3);
+      if (!icon || !DrawIconEx(dc, r.left+(36-size)/2, r.top+(36-size)/2, icon, size, size, 0, nullptr, DI_NORMAL)) drawn = false;
+      if (icon) DestroyIcon(icon);
+    }
+  }
+  SelectObject(dc, old);
+  const bool saved = drawn && saveBitmap(bitmap, path);
+  DeleteObject(bitmap);
+  DeleteDC(dc);
+  ReleaseDC(nullptr, screen);
+  return saved ? 0 : 9;
+}
+
 int wmain(int argc, wchar_t** argv) {
-  if (argc != 3 || !(owned = wcstoul(argv[1], nullptr, 10))) return 1;
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  if (argc == 3 && !wcscmp(argv[1], L"samples")) return samples(argv[2]);
+  if ((argc != 3 && argc != 6) || !(owned = wcstoul(argv[1], nullptr, 10))) return 1;
   setlocale(LC_ALL, ".UTF8");
   if (!wcscmp(argv[2], L"window-state")) {
     // The fixture uses this probe with exactly one desktop view.
@@ -43,14 +100,44 @@ int wmain(int argc, wchar_t** argv) {
     return 8;
   if (!wcscmp(argv[2], L"close")) return PostMessageW(window, WM_CLOSE, 0, 0) ? 0 : 2;
   std::printf("PMv2 dpi=%u\n", GetDpiForWindow(window));
+  RECT rect{};
+  if (notification::bounds(window, rect))
+    std::printf("icon dpi=%u bounds=%ld,%ld %ldx%ld\n", notification::iconDpi(window), rect.left, rect.top,
+                rect.right - rect.left, rect.bottom - rect.top);
+  if (!wcscmp(argv[2], L"restore"))
+    return PostMessageW(window, RegisterWindowMessageW(L"TaskbarCreated"), 0, 0) ? 0 : 2;
+  if (!wcscmp(argv[2], L"sample")) {
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT r, LPARAM) -> BOOL {
+      UINT x = 0, y = 0;
+      GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &x, &y);
+      std::printf("monitor dpi=%u at %ld,%ld to %ld,%ld\n", x, r->left, r->top, r->right, r->bottom);
+      return TRUE;
+    }, 0);
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, owned);
+    PROCESS_MEMORY_COUNTERS_EX m{};
+    FILETIME created, exited, kernel, user;
+    if (!process || !GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof(m)) ||
+        !GetProcessTimes(process, &created, &exited, &kernel, &user)) return 9;
+    const auto ticks = [](FILETIME t) { return (static_cast<ULONGLONG>(t.dwHighDateTime)<<32) | t.dwLowDateTime; };
+    std::printf("private=%zu working=%zu cpu100ns=%llu gdi=%lu user=%lu\n", m.PrivateUsage, m.WorkingSetSize,
+                ticks(kernel)+ticks(user), GetGuiResources(process, GR_GDIOBJECTS), GetGuiResources(process, GR_USEROBJECTS));
+    CloseHandle(process);
+    return 0;
+  }
   UINT desired = wcstoul(argv[2], nullptr, 10);
-  PostMessageW(window, WM_APP+1, 0, WM_CONTEXTMENU);
+  const auto anchor = argc == 6 ? MAKEWPARAM(_wtoi(argv[3]), _wtoi(argv[4])) : 0;
+  PostMessageW(window, WM_APP+1, anchor, WM_CONTEXTMENU);
   for (int tick = 0; tick < 200; ++tick) {
     Sleep(10);
     auto popup = find(L"#32768");
     if (!popup) continue;
     auto menu = reinterpret_cast<HMENU>(SendMessageW(popup, 0x01E1 /* MN_GETHMENU */, 0, 0));
     if (!menu || GetMenuItemCount(menu) < 1) continue;
+    std::printf("popup dpi=%u\n", GetDpiForWindow(popup));
+    if (argc == 6) {
+      Sleep(200);
+      if (!snapshot(popup, argv[5])) { PostMessageW(window, WM_CANCELMODE, 0, 0); return 9; }
+    }
     int index = -1;
     bool found = false;
     wchar_t label[160];
