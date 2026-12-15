@@ -2,36 +2,46 @@
 // detached translation and natural close can be exercised without a debugger.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { copyFile, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { promisify } from 'node:util'
-import { createApp } from '../../src/app.mjs'
-import { attachHost, observeHostSummary, residentHttp } from '../../src/host-client.mjs'
+import { pathToFileURL } from 'node:url'
+import { parseArgs, promisify } from 'node:util'
+import { publicLauncherCommand } from '../../scripts/smoke-package-process.mjs'
+import { assertViewsReleased, ownWorkbench } from '../fixtures/windows-workbench-view.mjs'
 import { createCleanup } from '../fixtures/cleanup.mjs'
 import { bounded, loopbackModel, pairView, seedTranslation, submitTranslation } from '../fixtures/view-lifecycle.mjs'
 
 assert.equal(process.platform, 'win32')
 const controlWindow = promisify(execFile)
 const imageName = '测试窗口 desktop.exe'
-const sourceBinary = resolve(process.argv[2] || 'desktop/target/debug/ivoraige-desktop.exe')
-// Optional installed app and runtime exercise the public command in the actual
-// package. The test-only window driver is always built outside that installation.
-const application = resolve(process.argv[3] ?? '.')
-const runtime = resolve(process.argv[4] ?? process.execPath)
-const entry = join(application, 'src/launch.mjs')
-execFileSync(process.execPath, ['scripts/build-windows-probe.mjs', '--desktop'], { windowsHide: true, stdio: 'inherit' })
+const { positionals, values } = parseArgs({
+  allowPositionals: true, options: {
+    launcher: { type: 'string' }, controller: { type: 'string' }, tray: { type: 'string' }, rendered: { type: 'boolean' },
+  },
+})
+assert.ok(positionals.length <= 3, 'Expected optional desktop executable, application root and Node executable')
+const sourceBinary = resolve(positionals[0] ?? 'desktop/target/debug/ivoraige-desktop.exe')
+const application = resolve(positionals[1] ?? '.')
+const runtime = resolve(positionals[2] ?? process.execPath)
+const controller = resolve(values.controller ?? 'dist/test/windows-desktop-probe.exe')
+if (!values.controller) execFileSync(process.execPath, ['scripts/build-windows-probe.mjs', '--desktop'],
+  { windowsHide: true, stdio: 'inherit' })
+assert.ok(existsSync(controller), 'Missing test window controller')
+const { createApp } = await import(pathToFileURL(join(application, 'src/app.mjs')))
+const { attachHost, observeHostSummary, residentHttp } = await import(pathToFileURL(join(application, 'src/host-client.mjs')))
 
-async function open(data, env, view, cleanup) {
+async function open(data, command, view, cleanup) {
   const binary = join(data, imageName)
-  const child = spawn(runtime, [entry, 'desktop', '--binary', binary,
+  const child = spawn(...command(['desktop', '--binary', binary,
     '--data-dir', data, ...(view === 'settings' ? ['--settings'] : [])], {
-    env: { ...env, IVORAIGE_DESKTOP_DIAGNOSTICS: '1',
-      WEBVIEW2_USER_DATA_FOLDER: join(data, 'profile') },
-    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
-  })
+    env: { IVORAIGE_DESKTOP_DIAGNOSTICS: '1', WEBVIEW2_USER_DATA_FOLDER: join(data, 'profile'),
+      ...(values.rendered ? { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0' } : {}) },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  }))
   let log = ''
   let failure
   child.on('error', err => { failure = err })
@@ -50,7 +60,7 @@ async function open(data, env, view, cleanup) {
   const close = () => closing ??= (async () => {
     assert.ok(windowPid, 'Missing PID from the fixture desktop')
     child.stdin.end()
-    await controlWindow(resolve('dist/test/windows-desktop-probe.exe'), [windowPid, binary],
+    await controlWindow(controller, [windowPid, binary],
       { timeout: 22_000, windowsHide: true })
     assert.deepEqual(await bounded(exited, 'Desktop exit', 22_000), { code: 0, signal: null })
     assert.equal(await bounded(closed, 'Desktop launcher stream closure', 5000), 0)
@@ -75,8 +85,32 @@ test('Windows closes and reopens the native workbench during one detached transl
   cleanup(() => rm(data, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }))
   await copyFile(sourceBinary, join(data, imageName))
   const location = { store: join(data, 'store.sqlite'), registryRoot: join(data, 'registry') }
-  const env = { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: location.registryRoot,
-    IVORAIGE_APP_ROOT: application, PATH: join(process.env.SystemRoot, 'System32') }
+  const systemRoot = process.env.SystemRoot
+  const system = join(systemRoot, 'System32')
+  function command(args, { env, ...options } = {}) {
+    const config = { cwd: data, windowsHide: true, ...options, env: {
+      SystemRoot: systemRoot, WINDIR: systemRoot, PATHEXT: '.COM;.EXE;.BAT;.CMD',
+      // A synthetic USERPROFILE can suppress WebView2's debugging endpoint.
+      // The WebView profile, registry, data, settings and temp stay isolated.
+      HOME: data, USERPROFILE: values.rendered ? process.env.USERPROFILE : data,
+      LOCALAPPDATA: data, APPDATA: data, TEMP: data, TMP: data,
+      IVORAIGE_DATA_DIR: join(data, 'unused-default'),
+      IVORAIGE_HOST_REGISTRY_ROOT: location.registryRoot,
+      PATH: values.launcher ? [dirname(runtime), system].join(delimiter) : system, ...env,
+    } }
+    return values.launcher
+      ? publicLauncherCommand(resolve(values.launcher), args, { ...config, systemRoot })
+      : [runtime, [join(application, 'src/launch.mjs'), ...args], config]
+  }
+  if (values.tray) {
+    const empty = join(data, '仅托盘 & data')
+    const result = spawnSync(...command(['tray', '--smoke', '--binary', resolve(values.tray),
+      '--data-dir', empty, '--desktop-binary', join(data, imageName)], { encoding: 'utf8', timeout: 30_000 }))
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(existsSync(empty), false)
+    assert.equal(existsSync(location.registryRoot), false)
+  }
   const settingsDir = join(data, 'settings')
   const model = await loopbackModel(cleanup)
   const seed = await createApp({ ...location, settingsDir, components: { directory: join(data, 'components') } })
@@ -91,8 +125,8 @@ test('Windows closes and reopens the native workbench during one detached transl
     generation ??= (await observeHostSummary(location)).generation
     if (!generation) return
     stopping = true
-    const result = spawnSync(runtime, [entry, 'host', 'exit', '--wait', '--expected-generation',
-      generation, '--store', location.store, '--json'], { env, windowsHide: true, encoding: 'utf8', timeout: 30_000 })
+    const result = spawnSync(...command(['host', 'exit', '--wait', '--expected-generation',
+      generation, '--store', location.store, '--json'], { encoding: 'utf8', timeout: 30_000 }))
     assert.equal(result.status, 0, 'Fixture host could not confirm exit')
     const receipt = JSON.parse(result.stdout)
     const proof = receipt.exitObservation
@@ -107,7 +141,7 @@ test('Windows closes and reopens the native workbench during one detached transl
   }
   cleanup(stop)
   cleanup(model.release)
-  const closeFirst = await open(data, env, 'workbench', cleanup)
+  const closeFirst = await open(data, command, 'workbench', cleanup)
   const first = await observeHostSummary(location)
   assert.equal(first.status, 'ready')
   generation = first.generation
@@ -117,15 +151,32 @@ test('Windows closes and reopens the native workbench during one detached transl
     origin = (await residentHttp(owner.client)).url
     dataDomainRef = owner.dataDomainRef
   } finally { await owner.dispose() }
-  const closeSettings = await open(data, env, 'settings', cleanup)
+  const closeSettings = await open(data, command, 'settings', cleanup)
   assert.deepEqual(await observeHostSummary(location), first)
   await closeSettings()
-  const { taskId, pending } = await submitTranslation(location, settingsDir, document, model, { runtime, application, env })
-  await closeFirst()
+  const { taskId, pending } = await submitTranslation(location, settingsDir, document, model, { command })
+  async function closeView(close, view) {
+    const processes = await view?.beforeClose()
+    await close()
+    if (processes) {
+      await assertViewsReleased(processes)
+      t.diagnostic(`All ${processes.length} reported WebView2 processes exited`)
+    }
+  }
+  const initial = values.rendered ? await ownWorkbench({ data, origin, cleanup }) : undefined
+  if (initial) {
+    await initial.select(taskId)
+    await initial.check(taskId, 'running')
+    t.diagnostic('Selected the running task through the visible task list')
+  }
+  await closeView(closeFirst, initial)
   assert.deepEqual(await observeHostSummary(location), { ...first, running: 1 })
   assert.equal(pending.response.destroyed, false, 'Closing the window lost the model connection')
-  const closeReopened = await open(data, env, 'workbench', cleanup)
-  const view = await pairView(origin, location)
+  const closeReopened = await open(data, command, 'workbench', cleanup)
+  const reopened = values.rendered ? await ownWorkbench({ data, origin, cleanup }) : undefined
+  // Read the visible selection before pairing any additional HTTP client.
+  if (reopened) await reopened.check(taskId, 'running')
+  const view = await pairView(origin, location, application)
   assert.deepEqual([view.generation, view.dataDomainRef], [generation, dataDomainRef])
   const read = async () => {
     const reply = await view.read('/api/tasks/' + encodeURIComponent(taskId))
@@ -145,8 +196,13 @@ test('Windows closes and reopens the native workbench during one detached transl
   assert.equal(task.state, 'succeeded')
   assert.equal(task.stats.llmCalls, 1)
   assert.equal(model.requests, 1)
-  await closeReopened()
+  if (reopened) {
+    await reopened.check(taskId, 'succeeded')
+    t.diagnostic('WebView2 restored the same running task and displayed completion with one model call')
+  }
+  await closeView(closeReopened, reopened)
   assert.deepEqual(await observeHostSummary(location), first)
   await stop()
   assert.deepEqual(await observeHostSummary(location), { status: 'absent' })
+  assert.equal(existsSync(join(data, 'unused-default')), false)
 })

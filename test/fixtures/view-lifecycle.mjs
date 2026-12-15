@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { attachHost } from '../../src/host-client.mjs'
+import { pathToFileURL } from 'node:url'
 
 const execute = promisify(execFile)
 const root = resolve(import.meta.dirname, '../..')
@@ -57,7 +57,8 @@ export async function loopbackModel(cleanup) {
     request: received.promise, release: release.resolve, get requests() { return requests } }
 }
 
-export async function pairView(origin, location) {
+export async function pairView(origin, location, application = root) {
+  const { attachHost } = await import(pathToFileURL(resolve(application, 'src/host-client.mjs')))
   const owner = await attachHost(location)
   let grant
   try { grant = await owner.client.request('ownerBootstrap') }
@@ -87,12 +88,12 @@ export async function seedTranslation(app, model) {
 }
 
 export async function submitTranslation(location, settingsDir, document, model,
-  { runtime = process.execPath, application = root, env = process.env } = {}) {
-  const { stdout } = await execute(runtime, [
-    'src/cli.mjs', '--store', location.store, '--registry-root', location.registryRoot,
+  { command = (args, options) => [process.execPath, ['src/cli.mjs', ...args], { cwd: root, ...options }] } = {}) {
+  const { stdout } = await execute(...command([
+    '--store', location.store, '--registry-root', location.registryRoot,
     '--settings-dir', settingsDir, '--json', '--no-wait', 'translate', document.id,
     '--target-lang', 'zh', '--mode', 'fast',
-  ], { cwd: application, env, windowsHide: true, timeout: 15_000, killSignal: 'SIGKILL' })
+  ], { encoding: 'utf8', windowsHide: true, timeout: 15_000, killSignal: 'SIGKILL' }))
   const { taskId } = JSON.parse(stdout)
   assert.equal(typeof taskId, 'string')
   const pending = await bounded(model.request, 'Model request')

@@ -6,10 +6,15 @@ import { basename, delimiter, isAbsolute, join } from 'node:path'
 const liveServers = new Set()
 
 export function runPublicLauncher(executable, args, { cwd, env, systemRoot }) {
+  return spawnSync(...publicLauncherCommand(executable, args, {
+    cwd, env, systemRoot, encoding: 'utf8', windowsHide: true, timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'],
+  }))
+}
+
+// Used by both one-shot probes and the long-lived native window test.
+export function publicLauncherCommand(executable, args, { systemRoot, env, ...options }) {
   assert.ok(isAbsolute(executable), 'The public launcher must have an absolute path')
-  const options = { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 10_000,
-    stdio: ['ignore', 'pipe', 'pipe'] }
-  if (process.platform !== 'win32') return spawnSync(executable, args, options)
+  if (process.platform !== 'win32') return [executable, args, { ...options, env }]
 
   assert.ok(isAbsolute(systemRoot), 'SystemRoot must have an absolute path')
   assert.match(executable, /\.cmd$/i)
@@ -22,9 +27,9 @@ export function runPublicLauncher(executable, args, { cwd, env, systemRoot }) {
     shellEnv[key] = value
     return `"%${key}%"`
   })
-  return spawnSync(join(systemRoot, 'System32', 'cmd.exe'), ['/d', '/v:off', '/s', '/c', `"${tokens.join(' ')}"`], {
+  return [join(systemRoot, 'System32', 'cmd.exe'), ['/d', '/v:off', '/s', '/c', `"${tokens.join(' ')}"`], {
     ...options, env: shellEnv, windowsVerbatimArguments: true,
-  })
+  }]
 }
 
 const argsChecked = 'ivoraige smoke: public launcher argv verified'
