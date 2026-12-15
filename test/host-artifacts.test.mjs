@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
+import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 test('native host assets match the Windows x64 package allowlist', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
@@ -19,6 +19,13 @@ test('launcher paths are individually allowlisted and contain only shipped JavaS
   for (const file of launchers) assert.match(file, /^(?:scripts|tray)\/[^/]+\.mjs$/)
   launchers.pop()
   assert.equal(shellLauncherFiles().length, launchers.length + 1)
+})
+
+test('runtime packages exclude retired helpers and permit dependency-owned files', () => {
+  for (const file of ['src/windows/HostPipe.cs', 'src/old.PS1', 'scripts/legacy.psm1', 'dist/probe.psd1'])
+    assert.equal(isShellBuildArtifact(file), true, file)
+  assert.equal(isShellBuildArtifact('node_modules/example/postinstall.ps1'), false)
+  assert.equal(isShellBuildArtifact('src/host-windows-pipe.mjs'), false)
 })
 
 test('native host assets distinguish unsupported Windows architectures from POSIX packages', () => {

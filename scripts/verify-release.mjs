@@ -150,10 +150,16 @@ export async function verifyRelease(root, tag, evidencePath) {
   if (!bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error('Artifact is not a ZIP archive')
   const names = archiveMembers(archive)
   const launchers = new Set(shellLauncherFiles())
+  // Include new protocol and platform modules without maintaining a second
+  // list. An old adapter next to a current binary is not a valid release.
+  const hostSources = new Set((await readdir(join(root, 'src')))
+    .filter(name => /^host-.*\.mjs$/i.test(name)).map(name => 'src/' + name))
   for (const name of names.keys()) {
     if (name === 'runtime/node.exe') continue
     const file = name.replace(/^app\//i, '')
-    if (isShellBuildArtifact(file) || (/^(?:scripts|tray)\//i.test(file) && (name !== 'app/' + file || !launchers.has(file))))
+    if (isShellBuildArtifact(file) ||
+        (/^src\/host-.*\.mjs$/i.test(file) && (name !== 'app/' + file || !hostSources.has(file))) ||
+        (/^(?:scripts|tray)\//i.test(file) && (name !== 'app/' + file || !launchers.has(file))))
       throw new Error('Release ZIP contains an unexpected shell file: ' + name)
   }
   const portableAddon = `app/${nativeHost}`
@@ -163,9 +169,8 @@ export async function verifyRelease(root, tag, evidencePath) {
     const member = names.get(required)
     if (!member || member.endsWith('/')) throw new Error(`Release ZIP is missing ${required}`)
   }
-  for (const file of [...launchers, 'src/host-artifacts.mjs', 'src/windows-native.mjs', 'src/host-maintenance.mjs',
-    'src/host-shell.mjs', 'src/data-directory.mjs', 'src/host-notification.mjs', 'src/host-client.mjs',
-    'src/cli.mjs', 'src/launch.mjs']) {
+  for (const file of [...launchers, ...hostSources, 'src/windows-native.mjs', 'src/data-directory.mjs',
+    'src/store-lock.mjs', 'src/http.mjs', 'src/records.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs']) {
     const packaged = archived(archive, names, 'app/' + file)
     if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
   }

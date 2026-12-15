@@ -117,7 +117,8 @@ async function smokeShellLaunchers(installation) {
   }
   assert.deepEqual(shipped.sort(), [...launchers].sort())
   const dist = (await readdir(join(app, 'dist'), { recursive: true })).map(path => 'dist/' + path.replaceAll('\\', '/'))
-  for (const path of [...await readdir(app), ...dist]) {
+  const src = (await readdir(join(app, 'src'), { recursive: true })).map(path => 'src/' + path.replaceAll('\\', '/'))
+  for (const path of [...await readdir(app), ...dist, ...src]) {
     assert.equal(isShellBuildArtifact(path), false, `Unexpected portable shell build artifact: ${path}`)
   }
 

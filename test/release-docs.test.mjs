@@ -27,6 +27,8 @@ async function fixture(root) {
   await mkdir(join(root, 'src'))
   for (const name of ['app.mjs', 'cli.mjs', 'launch.mjs', 'host-artifacts.mjs',
     'windows-native.mjs', 'host-maintenance.mjs', 'host-shell.mjs', 'data-directory.mjs',
+    'host-transport.mjs', 'host-error-details.mjs', 'host-bootstrap.mjs', 'host-windows-pipe.mjs',
+    'store-lock.mjs', 'http.mjs', 'records.mjs',
     'host-notification.mjs', 'host-client.mjs']) await writeFile(join(root, 'src', name), '// test fixture\n')
   for (const name of shellLauncherFiles()) {
     const file = join(root, name)
@@ -239,7 +241,15 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
     await repack()
     await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /embeds stale tray\/bridge\.mjs/)
     await cp(join(root, 'tray/bridge.mjs'), bridge)
+    const pipe = join(root, 'stage/app/src/host-windows-pipe.mjs')
+    await writeFile(pipe, '// previous adapter\n')
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /embeds stale src\/host-windows-pipe\.mjs/)
+    await cp(join(root, 'src/host-windows-pipe.mjs'), pipe)
     for (const [file, message] of [
+      ['app/src/host-obsolete.mjs', /unexpected shell file: app\/src\/host-obsolete\.mjs/],
+      ['app/src/windows/HostPipe.cs', /unexpected shell file: app\/src\/windows\/HostPipe\.cs/],
+      ['app/src/legacy.PS1', /unexpected shell file: app\/src\/legacy\.PS1/],
       ['app/tray/ivoraige-tray.exe', /unexpected shell file: app\/tray\/ivoraige-tray\.exe/],
       ['app/desktop/Cargo.toml', /unexpected shell file: app\/desktop(?:\/Cargo\.toml)?$/],
       ['app/scripts/build-windows-host.mjs', /unexpected shell file: app\/scripts\/build-windows-host\.mjs/],

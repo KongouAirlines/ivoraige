@@ -20,5 +20,5 @@ export function isShellBuildArtifact(file) {
   if (/(?:^|\/)ivoraige-(?:tray|desktop)(?:\.exe|\.app)?(?:\/|$)/i.test(file)) return true
   // Production dependencies can contain their own executable (such as esbuild).
   if (/^node_modules(?:\/|$)/i.test(file)) return false
-  return /^(?:desktop|native)(?:\/|$)|^dist\/(?:native|tray|test)(?:\/|$)|(?:^|\/)Cargo\.(?:toml|lock)$|\.(?:exe|obj|pdb|lib|bat|rs|vcxproj)$/i.test(file)
+  return /^(?:desktop|native)(?:\/|$)|^dist\/(?:native|tray|test)(?:\/|$)|(?:^|\/)Cargo\.(?:toml|lock)$|\.(?:exe|obj|pdb|lib|bat|rs|vcxproj|cs|ps1|psm1|psd1)$/i.test(file)
 }
