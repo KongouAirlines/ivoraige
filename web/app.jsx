@@ -465,7 +465,10 @@ function App({ dataDomainRef, ownerGeneration }) {
   )
   const settingsPages = useSyncExternalStore(settingsRuntime.subscribe, settingsRuntime.getSnapshot)
   const [settingsError, setSettingsError] = useState('')
-  const [confirmation, setConfirmation] = useState(null)
+  const [pendingConfirmation, setConfirmation] = useState(null)
+  const confirmation = pendingConfirmation
+    ? (pendingConfirmation.message ?? t('Discard unsaved settings and leave?'))
+    : null
   const confirmationRef = useRef(null)
 
   const confirmDiscard = useCallback(
@@ -476,7 +479,7 @@ function App({ dataDomainRef, ownerGeneration }) {
           return
         }
         confirmationRef.current = resolve
-        setConfirmation(message)
+        setConfirmation({ message })
       }),
     []
   )
@@ -494,11 +497,8 @@ function App({ dataDomainRef, ownerGeneration }) {
 
   const allowSettingsExit = useCallback(async () => {
     if (confirmationRef.current || guardRef.current.busy) return false
-    return (
-      !guardRef.current.dirty ||
-      (await confirmDiscard(eventText('Discard unsaved settings and leave?')))
-    )
-  }, [confirmDiscard, eventText])
+    return !guardRef.current.dirty || (await confirmDiscard())
+  }, [confirmDiscard])
 
   const allowWorkspaceExit = useCallback((current, next) =>
     current.background === next.background || !workspaceDirty.current ||
