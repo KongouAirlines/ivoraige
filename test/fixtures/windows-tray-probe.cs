@@ -197,11 +197,20 @@ public static class WindowsTrayProbe {
         throw new IOException("Cannot assign suspended tray to the observer job (Win32 " + error + ")");
     }
 
-    static JobAccounting Accounting(SafeFileHandle job) {
-        JobAccounting accounting;
-        Check(QueryInformationJobObject(job, BasicAccounting, out accounting, Size<JobAccounting>(), IntPtr.Zero),
-            "Query tray job process count");
-        return accounting;
+    static JobAccounting CompletedAccounting(SafeFileHandle job) {
+        // Called after the owned process handle signalled and the measurement
+        // stopped. CI observed ActiveProcesses == 1 at this point. Give the job
+        // a bounded interval to retire that single process. Never discount an
+        // extra process, even if it has already exited.
+        var clock = Stopwatch.StartNew();
+        for (;;) {
+            JobAccounting accounting;
+            Check(QueryInformationJobObject(job, BasicAccounting, out accounting, Size<JobAccounting>(), IntPtr.Zero),
+                "Query tray job process count");
+            if (accounting.TotalProcesses != 1 || accounting.ActiveProcesses != 1 ||
+                clock.ElapsedMilliseconds >= 1000) return accounting;
+            Thread.Sleep(5);
+        }
     }
 
     static ulong PeakCommit(SafeFileHandle job) {
@@ -262,7 +271,7 @@ public static class WindowsTrayProbe {
                     if (exit != 0) throw new IOException("Tray status returned exit code " + exit);
                 }
                 // Compare the cumulative count so a child that already exited still fails the check.
-                var accounting = Accounting(job);
+                var accounting = CompletedAccounting(job);
                 if (accounting.TotalProcesses != 1 || accounting.ActiveProcesses != 0)
                     throw new IOException("Expected one completed process in the tray job. Observed " + accounting.TotalProcesses
                         + " total and " + accounting.ActiveProcesses + " active");
@@ -373,7 +382,7 @@ public static class WindowsTrayProbe {
                 closeMs = close.Elapsed.TotalMilliseconds;
                 Check(GetExitCodeProcess(process, out exit), "Read tray exit code");
             }
-            var accounting = Accounting(job);
+            var accounting = CompletedAccounting(job);
             if (accounting.TotalProcesses == 0 || accounting.ActiveProcesses != 0)
                 throw new IOException("Tray job still has unconfirmed process cleanup");
             if (failure != null) throw new IOException(failure);
