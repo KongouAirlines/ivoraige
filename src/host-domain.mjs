@@ -191,14 +191,51 @@ async function assertSourceIntentFree(dir, source, target) {
       throw fail('CONFLICT', 'registry-intent-pending')
   }
 }
-async function assertSourceNotMigrating(dir, path) {
-  if (!dir) return
-  const names = (await readdir(dir)).filter(name => name === INTENT || /^domain-intent-[a-f0-9]{64}\.json$/.test(name))
-  for (const name of names) {
-    const pending = await parseIntent(await privateRead(join(dir, name)), name === INTENT)
-    if (pending?.mode === 'migrate' && pending.source?.canonicalStore === path)
+// realpath cannot recover the original spelling of a missing database. Check
+// only case-equivalent candidates, without enumerating the data directory or
+// creating a probe. The existing coordination file, when present, also tells
+// us whether this directory distinguishes the two spellings.
+const foldedPath = path => path.normalize('NFC').toUpperCase()
+async function existingEntry(path) {
+  try { return await lstat(path, { bigint: true }) }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error }
+}
+
+async function possibleAlias(path, recorded) {
+  if (path === recorded || !recorded || foldedPath(path) !== foldedPath(recorded)) return false
+  for (const suffix of ['', '.owner.sqlite']) {
+    const [left, right] = await Promise.all([existingEntry(path + suffix), existingEntry(recorded + suffix)])
+    if (left || right) return !!left && !!right && left.dev === right.dev && left.ino === right.ino
+  }
+  // If both entries vanished, do not assume a fresh selection on systems
+  // whose default data volumes may fold case.
+  return process.platform === 'win32' || process.platform === 'darwin'
+}
+
+// Startup can resume its own exact journal. Observation and maintenance must
+// leave every incomplete selection alone, including the source of a migration.
+async function checkSelection(directory, registry, path, { replay = false } = {}) {
+  const target = intentName(path)
+  for (const name of await readdir(directory)) {
+    if (name !== INTENT && !/^domain-intent-[a-f0-9]{64}\.json$/.test(name)) continue
+    const pending = await parseIntent(await privateRead(join(directory, name)), name === INTENT)
+    if (!pending) continue
+    const selected = pending.record.canonicalStore
+    if (name === target && selected !== path) throw fail('PRECONDITION_FAILED', 'registry-corrupt')
+    const source = pending.mode === 'migrate' ? pending.source?.canonicalStore : undefined
+    if ((!replay && selected === path) || source === path ||
+        await possibleAlias(path, selected) || await possibleAlias(path, source))
       throw fail('CONFLICT', 'registry-intent-pending')
   }
+  const record = findByStore(registry, path)
+  if (!record) {
+    const key = foldedPath(path)
+    for (const other of registry.domains) {
+      if (key === foldedPath(other.canonicalStore) && await possibleAlias(path, other.canonicalStore))
+        throw fail('CONFLICT', 'domain-registration-mismatch')
+    }
+  }
+  return record
 }
 function intendedRecord(registry, intent, identity) {
   const record = { ...intent.record, fileIdentity: identity }
@@ -384,17 +421,7 @@ function checkRecord(record, meta, identity, binding) {
 async function registeredStore(directory, path) {
   if (!directory) return null
   const registry = await readRegistry(directory)
-  const target = intentName(path)
-  for (const name of await readdir(directory)) {
-    if (name !== INTENT && !/^domain-intent-[a-f0-9]{64}\.json$/.test(name)) continue
-    const pending = await parseIntent(await privateRead(join(directory, name)), name === INTENT)
-    if (!pending) continue
-    if (name === target && pending.record.canonicalStore !== path)
-      throw fail('PRECONDITION_FAILED', 'registry-corrupt')
-    if (pending.record.canonicalStore === path || pending.mode === 'migrate' && pending.source?.canonicalStore === path)
-      throw fail('CONFLICT', 'registry-intent-pending')
-  }
-  const record = findByStore(registry, path)
+  const record = await checkSelection(directory, registry, path)
   if (!record) return null
   const identity = await fileIdentity(path)
   if (!sameIdentity(record.fileIdentity, identity)) throw fail('CONFLICT', 'domain-registration-mismatch')
@@ -493,7 +520,7 @@ export async function createHostDomain({ store, ownerConfigBinding, registryRoot
     const registry = await readRegistry(dir)
     await ensureIntentLayout(dir, registry)
     const intent = await readIntent(dir, path)
-    await assertSourceNotMigrating(dir, path)
+    await checkSelection(dir, registry, path, { replay: true })
     storeLease = await acquireStoreLock(path, { deferBusy })
     if (!storeLease) return null
     // Existing store compatibility is checked under the lease before adding

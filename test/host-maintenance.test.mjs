@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -115,6 +116,37 @@ test('retired stores require matching private registration, file identity and DS
   await rename(options.store, options.store + '.saved')
   await writeFile(options.store, original)
   await assert.rejects(next(deny), reason('domain-registration-mismatch'))
+})
+
+test('a missing store and its writing intent cannot be bypassed with a different case on the same volume', async t => {
+  const { options, directory, data, start } = await fixture(t)
+  await (await start()).dispose()
+  const alias = { ...options, store: join(data, 'STORE.sqlite') }
+  const sameStore = await realpath(alias.store).then(() => true, error => {
+    if (error.code !== 'ENOENT') throw error
+    return false
+  })
+  const registry = join(directory, 'domains.json')
+  const record = JSON.parse(await readFile(registry, 'utf8')).domains[0]
+  await rename(options.store, options.store + '.saved')
+  async function check(reasonCode) {
+    if (sameStore) {
+      assert.deepEqual(await observeHost(alias), { status: 'unknown' })
+      await assert.rejects(withHostMaintenance(alias, deny), reason(reasonCode))
+      await assert.rejects(createApp(alias), reason(reasonCode))
+    } else {
+      assert.deepEqual(await observeHost(alias), { status: 'absent' })
+      assert.equal(await withHostMaintenance(alias, () => 'independent'), 'independent')
+    }
+    await assert.rejects(realpath(alias.store), { code: 'ENOENT' })
+  }
+  await check('domain-registration-mismatch')
+  await rm(registry)
+  const intent = { version: 3, mode: 'initialize', phase: 'writing', transactionId: randomUUID(),
+    record, source: null, targetBefore: null }
+  const digest = createHash('sha256').update(record.canonicalStore).digest('hex')
+  await createPrivateFile(join(directory, 'domain-intent-' + digest + '.json'), JSON.stringify(intent))
+  await check('registry-intent-pending')
 })
 
 test('an in-flight rollback keeps ownership, forwards its original error and never repeats the commit', async t => {

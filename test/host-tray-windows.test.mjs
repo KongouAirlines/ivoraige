@@ -124,6 +124,31 @@ test('the native observer checks prepared and writing journals before registry p
   await assert.rejects(stat(join(f.directory, 'domains.json')), { code: 'ENOENT' })
 })
 
+test('a missing database keeps its registered spelling and unfinished intent on a case-insensitive volume', windows, async t => {
+  const f = await fixture(t)
+  await mkdir(f.data)
+  const store = join(f.data, 'STORE.sqlite')
+  const selected = join(f.data, 'store.sqlite')
+  const owner = await createApp({ store, registryRoot: f.registryRoot })
+  await owner.dispose()
+  const sameStore = await realpath(selected).then(() => true, error => {
+    if (error.code !== 'ENOENT') throw error
+    return false
+  })
+  const status = sameStore ? 'unknown' : 'absent'
+  const registry = join(f.directory, 'domains.json')
+  const record = JSON.parse(await readFile(registry, 'utf8')).domains[0]
+  await rm(store)
+  await assertStatus(f, status)
+  await rm(registry)
+  await createPrivateFile(join(f.directory, intentName(record.canonicalStore)), JSON.stringify({
+    version: 3, mode: 'initialize', phase: 'writing', transactionId: randomUUID(),
+    record, source: null, targetBefore: null,
+  }))
+  await assertStatus(f, status)
+  await assert.rejects(stat(selected), { code: 'ENOENT' })
+})
+
 test('the native observer checks migration journals before reporting a temporary owner', windows, async t => {
   const f = await fixture(t)
   await f.start(createApp)

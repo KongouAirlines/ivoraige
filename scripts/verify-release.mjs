@@ -153,6 +153,10 @@ export async function verifyRelease(root, tag, evidencePath) {
     const member = names.get(required)
     if (!member || member.endsWith('/')) throw new Error(`Release ZIP is missing ${required}`)
   }
+  for (const file of ['src/host-artifacts.mjs', 'src/windows-native.mjs', 'src/host-maintenance.mjs']) {
+    const packaged = archived(archive, names, 'app/' + file)
+    if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
+  }
   const nativeDigest = createHash('sha256').update(archived(archive, names, portableAddon)).digest('hex')
   if (nativeDigest !== evidence.nativeHostSha256) throw new Error('Release ZIP host binding differs from build evidence')
   const rebuilt = await rebuildHost(root)
