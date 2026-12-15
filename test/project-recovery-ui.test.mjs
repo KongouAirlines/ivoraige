@@ -23,7 +23,7 @@ async function until(read) {
   assert.fail('Expected project UI state was not reached')
 }
 
-async function fixture(t) {
+async function fixture(t, { settings = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'ivoraige-project-web-'))
   let app, server
   let cookie = ''
@@ -39,7 +39,8 @@ async function fixture(t) {
     await app?.dispose()
     await rm(root, { recursive: true, force: true })
   })
-  app = await startHost({ store: join(root, 'records.sqlite'), registryRoot: join(root, 'registry') })
+  app = await startHost({ store: join(root, 'records.sqlite'), registryRoot: join(root, 'registry'),
+    ...(settings ? { settingsDir: join(root, 'settings') } : {}) })
   server = await serve(app, { port: 0 })
   function mount(hash, { bootstrap = false, savedTask, savedLocation, liveEvents = false, beforeFetch } = {}) {
     const fragment = bootstrap ? '#owner=' + app.host.browserBootstrap().credential : hash
@@ -482,6 +483,107 @@ test('reopening a project finds ordinary drafts even without local preferences o
   picker.dispatchEvent(new window.Event('change', { bubbles: true }))
   await until(() => text() === 'La luce si è spenta.')
   assert.equal(f.writes.some(url => url.endsWith('/translate')), false)
+})
+
+async function dirtyTerm(t, { settings = false } = {}) {
+  const f = await fixture(t, { settings })
+  const { id: projectId } = await f.app.records.createProject('Term guard fixture')
+  const content = ['Mara Vale arrived at dawn.', 'Mara Vale opened the gate.', 'Mara Vale returned at dusk.'].join('\n\n')
+  const { document } = await f.app.records.importDocument({ format: 'md', content }, { projectId, language: 'en' })
+  await pair(f)
+  const hash = '#/projects/' + projectId + '/documents/' + document.id
+  const page = f.mount(hash, { liveEvents: true })
+  const { window, doc } = page
+  const target = () => doc.querySelector('.direct-document-actions select')
+  const cancel = () => doc.querySelector('.term-editor button[type="button"]')
+  await until(() => doc.querySelector('.connection.online') && target()?.value === 'zh-CN')
+  const terms = await until(() => doc.querySelector('.document-terms button[aria-expanded]'))
+  terms.click()
+  const edit = await until(() => doc.querySelector('.term-evidence > .term-tools button:not(:disabled)'))
+  edit.click()
+  const input = await until(() => doc.querySelector('.term-editor input'))
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, 'Unsaved term draft')
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  const mayUnload = () => window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }))
+  await until(() => target().disabled && !mayUnload())
+  return { f, page, hash, input, target, cancel, mayUnload }
+}
+
+test('a live settings save preserves a dirty term editor through the workbench preference refresh', async t => {
+  const { f, page, input, target, cancel, mayUnload } = await dirtyTerm(t, { settings: true })
+  const release = Promise.withResolvers()
+  const path = '/api/settings/translation-entry'
+  const fetch = page.window.fetch
+  let refreshStarted = false
+  let refreshedTarget
+  page.window.fetch = async (url, options) => {
+    if (url !== path || options?.method && options.method !== 'GET') return fetch(url, options)
+    refreshStarted = true
+    await release.promise
+    const response = await fetch(url, options)
+    const json = response.json.bind(response)
+    response.json = async () => {
+      const result = await json()
+      refreshedTarget = result.preference?.languages.target
+      return result
+    }
+    return response
+  }
+  const settings = f.mount('?view=desktop-settings#/settings/translation')
+  const settingsTarget = () => [...settings.doc.querySelectorAll('.translation-entry-preferences select')].at(-1)
+  const select = (window, picker, value) => {
+    picker.value = value
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  const checkDraft = () => {
+    assert.equal(page.doc.querySelector('.term-editor input'), input, 'preference refresh must preserve the same dirty editor')
+    assert.equal(input.value, 'Unsaved term draft')
+    assert.equal(target().value, 'zh-CN')
+    assert.equal(target().disabled, true)
+    assert.equal(mayUnload(), false)
+  }
+  try {
+    await until(() => settingsTarget()?.value === 'zh-CN' && !settingsTarget().disabled)
+    select(settings.window, settingsTarget(), 'ja')
+    await until(() => settingsTarget().value === 'ja' && !settingsTarget().disabled && refreshStarted)
+    assert.equal((await f.app.operations.invoke('getTranslationEntry', {})).preference.languages.target, 'ja')
+    checkDraft()
+  } finally { release.resolve() }
+  await until(() => refreshedTarget === 'ja')
+  await new Promise(setImmediate)
+  checkDraft()
+  cancel().click()
+  await until(() => target().value === 'ja' && !target().disabled && mayUnload())
+
+  select(page.window, target(), 'de')
+  await until(() => target().value === 'de')
+  select(settings.window, settingsTarget(), 'fr')
+  await until(() => refreshedTarget === 'fr')
+  await new Promise(setImmediate)
+  assert.equal(target().value, 'de', 'another default change must preserve the explicit document language')
+  assert.equal(f.writes.includes('/api/operations/confirmDocumentTerm'), false)
+})
+
+test('a dirty term editor guards explicit target changes, navigation and unload', async t => {
+  const { f, page, hash, input, target, cancel, mayUnload } = await dirtyTerm(t)
+  const { window, doc } = page
+  assert.equal(target().disabled, true)
+  const confirmations = []
+  window.confirm = message => { confirmations.push(message); return false }
+  const link = await until(() => doc.querySelector('.workspace-nav a[href="#/projects"]'))
+  link.click()
+  await until(() => confirmations.length === 1)
+  assert.equal(window.location.hash, hash)
+  assert.equal(doc.querySelector('.term-editor input'), input)
+  assert.equal(target().value, 'zh-CN')
+  assert.equal(mayUnload(), false)
+  cancel().click()
+  await until(() => !target().disabled && mayUnload())
+  target().value = 'ja'
+  target().dispatchEvent(new window.Event('change', { bubbles: true }))
+  await until(() => target().value === 'ja' && doc.querySelector('.document-terms'))
+  assert.equal(doc.querySelector('.term-editor input'), null)
+  assert.equal(f.writes.includes('/api/operations/confirmDocumentTerm'), false)
 })
 
 test('document term review uses the owning project, previews only changed machine drafts and locates them across pages', async t => {
