@@ -1,3 +1,4 @@
+import { preferenceCommand } from './desktop-preferences.mjs'
 import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
@@ -348,6 +349,13 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         const key = request.action === 'state' ? 'state' : request.action === 'operation' ? 'operation' : null
         send(res, 200, { apiVersion: '2.0', interfaceVersion: 'HostControl@1', minor: 0,
           requestId: request.requestId, ...(key ? { [key]: result } : result) })
+        return
+      }
+      if (app.host && pathname === '/api/desktop-preferences' && ['GET', 'POST'].includes(req.method)) {
+        const command = req.method === 'POST' ? preferenceCommand(await readBody(req)) : undefined
+        const preferences = await app.host.desktopPreferences?.(command)
+        if (command && !preferences) throw new KernelError('COMPONENT_MISSING', 'No active tray')
+        send(res, 200, { preferences: preferences ?? null })
         return
       }
       if (req.method === 'GET' && pathname === '/api/entries') {

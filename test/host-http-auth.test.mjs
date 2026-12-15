@@ -48,6 +48,11 @@ test('browser removes owner fragment before exchange and keeps CSRF in memory', 
 
 test('HTTP private routes require paired owner cookie and CSRF', async t => {
   const app = ownerApp()
+  const commands = []
+  app.host.desktopPreferences = async command => {
+    commands.push(command)
+    return { startup: command?.[0] ?? 'desktop' }
+  }
   let server
   try {
     try { server = await serve(app, { port: 0 }) }
@@ -79,6 +84,19 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     const { csrfToken } = await exchanged.json()
     assert.equal((await request('/api/host/session', { method: 'POST', headers: { Origin: origin,
       'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) })).status, 401)
+    const preferences = '/api/desktop-preferences'
+    assert.equal((await request(preferences)).status, 401)
+    const save = (body, token = csrfToken) => request(preferences, { method: 'POST',
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', 'X-Ivoraige-CSRF': token },
+      body: JSON.stringify(body) })
+    assert.equal((await save({ login: true }, 'bad')).status, 403)
+    for (const body of [{ startup: 'other' }, { login: 'yes' }, { hide: true, login: false }, { binary: 'x' }])
+      assert.equal((await save(body)).status, 400)
+    assert.deepEqual(commands, [])
+    assert.equal((await (await request(preferences, { headers: { Cookie: cookie } })).json()).preferences.startup, 'desktop')
+    assert.equal((await (await save({ startup: 'tray' })).json()).preferences.startup, 'tray')
+    assert.equal((await save({ autoHost: false })).status, 200)
+    assert.deepEqual(commands, [undefined, ['tray', '1'], ['autoHost', '0']])
     const control = (action, params = {}, token = csrfToken, generation = 'generation-a') =>
       request('/api/host-control', { method: 'POST', headers: { Cookie: cookie, Origin: origin,
         ...(token ? { 'X-Ivoraige-CSRF': token } : {}), 'Content-Type': 'application/json' },

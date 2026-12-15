@@ -20,6 +20,23 @@ HWND find(const wchar_t* type) {
 int wmain(int argc, wchar_t** argv) {
   if (argc != 3 || !(owned = wcstoul(argv[1], nullptr, 10))) return 1;
   setlocale(LC_ALL, ".UTF8");
+  if (!wcscmp(argv[2], L"window-state")) {
+    // The fixture uses this probe with exactly one desktop view.
+    HWND candidate = nullptr;
+    while ((candidate = FindWindowExW(nullptr, candidate, nullptr, nullptr))) {
+      DWORD pid = 0;
+      GetWindowThreadProcessId(candidate, &pid);
+      if (pid != owned) continue;
+      RECT rect{};
+      if (!GetWindowRect(candidate, &rect)) continue;
+      // Minimized Win32 windows can have icon-sized rectangles.
+      if (GetWindow(candidate, GW_OWNER) || !GetWindowTextLengthW(candidate)) continue;
+      if (!IsIconic(candidate) && rect.right - rect.left < 100) continue;
+      std::puts(!IsWindowVisible(candidate) ? "hidden" : IsIconic(candidate) ? "minimized" : "visible");
+      return 0;
+    }
+    return 2;
+  }
   auto window = find(L"ivoraige.Tray");
   if (!window) return 2;
   if (!wcscmp(argv[2], L"close")) return PostMessageW(window, WM_CLOSE, 0, 0) ? 0 : 2;

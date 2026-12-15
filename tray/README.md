@@ -55,6 +55,17 @@ from its signed channel. Ordinary source checkouts have no configured feed.
   **退出时仅关闭桌面** changes that last command to leave tray and host running.
   The tray does not terminate processes or close browser tabs.
 
+## Workbench settings
+
+Open **Settings → General** from a paired desktop or browser. The Windows
+tray for that data directory owns the startup view, login shortcut, host
+preference, close and minimize behavior, and desktop-only quit option.
+The host uses the matching helper built at `dist/tray/ivoraige-tray.exe`.
+A custom tray path alone does not supply this helper. If either the helper
+or tray is absent, these controls disappear. Refocus Settings to read changes.
+Closing or minimizing to the tray retains the renderer. To release it, turn
+off hide-on-close and close the window.
+
 ## Opt-in acceptance
 
 Run in a disposable interactive Windows session with a private temp directory.

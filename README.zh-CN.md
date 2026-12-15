@@ -73,6 +73,8 @@ Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry �
 
 [Windows 托盘预览](tray/README.md) 需要单独编译。普通图形启动优先打开已配置的桌面工作台，否则打开已构建的 WebUI。只要图标可执行 `node scripts/tray.mjs --tray-only --no-host`，不拉起后台和渲染进程。登录自启默认关闭。「启动」中单选启动界面，「窗口与退出」单独设置关窗行为。
 
+同一数据目录的 Windows 托盘运行时，可在已配对工作台的「设置 → 常规」中调整启动和关窗行为。
+
 桌面浏览器打开程序失败时，启动器会提示警告，但保留本地 owner 供 CLI/MCP 使用。请在有浏览器的会话中重新运行启动器进行配对。Linux 沙箱浏览器可能无法读取私有配对页，该桌面路径仍待实测，详见[主机控制指南](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits)。
 
 ### 可选 PDF 与独立来源插件

@@ -18,6 +18,7 @@
 
 namespace {
 constexpr UINT trayMessage = WM_APP + 1;
+constexpr UINT preferencesMessage = WM_APP + 7;
 constexpr UINT actionDone = WM_APP + 2;
 constexpr UINT_PTR iconRetry = 1;
 enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, web, webSettings,
@@ -153,7 +154,7 @@ void installIcon(HWND window, Tray& tray) {
 }
 
 bool hasDesktop(const Tray& tray) {
-  if (tray.desktop.empty()) return false;
+  if (!tray.webInstalled || tray.desktop.empty()) return false;
   const auto attrs = GetFileAttributesW(tray.desktop.c_str());
   return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
@@ -190,17 +191,18 @@ bool readPreference(const Tray& tray, const wchar_t* name, bool fallback = false
                       nullptr, &value, &bytes) == ERROR_SUCCESS ? value != 0 : fallback;
 }
 
-void toggle(HWND window, Tray& tray, const wchar_t* name, bool& value, HANDLE event = nullptr) {
+bool toggle(HWND window, Tray& tray, const wchar_t* name, bool& value, HANDLE event = nullptr) {
   const DWORD next = !value;
   if (RegSetKeyValueW(HKEY_CURRENT_USER, prefKey(tray).c_str(), name, REG_DWORD, &next, sizeof(next)) != ERROR_SUCCESS) {
-    MessageBoxW(window, L"无法保存当前用户的偏好。", L"ivoraige", MB_OK | MB_ICONWARNING);
-    return;
+    if (window) MessageBoxW(window, L"无法保存当前用户的偏好。", L"ivoraige", MB_OK | MB_ICONWARNING);
+    return false;
   }
   value = !value;
   if (event) {
     if (value) SetEvent(event);
     else ResetEvent(event);
   }
+  return true;
 }
 
 std::wstring startupLink(const Tray& tray) {
@@ -223,7 +225,7 @@ bool loginToggle(const Tray& tray) {
       SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
     // Use the console-free native entry; never persist a one-shot CLI override.
     const auto args = quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
-        L" " + quote(tray.desktop) + L" " + tray.key + L" run " +
+        L" " + quote(tray.desktop) + L" " + tray.key + L" login " +
         (tray.webInstalled ? L"web" : L"none") + L" \"\" default";
     IPersistFile* file = nullptr;
     if (SUCCEEDED(link->SetPath(binary)) && SUCCEEDED(link->SetArguments(args.c_str())) &&
@@ -242,18 +244,72 @@ Menu preferred(const Tray& tray, bool config = false) {
   return tray.webInstalled ? (config ? webSettings : web) : refresh;
 }
 
+bool loginEnabled(const Tray& tray) {
+  return !tray.startup.empty() && GetFileAttributesW(tray.startup.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+bool setStartupView(Tray& tray, Menu action) {
+  if ((action == preferDesktop && !hasDesktop(tray)) || (action == preferWeb && !tray.webInstalled)) return false;
+  const DWORD choice = action;
+  if (RegSetKeyValueW(HKEY_CURRENT_USER, prefKey(tray).c_str(), L"StartupView", REG_DWORD,
+                      &choice, sizeof(choice)) != ERROR_SUCCESS) return false;
+  tray.iconOnly = action == trayOnly;
+  tray.preferBrowser = action == preferWeb;
+  return true;
+}
+
+// Fixed scalar messages only. The tray owns the Startup link and live window flags.
+// Set an absolute value so stale views and repeated requests cannot invert a preference.
+LRESULT preferences(Tray& tray, WPARAM field, LPARAM value) {
+  const auto desktop = hasDesktop(tray);
+  if (field) {
+    if (tray.inMenu || (value != 0 && value != 1)) return 0;
+    if ((field == hide || field == minimize || field == desktopOnly) && !desktop) return 0;
+    if (field == autoHost && !tray.iconOnly && preferred(tray) != refresh) return 0;
+    const bool enabled = value == 1;
+    bool ok = false;
+    switch (field) {
+      case preferWeb: case preferDesktop: case trayOnly:
+        ok = enabled && setStartupView(tray, static_cast<Menu>(field)); break;
+      case login: ok = enabled == loginEnabled(tray) || loginToggle(tray); break;
+      case autoHost: ok = enabled == tray.launchHost || toggle(nullptr, tray, L"AutoHost", tray.launchHost); break;
+      case hide: ok = enabled == tray.closeToTray || toggle(nullptr, tray, L"Hide", tray.closeToTray, tray.hideEvent); break;
+      case minimize: ok = enabled == tray.minimizeToTray || toggle(nullptr, tray, L"Minimize", tray.minimizeToTray, tray.minimizeEvent); break;
+      case desktopOnly: ok = enabled == tray.quitDesktopOnly || toggle(nullptr, tray, L"DesktopOnly", tray.quitDesktopOnly); break;
+      default: return 0;
+    }
+    if (!ok) return 0;
+  }
+  const auto view = preferred(tray);
+  return 1 | (desktop << 1) | (tray.webInstalled << 2) | ((tray.iconOnly || view == refresh) << 3)
+    | ((view == web) << 4) | (tray.launchHost << 5) | (loginEnabled(tray) << 6)
+    | (tray.closeToTray << 7) | (tray.minimizeToTray << 8) | (tray.quitDesktopOnly << 9);
+}
+
+int preferenceClient(const std::wstring& key, const std::wstring& name, const std::wstring& value) {
+  if (key.size() != 64 || key.find_first_not_of(L"0123456789abcdef") != key.npos) return 2;
+  const auto target = FindWindowW(L"ivoraige.Tray", (L"ivoraige-" + key).c_str());
+  if (!target) return 0;
+  const UINT field = name == L"read" ? 0u : name == L"web" ? preferWeb : name == L"desktop" ? preferDesktop :
+    name == L"tray" ? trayOnly : name == L"login" ? login : name == L"autoHost" ? autoHost :
+    name == L"hide" ? hide : name == L"minimize" ? minimize : name == L"desktopOnly" ? desktopOnly : UINT_MAX;
+  if (field == UINT_MAX || (value != L"1" && value != L"0")) return 2;
+  DWORD_PTR bits = 0;
+  if (!SendMessageTimeoutW(target, preferencesMessage, field, value == L"1",
+                           SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &bits) || !bits) return 3;
+  const auto output = std::to_string(bits);
+  DWORD written = 0;
+  return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), output.data(), static_cast<DWORD>(output.size()),
+                   &written, nullptr) ? 0 : 4;
+}
+
 void begin(HWND window, Tray& tray, Menu action) {
   if (tray.busy) return;
   if (action <= exitAll) KillTimer(window, delayedStatus);
   const wchar_t* command = nullptr;
   if (action == trayOnly || action == preferWeb || action == preferDesktop) {
-    const DWORD choice = action;
-    if (RegSetKeyValueW(HKEY_CURRENT_USER, prefKey(tray).c_str(), L"StartupView", REG_DWORD, &choice, sizeof(choice)) != ERROR_SUCCESS) {
+    if (!setStartupView(tray, action))
       MessageBoxW(window, L"无法保存启动选项。", L"ivoraige", MB_OK | MB_ICONWARNING);
-      return;
-    }
-    tray.iconOnly = action == trayOnly;
-    tray.preferBrowser = action == preferWeb;
     return;
   }
   switch (action) {
@@ -386,7 +442,7 @@ void showMenu(HWND window, Tray& tray) {
     AppendMenuW(startup, MF_SEPARATOR, 0, nullptr);
   }
   if (tray.iconOnly || view == refresh) option(startup, autoHost, L"同时启动后台", tray.launchHost);
-  option(startup, login, L"登录时自动启动", !tray.startup.empty() && GetFileAttributesW(tray.startup.c_str()) != INVALID_FILE_ATTRIBUTES);
+  option(startup, login, L"登录时自动启动", loginEnabled(tray));
   AppendMenuW(menu, MF_POPUP | enabled, reinterpret_cast<UINT_PTR>(startup), L"启动");
   if (hasDesktop(tray)) {
     const auto windows = CreatePopupMenu();
@@ -426,6 +482,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     installIcon(window, *tray);
     return 0;
   }
+  if (message == preferencesMessage) return preferences(*tray, wp, lp);
   switch (message) {
     case WM_TIMER:
       if (wp == delayedStatus && !tray->inMenu) { begin(window, *tray, refresh); return 0; }
@@ -448,7 +505,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_CLOSE:
-      if (!tray->busy && !tray->inMenu) DestroyWindow(window);
+      if (!tray->busy && !tray->inMenu) begin(window, *tray, quit);
       return 0;
     case WM_DESTROY: {
       KillTimer(window, iconRetry);
@@ -466,6 +523,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   int count = 0;
   auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!argv) return 1;
+  if (count == 5 && std::wstring(argv[1]) == L"--preferences") {
+    const int result = preferenceClient(argv[2], argv[3], argv[4]);
+    LocalFree(argv);
+    return result;
+  }
   if (count != 10) {
     LocalFree(argv);
     MessageBoxW(nullptr, L"请通过 ivoraige 托盘启动器运行。", L"ivoraige", MB_OK | MB_ICONERROR);
@@ -483,7 +545,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const std::wstring intent = argv[8], host = argv[9];
   LocalFree(argv);
   if (key.size() != 64 || key.find_first_not_of(L"0123456789abcdef") != key.npos ||
-      (mode != L"run" && mode != L"smoke")) return 2;
+      (mode != L"run" && mode != L"smoke" && mode != L"login")) return 2;
+  if (mode == L"login") {
+    // Recheck the local Web build, also required by the desktop preview.
+    const auto suffix = std::wstring(L"\\tray\\bridge.mjs");
+    if (tray.bridge.size() < suffix.size() ||
+        tray.bridge.compare(tray.bridge.size() - suffix.size(), suffix.size(), suffix) != 0) return 2;
+    const auto dist = tray.bridge.substr(0, tray.bridge.size() - suffix.size()) + L"\\dist\\";
+    const auto attributes = GetFileAttributesW((dist + L"web\\index.html").c_str());
+    tray.webInstalled = attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+    if (tray.desktop.empty()) tray.desktop = dist + L"native\\ivoraige-desktop.exe";
+  }
   tray.smoke = mode == L"smoke";
   const auto lockName = L"Local\\ivoraige-tray-" + key;
   Handle lock(CreateMutexW(nullptr, FALSE, lockName.c_str()));
@@ -494,7 +566,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   tray.iconOnly = readPreference(tray, L"TrayOnly");
   tray.closeToTray = readPreference(tray, L"Hide");
   tray.minimizeToTray = readPreference(tray, L"Minimize");
-  tray.quitDesktopOnly = readPreference(tray, L"DesktopOnly");
+  tray.quitDesktopOnly = hasDesktop(tray) && readPreference(tray, L"DesktopOnly");
   DWORD choice = 0, bytes = sizeof(choice);
   if (RegGetValueW(HKEY_CURRENT_USER, prefKey(tray).c_str(), L"StartupView", RRF_RT_REG_DWORD,
                    nullptr, &choice, &bytes) == ERROR_SUCCESS) {
@@ -504,9 +576,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   tray.startup = startupLink(tray);
   const Menu initial = intent == L"--web" ? web : intent == L"--desktop" ? workbench :
       (intent == L"--tray-only" || tray.iconOnly) ? refresh : preferred(tray);
+  const bool withHost = host == L"default" ? tray.launchHost : host == L"on";
   if (duplicate) {
     if (tray.smoke) return 3;
     if (initial != refresh) callBridge(tray, initial == web ? L"web" : L"workbench");
+    else if (withHost) callBridge(tray, L"start");
     return 0;
   }
   Handle hideFlag(CreateEventW(nullptr, TRUE, tray.closeToTray, eventName(tray, L"hide").c_str()));
@@ -521,12 +595,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   windowClass.lpszClassName = className;
   if (!RegisterClassW(&windowClass)) return 1;
   // Invisible top-level window receives Explorer's restart broadcast; no renderer.
-  const auto window = CreateWindowExW(WS_EX_TOOLWINDOW, className, L"ivoraige", WS_POPUP,
+  const auto window = CreateWindowExW(WS_EX_TOOLWINDOW, className, (L"ivoraige-" + key).c_str(), WS_POPUP,
                                      0, 0, 0, 0, nullptr, nullptr, instance, &tray);
   if (!window) return 1;
   installIcon(window, tray);
   if (IsWindow(window) && !tray.smoke) {
-    const bool withHost = host == L"default" ? tray.launchHost : host == L"on";
     begin(window, tray, initial == refresh && withHost ? start : initial);
   }
   MSG message{};
