@@ -11,15 +11,25 @@ try {
   if (process.stdout.isTTY || output.isFile() || output.isCharacterDevice() || output.isDirectory())
     throw new Error('Open the window with npm run desktop.')
   const { dataDir } = await shellDomain(args[1], process.env.IVORAIGE_DESKTOP_KEY)
-  const running = await launch({
-    dataDir,
-    pairWindow: (pairing, generation) => new Promise((resolve, reject) => {
-      process.stdout.on('error', reject)
-      process.stdout.end(JSON.stringify({ ...pairing, generation }) + '\n', resolve)
-    }),
-  })
-  try { if (!running.reused) await running.whenClosed }
-  finally { await running.close() }
+  // A second opener checks the authenticated resident without starting one or
+  // issuing an unused credential. Each generation can bind HTTP only once.
+  if (process.env.IVORAIGE_DESKTOP_OBSERVE === '1') {
+    const { observeHostSummary } = await import('../src/host-client.mjs')
+    const { join } = await import('node:path')
+    const state = await observeHostSummary({ store: join(dataDir, 'store.sqlite'), timeoutMs: 5000 })
+    if (!['absent', 'ready'].includes(state.status)) throw new Error('Owner not ready')
+    process.stdout.end(JSON.stringify(state.generation ?? null) + '\n')
+  } else {
+    const running = await launch({
+      dataDir,
+      pairWindow: (pairing, generation) => new Promise((resolve, reject) => {
+        process.stdout.on('error', reject)
+        process.stdout.end(JSON.stringify({ ...pairing, generation }) + '\n', resolve)
+      }),
+    })
+    try { if (!running.reused) await running.whenClosed }
+    finally { await running.close() }
+  }
 } catch {
   process.stderr.write('Desktop startup failed. Check the selected data directory and host status.\n')
   process.exitCode = 1

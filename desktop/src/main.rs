@@ -57,7 +57,7 @@ fn isolate_launcher_streams() -> std::io::Result<()> {
     Ok(())
 }
 
-fn window_url(settings_only: bool) -> Result<(Url, String), Box<dyn Error>> {
+fn owner_response(settings_only: bool, observe: bool) -> Result<String, Box<dyn Error>> {
     // Installed and source launchers supply the matching Node executable.
     // Only the private stdout pipe carries the one-use pairing credential.
     let root = env::var_os("IVORAIGE_DESKTOP_APP_ROOT").map(PathBuf::from)
@@ -67,6 +67,7 @@ fn window_url(settings_only: bool) -> Result<(Url, String), Box<dyn Error>> {
     command
         .arg(script)
         .args(env::args_os().skip(if settings_only { 2 } else { 1 }))
+        .env("IVORAIGE_DESKTOP_OBSERVE", if observe { "1" } else { "0" })
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
@@ -79,6 +80,16 @@ fn window_url(settings_only: bool) -> Result<(Url, String), Box<dyn Error>> {
     let mut child = command.spawn()?;
     let mut line = String::new();
     BufReader::new(child.stdout.take().ok_or("Missing owner channel")?).read_line(&mut line)?;
+    // If this helper started the resident owner, it outlives the window.
+    // Reap the short-lived helper on platforms where child exit needs a waiter.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(line)
+}
+
+fn window_url(settings_only: bool) -> Result<(Url, String), Box<dyn Error>> {
+    let line = owner_response(settings_only, false)?;
     let pair: Pairing = serde_json::from_str(&line)
         .map_err(|_| "No local owner pairing. Check the selected data directory and host status.")?;
     let mut url = Url::parse(&pair.url)?;
@@ -107,11 +118,6 @@ fn window_url(settings_only: bool) -> Result<(Url, String), Box<dyn Error>> {
         },
     );
     url.set_fragment(Some(&format!("owner={}", pair.credential)));
-    // If this helper started the resident owner, it outlives the window.
-    // Reap the short-lived helper on platforms where child exit needs a waiter.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
     Ok((url, pair.generation))
 }
 
@@ -123,40 +129,69 @@ fn reveal<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
 
 // A title change alone must never release a window. Consume only a response
 // to a pending native request for that same view.
-static CLOSING: [std::sync::atomic::AtomicBool; 2] = [
-    std::sync::atomic::AtomicBool::new(false),
-    std::sync::atomic::AtomicBool::new(false),
-];
-fn closing(label: &str) -> &'static std::sync::atomic::AtomicBool {
+enum Close {
+    Window,
+    #[cfg(windows)]
+    Group(instance::Batch),
+}
+
+impl Close {
+    fn answer(self, _ok: bool) {
+        #[cfg(windows)]
+        if let Close::Group(batch) = self {
+            batch.lock().unwrap().answer(_ok);
+        }
+    }
+}
+
+type Pending = std::sync::Mutex<Option<Close>>;
+static CLOSING: [Pending; 2] = [Pending::new(None), Pending::new(None)];
+fn closing(label: &str) -> &'static Pending {
     &CLOSING[usize::from(label == "settings")]
 }
 
 fn release<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
-    // Reuse the page's editor and settings guards for native close, too.
-    // An unresponsive renderer never acknowledges release.
-    use std::sync::atomic::Ordering;
+    request_close(window, Close::Window, false);
+}
+
+fn request_close<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    reason: Close,
+    reconnect: bool,
+) {
     let pending = closing(window.label());
-    if pending.swap(true, Ordering::AcqRel) {
-        return;
+    {
+        let mut current = pending.lock().unwrap();
+        if current.is_some() {
+            reason.answer(false);
+            return;
+        }
+        *current = Some(reason);
     }
     if window
         .eval(
-            r#"(() => {
+            &r#"(() => {
         const leave = new CustomEvent('beforeunload', { cancelable: true, detail: {} });
         const clean = window.dispatchEvent(leave);
         const zh = document.documentElement.lang.startsWith('zh');
         if (leave.detail.busy) {
           window.alert(zh ? '正在保存，请稍后再关闭。' : 'Saving changes. Try closing again when saving finishes.');
         }
-        const ok = clean || (!leave.detail.busy && window.confirm(zh
+        const prompt = RECONNECT ? (zh
+          ? '后台已切换。放弃此窗口未保存的更改并重新连接吗？取消可保留原窗口。'
+          : 'The host changed. Discard unsaved changes and reconnect? Cancel to keep this window.')
+          : (zh
           ? '放弃未保存的更改并关闭此窗口吗？'
-          : 'Discard unsaved changes and close this window?'));
+          : 'Discard unsaved changes and close this window?');
+        const ok = !leave.detail.busy && (clean || window.confirm(prompt));
         document.title = ok ? 'ivoraige:release-confirmed' : 'ivoraige:release-cancelled';
-    })()"#,
+    })()"#.replace("RECONNECT", if reconnect { "true" } else { "false" }),
         )
         .is_err()
     {
-        pending.store(false, Ordering::Release);
+        if let Some(reason) = pending.lock().unwrap().take() {
+            reason.answer(false);
+        }
     }
 }
 
@@ -177,7 +212,9 @@ fn open_view<R: tauri::Runtime>(
         reveal(&existing);
         return Ok(());
     }
-    closing(label).store(false, std::sync::atomic::Ordering::Release);
+    if let Some(previous) = closing(label).lock().unwrap().take() {
+        previous.answer(false);
+    }
     let origin = url.origin();
     let load_origin = origin.clone();
     let caption_origin = origin.ascii_serialization();
@@ -285,7 +322,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let handle = app.handle().clone();
                 let mut sibling = url;
                 sibling.set_fragment(None);
-                instance.listen(move |intent| {
+                instance.listen(&_generation, move |intent| {
                     if intent < 2 {
                         let mut target = sibling.clone();
                         target.set_query(Some(if intent == 1 {
@@ -297,17 +334,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                             eprintln!("ivoraige desktop: cannot open view: {err}");
                         }
                     } else {
-                        for window in handle.webview_windows().values() {
+                        let windows = handle.webview_windows();
+                        let batch = if intent >= 3 {
+                            instance::Reply::begin(windows.len())
+                        } else {
+                            None
+                        };
+                        for window in windows.values() {
                             if intent == 2 && window.is_visible().unwrap_or(true) {
                                 continue;
                             }
                             reveal(window);
-                            if intent == 3 {
+                            if let Some(batch) = &batch {
+                                request_close(window, Close::Group(batch.clone()), intent == 4);
+                            } else if intent == 3 {
                                 release(window);
                             }
                         }
                     }
-                });
+                })?;
             }
             Ok(())
         })
