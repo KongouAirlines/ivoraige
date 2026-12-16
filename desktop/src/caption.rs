@@ -44,15 +44,15 @@ pub fn configure<'a, R: Runtime, M: tauri::Manager<R>>(
         if matches!(
             title,
             "ivoraige:release-confirmed" | "ivoraige:release-cancelled"
-        ) && !crate::closing(window.label()).swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            return;
-        }
-        if title == "ivoraige:release-confirmed" {
-            let _ = window.destroy();
-            return;
-        }
-        if title == "ivoraige:release-cancelled" {
+        ) {
+            let Some(reason) = crate::closing(window.label()).lock().unwrap().take() else {
+                return;
+            };
+            if title == "ivoraige:release-confirmed" {
+                reason.answer(window.destroy().is_ok());
+                return;
+            }
+            reason.answer(false);
             // Restoring the previous document title can replay the close intent.
             #[cfg(windows)]
             if let Ok(saved) = last_title.lock() {

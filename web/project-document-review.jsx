@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { useLocale } from './interface-locale.jsx'
 import { api, allPages, query } from './client.mjs'
 import { projectPath, projectDocumentPath, projectTaskPath } from './navigation.mjs'
-import { Button, Empty, ErrorBox, Icon, SearchInput, Select, Toast, useMediaQuery, useRemote } from './ui.jsx'
+import { Button, Empty, ErrorBox, Icon, SearchInput, Select, Toast, useMediaQuery, useRemote, useSavingGuard } from './ui.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
 import { refreshDisposition, savedEditIsCurrent } from './editor-state.mjs'
 import { computeWordDiff, filterWorkbenchUnits, insertAtSelection, validatePdfPlaceholders } from './workbench-helpers.mjs'
@@ -265,6 +265,7 @@ export function Workbench({ docId, projectId, document: record, epoch, interacti
 
   const currentUnit = unitData?.unit
   const writing = ['save', 'save-accept', 'accept'].includes(busy)
+  useSavingGuard(writing || busy === 'batch-accept')
   const canSave = currentUnit?.translatable && dirty && !!text.trim()
   const save = () => canSave && act('save', () => saveDraft(captureEdit()))
 

@@ -716,7 +716,7 @@ function App({ dataDomainRef, ownerGeneration }) {
       event.preventDefault()
       // The desktop asks before destroying a native view. A queued save cannot be discarded.
       if (event instanceof CustomEvent && event.detail) {
-        event.detail.busy = !!(guardRef.current.busy || pendingSettingsWrites.current)
+        event.detail.busy ||= !!(guardRef.current.busy || pendingSettingsWrites.current)
       }
       event.returnValue = true
     }

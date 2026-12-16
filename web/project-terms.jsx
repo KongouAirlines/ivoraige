@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
 import { useLocale } from './interface-locale.jsx'
-import { Button, ErrorBox, Select, useRemote } from './ui.jsx'
+import { Button, ErrorBox, Select, useRemote, useSavingGuard } from './ui.jsx'
 import './project-terms.css'
 
 const libraryPath = '/term-libraries'
@@ -112,6 +112,7 @@ function TermsWorkspace({ projectId, documents, epoch, onDirtyChange }) {
   const [selectionError, setSelectionError] = useState(null)
   const [selectionSaved, setSelectionSaved] = useState(false)
   const [busy, setBusy] = useState('')
+  useSavingGuard(busy === 'library' || busy === 'selection')
   const pending = useRef(false)
   const [libraryId, setLibraryId] = useState('')
   const [library, setLibrary] = useState(emptyLibrary)

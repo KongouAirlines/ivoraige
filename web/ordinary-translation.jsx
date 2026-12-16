@@ -7,7 +7,7 @@ import { projectDocumentPath, taskPath } from './navigation.mjs'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { resourcePolicy } from '../src/resource-policy.mjs'
 import { defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
-import { Button, ErrorBox, Select, status, useRemote } from './ui.jsx'
+import { Button, ErrorBox, Select, status, useRemote, useSavingGuard } from './ui.jsx'
 import { PreviewSwitch, previewPolicyKey } from './translation-preview-settings.jsx'
 import { translationPreviewSettingsPath } from './settings-navigation.mjs'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
@@ -119,6 +119,7 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const [copied, setCopied] = useState('')
   const [modelChoice, setModelChoice] = useState(null)
   const [busy, setBusy] = useState('')
+  useSavingGuard(busy === 'save' || busy === 'accept')
   const [error, setError] = useState('')
   const [pollError, setPollError] = useState('')
   const [retry, setRetry] = useState(0)
