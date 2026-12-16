@@ -3,12 +3,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { loopbackModel, seedTranslation, submitTranslation } from '../fixtures/view-lifecycle.mjs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createApp } from '../../src/app.mjs'
-import { attachHost } from '../../src/host-bootstrap.mjs'
+import { attachHost, observeHostSummary } from '../../src/host-client.mjs'
+import { shellKey } from '../../src/host-notification.mjs'
+import { desktopPreferences } from '../../src/desktop-preferences.mjs'
 import { trayAction } from '../../tray/bridge.mjs'
 
 assert.equal(process.platform, 'win32')
@@ -20,6 +22,11 @@ Object.assign(process.env, {
   WEBVIEW2_USER_DATA_FOLDER: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0',
 })
 const options = { encoding: 'utf8', windowsHide: true, timeout: 45000 }
+// Only this fresh synthetic domain may acquire test preferences. Never register a login item.
+const key = shellKey(data)
+const preferenceKey = 'HKCU\\Software\\ivoraige\\Tray\\' + key
+assert.match(key, /^[0-9a-f]{64}$/)
+assert.equal(spawnSync('reg.exe', ['query', preferenceKey], options).status, 1)
 const tray = 'ivoraige-tray.exe', desktop = 'ivoraige-desktop.exe', renderer = 'msedgewebview2.exe'
 const snapshot = () => {
   const json = execFileSync('powershell.exe', ['-NoProfile', '-Command', `
@@ -76,18 +83,19 @@ async function closed() {
     return !named(list, desktop).length && !named(list, renderer).length && list
   }, 'Desktop or WebView2 still present')
 }
-const summary = () => host.client.request('shellStatus')
-const attach = () => eventually(() => attachHost({ store }).catch(() => null), 'No resident owner')
-let requests = 0, finish
-const model = createServer(async (req, res) => {
-  for await (const _ of req) {}
-  requests++
-  finish = () => {
-    res.writeHead(200, { 'content-type': 'text/event-stream' })
-    res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Synthetic result' }, index: 0,
-      finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
-  }
-})
+const location = { store, registryRoot: process.env.IVORAIGE_HOST_REGISTRY_ROOT }
+const ownerState = () => observeHostSummary(location)
+const attach = () => eventually(() => attachHost(location).catch(() => null), 'No resident owner')
+const cleanup = []
+let model
+async function count(running) {
+  await eventually(() => {
+    const menu = spawnSync('dist/tray/driver.exe', [String(pid), '0'], options)
+    return menu.status === 0 && menu.stdout.includes('运行中 ' + running + ' · 排队 0')
+  }, 'Tray did not show ' + running + ' running tasks')
+  assert.equal((await ownerState()).running, running)
+  console.log('Native menu and owner agree on running count', running)
+}
 let port, ws, pending, sequence = 0
 function request(method, params = {}) {
   assert.equal(pending, undefined)
@@ -136,6 +144,23 @@ async function connect(mode) {
   await attach(target)
   await eventually(() => evaluate('Boolean(document.querySelector(\'[data-window-action="close"]\'))'), 'No caption')
 }
+let desktopPid
+async function expectState(expected) {
+  await eventually(() => {
+    const result = spawnSync('dist/tray/driver.exe', [String(desktopPid), 'window-state'], options)
+    return result.status === 0 && result.stdout.trim() === expected
+  }, 'Expected ' + expected + ' desktop')
+}
+
+async function caption(action) {
+  const [x, y] = await evaluate(`(() => {
+    const r = document.querySelector('[data-window-action="' + ${JSON.stringify(action)} + '"]').getBoundingClientRect()
+    return [r.x + r.width / 2, r.y + r.height / 2]
+  })()`)
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await request('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+}
+
 async function closeWindow(cancel = false) {
   let asked = 0
   if (cancel) {
@@ -148,12 +173,7 @@ async function closeWindow(cancel = false) {
       }
     })
   }
-  const [x, y] = await evaluate(`(() => {
-    const r = document.querySelector('[data-window-action="close"]').getBoundingClientRect()
-    return [r.x + r.width / 2, r.y + r.height / 2]
-  })()`)
-  for (const type of ['mousePressed', 'mouseReleased'])
-    await request('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+  await caption('close')
   if (cancel) {
     await eventually(() => asked, 'Unsaved edit did not prompt')
     await delay(650)
@@ -169,16 +189,11 @@ try {
   assert.deepEqual(icon.map(p => p.Name), [tray])
   await menu(6)
   await eventually(() => !snapshot().length, 'Tray did not exit')
-  await new Promise(resolve => model.listen(0, '127.0.0.1', resolve))
-  const seed = await createApp({ store, settingsDir, components: { directory: join(data, 'components') } })
+  model = await loopbackModel(fn => cleanup.push(fn))
+  const seed = await createApp({ ...location, settingsDir, components: { directory: join(data, 'components') } })
   let doc
-  try {
-    await seed.operations.invoke('updateSettings', { provider: 'local-probe', model: 'mock',
-      api: 'openai-completions', baseURL: `http://127.0.0.1:${model.address().port}/v1`,
-      credentialRef: 'LOCAL_PROBE', contextWindow: 8192, maxTokens: 512, select: true })
-    await seed.operations.invoke('setCredential', { ref: 'LOCAL_PROBE', value: 'synthetic-only' })
-    doc = (await seed.records.importDocument({ format: 'txt', content: 'The room is quiet.' }, { language: 'en' })).document
-  } finally { await seed.dispose() }
+  try { doc = await seedTranslation(seed, model) }
+  finally { await seed.dispose() }
 
   await launch()
   await connect('desktop')
@@ -187,15 +202,8 @@ try {
   host = await attach()
   const generation = host.generation
   await menu(1)
-  await menu(9)
-  await eventually(async () => (await summary()).mcp.enabled, 'MCP did not start')
-  await menu(10)
-  await eventually(async () => !(await summary()).mcp.enabled, 'MCP did not stop')
-  assert.equal((await summary()).generation, generation)
-  console.log('HTTP MCP on/off')
-  const { taskId } = JSON.parse(execFileSync(process.execPath, ['src/cli.mjs', '--store', store, '--settings-dir', settingsDir,
-    '--json', '--no-wait', 'translate', doc.id, '--target-lang', 'zh'], options))
-  await eventually(() => finish, 'Model never received translation')
+  const { taskId, pending } = await submitTranslation(location, settingsDir, doc, model)
+  await count(1)
   const hash = '#/tasks/' + taskId
   const focused = () => evaluate(`location.hash === ${JSON.stringify(hash)} && Boolean(document.querySelector(".task-detail"))`)
   await evaluate('location.hash = ' + JSON.stringify(hash))
@@ -203,33 +211,71 @@ try {
   const open = measure('translating', snapshot())
   assert.equal(named(open, desktop).length, 1)
   assert.ok(named(open, renderer).length)
-  assert.equal((await summary()).running, 1)
+  assert.equal((await host.operations.invoke('getTask', { taskId })).task.state, 'running')
   await closeWindow()
   const released = measure('closed while running', await closed())
   assert.equal(named(released, tray).length, 1)
-  assert.equal((await summary()).running, 1)
-  finish()
-  finish = undefined
-  await eventually(async () => (await host.operations.invoke('getTask', { taskId })).task.state === 'succeeded', 'Translation failed')
+  assert.equal((await host.operations.invoke('getTask', { taskId })).task.state, 'running')
+  assert.equal(pending.response.destroyed, false)
+  await count(1)
   await menu(3)
   await connect('desktop')
   await eventually(focused, 'Did not restore the same task')
+  await count(1)
+  model.release()
+  await eventually(async () => (await host.operations.invoke('getTask', { taskId })).task.state === 'succeeded', 'Translation failed')
+  await count(0)
   const original = await evaluate('window.__fixtureWindow = crypto.randomUUID()')
+  desktopPid = named(snapshot(), desktop)[0].ProcessId
+  await caption('minimize')
+  await expectState('minimized')
   await menu(3)
+  await expectState('visible')
   await delay(1600)
   assert.equal(await evaluate('window.__fixtureWindow'), original)
   assert.equal(await focused(), true)
   assert.equal(named(measure('reopened', snapshot()), desktop).length, 1)
-  assert.equal((await summary()).generation, generation)
+  assert.equal((await ownerState()).generation, generation)
   const tasks = await host.operations.invoke('listTasks', {})
   assert.deepEqual(tasks.items.map(task => task.id), [taskId])
-  assert.equal(requests, 1)
+  assert.equal(model.requests, 1)
   console.log('Same task restored, one model request')
   await closeWindow()
   await closed()
   await menu(4)
   await connect('desktop-settings')
   await eventually(() => evaluate('!document.querySelector(".workspace-nav") && Boolean(document.querySelector("main.standalone-settings"))'), 'Standalone settings failed')
+  await evaluate('location.hash = "#/settings/general"')
+  await eventually(() => evaluate('Boolean(document.querySelector(\'select option[value="desktop"]\')?.selected)'), 'Desktop preferences missing')
+  const read = () => desktopPreferences(data)
+  assert.equal((await read()).login, false)
+  async function choose(field, value) {
+    const selector = JSON.stringify('[data-preference="' + field + '"]')
+    await eventually(() => evaluate("Boolean(document.querySelector(" + selector + " + ':not(:disabled)'))"), field + ' unavailable')
+    const result = await evaluate(`(() => {
+      const control = document.querySelector(${selector})
+      if (control.tagName === 'SELECT') {
+        control.value = ${JSON.stringify(value)}
+        control.dispatchEvent(new Event('change', { bubbles: true }))
+      } else control.click()
+      return true
+    })()`)
+    assert.equal(result, true)
+    await eventually(async () => (await read())?.[field] === value, 'Tray did not receive ' + field)
+    await eventually(() => evaluate(`(() => {
+      const control = document.querySelector(${selector})
+      return control && !control.disabled && (control.tagName === 'SELECT'
+        ? control.value : control.getAttribute('aria-checked') === 'true') === ${JSON.stringify(value)}
+    })()`), 'Settings did not read back ' + field)
+  }
+  await choose('startMinimized', true)
+  await choose('startup', 'web')
+  await choose('startup', 'tray')
+  await choose('autoHost', false)
+  await choose('hide', true)
+  await choose('minimize', true)
+  await choose('desktopOnly', true)
+  console.log('Settings changed live tray preferences, login remains off')
   await evaluate('location.hash = "#/settings/runtime"')
   await eventually(() => evaluate('Boolean(document.querySelector(\'.settings-preference-page input[type="number"]\'))'), 'Runtime settings did not render')
   const edit = value => evaluate(`(() => {
@@ -251,24 +297,74 @@ try {
   await closed()
   await menu(6)
   await eventually(() => !named(snapshot(), tray).length, 'Tray still running')
-  assert.equal((await summary()).generation, generation)
+  assert.equal((await ownerState()).generation, generation)
   console.log('Tray exited, owner retained')
   await host.dispose()
   host = undefined
-  await launch('--tray-only')
+  await launch()
+  assert.equal((await desktopPreferences(data)).startup, 'tray')
+  assert.equal(named(snapshot(), desktop).length, 0)
+  await menu(3)
+  await connect('desktop')
+  await eventually(focused, 'Task not restored after tray restart')
+  const instance = await evaluate('window.__fixtureWindow = crypto.randomUUID()')
+  desktopPid = named(snapshot(), desktop)[0].ProcessId
+  await expectState('visible')
+  for (const action of ['minimize', 'close']) {
+    await caption(action)
+    await expectState('hidden')
+    await menu(3)
+    await expectState('visible')
+    assert.equal(await evaluate('window.__fixtureWindow'), instance)
+  }
+  await caption('close')
+  await expectState('hidden')
+  await menu(6)
+  await expectState('visible')
+  await eventually(() => !named(snapshot(), tray).length, 'Tray still active')
+  assert.equal(await desktopPreferences(data), null)
+  await launch()
+  await menu(11)
+  await closed()
+  assert.equal(named(snapshot(), tray).length, 1)
+  host = await attach()
+  assert.equal(host.generation, generation)
+  await host.dispose()
+  host = undefined
+  console.log('Minimize and close hid the same view, tray exit revealed it, desktop-only exit kept the host')
   await menu(5)
   await eventually(() => {
     const list = snapshot()
     return list.length === 1 && list[0].Name === tray
   }, 'Stop did not leave only the tray')
   console.log('Owner stopped, tray retained')
+  await menu(6)
+  await eventually(() => !snapshot().length, 'Tray did not exit after stopping host')
+  await launch()
+  await delay(1400)
+  assert.deepEqual(snapshot().map(p => p.Name), [tray])
+  assert.equal((await desktopPreferences(data)).autoHost, false)
   await menu(2)
   host = await attach()
   assert.notEqual(host.generation, generation)
   await host.dispose()
   host = undefined
-  await menu(3)
+  await menu(4)
+  await connect('desktop-settings')
+  await evaluate('location.hash = "#/settings/general"')
+  await choose('desktopOnly', false)
+  await choose('minimize', false)
+  await choose('startup', 'desktop')
+  await closeWindow()
+  await closed()
+  await menu(6)
+  await eventually(() => !named(snapshot(), tray).length, 'Tray still running')
+  await launch()
   await connect('desktop')
+  desktopPid = named(snapshot(), desktop)[0].ProcessId
+  await expectState('minimized')
+  await menu(3)
+  await expectState('visible')
   await menu(1)
   await menu(11)
   await eventually(() => !snapshot().length, 'Full exit left processes')
@@ -278,14 +374,21 @@ try {
   throw error
 } finally {
   ws?.close()
-  if (finish) finish()
+  model?.release()
   await host?.dispose()
-  model.closeAllConnections()
-  model.close()
+  for (const dispose of cleanup.reverse()) await dispose()
+  // Release an isolated view even if a previous assertion failed while it was hidden.
+  if (named(snapshot(), desktop).length) {
+    const release = "[System.Threading.EventWaitHandle]::OpenExisting('Local\\ivoraige-release-" + key + "').Set()"
+    spawnSync('powershell.exe', ['-NoProfile', '-Command', release], options)
+    await delay(1200)
+  }
   const state = await trayAction({ action: 'status', dataDir: data })
   if (state.startsWith('ready ')) await trayAction({ action: 'stop', dataDir: data, generation: state.split(' ')[1] })
   if (pid && named(snapshot(), tray).some(p => p.ProcessId === pid)) spawnSync('dist/tray/driver.exe', [String(pid), 'close'], options)
   await delay(1000)
+  if (spawnSync('reg.exe', ['query', preferenceKey], options).status === 0)
+    execFileSync('reg.exe', ['delete', preferenceKey, '/f'], options)
   if (!snapshot().length) await rm(data, { recursive: true, force: true, maxRetries: 5 })
   else console.error('Inspect isolated fixture before cleanup:', data)
 }

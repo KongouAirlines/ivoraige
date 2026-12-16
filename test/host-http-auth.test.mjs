@@ -48,10 +48,16 @@ test('browser removes owner fragment before exchange and keeps CSRF in memory', 
 
 test('HTTP private routes require paired owner cookie and CSRF', async t => {
   const app = ownerApp()
+  const commands = []
+  app.host.desktopPreferences = async command => {
+    commands.push(command)
+    return { startup: command?.[0] ?? 'desktop' }
+  }
+  const handleControl = t.mock.method(app.host, 'handleControl')
   let server
   try {
-    const commands = []
-    const updates = { run: async action => { commands.push(action); return { available: true } } }
+    const updateCalls = []
+    const updates = { run: async action => { updateCalls.push(action); return { available: true } } }
     try { server = await serve(app, { port: 0, updates }) }
     catch (error) {
       if (!process.env.CI && ['EPERM', 'EACCES'].includes(error.code)) {
@@ -81,11 +87,24 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     const { csrfToken } = await exchanged.json()
     assert.equal((await request('/api/host/session', { method: 'POST', headers: { Origin: origin,
       'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) })).status, 401)
-    const control = (action, params = {}, token = csrfToken, generation = 'generation-a') =>
+    const preferences = '/api/desktop-preferences'
+    assert.equal((await request(preferences)).status, 401)
+    const save = (body, token = csrfToken) => request(preferences, { method: 'POST',
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', 'X-Ivoraige-CSRF': token },
+      body: JSON.stringify(body) })
+    assert.equal((await save({ login: true }, 'bad')).status, 403)
+    for (const body of [{ startup: 'other' }, { login: 'yes' }, { hide: true, login: false }, { binary: 'x' }])
+      assert.equal((await save(body)).status, 400)
+    assert.deepEqual(commands, [])
+    assert.equal((await (await request(preferences, { headers: { Cookie: cookie } })).json()).preferences.startup, 'desktop')
+    assert.equal((await (await save({ startup: 'tray' })).json()).preferences.startup, 'tray')
+    assert.equal((await save({ autoHost: false })).status, 200)
+    assert.deepEqual(commands, [undefined, ['tray', '1'], ['autoHost', '0']])
+    const control = (action, params = {}, token = csrfToken, generation = 'generation-a', fields = {}) =>
       request('/api/host-control', { method: 'POST', headers: { Cookie: cookie, Origin: origin,
         ...(token ? { 'X-Ivoraige-CSRF': token } : {}), 'Content-Type': 'application/json' },
         body: JSON.stringify({ interfaceVersion: 'HostControl@1', minor: 0, requestId: 'test-request',
-          action, expectedGeneration: generation, params }) })
+          action, expectedGeneration: generation, params, ...fields }) })
     const update = (body, token = csrfToken) => request('/api/desktop-updates', {
       method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json',
         ...(token ? { 'X-Ivoraige-CSRF': token } : {}) }, body: JSON.stringify(body),
@@ -93,9 +112,11 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     assert.equal((await update({ action: 'install' }, null)).status, 403)
     assert.equal((await update({ action: 'check', manifest: 'https://example.invalid/' })).status, 400)
     assert.equal((await update({ action: 'boot' })).status, 400)
-    assert.deepEqual(commands, [])
+    assert.equal((await update({ action: 'rollback' })).status, 400)
+    assert.equal((await update({ action: 'core' })).status, 400)
+    assert.deepEqual(updateCalls, [])
     assert.equal((await update({ action: 'download-on' })).status, 200)
-    assert.deepEqual(commands, ['download-on'])
+    assert.deepEqual(updateCalls, ['download-on'])
     const missingCsrf = await control('state', {}, null)
     assert.equal(missingCsrf.status, 403)
     assert.equal(missingCsrf.headers.get('X-Ivoraige-CSRF-Refresh'), 'required')
@@ -108,6 +129,20 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     assert.equal((await state.json()).requestId, 'test-request')
     assert.equal((await control('drain', { budgetMs: 100 })).status, 200)
     assert.equal((await control('state', {}, csrfToken, 'wrong')).status, 409)
+    const previousCalls = handleControl.mock.callCount()
+    for (const [action, params] of [['exit', { budgetMs: 100 }], ['state', {}]]) {
+      const response = await control(action, params, csrfToken, 'generation-a', { expectedProcess: 'process-a' })
+      assert.equal(response.status, 400)
+      const { error } = await response.json()
+      assert.equal(error.code, 'INVALID_ARGUMENT')
+      assert.equal(error.details.reason, 'invalid-request')
+    }
+    assert.equal(handleControl.mock.callCount(), previousCalls)
+    const exit = await control('exit', { budgetMs: 100 })
+    assert.equal(exit.status, 200)
+    assert.equal((await exit.json()).accepted, true)
+    assert.deepEqual(handleControl.mock.calls.at(-1).arguments,
+      ['exit', { budgetMs: 100, expectedGeneration: 'generation-a' }])
     assert.equal((await request('/api/host/state', { headers: { Cookie: cookie } })).status, 404)
     assert.equal((await request('/api/instance', { headers: { Cookie: cookie } })).status, 404)
     assert.equal((await request('/api/host/session/refresh', { method: 'POST',

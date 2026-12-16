@@ -6,9 +6,9 @@
 
 ## Windows 源码启动
 
-用 PowerShell 在项目的真实源码仓库运行，不另建审阅副本。需 Node.js 26、Git 及依赖安装所需网络。
+在项目源码检出中用 Windows 命令提示符运行。需 Node.js 26.13.0、Git、MSVC C++ x64 工具和 Windows SDK。首次准备依赖需要联网。见[源码开发指南](../0.1.0/development-guide.md)。
 
-```powershell
+```cmd
 npm ci
 npm run setup:dsh
 npm run build
@@ -33,11 +33,11 @@ Windows 桌面使用同一提交的源码构建和预览 exe。主窗口和独�
 
 在实际项目仓库切到所验收的 PR 分支并执行 `npm run build` 后，用
 `npm run desktop -- --data-dir <验收数据目录>` 打开源码构建的 Windows 窗口。
-若本机没有 Cargo/MSVC，可从**同一提交**的 Windows desktop welcome 工作流取得
+若本机没有 Cargo，可从**同一提交**的 Windows desktop welcome 工作流取得
 `ivoraige-desktop.exe`，把它放在项目自己的 `dist/native` 下，并从同一个源码仓库运行
 `npm run desktop -- --binary dist/native/ivoraige-desktop.exe --data-dir <验收数据目录>`。
-该可执行文件只负责原生窗口，继续使用当前项目的 Node、页面构建与宿主；它不是安装包，
-不另建源码副本，也不自动改生产数据目录。构建或 CI 未通过的提交没有可用的原生验收证据。
+该可执行文件只负责原生窗口，继续使用当前项目的 Node、页面构建与宿主。源码检出的宿主模块仍由
+`npm run build` 使用 MSVC 和 Windows SDK 构建。使用独立的验收数据目录。按当前提交保留构建及验收证据。
 
 首页：核对同一左侧导航及无文字的象牙桥背景。分别在宽、窄窗口和日夜主题确认桥拱完整、右侧文字可读，没有沿内容列截断的直边。水纹保持三档，归「设置 → 外观」。
 
@@ -51,7 +51,7 @@ ID 和项目归属，缺少导入能力时不出现上传入口。
 
 在真实仓库另开终端，用同一个验收数据目录启动设置或托盘。使用从同一提交构建的二进制：
 
-```powershell
+```cmd
 npm run desktop -- --binary dist/native/ivoraige-desktop.exe --settings --data-dir ".ivoraige\acceptance"
 node scripts/tray.mjs --data-dir ".ivoraige\acceptance" --desktop-binary dist/native/ivoraige-desktop.exe
 ```

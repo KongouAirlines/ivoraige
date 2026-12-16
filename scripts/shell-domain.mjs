@@ -1,26 +1,24 @@
-import { createHash } from 'node:crypto'
-import { lstat, realpath, stat } from 'node:fs/promises'
-import { userInfo } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { defaultDataDirectory } from '../src/data-directory.mjs'
+import { realpath, stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { canonicalDirectory, defaultDataDirectory } from '../src/data-directory.mjs'
+import { shellKey } from '../src/host-notification.mjs'
 
-async function canonicalDirectory(path) {
-  try {
-    const canonical = await realpath(path)
-    if (!(await stat(canonical)).isDirectory()) throw new Error('--data-dir must be a directory.')
-    return canonical
-  }
-  catch (error) {
-    if (error.code !== 'ENOENT' || dirname(path) === path) throw error
-    try { await lstat(path); throw new Error('--data-dir cannot be a dangling link.') }
-    catch (cause) { if (cause.code !== 'ENOENT') throw cause }
-    return join(await canonicalDirectory(dirname(path)), basename(path))
-  }
+// Only a session hint. Owner authentication still happens over the local transport.
+export async function shellDomain(directory = defaultDataDirectory(), expectedKey) {
+  if (typeof directory !== 'string' || !directory) throw new Error('Select a data directory.')
+  const dataDir = await canonicalDirectory(directory)
+  const key = shellKey(dataDir)
+  if (expectedKey !== undefined && key !== expectedKey)
+    throw new Error('The selected data directory changed. Open a new window.')
+  return { dataDir, key }
 }
 
-export async function shellDomain(directory = defaultDataDirectory()) {
-  const dataDir = await canonicalDirectory(resolve(directory))
-  const identity = process.platform === 'win32' ? dataDir.toLowerCase() : dataDir
-  const key = createHash('sha256').update(userInfo().username).update('\0').update(identity).digest('hex')
-  return { dataDir, key }
+export async function shellExecutable(path, flag = '--binary') {
+  if (process.platform !== 'win32' || process.arch !== 'x64')
+    throw new Error('These optional executables require Windows x64.')
+  if (!path) throw new Error(`${flag} requires the path to the matching optional executable.`)
+  const target = await realpath(resolve(path)).catch(() => null)
+  if (!target || !/\.exe$/i.test(target) || !(await stat(target).catch(() => null))?.isFile())
+    throw new Error(`${flag} must point to an existing .exe file.`)
+  return target
 }

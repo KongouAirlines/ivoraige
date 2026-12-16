@@ -6,27 +6,31 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { Server } from '@modelcontextprotocol/server'
 import { startHost } from '../src/app.mjs'
 import { Service } from '../dist/dsh.mjs'
 import { KernelError } from '../src/errors.mjs'
 import { serve } from '../src/http.mjs'
+import { attachHost } from '../src/host-client.mjs'
 import { setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
 const html = await readFile(new URL('../dist/web/index.html', import.meta.url), 'utf8')
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
-async function until(read) {
+async function until(read, message = 'Expected project UI state was not reached') {
   for (let i = 0; i < 300; i++) {
     const value = read()
     if (value) return value
     await delay(10)
   }
-  assert.fail('Expected project UI state was not reached')
+  assert.fail(message)
 }
 
-async function fixture(t) {
+async function fixture(t, { settings = false, mcp = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'ivoraige-project-web-'))
   let app, server
   let cookie = ''
+  let csrfToken
   const imports = []
   const joins = []
   const writes = []
@@ -39,9 +43,11 @@ async function fixture(t) {
     await app?.dispose()
     await rm(root, { recursive: true, force: true })
   })
-  app = await startHost({ store: join(root, 'records.sqlite'), registryRoot: join(root, 'registry') })
-  server = await serve(app, { port: 0 })
-  function mount(hash, { bootstrap = false, savedTask, savedLocation, liveEvents = false } = {}) {
+  const target = { store: join(root, 'records.sqlite'), registryRoot: join(root, 'registry') }
+  app = await startHost({ ...target,
+    ...(settings ? { settingsDir: join(root, 'settings') } : {}) })
+  server = await serve(app, { port: 0, mcp })
+  function mount(hash, { bootstrap = false, savedTask, savedLocation, liveEvents = false, beforeFetch } = {}) {
     const fragment = bootstrap ? '#owner=' + app.host.browserBootstrap().credential : hash
     const dom = new JSDOM(html, { url: server.url + '/' + fragment,
       runScripts: 'outside-only', pretendToBeVisual: true })
@@ -98,11 +104,15 @@ async function fixture(t) {
       if (options.method && options.method !== 'GET') headers.set('Origin', server.url)
       if (String(path) === '/api/documents/import') imports.push(JSON.parse(options.body))
       if (options.method && options.method !== 'GET') writes.push(String(path))
+      if (beforeFetch) await beforeFetch(String(path))
       const response = await fetch(new URL(path, server.url), { ...options, headers })
       // A second paired window can rotate CSRF; count admitted writes, not rejected retries.
       if (response.ok && /^\/api\/projects\/[^/]+\/documents$/.test(String(path)) && options.method === 'POST')
         joins.push(JSON.parse(options.body))
-      if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0]
+      if (response.headers.has('set-cookie')) {
+        cookie = response.headers.get('set-cookie').split(';')[0]
+        if (mcp) ({ csrfToken } = await response.clone().json())
+      }
       return response
     }
     window.eval(bundle)
@@ -111,7 +121,8 @@ async function fixture(t) {
       windows.delete(window); window.close()
     } }
   }
-  return { app, imports, joins, writes, mount }
+  return { app, imports, joins, writes, mount, target, url: server.url,
+    ownerHeaders: () => ({ Cookie: cookie, Origin: server.url, 'X-Ivoraige-CSRF': csrfToken }) }
 }
 
 test('real owner WebUI creates a project, recovers one queued import after close, and opens its actual document', async t => {
@@ -211,6 +222,129 @@ async function pair(f) {
   initial.close()
 }
 
+function mcpSettings(f) {
+  const page = f.mount('?view=desktop-settings#/settings/interfaces', { liveEvents: true })
+  const toggle = () => page.doc.querySelector('main.standalone-settings [role="switch"]')
+  const address = () => page.doc.querySelector('main.standalone-settings input[readonly]')?.value
+  const ready = () => page.reads.some(path => path.startsWith('/api/state?')) && toggle()
+  return { ...page, toggle, address, ready }
+}
+
+test('paired MCP settings follows tray changes without window focus', async t => {
+  const f = await fixture(t)
+  await pair(f)
+  const page = mcpSettings(f)
+  const toggle = await until(page.ready)
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  assert.equal(page.address(), undefined)
+  const attached = await attachHost(f.target)
+  try {
+    await attached.client.request('shellMcp', { enabled: true })
+    const actual = await (await page.window.fetch('/api/entries')).json()
+    assert.equal(actual.mcp.address, f.url + '/mcp', 'the tray action changed the actual endpoint')
+    await until(() => page.toggle()?.getAttribute('aria-checked') === 'true' && !page.toggle().disabled &&
+      page.address() === f.url + '/mcp', 'the open settings page did not show the tray-enabled address')
+    await attached.client.request('shellMcp', { enabled: false })
+    await until(() => page.toggle()?.getAttribute('aria-checked') === 'false' && !page.toggle().disabled &&
+      page.address() === undefined, 'the open settings page did not clear the tray-disabled address')
+    assert.equal(f.writes.includes('/api/entries/mcp'), false)
+  } finally { await attached.dispose() }
+})
+
+test('paired MCP settings ignores a GET response older than its own toggle', async t => {
+  const f = await fixture(t)
+  await pair(f)
+  const page = mcpSettings(f)
+  const toggle = await until(page.ready)
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  const oldResponse = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const returned = Promise.withResolvers()
+  const fetch = page.window.fetch
+  let intercept = true
+  page.window.fetch = async (url, options) => {
+    const response = await fetch(url, options)
+    if (url === '/api/entries' && (!options?.method || options.method === 'GET') && intercept) {
+      intercept = false
+      oldResponse.resolve(response.clone().json())
+      await release.promise
+      returned.resolve()
+    }
+    return response
+  }
+  const painted = () => new Promise(resolve => page.window.requestAnimationFrame(() => page.window.requestAnimationFrame(resolve)))
+  let observer
+  try {
+    page.window.dispatchEvent(new page.window.Event('focus'))
+    await until(() => !intercept)
+    assert.equal((await oldResponse.promise).mcp.enabled, false)
+    assert.equal(toggle.disabled, false)
+    toggle.click()
+    await until(() => page.toggle()?.getAttribute('aria-checked') === 'true' && !page.toggle().disabled &&
+      page.address() === f.url + '/mcp')
+    let reverted = false
+    observer = new page.window.MutationObserver(records => {
+      reverted ||= records.some(record => record.oldValue === 'false' || record.target.getAttribute('aria-checked') === 'false')
+    })
+    observer.observe(page.toggle(), { attributes: true, attributeFilter: ['aria-checked'], attributeOldValue: true })
+    release.resolve()
+    await returned.promise
+    await painted()
+    assert.equal(reverted, false, 'late GET must never turn off the newer POST result')
+    assert.equal(page.toggle().getAttribute('aria-checked'), 'true')
+    assert.equal(page.address(), f.url + '/mcp')
+  } finally { observer?.disconnect(); release.resolve() }
+})
+
+test('paired MCP settings recovers from an observed busy state without focus', async t => {
+  const f = await fixture(t, { mcp: true })
+  await pair(f)
+  const toolEntered = Promise.withResolvers()
+  const releaseTool = Promise.withResolvers()
+  const closeEntered = Promise.withResolvers()
+  const releaseClose = Promise.withResolvers()
+  const unregister = f.app.mcp.registerTool('held_mcp_settings_test', {
+    description: 'Keeps a real MCP request open while the test observes endpoint shutdown.',
+    async invoke() { toolEntered.resolve(); await releaseTool.promise; return { complete: true } },
+  })
+  const client = new Client({ name: 'mcp-settings-test', version: '1' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } })
+  const attached = await attachHost(f.target)
+  let call, disabling, closeMock
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(f.url + '/mcp'), { requestInit: { headers: f.ownerHeaders() } }))
+    call = client.callTool({ name: 'held_mcp_settings_test', arguments: {} }).catch(error => error)
+    await Promise.race([toolEntered.promise, call.then(() => assert.fail('the held MCP call did not enter its tool'))])
+    const close = Server.prototype.close
+    closeMock = t.mock.method(Server.prototype, 'close', async function (...args) {
+      closeEntered.resolve()
+      await releaseClose.promise
+      return close.apply(this, args)
+    })
+    disabling = attached.client.request('shellMcp', { enabled: false })
+    await Promise.race([closeEntered.promise, disabling.then(() => assert.fail('the endpoint closed before the test could observe busy'))])
+    const page = mcpSettings(f)
+    const toggle = await until(page.ready)
+    const actual = await (await page.window.fetch('/api/entries')).json()
+    assert.equal(actual.mcp.busy, true)
+    assert.equal(toggle.getAttribute('aria-checked'), 'false')
+    assert.equal(toggle.disabled, true)
+    releaseTool.resolve()
+    releaseClose.resolve()
+    await disabling
+    await until(() => page.toggle() && !page.toggle().disabled, 'the open settings page remained busy after endpoint close')
+    assert.equal(page.toggle().getAttribute('aria-checked'), 'false')
+    assert.equal(page.address(), undefined)
+  } finally {
+    releaseTool.resolve()
+    releaseClose.resolve()
+    await Promise.allSettled([call, disabling])
+    closeMock?.mock.restore()
+    unregister()
+    try { await client.close() } finally { await attached.dispose() }
+  }
+})
+
 test('reading, editing, review, selective retry and download share one saved translation in the real host', async t => {
   const f = await fixture(t)
   const calls = []
@@ -279,7 +413,7 @@ test('reading, editing, review, selective retry and download share one saved tra
   assert.ok(!reopened.reads.some(url => url.includes('direct-translations')))
 })
 
-test('one click retries all original groups across pages, without looping on another rejection', async t => {
+test('one background retry spans pages after closing the browser and never loops on another rejection', async t => {
   const f = await fixture(t)
   const calls = [], rejected = new Set(['First.', 'Last.'])
   class Model extends Service {
@@ -301,7 +435,9 @@ test('one click retries all original groups across pages, without looping on ano
   await f.app.tasks.wait(taskId)
   const offset = calls.length
   await pair(f)
-  const { doc: page } = f.mount('#/projects/' + projectId + '/documents/' + doc.id, { liveEvents: true })
+  const route = '#/projects/' + projectId + '/documents/' + doc.id
+  const initial = f.mount(route, { liveEvents: true })
+  let page = initial.doc
   const button = label => [...page.querySelectorAll('button:not(:disabled)')].find(el =>
     el.getAttribute('aria-label') === label || el.textContent.trim() === label)
   const press = async label => (await until(() => button(label))).click()
@@ -312,7 +448,22 @@ test('one click retries all original groups across pages, without looping on ano
   assert.deepEqual(calls.slice(offset), ['Last.', 'Last.'])
   assert.equal(draft().items[0].taskId, taskId)
   rejected.delete('Last.')
+  const writes = () => f.writes.filter(url => url.endsWith('/translate')).length
+  const offsetWrites = writes()
+  f.app.tasks.scheduling = true
   await press('补译全部失败段')
+  await until(() => page.body.textContent.includes('可以关闭此页'))
+  assert.doesNotMatch(page.body.textContent, /请保持此页打开/)
+  const batch = f.app.records.listTasks({ docId: doc.id }).at(-1)
+  assert.equal(batch.state, 'queued')
+  assert.equal(batch.progress.total, 2)
+  initial.close()
+  f.app.tasks.scheduling = false
+  f.app.tasks.schedule()
+  assert.equal((await f.app.tasks.wait(batch.id)).state, 'succeeded')
+  assert.equal(writes(), offsetWrites + 1)
+  page = f.mount(route, { liveEvents: true }).doc
+  await press('下一页')
   await until(() => page.querySelector('[aria-label="第 51 段译文"]')?.textContent.includes('译文 Last.'))
   assert.deepEqual(calls.slice(offset + 2), ['First.', 'First.', 'Last.'])
   assert.equal(draft().coverage.failed, 1)
@@ -352,6 +503,42 @@ test('real project documents keep ownership and data while retired routes serve 
   assert.equal(f.app.records.getDocument(own.id).projectId, a.id)
   assert.equal(f.joins.length, 0)
   assert.equal(f.imports.length, 0)
+})
+
+test('ordinary translation does not wait for a terminology scan', async t => {
+  const f = await fixture(t)
+  const held = Promise.withResolvers()
+  let calls = 0
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    translate() { calls++; return { text: '译文。' } }
+  }
+  await f.app.ctx.plugin(Model)
+  const { id: projectId } = await f.app.records.createProject('Terms on demand')
+  const { document: { id: docId } } = await f.app.records.importDocument(
+    { format: 'txt', content: 'Wind.\n\nRain.\n\nClouds.' }, { projectId, language: 'en' })
+  await pair(f)
+  const page = f.mount('#/projects/' + projectId + '/documents/' + docId, {
+    beforeFetch: url => url.endsWith('/inspectDocumentTerms') ? held.promise : undefined,
+  })
+  const start = () => [...page.doc.querySelectorAll('button')].find(button => button.textContent.trim() === '翻译全文' && !button.disabled)
+  try {
+    await until(start)
+    const scans = () => f.writes.filter(url => url.endsWith('/inspectDocumentTerms')).length
+    assert.equal(scans(), 0)
+    page.doc.querySelector('.term-tools button').click()
+    await until(() => scans() === 1)
+    ;(await until(start)).click()
+    await until(() => calls > 0)
+    assert.ok(f.writes.some(url => url.endsWith('/translate')))
+  } finally {
+    held.resolve()
+  }
+  // Drain both UI paths before the fixture closes the browser.
+  await until(() => [...page.doc.querySelectorAll('.draft-text')]
+    .filter(el => el.textContent === '译文。').length === 3)
+  await until(() => page.doc.querySelector('.document-terms .term-tools button')
+    ?.textContent.includes(' · '))
 })
 
 test('previous task fills project gaps without translating again and conflicting edits stay in the editor', async t => {
@@ -428,4 +615,162 @@ test('reopening a project finds ordinary drafts even without local preferences o
   picker.dispatchEvent(new window.Event('change', { bubbles: true }))
   await until(() => text() === 'La luce si è spenta.')
   assert.equal(f.writes.some(url => url.endsWith('/translate')), false)
+})
+
+async function dirtyTerm(t, { settings = false } = {}) {
+  const f = await fixture(t, { settings })
+  const { id: projectId } = await f.app.records.createProject('Term guard fixture')
+  const content = ['Mara Vale arrived at dawn.', 'Mara Vale opened the gate.', 'Mara Vale returned at dusk.'].join('\n\n')
+  const { document } = await f.app.records.importDocument({ format: 'md', content }, { projectId, language: 'en' })
+  await pair(f)
+  const hash = '#/projects/' + projectId + '/documents/' + document.id
+  const page = f.mount(hash, { liveEvents: true })
+  const { window, doc } = page
+  const target = () => doc.querySelector('.direct-document-actions select')
+  const cancel = () => doc.querySelector('.term-editor button[type="button"]')
+  await until(() => doc.querySelector('.connection.online') && target()?.value === 'zh-CN')
+  const terms = await until(() => doc.querySelector('.document-terms button[aria-expanded]'))
+  terms.click()
+  const edit = await until(() => doc.querySelector('.term-evidence > .term-tools button:not(:disabled)'))
+  edit.click()
+  const input = await until(() => doc.querySelector('.term-editor input'))
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, 'Unsaved term draft')
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  const mayUnload = () => window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }))
+  await until(() => target().disabled && !mayUnload())
+  return { f, page, hash, input, target, cancel, mayUnload }
+}
+
+test('a live settings save preserves a dirty term editor through the workbench preference refresh', async t => {
+  const { f, page, input, target, cancel, mayUnload } = await dirtyTerm(t, { settings: true })
+  const release = Promise.withResolvers()
+  const path = '/api/settings/translation-entry'
+  const fetch = page.window.fetch
+  let refreshStarted = false
+  let refreshedTarget
+  page.window.fetch = async (url, options) => {
+    if (url !== path || options?.method && options.method !== 'GET') return fetch(url, options)
+    refreshStarted = true
+    await release.promise
+    const response = await fetch(url, options)
+    const json = response.json.bind(response)
+    response.json = async () => {
+      const result = await json()
+      refreshedTarget = result.preference?.languages.target
+      return result
+    }
+    return response
+  }
+  const settings = f.mount('?view=desktop-settings#/settings/translation')
+  const settingsTarget = () => [...settings.doc.querySelectorAll('.translation-entry-preferences select')].at(-1)
+  const select = (window, picker, value) => {
+    picker.value = value
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+  const checkDraft = () => {
+    assert.equal(page.doc.querySelector('.term-editor input'), input, 'preference refresh must preserve the same dirty editor')
+    assert.equal(input.value, 'Unsaved term draft')
+    assert.equal(target().value, 'zh-CN')
+    assert.equal(target().disabled, true)
+    assert.equal(mayUnload(), false)
+  }
+  try {
+    await until(() => settingsTarget()?.value === 'zh-CN' && !settingsTarget().disabled)
+    select(settings.window, settingsTarget(), 'ja')
+    await until(() => settingsTarget().value === 'ja' && !settingsTarget().disabled && refreshStarted)
+    assert.equal((await f.app.operations.invoke('getTranslationEntry', {})).preference.languages.target, 'ja')
+    checkDraft()
+  } finally { release.resolve() }
+  await until(() => refreshedTarget === 'ja')
+  await new Promise(setImmediate)
+  checkDraft()
+  cancel().click()
+  await until(() => target().value === 'ja' && !target().disabled && mayUnload())
+
+  select(page.window, target(), 'de')
+  await until(() => target().value === 'de')
+  select(settings.window, settingsTarget(), 'fr')
+  await until(() => refreshedTarget === 'fr')
+  await new Promise(setImmediate)
+  assert.equal(target().value, 'de', 'another default change must preserve the explicit document language')
+  assert.equal(f.writes.includes('/api/operations/confirmDocumentTerm'), false)
+})
+
+test('a dirty term editor guards explicit target changes, navigation and unload', async t => {
+  const { f, page, hash, input, target, cancel, mayUnload } = await dirtyTerm(t)
+  const { window, doc } = page
+  assert.equal(target().disabled, true)
+  const confirmations = []
+  window.confirm = message => { confirmations.push(message); return false }
+  const link = await until(() => doc.querySelector('.workspace-nav a[href="#/projects"]'))
+  link.click()
+  await until(() => confirmations.length === 1)
+  assert.equal(window.location.hash, hash)
+  assert.equal(doc.querySelector('.term-editor input'), input)
+  assert.equal(target().value, 'zh-CN')
+  assert.equal(mayUnload(), false)
+  cancel().click()
+  await until(() => !target().disabled && mayUnload())
+  target().value = 'ja'
+  target().dispatchEvent(new window.Event('change', { bubbles: true }))
+  await until(() => target().value === 'ja' && doc.querySelector('.document-terms'))
+  assert.equal(doc.querySelector('.term-editor input'), null)
+  assert.equal(f.writes.includes('/api/operations/confirmDocumentTerm'), false)
+})
+
+test('document term review uses the owning project, previews only changed machine drafts and locates them across pages', async t => {
+  const f = await fixture(t)
+  const calls = []
+  class Model extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    supportsTerms = true
+    async translate({ basis }) {
+      calls.push(basis)
+      const name = basis.effectiveTerms?.[0]?.target ?? (basis.sourceText.endsWith('dusk.') ? '玛拉·韦尔' : '玛拉·维尔')
+      return { text: basis.sourceText.startsWith('Mara Vale') ? name + '站在码头。' : '潮位正常。', modelId: 'local-test' }
+    }
+  }
+  await f.app.ctx.plugin(Model)
+  const { id: projectId } = await f.app.records.createProject('Harbor')
+  const content = ['# Sunrise', 'Mara Vale arrived at dawn.', 'Mara Vale opened the gate.',
+    ...Array.from({ length: 46 }, (_, i) => 'Record ' + i + ' is in the log.'),
+    '# Sunset', 'Mara Vale returned at dusk.'].join('\n\n')
+  const { document: doc } = await f.app.records.importDocument({ format: 'md', content }, { projectId, language: 'en' })
+  const options = { docId: doc.id, targetLang: 'zh-CN', mode: 'careful', documentContext: true, fillMissing: true }
+  const initial = await f.app.operations.invoke('translate', options)
+  assert.equal((await f.app.tasks.wait(initial.taskId)).state, 'succeeded')
+  const rows = () => f.app.records.getCurrentTranslation(doc.id, { targetLang: 'zh-CN' }).items
+  const manual = rows()[2]
+  await f.app.records.writeRevision(manual.unit.id, { targetLang: 'zh-CN', text: '玛拉·维尔打开门。',
+    baseRevisionId: manual.decision.revisionId })
+  calls.length = 0
+  await pair(f)
+  const { doc: page, window } = f.mount('#/projects/' + projectId + '/documents/' + doc.id, { liveEvents: true })
+  const find = label => [...page.querySelectorAll('.document-terms button:not(:disabled)')].find(
+    el => el.textContent.trim() === label)
+  const click = async label => (await until(() => find(label))).click()
+  const terms = await until(() => page.querySelector('.document-terms button[aria-expanded]'))
+  terms.click()
+  await until(() => page.querySelector('.term-variants')?.textContent.includes('玛拉·韦尔'))
+  await click('指定译名')
+  const input = await until(() => page.querySelector('.term-editor input'))
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, '玛拉·维尔')
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  await click('确认并启用')
+  await until(() => find('只重译受影响的 2 段'))
+  const preview = page.querySelector('.term-refresh').textContent
+  assert.match(preview, /第 2, 51 段/)
+  assert.match(preview, /可能产生费用/)
+  assert.match(preview, /第 3 段/)
+  assert.equal(calls.length, 0)
+  await click('只重译受影响的 2 段')
+  await until(() => calls.length === 2 && !find('只重译受影响的 2 段') && find('定位第 51 段'))
+  await click('定位第 51 段')
+  await until(() => page.querySelector('[aria-label="第 51 段译文"]')?.textContent.includes('玛拉·维尔站在码头。'))
+  assert.equal(calls[1].effectiveContext.before, 'Sunset')
+  assert.equal(calls[1].effectiveContext.earlier, null)
+  assert.equal(rows()[2].text, '玛拉·维尔打开门。')
+  await click('查看首个保留段落')
+  await until(() => page.querySelector('[aria-label="第 3 段译文"]')?.textContent.includes('玛拉·维尔打开门。'))
+  assert.equal(calls.length, 2)
 })

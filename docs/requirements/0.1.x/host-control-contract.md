@@ -72,17 +72,25 @@ bootstrap 只取得一次 store lease，并将它交给同一长寿命 host 组�
 
 `start` 与 `attach` 都须核对域登记、实际 store/owner 配置和已认证握手。锁忙且握手不可核实时返回 `CONFLICT/owner-unreachable`，不删除锁或发现记录。start 竞争失败者释放登记锁后有界等待、重查；等待耗尽返回冲突。`attach` 没有已验证 owner 且锁空闲时为 NOT_FOUND。
 
-只有握手中的 storeOwnership=held 才可作为当前 owner 返回。对活跃库附加不能为核对元数据反复整库备份；Windows/旧登记需额外核对时，优先在取得独占 store lease 后读元数据，否则通过受信本机握手核对 `registrationId` 与域 ID，前后重验文件身份。未提供或不匹配的登记证明必须拒绝，POSIX 验证预算 5 秒、Windows 含 broker 冷启动预算 30 秒；超时不返回未经验证的候选。OwnerIPC attach 响应可增加 `registrationId`，生产 owner 提供它，严格附加客户端必须核对；只带旧握手形状的 owner 在需要该证明时安全拒绝。业务并发上限须低于总连接上限，为管理查询/退出预留容量；未完成握手同样有界等待。released 的旧 generation 只接受原操作的查询/最终清理，不签发 ownerBootstrap/新会话、不接业务、不代新 host 执行动作；unknown 保持诊断阻塞。新控制器在取得已释放的锁后可创建下一 generation，旧地址还存活不能阻止或冒充新 owner；整个核验同时受 generation 和实际锁结果约束。
+只有握手中的 storeOwnership=held 才可作为当前 owner 返回。对活跃库附加不能为核对元数据反复整库备份；只读发现和附加使用同一次受信本机握手核对 `registrationId`、域 ID 和 generation，前后重验文件身份、登记与迁移意图。此路径不创建目录、SQLite 锁文件或数据库，也不加载 DSH。显式诊断和恢复仍可在取得独占 store lease 后核对持久元数据。未提供或不匹配的登记证明必须拒绝，三端验证预算均为 5 秒；超时不返回未经验证的候选。OwnerIPC attach 响应可增加 `registrationId`，生产 owner 提供它，严格附加客户端必须核对；只带旧握手形状的 owner 在需要该证明时安全拒绝。业务并发上限须低于总连接上限，为管理查询/退出预留容量；未完成握手同样有界等待。released 的旧 generation 只接受原操作的查询/最终清理，不签发 ownerBootstrap/新会话、不接业务、不代新 host 执行动作；unknown 保持诊断阻塞。新控制器在取得已释放的锁后可创建下一 generation，旧地址还存活不能阻止或冒充新 owner；整个核验同时受 generation 和实际锁结果约束。
 
 最小传输候选：POSIX 使用用户私有目录内的 socket，目录 0700、socket 0600，依赖内核 DAC 拒绝其他用户访问；这一实现不读取 peer credentials，不能声称核验了实际 peer。优先选择已核验的用户运行时/用户私有目录，路径过长或不可用时可在共享临时目录下原子创建随机的 0700 私有叶目录，并将实际地址写入受保护的发现记录；不得依赖可预测的共享 `/tmp` 子目录，也不得改 chmod 接管不属于自己的现有目录。须实测目录、socket 属主和权限，以及目录被抢占或删除后的行为。Windows 使用仅当前用户 SID 可连接的 named pipe，验证 DACL、客户端身份与远程连接拒绝，并在帧内验证本 generation 的 `capability`。不能用随机管道名或 capability 替代权限验证。具体跨平台绑定/API 必须由 A1 原生探针选择，无法保证时不能宣称已支持，不能退回匿名 loopback。
 
-本机 OwnerIPC 是独立传输，不把它的帧冒充为上述九个通用 HostControl Request。当前 A1 实现的 owner 帧动作是 `attach, state, drain, exit, operation, ownerBootstrap, transportInfo, prepareForceExit, forceExit, business, mcp.describe, mcp.call, mcp.read`；`start` 只在本机 bootstrap 中执行，不经 IPC。OwnerIPC 的 `business` 只转发到已安装的 P04 catalog，`mcp.*` 只转发到该 owner 的 MCP 操作/资源适配，不开放任意方法或宿主内部对象。此路径仅供已核实的本机 owner 调用者，不把 OS 用户身份当外部共享授权；向远端或多用户开放仍需要 I01.shared 授权隔离。所有业务转发在提交/派发点重新检查同一业务闸门与 generation，drain 后返回 `PRECONDITION_FAILED/host-draining`；`state/operation` 在释锁后仍可查询原 generation，其他动作不得恢复业务或签发凭证。`transportInfo` 只返回本机入口连接信息，不提供业务调用或权限提升。
+本机 OwnerIPC 是独立传输，不把它的帧冒充为上述九个通用 HostControl Request。当前 A1 实现的 owner 帧动作是 `attach, summary, shellMcp, state, drain, exit, operation, ownerBootstrap, transportInfo, prepareForceExit, forceExit, business, mcp.describe, mcp.call, mcp.read`；`start` 只在本机 bootstrap 中执行，不经 IPC。OwnerIPC 的 `business` 只转发到已安装的 P04 catalog，`mcp.*` 只转发到该 owner 的 MCP 操作/资源适配，不开放任意方法或宿主内部对象。此路径仅供已核实的本机 owner 调用者，不把 OS 用户身份当外部共享授权；向远端或多用户开放仍需要 I01.shared 授权隔离。所有业务转发在提交/派发点重新检查同一业务闸门与 generation，drain 后返回 `PRECONDITION_FAILED/host-draining`；`state/operation` 在释锁后仍可查询原 generation，其他动作不得恢复业务或签发凭证。`transportInfo` 只返回本机入口连接信息，不提供业务调用或权限提升。
 
-OwnerIPC 一连接只收一请求帧，通常成功响应为 `{ ok: true, result }`，失败帧为 `{ ok: false, apiVersion: "2.0", error: { code, message, details: { reason, supportedMinors? } } }`。新 owner 在 attach 结果中宣告 `supportedTransfers: ["base64-json"]`；新客户端仅对 `business` 与 `mcp.*` 请求附加 `acceptTransfer: "base64-json"`，旧 owner/客户端继续使用原单帧协议。仅在本次请求明确接受时，超过 1 MiB 单帧上限的成功响应改为 `{ ok: true, transfer: { encoding: "base64-json", bytes, chunks } }`，后接按 `index` 从零递增的 `{ index, data }` 帧；`data` 是原完整 JSON 响应帧的分段 base64，单段原始字节最多 512 KiB，总响应最多 32 MiB。客户端只在受保护的同一连接上按声明长度、段数和顺序重组，截断或格式异常均视为结果未知，不自动重试；超过总上限则返回 `CONFLICT/response-too-large`，但业务可能已产生副作用，同样不得自动重试。请求及其他响应仍受 1 MiB 单帧上限约束；此分段不改变认证、generation 或业务闸门。业务处理返回后，整次分块发送限时 30 秒（不是每块重新计时，也不限制业务执行时长）；超时销毁连接并释放业务并发槽，接收方将不完整响应视为 `outcome-unknown`，不得自动重发。失败的 `error` 与 HTTP/CLI/MCP 的 `ErrorResponse` 共享同一错误信封；`ok` 仅为 IPC 帧判别位，不能把整个 IPC 帧作为外部错误响应。`result` 按动作返回 HostControl 投影或 P04 既有业务结果，不把业务结果当管理授权。ownerBootstrap/force challenge 的秘密结果仍须在具体实现验证，不进入公开 fixture。
+`summary` 为 minor 0 的本机只读扩展。调用者提交本次 requestId、expectedGeneration，以及 params 中的数据域 dataDomainRef 与注册 registrationId。Windows 使用现有 capability 和双向身份校验。Unix 使用私有套接字。服务端仅从已持锁的驻留代次返回经核对的注册与代次、本次 requestId、ownerPid、status、MCP 的 available/enabled/busy 及 running/queued 计数。未进入可接单状态时业务字段为 null。无 HTTP 入口时 mcp 为 null。结果不包含配置、入口地址、浏览器凭据、标题、操作或阻塞原因。服务端和接收端均核对绑定。版本不兼容、超时、取消或登记变更不能推断空闲，也不能直接授权启动、写入、切换版本或清理。已读到驻留登记后，旧宿主拒绝扩展或发布在途中消失均返回未知。主动取消仍返回取消结果。未决初始化、目标迁移或源迁移在无端点可配对时也不能报告无登记。临时登记的发布和正常清理会触发提示。宿主变化通知仅用于触发新的只读查询。HTTP 不接受此动作，既有浏览器和 HTTP MCP 业务请求保持原路径。详见[原生查询验证](../../plan/0.1.x/evidence/tray-observer-0.1.x.md)。
 
-Windows 实现采用独立原生传输 helper，保留 `HostControl@1` minor 0、generation、capability 与帧语义；权限与双向身份校验由实际 pipe handle/token 提供。实现、依赖、原生探针和仍待验收项目见[Windows pipe 边界](../../plan/0.1.x/evidence/host-windows-pipe.md)，不能用编写了探针代替运行结果。
+`shellMcp` 是 minor 0 的本机应用入口扩展。它复用 HTTP 设置页同一个 EntryControl，既不增加公网路由，也不加入通用 HostControl 动作或 MCP 工具。客户端先附加正在接单的驻留代次，用本次 requestId、expectedGeneration、握手进程 nonce（expectedProcess）和严格的 `{ dataDomainRef, registrationId, enabled: boolean }` 指定目标值。Windows 另核对管道进程。宿主检查登记、迁移意图、代次和接单状态，成功仅回 `{ generation, requestId, enabled }`。无插件、未接入 HTTP 或切换中不能派发另一项切换。
+
+发起方不得据缓存翻转开关或向替代进程重放。确认应答时核对三字段，随后再查同一代次和 PID 的 `summary`。应答丢失或损坏后也只允许重新观察，读到目标状态仅确认现状，不证明是本次操作所致。旧宿主不识别该动作时安全拒绝，不降级为匿名调用。启动新入口前检查取消和接单状态。已开始的停用先拒绝新连接，保留在途关停与接单计数直到关闭完成，客户端离开不能提前放锁。浏览器和桌面设置仍走原有鉴权与写保护，stdio MCP 不受此开关影响。
+
+OwnerIPC 一连接只收一请求帧，通常成功响应为 `{ ok: true, result }`，失败帧使用 `{ ok: false, apiVersion: "2.0", error: { code, message, details } }`。一般只给出 `details.reason`，版本协商附 `supportedMinors`。已接纳的补译请求另见下文。新 owner 在 attach 结果中宣告 `supportedTransfers: ["base64-json"]`；新客户端仅对 `business` 与 `mcp.*` 请求附加 `acceptTransfer: "base64-json"`，旧 owner/客户端继续使用原单帧协议。仅在本次请求明确接受时，超过 1 MiB 单帧上限的成功响应改为 `{ ok: true, transfer: { encoding: "base64-json", bytes, chunks } }`，后接按 `index` 从零递增的 `{ index, data }` 帧；`data` 是原完整 JSON 响应帧的分段 base64，单段原始字节最多 512 KiB，总响应最多 32 MiB。客户端只在受保护的同一连接上按声明长度、段数和顺序重组，截断或格式异常均视为结果未知，不自动重试；超过总上限则返回 `CONFLICT/response-too-large`，但业务可能已产生副作用，同样不得自动重试。请求及其他响应仍受 1 MiB 单帧上限约束；此分段不改变认证、generation 或业务闸门。业务处理返回后，整次分块发送限时 30 秒（不是每块重新计时，也不限制业务执行时长）；超时销毁连接并释放业务并发槽，接收方将不完整响应视为 `outcome-unknown`，不得自动重发。失败的 `error` 与 HTTP/CLI/MCP 的 `ErrorResponse` 共享同一错误信封；`ok` 仅为 IPC 帧判别位，不能把整个 IPC 帧作为外部错误响应。`result` 按动作返回 HostControl 投影或 P04 既有业务结果，不把业务结果当管理授权。ownerBootstrap/force challenge 的秘密结果仍须在具体实现验证，不进入公开 fixture。
+
+Windows x64 使用随包的进程内 Node-API 模块，保留 `HostControl@1` minor 0、generation、capability 与帧语义。创建时设置保护 DACL，连接后检查实际 pipe handle、对端进程或首字节身份令牌，拒绝远程连接。取消必须等待挂起 I/O 退场，注册表文件写入或替换未返回时不得释放域登记锁。构建、兼容性和门禁见[Windows 本机通信与分发](../../plan/0.1.x/evidence/host-native-0.1.x.md)，此前的[独立 helper 验证](../../plan/0.1.x/evidence/host-windows-pipe.md)只覆盖其记录的提交。
 
 浏览器候选映射是同源 `POST /api/host-control`，仅允许 state/drain/exit/operation；start/attach/ownerBootstrap/force 动作不经 HTTP 暴露。复用同一请求/响应 DTO，不把 HostControl 管理方法注册成可枚举的公共 MCP 工具或通用 `call` 后门。WebUI/CLI 的业务操作仍调用现有 P04 操作；A3 分支已接线的路径与命令见[使用指南](../../plan/0.1.x/host-control-guide.md)及[入口证据](../../plan/0.1.x/evidence/host-owner-entries.md)；其中 force 动作、退出观察和完整管理 UI 仍未完成。
+
+仅已鉴权的 `translate`、CLI 代理的同一操作和 `ivoraige_translate` 在补译草稿时可以返回 `PRECONDITION_FAILED/blocked-retry-segments` 的完整选择。按 `OwnerIPCRetryDetails` 同时给出 `blocked` 和 `availableUnitIds`。每组只含来源任务 ID、服务和模型显示名、可选的 8 位配置摘要、段 ID 和段号。前次批量补译可追溯到同文档原始来源任务。两端校验文档、段号、去重和请求的段集合。额外字段、非法选择或超过单帧预算时只保留原因，不截成部分列表。客户端不能把缺少列表解释成可自动重试。控制、配对、托盘摘要不包含这些业务信息。
 
 ## 5. 状态、P04 投影与退出操作
 
@@ -108,7 +116,7 @@ State 字段如下。`ready` 必须 held，表示必要 owner/storage 已就绪�
 - 任何收尾故障：保留原 phase，operation.status=blocked 和 reason；状态不能跳回 ready。不可继续的基础设施故障可标 failed，但仍显示持锁/残留诊断。
 - stopped 不由活 host 的 State 返回。仅本机控制器以进程退出事实、代际核对和锁可重新取得确认；断开只能显示 disconnected/unknown。不能用 HTTP 连接关闭或文件消失代替退出证据。
 
-P04 只增加 owner 专用同步投影 `host` 和 `host.changed` 失效通知。投影读取已提交的控制内存状态，不在同步 reader 中做 I/O。业务主体的 reader/订阅不包含 host 私有残留信息。generation 由 bootstrap 传入 EntryEvents，服务不得单独热重建并换代；要更换必须重启 host。
+P04 为已配对的 owner 提供 `host` 投影和 `host.changed` 失效通知。`entries` 投影只含本代次的 `revision`。开始及结束一次 HTTP MCP 切换时发布 owner 专用的 `entries.changed` 空数据通知。已打开的设置页在该修订号或订阅变化时重新读取 `/api/entries`，不靠窗口再次获得焦点，也不允许旧查询覆盖本地设置提交。普通业务订阅看不到该投影或通知。投影读取已提交的控制内存状态，不在同步 reader 中做 I/O。业务主体的 reader/订阅不包含 host 私有残留信息。generation 由 bootstrap 传入 EntryEvents，服务不得单独热重建并换代；要更换必须重启 host。
 
 P04 存活时 `stateRevision` 来自现有 bridge。尚未装配或最终销毁期间 `stateRevision=null, synchronization="control-only"`，通过管理通道直接查询，不能伪造新的事件序号或声称 barrier 已同步。保留现有嵌入式 `events=false`：允许 ready/control-only，但不提供 P04 订阅或声称满足管理 UI 的同步门槛；以后激活 EntryEvents 仍须注入 bootstrap 的同一 generation，不能默认再生成。launch/serve 的管理 UI 路径要求 P04 开启。EntryEvents 销毁前终结订阅；bootstrap 的末段状态继续可查。`stateRevision` 与任何配置修订、entryRevision、域登记条件都不可混用。
 
@@ -149,6 +157,8 @@ drain-only 完成第 4 步后停在 `phase=quiescent,status=drained,safeToExit=t
 控制器单独产生 ExitObservation，含原 dataDomainRef/generation/operationId、`observation=stopped|unknown`、processExited、ownerReleased 与 cleanupOutcome。它在 attach/start 的可信握手中保存实际进程身份/句柄与控制地址，不能事后仅查 PID。只有该进程已退出，且规范 store 锁可取得后立即释放，或同 store 的新 generation 已通过可信握手，才可判原 owner 已释放并显示 stopped。旧进程死亡不能证明正常收尾：未收到可核实的完成事实时 cleanupOutcome=unknown，后续任务以持久记录恢复。锁/身份无法核实时 observation=unknown，停止等待可以返回未知但不得改为成功。该 DTO 不加入活 host 的 State、不创建第二生命周期或事件计数。
 
 “可核实的完成事实”具体是释放锁且发现清理完成/因新 generation 而安全跳过后，在尚存的已认证本机控制连接上发送 FinalizationReceipt（域、generation、operationId、storeOwnership=released）。它是一次管理响应，不是 P04 事件；控制器将其与原操作及进程身份匹配，之后才可填 cleanupOutcome=confirmed。通知丢失或仅见进程退出仍是 unknown，不补造收据。纯浏览器无本机进程/锁证据时只能显示退出已受理或连接已断开，提示用本机入口确认。
+
+[本机控制器](../../plan/0.1.x/evidence/host-controller-0.1.x.md)在 `HostControl@1` minor 0 中以 attach 返回的 `exitObservation: 1` 协商等待能力。其 OwnerIPC exit 帧额外携带 `expectedProcess`，取自已认证握手的进程 nonce。服务端先核对 nonce 和 generation，受理响应及最终回执都回送该连接的 `requestId`。等待方核对请求、操作、代次与域，允许两个响应同读或分读。旧客户端仍可只收受理。旧宿主未声明能力时新客户端拒绝发送等待式退出，普通退出命令保持可用。Windows 跟踪经过管道 PID 及用户身份核验的进程句柄。POSIX 在握手后先核实 PID 存活，再用同一进程 nonce 提交请求，随后只有 ESRCH 证明退出。PID 复用或权限不明均不据此声称成功。
 
 强退是另一条有确认的恢复路径。challenge 有效期候选 60 秒，单次、绑定域/generation/operation 与残留工作摘要；状态发生实质变化须重新展示并取 challenge。收到 forceExit 时再次验证 OS 身份、代际与 worker 归属，再终止本实例拥有的进程树；不能先删锁。平台不能可靠证明归属时返回 `PRECONDITION_FAILED/force-unavailable`，交由用户处理，不按名称/复用 PID 猜杀。正常超时绝不自动走强退。
 
@@ -193,9 +203,24 @@ inspect 不启动业务 host；返回观察条件的 diagnosticRevision、域/�
 
 首版不支持任意整机克隆检测、跨机器分布式锁或网络文件系统共享。新登记格式不可被旧实现忽略后继续写库；回退先停全部 owner，恢复成套备份，而非删除域元数据降级。
 
+### 6.3 本机安装版本切换
+
+`prepareHostMaintenance({ store, registryRoot, signal, timeoutMs })` 供持有本地安装管理权限的启动器调用。它不增加 HostControl 线协议、浏览器或 MCP 方法。支持范围与宿主一致，限于有可靠 SQLite 排他事务的本机文件系统。
+
+1. 启动器先确定用户、登记根和数据目录。在解包前保存规范路径、父目录身份和私有登记快照。准备阶段不建业务库、登记或写锁。允许没有登记的全新路径，前提是父目录存在且库文件不存在。已有无登记文件、挂起的意图、不能核实的权限、身份不符或未清理的宿主发布都会阻止切换。库文件移走后也要对照原登记和意图的大小写别名。优先用现有文件或协调文件的身份区分路径。在 Windows 和 macOS 上若两者都消失且拼写可能指向同一位置，拒绝按全新路径处理。
+2. 将验签、解包和可逆检查放在写锁之外。用返回的一次性函数包住真正的提交。它在获取同一 `acquireStoreLock` 前后重查选择和宿主发布。已有库还须在持锁期间从 DSH 快照核对域与登记 ID，防止仅凭可复用的文件号判定身份。全新目录可能留下 `.owner.sqlite` 协调文件。状态摘要、受理回执和超时都不能授权切换。
+3. 每次准备和提交准入各使用一次单调时钟预算，默认 30 秒。准入时检查取消和期限。回调开始后，持锁等待所有写入及必要的补偿回退完成。调用方须等待自己的事务提交或回滚，禁止留下脱离回调继续写入的任务。失败后重新核对现场并重新准备。释放失败返回 `maintenance-release-unconfirmed`，`committed` 表示回调是否正常完成。无论该值如何，都要检查实际渠道状态，不自动重试。
+4. `withHostMaintenance(options, apply)` 供不需要长时间准备的调用方使用。单次调用只保护所选数据域，安装器另行串行化渠道事务。安装目录按版本隔离，运行中的进程保留原文件。版本指针提交不等于所有窗口和进程已退出。清理前须独立确认。部署范围、签名、数据兼容、跨域协调、失败后的恢复策略和启动新进程由安装器负责。
+
+Windows x64 构建、运行及成品核验共用 `hostNativeFiles()`。任何使用本机宿主的 Windows 组件组合均须包含同源的 `dist/host/win32-x64/ivoraige.node`。其他 Windows 架构明确拒绝。macOS 和 Linux 延用系统权限与 Unix 域套接字，宿主加载器不依赖 Windows 模块。
+
 ## 7. 管理会话与旧入口迁移
 
 常驻启动器通过已认证本机通道获取一次性 bootstrap 凭证，候选 TTL 60 秒，绑定域/generation/真实 origin，重放原子拒绝。首轮默认最多保留 64 个未兑换凭证与 64 个活动会话：签发时清理过期凭证并淘汰最旧的超额条目，会话满额时淘汰最旧会话；不能让常驻 owner 的内存随打开管理页次数无限增长。WebUI 只从 fragment 接收、立即清除 fragment，再同源 POST 交换；不放 query/日志/Referer/连接地址或长期存储。浏览器仅持有 HttpOnly、SameSite=Strict 的 host-only 会话 cookie，HTTPS 加 Secure；写操作另有 CSRF 校验与完整 Origin/Host 验证。CSRF 刷新会改变服务端状态，A3 接线只允许 POST 且必须核验完整 request Origin 与本页 origin 相同，不能由带 cookie 的跨端口 GET 触发。同浏览器多页面共享 cookie，但 CSRF token 各自仅存内存。HTTP 鉴权在业务分发前确认 token 不匹配时返回 `403`、`owner-csrf-stale` 及 `X-Ivoraige-CSRF-Refresh: required`；页面只对该信号同源刷新并重试原请求一次。业务层的 403 或同名 reason 不带该信号，不能自动重试；再次冲突保留编辑器与未保存内容。401 才视为会话失效并要求配对。会话在重启、owner 撤销时失效；网络断连本身不升级身份。
+
+桌面启动器把同一数据目录解析成绝对路径。未创建的路径保留尚不存在的后缀，不创建目录。已存在的部分先解析真实路径。Windows 提示键逐级读取父目录的大小写规则，只折叠不区分大小写的部分。缺失后缀暂用最近已存在父目录的规则，避免先起托盘后创建目录时遗漏唤醒。仅构建图标且无宿主原生组件时采用默认不区分大小写的提示，这条路径无法提供宿主鉴权。会话提示键仅用于选窗、唤醒和拒绝目录变更，不能代替本机鉴权。桌面子进程仅通过私有管道交回 `{ url, credential, generation }`，窗口应保留原代次供显式退出使用。凭据不放进参数、日志或提示键。旧窗口配对后发生重启时，显式停止必须拒绝操作新一代宿主。
+
+桌面和托盘共用 `stopHostGeneration`，只提交一次目标代次的退出请求。必须同时证实同次受理、同一代次和 operationId、进程已退出、写锁已释放且清理已确认，才可向用户报告完整退出。操作受阻、清理未知和结果未知都不自动重发。关窗、最小化和仅退托盘不会触发该请求。页面通过可取消的 `beforeunload` 事件提供编辑与设置保存保护，原生宿主需在销毁 WebView 前征询页面并尊重取消。启动参数只确定初始视图，不能代替当前任务或退出状态。
 
 交换端点只消费已有凭证，不能匿名签发；其成功/失败都不返回密钥。生产日志、导出诊断及 schema fixtures 不含真实 credential/token。无配对页面仅显示本机授权步骤，不提供私有快照。临时 CLI owner 无管理页会话。
 
@@ -257,8 +282,6 @@ A1/A2 的测试可并行设计，合入需保持现有入口可用且不暴露�
 
 ## 10. 这次检查与尚待定案
 
-[Windows 托盘切片](../../plan/0.1.x/evidence/tray-lifecycle-0.1.x.md)在本机 Owner 连接上加入只读 `shellStatus` 和明确设置 `shellMcp({enabled})`，只支持当前宿主的 HTTP MCP 运行态。保存值、其他入站服务与完整 H12 验收仍待实现。
-
-原设计检查只做静态源码核对、机器 schema/正反例、文档链接与 diff 检查，未运行新的宿主代码、真实跨进程/DSH/Windows 安装测试。执行结果见[设计检查记录](../../plan/0.1.x/evidence/host-control-design.md)。不据此标 D01、D05、P04 或 A 已完成。
+本次只做静态源码核对、机器 schema/正反例、文档链接与 diff 检查，未运行新的宿主代码、真实跨进程/DSH/Windows 安装测试。执行结果见[设计检查记录](../../plan/0.1.x/evidence/host-control-design.md)。不据此标 D01、D05、P04 或 A 已完成。
 
 A1 尚需运行验收的包括：§4 已定的 POSIX 私有目录/socket DAC 与 Windows pipe token/DACL 方案；DSH 元数据域及旧版拒写策略；文件身份、刷盘与恢复证据的具体实现。15 秒等待/60 秒凭证是候选值，平台测试可调整但不能减弱上述语义。桌面框架、外部业务授权全套、插件第二包与单文本冻结仍在各自工作包，不阻塞当前设计评审。

@@ -9,6 +9,8 @@ import { pipeline } from 'node:stream/promises'
 import { DatabaseSync } from 'node:sqlite'
 import semver from 'semver'
 import * as tar from 'tar'
+import { hostNativeFiles, shellLauncherFiles } from './host-artifacts.mjs'
+import { prepareHostMaintenance } from './host-maintenance.mjs'
 import { ensurePrivateDirectory } from './host-permissions.mjs'
 
 const maxBytes = 512 * 1024 * 1024
@@ -20,21 +22,22 @@ const defaults = { download: false, nextStart: false, remind: true, windows: fal
 export const updateCommands = ['check', 'download', 'install', 'web', 'desktop',
   ...Object.keys(defaults).flatMap(k => [k + '-on', k + '-off'])]
 
-function verified(envelope, key, variant, now) {
+export function verified(envelope, key, variant, now, offline = false) {
   const bytes = Buffer.from(envelope.payload, 'base64')
   requireValid(verify(null, bytes, key, Buffer.from(envelope.signature, 'base64')))
   const manifest = JSON.parse(bytes)
   requireValid(manifest.product === 'ivoraige' && manifest.format === 1 && version(manifest.version) &&
     manifest.platform === process.platform && manifest.arch === process.arch &&
-    Number.isSafeInteger(manifest.expires) && manifest.expires > now)
+    (offline ? manifest.offline === true : !manifest.offline && Number.isSafeInteger(manifest.expires) && manifest.expires > now))
   const asset = manifest.assets[variant]
-  requireValid(asset && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}\.tgz$/.test(asset.file) &&
+  const bootstrap = offline && ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe'].includes(variant)
+  requireValid(asset && (bootstrap ? asset.file === variant : /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}\.tgz$/.test(asset.file)) &&
     /^[a-f0-9]{64}$/.test(asset.sha256) && Number.isSafeInteger(asset.bytes) &&
     asset.bytes > 0 && asset.bytes <= maxBytes)
   return { ...asset, version: manifest.version }
 }
 
-async function unpack(file, directory, variant, expected) {
+export async function unpack(file, directory, variant, expected) {
   // Reject links, special files, path aliases, traversal and oversized entries
   // before extraction. Nothing from the package executes during installation.
   const names = new Set()
@@ -53,13 +56,13 @@ async function unpack(file, directory, variant, expected) {
   const pkg = await json(join(directory, 'package.json'))
   requireValid(pkg.name === 'ivoraige' && pkg.version === expected && semver.satisfies(process.version, pkg.engines?.node ?? ''))
   requireValid(pkg.engines?.node && pkg.dependencies && typeof pkg.dependencies === 'object')
-  const files = ['src/launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'dist/dsh.mjs']
+  const files = [...hostNativeFiles(), ...shellLauncherFiles(), 'src/launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'src/managed-install.mjs', 'dist/dsh.mjs']
   for (const dependency of Object.keys(pkg.dependencies)) {
     requireValid(/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(dependency))
     files.push('node_modules/' + dependency + '/package.json')
   }
   if (variant !== 'core') files.push('dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css')
-  if (variant === 'desktop') files.push('scripts/desktop.mjs', 'scripts/desktop-owner.mjs', 'scripts/shell-domain.mjs', 'dist/native/ivoraige-desktop.exe')
+  if (variant === 'desktop') files.push('dist/native/ivoraige-desktop.exe')
   for (const name of files) requireValid((await lstat(join(directory, name))).isFile())
 }
 
@@ -79,7 +82,7 @@ async function fetchManifest(fetcher, url) {
   return JSON.parse(Buffer.concat(chunks))
 }
 
-async function transfer(body, asset, destination) {
+export async function transfer(body, asset, destination) {
   const hash = createHash('sha256')
   let length = 0
   await pipeline(body, async function * (source) {
@@ -93,7 +96,7 @@ async function transfer(body, asset, destination) {
 }
 
 // A private user-owned directory, separate from documents, even for a copied store.
-export async function openUpdates({ base, dataDir, variant, fetcher = fetch, now = Date.now,
+export async function openUpdates({ base, dataDir, variant, registryRoot, fetcher = fetch, now = Date.now,
   parent = process.platform === 'win32' ? process.env.LOCALAPPDATA : homedir() }) {
   const config = await json(join(base, 'desktop-channel.json'))
   const url = new URL(config.manifest)
@@ -117,7 +120,7 @@ export async function openUpdates({ base, dataDir, variant, fetcher = fetch, now
     const current = active(state)
     return { available: true, current: current?.version ?? original, variant: current?.variant ?? variant,
       version: state.candidate?.version ?? null, phase: state.phase ?? 'idle', error: state.error ?? false,
-      checked: state.checked ?? null, ...defaults, ...state.preferences }
+      canRollback: Object.hasOwn(state, 'previous'), checked: state.checked ?? null, ...defaults, ...state.preferences }
   }
   function snapshot() {
     const reader = new DatabaseSync(dbPath, { readOnly: true })
@@ -130,9 +133,9 @@ export async function openUpdates({ base, dataDir, variant, fetcher = fetch, now
     return join(root, current.directory)
   }
 
-  async function run(action, { canActivate } = {}) {
+  async function run(action, { bundle } = {}) {
     if (action === 'status') return view(snapshot())
-    requireValid(updateCommands.includes(action) || action === 'tick' || action === 'boot')
+    requireValid(updateCommands.includes(action) || action === 'tick' || action === 'boot' || action === 'rollback' || action === 'core')
     const writer = new DatabaseSync(dbPath)
     try {
       // A second UI or tray action must not start the same transfer again.
@@ -153,75 +156,117 @@ export async function openUpdates({ base, dataDir, variant, fetcher = fetch, now
           (state.checked && now() - state.checked < 6 * 3600000))) return before
       if (action === 'boot' && !(state.phase === 'pending' || (state.phase === 'ready' && before.nextStart))) return before
       state.error = false
-      let temporary, consumed
+      let temporary, consumed, committing = false
+      // No observation can grant exclusion. Capture the selected domain before
+      // staging and commit the pointer while the same store lease is held.
+      async function admission() {
+        await mkdir(dataDir, { recursive: true })
+        return prepareHostMaintenance({ store: join(dataDir, 'store.sqlite'), registryRoot })
+      }
       try {
-        const adding = action === 'desktop' || action === 'web'
-        if (adding) requireValid(before.variant === 'core')
+        if (action === 'rollback') {
+          requireValid(before.canRollback)
+          committing = true
+          const commit = await admission()
+          return await commit(async () => {
+            const previous = state.previous
+            if (previous) requireValid(/^release-[a-f0-9-]{36}$/.test(previous.directory))
+            const target = previous ? join(root, previous.directory) : base
+            requireValid((await json(join(target, 'package.json'))).version === (previous?.version ?? original))
+            state.active = previous
+            delete state.previous
+            delete state.candidate
+            state.phase = 'idle'
+            // Do not immediately reinstall the version the operator just reverted.
+            state.preferences = { ...state.preferences, nextStart: false }
+            return save()
+          })
+        }
+        const adding = ['desktop', 'web', 'core'].includes(action)
+        const offline = adding && Boolean(bundle)
+        if (adding) requireValid(!state.candidate || state.phase !== 'pending')
         if (action === 'check' || action === 'tick' || adding) {
-          const envelope = await fetchManifest(fetcher, url)
+          const envelope = offline ? await json(join(bundle, 'offline.json')) : await fetchManifest(fetcher, url)
           const target = adding ? action : before.variant
-          const asset = verified(envelope, key, target, now())
+          const asset = verified(envelope, key, target, now(), offline)
           requireValid(semver.gte(asset.version, before.current))
-          state.checked = now()
+          if (!offline) state.checked = now()
           if (state.candidate && semver.lt(asset.version, state.candidate.version)) throw new Error('Older manifest')
           if (asset.version === before.current && !adding && !state.candidate) {
             state.phase = 'current'
             return save()
           }
-          if (state.candidate && state.candidate.version === asset.version && state.candidate.variant === target) {
+          if (state.candidate?.version === asset.version && state.candidate.variant === target) {
             requireValid(state.candidate.digest === asset.sha256)
             state.candidate.envelope = envelope
+            state.candidate.offline = offline
+            if (adding) state.candidate.explicit = true
+            if (adding && state.phase === 'ready') state.phase = 'pending'
           } else {
             // Never supersede an explicit staged choice during an automatic check.
             if (state.phase === 'pending' || (state.phase === 'ready' && action === 'tick') ||
                 (state.candidate && state.candidate.variant !== target && !adding)) return save()
-            state.candidate = { version: asset.version, digest: asset.sha256, envelope, variant: target }
+            state.candidate = { version: asset.version, digest: asset.sha256, envelope, variant: target, offline, explicit: adding }
             state.phase = 'available'
           }
           if (!adding && (!before.download || state.phase !== 'available')) return save()
         }
         const candidate = state.candidate
-        const asset = verified(candidate.envelope, key, candidate.variant, now())
+        const asset = verified(candidate.envelope, key, candidate.variant, now(), candidate.offline)
         requireValid(asset.version === candidate.version && candidate.digest === asset.sha256 &&
           (semver.gt(asset.version, before.current) ||
-            (asset.version === before.current && before.variant === 'core' && candidate.variant !== 'core')))
+            (asset.version === before.current && candidate.explicit)))
         const archive = join(root, asset.sha256 + '.tgz')
         if (action === 'boot') {
-          if (!canActivate || !await canActivate()) return save()
+          committing = true
+          const commit = await admission()
+          committing = false
           temporary = await mkdtemp(join(root, 'stage-'))
           const verifiedFile = join(temporary, 'release.tgz')
           await transfer(createReadStream(archive), asset, verifiedFile)
           const app = join(temporary, 'app')
           await mkdir(app)
           await unpack(verifiedFile, app, candidate.variant, asset.version)
-          if (!await canActivate()) return save()
-          const directory = 'release-' + randomUUID()
-          await rename(app, join(root, directory))
-          state.previous = state.active
-          state.active = { directory, version: asset.version, variant: candidate.variant }
-          state.phase = 'current'
-          delete state.candidate
-          consumed = archive
+          committing = true
+          return await commit(async () => {
+            const directory = 'release-' + randomUUID()
+            await rename(app, join(root, directory))
+            state.previous = active(state)
+            state.active = { directory, version: asset.version, variant: candidate.variant }
+            state.phase = 'current'
+            delete state.candidate
+            const result = save()
+            consumed = archive
+            return result
+          })
         } else if (action === 'install') {
           requireValid(state.phase === 'ready' || state.phase === 'pending')
           state.phase = 'pending'
         } else if (state.phase === 'available') {
           temporary = await mkdtemp(join(root, 'download-'))
           const file = join(temporary, 'download')
-          await transfer(await response(fetcher, new URL(asset.file, url)), asset, file)
+          if (candidate.offline) requireValid(bundle)
+          const source = candidate.offline ? createReadStream(join(bundle, asset.file))
+            : await response(fetcher, new URL(asset.file, url))
+          await transfer(source, asset, file)
           await rename(file, archive)
           state.phase = adding ? 'pending' : 'ready'
         }
-      } catch {
+      } catch (error) {
+        // Never commit twice or publish an in-memory pointer on an error.
+        // Closing the writer aborts an uncommitted transaction.
+        if (committing) {
+          if (error.details?.reason === 'maintenance-release-unconfirmed') throw error
+          return { ...before, busy: true, deferred: error.details?.reason ?? 'maintenance-unavailable' }
+        }
         state.error = true
         if (action === 'boot') state.phase = 'available'
         if (action === 'tick') state.checked = now()
       } finally {
+        if (consumed) await rm(consumed, { force: true }).catch(() => {})
         if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {})
       }
-      const result = save()
-      if (consumed) await rm(consumed, { force: true }).catch(() => {})
-      return result
+      return save()
     } finally { writer.close() }
   }
   return { location, run }

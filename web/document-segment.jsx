@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react'
 import { useLocale } from './interface-locale.jsx'
 import { api } from './client.mjs'
 import { Button, ErrorBox, Icon } from './ui.jsx'
+import { DocumentTable } from './document-table.jsx'
 import { validatePdfPlaceholders } from './workbench-helpers.mjs'
 
 function InlineEditor({ row, targetLang, pdf, onClose, onWorkspaceDirtyChange }) {
@@ -79,7 +80,7 @@ function InlineEditor({ row, targetLang, pdf, onClose, onWorkspaceDirtyChange })
   </div>
 }
 
-export function DocumentSegment({ row, sourceLang, targetLang, pdf, editing, canEdit,
+export function DocumentSegment({ row, sourceLang, targetLang, pdf, editing, canEdit, table,
   onEdit, onClose, onReview, onWorkspaceDirtyChange }) {
   const { t, number } = useLocale()
   const { unit, decision, text, readableText, outdated } = row
@@ -97,15 +98,27 @@ export function DocumentSegment({ row, sourceLang, targetLang, pdf, editing, can
     decision.reason === 'not-needed' ? t('No translation needed') : t('Original kept') :
     decision.status === 'accepted' ? t('Accepted') : row.origin === 'human' ? t('Edited') :
       row.origin === 'imported' ? t('Imported') : t('Machine translation')
-  return <div className="draft-target">
+  return <div className={table ? 'draft-target draft-table' : 'draft-target'}>
     <div className="draft-row-tools">
-      <span>{t('Segment {number}', { number: n })} · {mark}</span>
+      <span>{t('Segment {number}', { number: n })} · {mark}
+        {unit.locator?.part === 'label' && <> · {t('Figure label on page {page}', { page: number(unit.locator.pageIndex + 1) })}</>}
+        {unit.locator?.nextPage && <> · {t('Sentence across pages {first}–{last}', {
+          first: number(unit.locator.pageIndex + 1), last: number(unit.locator.nextPage.pageIndex + 1),
+        })}</>}
+        {table && <> · {!table.continuations.length ? t('Table on page {page}', { page: number(table.pageIndex + 1) }) :
+          t('Table on pages {first}–{last}', {
+          first: number(table.pageIndex + 1), last: number(table.continuations.at(-1).pageIndex + 1),
+        })}</>}</span>
+      {table && canEdit && unit.translatable &&
+        <button data-ui="quiet" type="button" ref={trigger} onClick={() => onEdit(unit.id)} disabled={!!editing}
+          aria-label={t('Edit translation of segment {number}', { number: n })}>{t('Edit translation')}</button>}
       {unit.translatable && !editing && <Button variant="quiet" onClick={() => onReview(unit.id)}
         aria-label={t('Review segment {number}', { number: n })}>{t('Review')}</Button>}
     </div>
     {isEditing ? <InlineEditor row={row} targetLang={targetLang} pdf={pdf}
       onClose={revision => { restore.current = true; onClose(revision) }}
-      onWorkspaceDirtyChange={onWorkspaceDirtyChange} /> :
+      onWorkspaceDirtyChange={onWorkspaceDirtyChange} /> : table ?
+        <DocumentTable table={table} sourceLang={sourceLang} targetLang={targetLang} /> :
       canEdit && unit.translatable ?
         <button type="button" data-ui="quiet" className={'draft-text' + (missing ? ' is-empty' : '')}
           aria-label={t('Segment {number} translation', { number: n })} disabled={!!editing}

@@ -4,23 +4,23 @@ import { dirname, join, resolve } from 'node:path'
 import { defaultDataDirectory } from './data-directory.mjs'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
-import { createApp, startHost } from './app.mjs'
-import { attachHost, hostConfigBinding, persistentHostBinding } from './host-bootstrap.mjs'
+import { attachHost, exitAndObserve, hostConfigBinding, observeHost, observeHostSummary, persistentHostBinding, residentHttp } from './host-client.mjs'
 import { inspectHostDomain, recoverHostDomain } from './host-domain.mjs'
-import { serve } from './http.mjs'
-import { serialize, errorEnvelope } from './protocol.mjs'
+import { serialize, errorEnvelope } from './protocol-envelope.mjs'
 import { KernelError } from './errors.mjs'
 
 const usage = `ivoraige [--store FILE] [--url URL] [--pdf-config FILE] [--json] COMMAND [arguments] [options]
 Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
   translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
-  settings, prompts, capabilities, components, call, serve, mcp, host, help
+  settings, prompts, capabilities, components, call, serve, mcp, host, desktop, tray, help
+Optional Windows x64 entries: desktop|tray --binary FILE [--data-dir DIR] (use --help for options)
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
-Host: host state|drain|exit|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
+Host: host observe|summary|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
 Components: status, catalog, install, local --path MANIFEST, task ID, cancel ID
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
 Fill a document draft: translate DOC --target-lang LANG --mode careful --fill-missing [--retry-failed-from TASK [--units ID,...]]
+Retry draft groups together: translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-tasks TASK,TASK,...
 Read saved translations: units DOC --target-lang LANG --view current
 Frozen task result: translate DOC --target-lang LANG --mode direct
 Retry only failed segments: translate DOC --target-lang LANG --mode direct --retry-failed-from TASK
@@ -34,11 +34,11 @@ CLI file paths (--path, --out) are resolved against this process's working direc
 
 function parse(argv) {
   const positional = [], options = {}
-  const boolean = new Set(['json', 'json-events', 'help', 'no-wait', 'stdio', 'no-mcp', 'confirm', 'mcp-enabled', 'fill-missing'])
+  const boolean = new Set(['json', 'json-events', 'help', 'no-wait', 'wait', 'stdio', 'no-mcp', 'confirm', 'mcp-enabled', 'fill-missing'])
   const known = new Set([...boolean, 'url', 'store', 'export-dir', 'settings-dir', 'pdf-config', 'host', 'port', 'static-dir',
     'path', 'format', 'adapter', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
     'limit', 'origin', 'filter', 'view', 'text', 'base-revision', 'expected-accepted', 'mode',
-    'units', 'retry-failed-from', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
+    'units', 'retry-failed-from', 'retry-failed-tasks', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
     'prompt', 'file-action', 'content-mode', 'registry-root', 'budget-ms', 'expected-generation', 'expected-diagnostic'])
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
@@ -106,7 +106,8 @@ function route(command, args, o) {
     case 'unaccept': return ['unaccept', { unitId: required(unitId, 'unit ID'), targetLang: required(targetLang, '--target-lang'),
       expectedAcceptedRevisionId: o['expected-accepted'] ?? null }, 'POST', `/api/units/${segment(unitId)}/unaccept`]
     case 'translate': return ['translate', { docId: required(docId, 'document ID'), targetLang: required(targetLang, '--target-lang'),
-      mode: o.mode, fillMissing: o['fill-missing'], retryFailedFrom: o['retry-failed-from'], unitIds: o.units?.split(','), promptTemplateId: o.prompt }, 'POST', `/api/documents/${segment(docId)}/translate`]
+      mode: o.mode, fillMissing: o['fill-missing'], retryFailedFrom: o['retry-failed-from'],
+      retryFailedTaskIds: o['retry-failed-tasks']?.split(','), unitIds: o.units?.split(','), promptTemplateId: o.prompt }, 'POST', `/api/documents/${segment(docId)}/translate`]
     case 'export': {
       const formats = required(o.format, '--format').split(',')
       if ((o.out || o.adapter) && formats.length !== 1)
@@ -222,9 +223,28 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const onSignal = () => { controller.abort(); stop?.() }
   const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
   try {
+    if (argv[0] === 'desktop' || argv[0] === 'tray') {
+      if (suppliedApp) throw new KernelError('INVALID_ARGUMENT', 'Launch an optional entry outside the supplied host')
+      try {
+        requestSignal.throwIfAborted()
+        const run = argv[0] === 'desktop' ? (await import('../scripts/desktop.mjs')).runDesktop
+          : (await import('../scripts/tray.mjs')).runTray
+        requestSignal.throwIfAborted()
+        return await run(argv.slice(1), { stdout, signal: requestSignal })
+      } catch (error) {
+        if (requestSignal.aborted && Object.is(error, requestSignal.reason))
+          throw new KernelError('CONFLICT', 'Request canceled', { reason: 'request-cancelled' })
+        if (error instanceof KernelError) throw error
+        throw new KernelError('INVALID_ARGUMENT', error.message)
+      }
+    }
     const { positional, options: o } = parse(argv)
     const command = positional.shift() ?? 'help'
+    if (command === 'desktop' || command === 'tray')
+      throw new KernelError('INVALID_ARGUMENT', 'Put the entry name first and select its directory with --data-dir')
     mcpStdio = command === 'mcp' && !!o.stdio
+    if (o.wait && (command !== 'host' || positional[0] !== 'exit' || o['no-wait']))
+      throw new KernelError('INVALID_ARGUMENT', '--wait is only supported by host exit')
     if (o.stdio && command !== 'mcp') throw new KernelError('INVALID_ARGUMENT', '--stdio is only supported by mcp')
     if (command === 'help' || o.help) { stdout.write(usage); return 0 }
     if (o.url && !o.store)
@@ -260,7 +280,21 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         stdout.write(`${serialize(result)}\n`)
         return 0
       }
-      app = await attachHost({ store, registryRoot })
+      if (['observe', 'summary'].includes(positional[0])) {
+        const query = positional[0] === 'summary' ? observeHostSummary : observeHost
+        const observation = await query({ store, registryRoot, signal: requestSignal })
+        stdout.write(`${serialize({ apiVersion: '2.0', observation })}\n`)
+        return observation.status === 'unknown' ? 3 : 0
+      }
+      if (positional[0] === 'exit' && o.wait) {
+        const result = await exitAndObserve({ store, registryRoot, signal: requestSignal,
+          expectedGeneration: o['expected-generation'],
+          budgetMs: o['budget-ms'] === undefined ? 15_000 : Number(o['budget-ms']) })
+        stdout.write(`${serialize({ apiVersion: '2.0', interfaceVersion: 'HostControl@1', minor: 0, ...result })}\n`)
+        return result.exitObservation.observation === 'stopped' && result.exitObservation.cleanupOutcome === 'confirmed'
+          ? 0 : requestSignal.aborted ? 5 : 3
+      }
+      app = await attachHost({ store, registryRoot, signal: requestSignal })
       if (o['expected-generation'] && o['expected-generation'] !== app.generation)
         throw new KernelError('CONFLICT', 'Host generation changed', { reason: 'stale-generation' })
       const action = positional[0] ?? 'state'
@@ -268,7 +302,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         throw new KernelError('INVALID_ARGUMENT', 'Unknown host action')
       const input = action === 'operation' ? { operationId: required(positional[1], 'operation ID') } :
         ['drain', 'exit'].includes(action) ? { budgetMs: o['budget-ms'] === undefined ? 15000 : Number(o['budget-ms']) } : {}
-      const result = await app.client.request(action, input)
+      const result = action === 'state' ? app.attached.state :
+        await app.client.request(action, input, { signal: requestSignal })
       stdout.write(`${serialize({ apiVersion: '2.0', interfaceVersion: 'HostControl@1', minor: 0,
         ...(action === 'state' ? { state: result } : action === 'operation' ? { operation: result } : result) })}\n`)
       return 0 // Accepted is not a process-exit observation.
@@ -276,18 +311,20 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (command === 'serve' || command === 'mcp') {
       if (o.url) throw new KernelError('INVALID_ARGUMENT', 'serve requires a local store')
       if (command === 'mcp') {
-        app = await attachHost({ store: storePath(o), registryRoot: o['registry-root'] })
+        app = await attachHost({ store: storePath(o), registryRoot: o['registry-root'], signal: requestSignal })
         const { runMcpOwnerStdio } = await import('./mcp.mjs')
         await runMcpOwnerStdio(app.client, { stdout })
         return 0
       }
+      const { startHost } = await import('./app.mjs')
       app = await startHost(await localOptions())
       if (app.reused) {
-        const info = await app.client.request('transportInfo')
+        const info = await residentHttp(app.client, { signal: requestSignal })
         if (!info.url) throw new KernelError('CONFLICT', 'Resident owner has no HTTP view', { reason: 'owner-http-unavailable' })
         stdout.write(`${info.url}\n`)
         return 0
       }
+      const { serve } = await import('./http.mjs')
       server = await serve(app, { host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,
         mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir: o['static-dir'] ?? await webDirectory() })
       stdout.write(`${server.url}\n`)
@@ -310,15 +347,16 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (!suppliedApp) {
       const options = await localOptions()
       try { app = await attachHost({ store: options.store, registryRoot: options.registryRoot,
-        binding: await hostConfigBinding(options) }) }
+        binding: await hostConfigBinding(options), signal: requestSignal }) }
       catch (error) {
         if (o.url && (['owner-absent', 'owner-unreachable'].includes(error.details?.reason) ||
             ['ENOENT', 'ECONNREFUSED'].includes(error.code)))
           throw new KernelError('PRECONDITION_FAILED',
             '--url requires a resident owner for the selected --store; run launch or serve first',
             { reason: 'owner-required' })
-        if (o.url || !['owner-absent', 'owner-unreachable'].includes(error.details?.reason) &&
+        if (o.url || !['owner-absent', 'owner-unreachable', 'temporary-owner'].includes(error.details?.reason) &&
             !['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error
+        const { createApp } = await import('./app.mjs')
         app = await createApp(options)
       }
       remote = app.reused === true

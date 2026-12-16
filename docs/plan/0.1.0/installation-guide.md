@@ -8,6 +8,7 @@
 
 - **Node.js 与 npm**：默认使用 Node.js **26.13.0**（`.node-version`）和 npm。Node 24 仅保留兼容，运行时支持范围仍为 `>=24.22.1 <25 || >=26.12.1 <27`。源码运行可使用这两个受支持主版本内更新的稳定补丁版；Node 25 和未来主版本暂不在支持范围内。
 - **Git**：用于取得固定版本的 DSH 运行时源码。
+- **Windows x64 源码检出**：`npm run build` 需要 MSVC C++ x64 工具和 Windows SDK。具体工具链、固定 Node 构建输入和缓存见[开发指南](development-guide.md)。
 - **Python**：TXT／Markdown 工作流**不需要** Python。
 
 ### 启动步骤
@@ -44,7 +45,7 @@ npm start
 
 ## 自行构建本地 npm 包
 
-完成源码依赖与 DSH 准备后，可运行 `npm run pack:npm -- <输出目录>` 生成本地安装包 `ivoraige-0.1.0.tgz`（这是本机构建产物，不是官方下载附件）。将其放入新的程序目录后执行：
+完成源码依赖与 DSH 准备后，可运行 `npm run pack:npm -- <输出目录>` 生成本地安装包 `ivoraige-0.1.0.tgz`（这是本机构建产物，不是官方下载附件）。需要在 Windows 上安装时，请在 Windows x64 上打包。macOS 和 Linux 构建的本地 npm 包仅面向这两个平台。将适合本机平台的 tarball 放入新的程序目录后执行。
 
 ```sh
 npm install ./ivoraige-0.1.0.tgz
@@ -52,6 +53,10 @@ node node_modules/ivoraige/src/launch.mjs
 ```
 
 该包内置构建后的应用和指南；需要上述受支持版本的 Node.js，安装时联网取得 npm 依赖，无需再次运行 `setup:dsh`。它不包含独立 PDF 运行时。启动时可追加 `--data-dir <目录>` 或 `--no-open`。
+
+面向 Windows 的 npm 包包含 `dist/host/win32-x64/ivoraige.node`。Windows x64 便携 ZIP 将同一模块放在 `app/dist/host/win32-x64/ivoraige.node`，并自带 Node 和应用依赖。安装并运行这两种 Windows 产物无需 PowerShell 5.1、PowerShell 7 或本机编译。针对无 PowerShell 的干净 Windows 镜像，仍须随实际发行成品验收。
+
+Windows x64 的两个包都带启动脚本。CLI 和后台可以单独使用。如已另行取得匹配的托盘或桌面程序，请先核实它的来源和版本，再按[选装入口](../0.1.x/host-control-guide.md#optional-windows-entries)传入程序路径。核心包没有内置这两个 EXE，也不会在本机查找 Cargo 或替你编译窗口。桌面需要 WebView2 和同版工作台资源。
 
 ## 数据与更新
 

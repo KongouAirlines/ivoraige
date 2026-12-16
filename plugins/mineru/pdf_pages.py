@@ -156,6 +156,25 @@ def long_lines(image, ocr):
     return horizontal, vertical
 
 
+def read_region(image, region):
+    """Use the same local recognition cache on the requested area only."""
+    import numpy as np
+    from mineru.model.runtime.hybrid import AtomicModelName, AtomModelSingleton
+    from PIL import ImageOps
+
+    x, y, right, bottom = region
+    crop = image.crop((int(x * image.width), int(y * image.height),
+                       min(image.width, int(right * image.width) + 1),
+                       min(image.height, int(bottom * image.height) + 1)))
+    if min(crop.size) < 3:
+        return ""
+    crop = ImageOps.expand(crop, border=12, fill="white")
+    pixels = np.asarray(crop.convert("RGB"))[:, :, ::-1].copy()
+    ocr = AtomModelSingleton().get_atom_model(AtomicModelName.OCR, lang="ch")
+    lines = ocr.ocr(pixels, det=True, rec=True)[0] or []
+    return "\n".join(text for _, (text, _) in lines if text.strip())[:32768]
+
+
 def scan_correction(page):
     """Reuse MinerU's own OCR cache. Compare at most six long lines each way."""
     import numpy as np

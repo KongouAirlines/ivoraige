@@ -1118,6 +1118,7 @@
     },
     "Attached": {
       "type": "object",
+      "$ref": "#/$defs/OwnerIPCAttachResult",
       "properties": {
         "interfaceVersion": {
           "const": "HostControl@1"
@@ -1133,7 +1134,19 @@
         },
         "apiVersion": {
           "const": "2.0"
-        },
+        }
+      },
+      "required": [
+        "interfaceVersion",
+        "minor",
+        "requestId",
+        "apiVersion"
+      ]
+    },
+    "OwnerIPCAttachResult": {
+      "type": "object",
+      "description": "Result payload of an authenticated local attach response. exitObservation: 1 advertises support for the request-bound exit exchange.",
+      "properties": {
         "reused": {
           "type": "boolean"
         },
@@ -1159,19 +1172,28 @@
         },
         "state": {
           "$ref": "#/$defs/State"
+        },
+        "ownerProcess": {
+          "type": "object",
+          "properties": {
+            "pid": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+            "runtimeStartTimeMs": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+            "nonce": { "type": "string", "pattern": "^[0-9A-Fa-f-]{36}$" }
+          },
+          "required": ["pid", "runtimeStartTimeMs", "nonce"]
+        },
+        "exitObservation": {
+          "const": 1
         }
       },
       "required": [
-        "interfaceVersion",
-        "minor",
-        "requestId",
-        "apiVersion",
         "reused",
         "dataDomainRef",
         "generation",
         "supportedMinors",
         "state"
       ],
+      "dependentRequired": { "exitObservation": ["ownerProcess"] },
       "additionalProperties": true
     },
     "RecoveryRequest": {
@@ -1315,6 +1337,12 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9_.:-]+$"
         },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
         "storeOwnership": {
           "const": "released"
         }
@@ -1325,8 +1353,76 @@
         "generation",
         "operationId",
         "storeOwnership"
-      ],
-      "additionalProperties": true
+      ]
+    },
+    "OwnerIPCExitAcceptance": {
+      "type": "object",
+      "description": "Acceptance frame for an OwnerIPC exit with expectedProcess. The receiver checks requestId and generation against the submitted frame.",
+      "properties": {
+        "ok": { "const": true },
+        "result": {
+          "type": "object",
+          "properties": {
+            "accepted": { "const": true },
+            "generation": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" }
+          },
+          "required": ["accepted", "generation", "operationId", "requestId"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ok", "result"],
+      "additionalProperties": false
+    },
+    "OwnerIPCExitFinalization": {
+      "description": "Finalization frame on the same connection as the request-bound acceptance. The receiver checks requestId, operationId, generation and dataDomainRef before confirming cleanup.",
+      "$ref": "#/$defs/FinalizationReceipt",
+      "required": ["requestId"],
+      "unevaluatedProperties": false
+    },
+    "OwnerIPCSummaryFrame": {
+      "type": "object",
+      "description": "Successful reply to a protected local summary request. The receiver checks requestId, generation, dataDomainRef and registrationId against the request, and on Windows checks ownerPid against the verified pipe server.",
+      "properties": {
+        "ok": { "const": true },
+        "result": {
+          "type": "object",
+          "properties": {
+            "dataDomainRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "registrationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "generation": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "lifetime": { "const": "resident" },
+            "storeOwnership": { "const": "held" },
+            "ownerPid": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+            "status": { "enum": ["starting", "ready", "draining", "stopping", "failed"] },
+            "mcp": {
+              "type": ["object", "null"],
+              "properties": {
+                "available": { "type": "boolean" },
+                "enabled": { "type": "boolean" },
+                "busy": { "type": "boolean" }
+              },
+              "required": ["available", "enabled", "busy"],
+              "additionalProperties": false
+            },
+            "running": { "type": ["integer", "null"], "minimum": 0, "maximum": 2147483647 },
+            "queued": { "type": ["integer", "null"], "minimum": 0, "maximum": 2147483647 }
+          },
+          "if": { "properties": { "status": { "const": "ready" } } },
+          "else": {
+            "properties": { "mcp": { "type": "null" }, "running": { "type": "null" }, "queued": { "type": "null" } }
+          },
+          "required": [
+            "dataDomainRef", "registrationId", "generation", "requestId", "lifetime", "storeOwnership",
+            "ownerPid", "status", "mcp", "running", "queued"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ok", "result"],
+      "additionalProperties": false
     },
     "ErrorResponse": {
       "type": "object",
@@ -1345,9 +1441,28 @@
       ],
       "additionalProperties": true
     },
+    "OwnerIPCShellMcpFrame": {
+      "type": "object",
+      "description": "Local acknowledgement only. The client verifies requestId, generation and the requested enabled value, then reads the authenticated summary before displaying the current state.",
+      "properties": {
+        "ok": { "const": true },
+        "result": {
+          "type": "object",
+          "properties": {
+            "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "generation": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "enabled": { "type": "boolean" }
+          },
+          "required": ["requestId", "generation", "enabled"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ok", "result"],
+      "additionalProperties": false
+    },
     "OwnerIPCRequest": {
       "type": "object",
-      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime.",
+      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime. expectedProcess is the authenticated attach nonce, optional on exit to select request-bound observation and required for shellMcp. summary is read-only and binds to the requested data domain and registration.",
       "properties": {
         "interfaceVersion": {
           "const": "HostControl@1"
@@ -1364,6 +1479,8 @@
         "action": {
           "enum": [
             "attach",
+            "summary",
+            "shellMcp",
             "state",
             "drain",
             "exit",
@@ -1379,6 +1496,12 @@
           ]
         },
         "expectedGeneration": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "expectedProcess": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -1402,6 +1525,44 @@
       ],
       "additionalProperties": false,
       "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "summary" } }, "required": ["action"] },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "dataDomainRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+                  "registrationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" }
+                },
+                "required": ["dataDomainRef", "registrationId"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "action": { "const": "shellMcp" } }, "required": ["action"] },
+          "then": {
+            "required": ["expectedProcess"],
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "dataDomainRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+                  "registrationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+                  "enabled": { "type": "boolean" }
+                },
+                "required": ["dataDomainRef", "registrationId", "enabled"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": { "required": ["expectedProcess"] },
+          "then": { "properties": { "action": { "enum": ["exit", "shellMcp"] } } }
+        },
         {
           "if": { "required": ["acceptTransfer"] },
           "then": { "properties": { "action": { "enum": ["business", "mcp.describe", "mcp.call", "mcp.read"] } } }
@@ -1837,6 +1998,10 @@
     "OwnerIPCFrame": {
       "oneOf": [
         {
+          "$ref": "#/$defs/FinalizationReceipt",
+          "unevaluatedProperties": false
+        },
+        {
           "type": "object",
           "properties": {
             "ok": {
@@ -1878,7 +2043,14 @@
               "const": "2.0"
             },
             "error": {
-              "$ref": "#/$defs/HostError"
+              "$ref": "#/$defs/HostError",
+              "if": { "properties": {
+                "details": { "properties": { "reason": { "const": "blocked-retry-segments" } }, "required": ["reason"] }
+              }, "required": ["details"] },
+              "then": { "properties": {
+                "code": { "const": "PRECONDITION_FAILED" },
+                "details": { "$ref": "#/$defs/OwnerIPCRetryDetails" }
+              } }
             }
           },
           "required": [
@@ -2114,6 +2286,82 @@
               }
             }
           }
+        }
+      ]
+    },
+    "OwnerIPCRetryDetails": {
+      "description": "Only on an admitted draft retry. The receiver validates the document, segment numbering and selection against the request. A legacy, invalid or oversized selection carries the reason alone.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": { "const": "blocked-retry-segments" }
+          },
+          "required": ["reason"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": { "const": "blocked-retry-segments" },
+            "blocked": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}\\.[a-f0-9]{32}$"
+                  },
+                  "provider": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]+$"
+                  },
+                  "model": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]+$"
+                  },
+                  "configurationTag": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{8}$"
+                  },
+                  "segments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "unitId": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{32}\\.(?:0|[a-z1-9][a-z0-9]{0,10})$"
+                        },
+                        "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+                      },
+                      "required": ["unitId", "number"],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": ["taskId", "provider", "model", "segments"],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "availableUnitIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}\\.(?:0|[a-z1-9][a-z0-9]{0,10})$"
+              },
+              "minItems": 0
+            }
+          },
+          "required": ["reason", "blocked", "availableUnitIds"],
+          "additionalProperties": false
         }
       ]
     }

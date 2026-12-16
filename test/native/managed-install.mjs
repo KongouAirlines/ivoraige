@@ -1,0 +1,69 @@
+// Windows x64 only. Run after build-distribution.mjs and the native tray build.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { generateKeyPairSync } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { buildManagedUpdate } from '../../scripts/build-managed-update.mjs'
+import { installBundle } from '../../src/managed-install.mjs'
+import { hostNativeFiles } from '../../src/host-artifacts.mjs'
+
+assert.equal(process.platform, 'win32')
+const root = resolve(import.meta.dirname, '../..')
+const { version } = JSON.parse(await readFile(join(root, 'package.json')))
+const stage = join(root, 'evaluation/runs/distribution-' + version, 'windows-x64')
+const work = await mkdtemp(join(tmpdir(), 'ivoraige-setup-'))
+const bootstrap = join(work, 'bootstrap')
+const bundle = join(work, 'media')
+const destination = join(work, '程序 127')
+const dataDir = join(work, '用户数据')
+const registryRoot = join(work, 'registry')
+const app = join(destination, 'app')
+const env = { ...process.env, LOCALAPPDATA: work, IVORAIGE_HOST_REGISTRY_ROOT: registryRoot,
+  PATH: join(process.env.SystemRoot, 'System32') }
+const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+const channel = { manifest: 'https://fixture.invalid/current.json',
+  publicKey: publicKey.export({ type: 'spki', format: 'pem' }) }
+const setup = { destination, dataDir, registryRoot, bundle, channel, scope: 'user', variant: 'core' }
+const run = (...args) => execFileSync(join(destination, 'node.exe'), args,
+  { env, cwd: work, encoding: 'utf8', windowsHide: true, timeout: 300000 }).trim()
+const maintain = (...args) => JSON.parse(run(join(app, 'src/managed-install.mjs'), ...args))
+const bridge = action => run(join(app, 'tray/bridge.mjs'), action, dataDir, '', '')
+try {
+  await mkdir(bootstrap)
+  await mkdir(dataDir)
+  await writeFile(join(dataDir, 'keep.txt'), 'keep')
+  for (const file of ['node.exe', 'NODE-LICENSE.txt'])
+    await copyFile(join(stage, 'runtime', file), join(bootstrap, file))
+  await copyFile(join(root, 'dist/tray/ivoraige-tray.exe'), join(bootstrap, 'ivoraige-tray.exe'))
+  const { assets } = await buildManagedUpdate({ app: join(stage, 'app'), output: bundle, bootstrap,
+    variants: ['core', 'web'], privateKey, expires: Date.now() + 3600000 })
+  await rm(join(bundle, 'current.json'))
+  // Prove the minimum installation does not even read the Web archive.
+  const web = join(bundle, assets.web.file)
+  await rename(web, web + '.offline')
+  await assert.rejects(installBundle({ ...setup, scope: 'machine' }), /Program Files/)
+  await assert.rejects(installBundle({ ...setup, variant: 'web' }))
+  assert.equal(existsSync(destination), false)
+  assert.equal((await installBundle(setup)).version, version)
+  assert.equal(existsSync(join(app, hostNativeFiles()[0])), true)
+  for (const path of ['dist/web', 'dist/native', 'plugins/mineru'])
+    assert.equal(existsSync(join(app, path)), false)
+  run(join(app, 'src/managed-install.mjs'), 'smoke')
+  assert.equal(maintain('status').variant, 'core')
+  await rename(web + '.offline', web)
+  assert.equal(maintain('web', bundle).phase, 'pending')
+  assert.equal(bridge('boot'), 'web')
+  assert.equal(maintain('status').variant, 'web')
+  assert.equal(maintain('core', bundle).phase, 'pending')
+  assert.equal(bridge('boot'), 'core')
+  assert.equal(maintain('status').variant, 'core')
+  assert.equal(maintain('rollback').variant, 'web')
+  assert.equal(bridge('active'), 'web')
+  assert.equal(await readFile(join(dataDir, 'keep.txt'), 'utf8'), 'keep')
+  assert.equal(existsSync(join(dataDir, 'store.sqlite')), false)
+  console.log('Offline setup, installed tray, Web add/remove and rollback passed', version,
+    'core', assets.core.bytes, 'web', assets.web.bytes)
+} finally { await rm(work, { recursive: true, force: true, maxRetries: 5 }) }

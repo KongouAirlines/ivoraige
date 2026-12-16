@@ -18,7 +18,7 @@ async function until(read) {
   assert.fail('Project direct-translation state was not reached')
 }
 function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLanguage = 'en', historicalFormat, directHistory = [],
-  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage, taskDetails } = {}) {
+  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage, currentPage, taskDetails } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -47,8 +47,9 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
     const path = String(url).split('?')[0]
     if ((options.method ?? 'GET') === 'GET') reads.push(path)
     else writes.push([path, options.body ? JSON.parse(options.body) : null])
-    if (path === '/api/capabilities') return reply({ features: ['projects', 'documents', 'workbench', 'tasks'],
-      operations: [...operations, ...(historicalFormat ? ['addProjectDocument'] : [])].map(id => ({ id, available: true })) })
+    if (path === '/api/capabilities') return reply({ features: ['projects', 'documents', 'workbench', 'tasks',
+      ...currentPage ? ['current-translation'] : []],
+      operations: [...operations, ...currentPage ? ['listUnits', 'writeRevision'] : [], ...(historicalFormat ? ['addProjectDocument'] : [])].map(id => ({ id, available: true })) })
     if (path === '/api/state') return reply({ ...subscription, stateRevision: revision,
       state: { tasks: [{ id: translation.id, state }] } })
     if (path === '/api/projects') return reply({ items: [project] })
@@ -63,7 +64,7 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
     if (path === '/api/projects/project.a/documents') return reply({ items: [document] })
     if (path === '/api/documents/book') return reply({ document: { ...document, language: sourceLanguage } })
     if (path === '/api/tasks') return reply({ items: directHistory })
-    if (path === '/api/documents/book/units') return reply({ items: reviewUnits })
+    if (path === '/api/documents/book/units') return reply(currentPage ?? { items: reviewUnits })
     if (path === '/api/units/u.1' || path === '/api/units/u.2') {
       const unit = reviewUnits.find(item => path.endsWith(item.id))
       if (options.method === 'PATCH') {
@@ -316,9 +317,12 @@ test('unsaved project review edits are guarded when leaving via a workspace link
   const { doc, window, writes } = mount(t, prefix + '/review')
   const editor = await until(() => doc.querySelector('textarea[aria-label="译文编辑"]'))
   const setValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+  const mayUnload = () => window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }))
+  assert.equal(mayUnload(), true)
   setValue.call(editor, 'unsaved')
   editor.dispatchEvent(new window.Event('input', { bubbles: true }))
   await until(() => doc.body.textContent.includes('尚未保存'))
+  assert.equal(mayUnload(), false, 'Project review must protect drafts on native and browser close')
   let confirmed = false
   window.confirm = () => { confirmed = true; return false }
   const workspace = await until(() => doc.querySelector('.workspace-nav a[href="#/translate"]'))
@@ -326,6 +330,7 @@ test('unsaved project review edits are guarded when leaving via a workspace link
   await until(() => confirmed)
   assert.equal(window.location.hash, prefix + '/review')
   assert.equal(editor.value, 'unsaved')
+  assert.equal(mayUnload(), false)
   assert.deepEqual(writes, [])
 })
 
@@ -439,6 +444,56 @@ test('English review controls and accessible labels follow the interface locale,
   assert.ok(button(doc, 'Save draft'))
 })
 
+test('a split table shows physical pages, merged headings and kept values without changing the revision editor', async t => {
+  const sourceText = [
+    '| Code | Water |  |', '| --- | --- | --- |', '|  | High | Low |',
+    '| 007 | 2.100 | 0.510 |', '| 008 | 2.111 | 0.522 |', '| 009 | 2.130 | 0.530 |',
+  ].join('\n')
+  const text = sourceText.replace('Code', '编号').replace('Water', '水位').replace('High', '高潮').replace('Low', '低潮')
+  const locator = { grid: true, pageIndex: 0, headerSpans: [[0, 0, 2, 1], [0, 1, 1, 2]],
+    continuations: [{ pageIndex: 1, row: 4, headers: 2 }] }
+  const row = { unit: { sourceText, id: 'u.1', order: 0, translatable: true, locator }, text,
+    decision: { type: 'revision', revisionId: 'r.1', status: 'draft' },
+    warning: 'Table cells kept the original text: P2R3C3, P2R4C2' }
+  const currentPage = { outputFormats: ['pdf'], items: [row] }
+  const { doc, writes } = mount(t, prefix, 'succeeded', { currentPage })
+  const table = await until(() => doc.querySelector('table[aria-label="跨页表格 · 第 1–2 页"]'))
+  assert.equal(table.querySelector('th[colspan="2"] .document-table-source').textContent, 'Water')
+  assert.equal(table.querySelector('th[colspan="2"] .document-table-source').lang, 'en')
+  assert.equal(table.querySelectorAll('th[rowspan="2"]').length, 2)
+  assert.equal(table.querySelectorAll('tbody tr').length, 3)
+  assert.equal(table.querySelector('.document-table-split .document-table-page').textContent, '1–2')
+  assert.equal(table.querySelector('.document-table-split td:last-child').dataset.column, '水位 · 低潮')
+  const warning = doc.querySelector('.direct-result-failure')
+  assert.match(warning.textContent, /第 2 页第 3 行第 3 列、第 2 页第 4 行第 2 列/)
+  assert.doesNotMatch(warning.textContent, /第 1 页/)
+  for (const value of ['0.522', '2.130', '0.522']) {
+    button(doc, '定位下一处原值').click()
+    assert.equal(doc.activeElement.querySelector('span').textContent, value)
+  }
+  button(doc, '编辑译文').click()
+  const editor = await until(() => doc.querySelector('.draft-inline-editor textarea'))
+  assert.equal(editor.value, text)
+  assert.equal(doc.querySelector('.direct-result-table pre').textContent, sourceText)
+  button(doc, '取消').click()
+  await until(() => button(doc, '编辑译文') === doc.activeElement)
+  assert.deepEqual(writes, [])
+})
+
+test('the reader never hides content under a conflicting merged heading', async t => {
+  const sourceText = '| Code | Name |\n| --- | --- |\n| 007 | <img> |\n| 008 | Field |'
+  const unit = { sourceText, id: 'u.1', order: 0, translatable: true, locator: {
+    grid: true, pageIndex: 0, headerSpans: [[0, 0, 1, 2]], continuations: [{ pageIndex: 1, row: 2, headers: 1 }],
+  } }
+  const directPage = () => ({ outputFormats: ['pdf'], items: [
+    { unit, text: sourceText, decision: { type: 'replace' } },
+  ] })
+  const { doc } = mount(t, prefix + '?task=translation.1', 'succeeded', { directPage })
+  const literal = await until(() => doc.querySelector('.direct-result-table article pre'))
+  assert.equal(literal.textContent, sourceText)
+  assert.equal(doc.querySelector('.direct-result-table img, .document-table-scroll'), null)
+})
+
 test('direct result reports whole-document coverage and locates failures with opaque cursors', async t => {
   const cursors = []
   const coverage = { total: 104, translated: 99, unchanged: 1, failed: 2, excluded: 1, empty: 1 }
@@ -517,4 +572,23 @@ test('older keepOriginal decisions without reasons retain the original-kept labe
   assert.equal(doc.querySelector('[aria-label="第 1 段译文"] .hint').lang, 'zh-CN')
   assert.equal(doc.querySelector('.direct-result-failure'), null)
   assert.equal(doc.querySelector('.direct-coverage'), null)
+})
+
+test('single PDF grids show vertical body spans and retain the literal editor', async t => {
+  const sourceText = '| Region | Days |\n| --- | --- |\n| Coast | 42 |\n|  | 38 |'
+  const text = sourceText.replace('Region', '地区').replace('Days', '日数').replace('Coast', '海岸')
+  const locator = { grid: true, pageIndex: 1, gridLayout: { headers: 1, spans: [[1, 0, 2, 1]] } }
+  const row = { unit: { sourceText, id: 'u.1', order: 0, translatable: true, locator }, text,
+    decision: { type: 'revision', revisionId: 'r.1', status: 'draft' }, warning: 'Table cells kept the original text: R3C2' }
+  const { doc } = mount(t, prefix, 'succeeded', { currentPage: { outputFormats: ['pdf'], items: [row] } })
+  const table = await until(() => doc.querySelector('.has-body-spans table[aria-label="表格 · 第 2 页"]'))
+  assert.equal(table.querySelector('td[rowspan="2"] span').textContent, '海岸')
+  assert.equal(table.querySelector('td[rowspan="2"] .document-table-source').textContent, 'Coast')
+  assert.equal(table.querySelectorAll('tbody tr:last-child td').length, 1)
+  assert.equal(table.querySelector('.document-table-page'), null)
+  button(doc, '定位保留的原值').click()
+  assert.equal(doc.activeElement.querySelector('span').textContent, '38')
+  button(doc, '编辑译文').click()
+  const editor = await until(() => doc.querySelector('.draft-inline-editor textarea'))
+  assert.equal(editor.value, text)
 })

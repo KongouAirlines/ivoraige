@@ -8,15 +8,11 @@ const desktop = 'separately-installed.exe'
 const generation = '5cd6931a-d6ea-40f7-bce2-6897bcb0b7ad'
 const later = '7dd847a0-595c-4f30-a145-35d5de4e8d54'
 const operationId = '4d5058dc-cd12-496c-94af-f113b05e0bf2'
-const absent = error('owner-absent')
-const envelope = (details) => ({ interfaceVersion: 'HostControl@1', ...details })
-const state = (phase = 'ready', current = generation) => envelope({ state: { state: phase, generation: current } })
-const accepted = envelope({ accepted: true, operationId, generation })
-const operation = (status = 'pending') => envelope({ operation: { operationId, generation, status } })
+const absent = { status: 'absent' }
+const state = (status = 'ready', current = generation) => ({ status, generation: current })
+const accepted = { accepted: true, operationId, generation }
 const input = (action) => ({ action, dataDir, desktop, generation })
-const statusArgs = ['host', 'state', '--store', join(dataDir, 'store.sqlite'), '--json']
-
-function error(reason) { return { error: { details: { reason } } } }
+const store = join(dataDir, 'store.sqlite')
 
 function fixture(respond) {
   const calls = []
@@ -25,10 +21,10 @@ function fixture(respond) {
   return {
     calls, starts, elapsed: () => clock,
     adapters: {
-      call: async (args) => { calls.push(args); return respond(args, calls.length) },
+      observe: async args => { calls.push(args); return respond(args, calls.length) },
+      stop: async args => { calls.push(args); return respond(args, calls.length) },
       start: async (...args) => { starts.push(args) },
       isFile: async () => true,
-      isMissing: async () => false,
       pause: async (ms) => { clock += ms },
       now: () => clock,
     },
@@ -38,25 +34,25 @@ function fixture(respond) {
 test('status uses the selected store and distinguishes absent, starting, and unverifiable', async () => {
   for (const [reply, expected] of [
     [state(), `ready ${generation}`], [state('starting'), `starting ${generation}`],
-    [absent, 'absent'], [error('owner-unreachable'), 'unknown'],
+    [absent, 'absent'], [{ status: 'temporary' }, 'temporary'], [{ status: 'unknown' }, 'unknown'],
     [state('ready', 'not-an-identifier'), 'unknown'], [state('other'), 'unknown'],
     [{ state: { state: 'ready', generation } }, 'unknown'],
   ]) {
     const fixtureState = fixture(() => reply)
     assert.equal(await trayAction(input('status'), fixtureState.adapters), expected)
-    assert.deepEqual(fixtureState.calls, [statusArgs])
+    assert.deepEqual(fixtureState.calls, [{ store, timeoutMs: 5000 }])
     assert.equal(fixtureState.starts.length, 0)
   }
 })
 
-test('explicit start requests Owner without a renderer only when no owner is registered', async () => {
+test('explicit start requests an owner without a renderer and never retries an unknown resident', async () => {
   const ready = fixture((_, n) => n === 1 ? absent : state())
   assert.equal(await trayAction(input('start'), ready.adapters), `ready ${generation}`)
   assert.equal(ready.starts.length, 1)
   assert.equal(ready.starts[0][0], process.execPath)
   assert.match(ready.starts[0][1][0], /src[\\/]launch\.mjs$/)
   assert.deepEqual(ready.starts[0][1].slice(1), ['--no-open', '--data-dir', dataDir])
-  for (const [reply, expected] of [[error('owner-unreachable'), 'unknown'],
+  for (const [reply, expected] of [[{ status: 'unknown' }, 'unknown'],
     [state(), `ready ${generation}`], [state('draining'), `draining ${generation}`]]) {
     const skipped = fixture(() => reply)
     assert.equal(await trayAction(input('start'), skipped.adapters), expected)
@@ -68,14 +64,23 @@ test('explicit start requests Owner without a renderer only when no owner is reg
   assert.equal(slow.starts.length, 1)
 })
 
+test('explicit start allows the real owner lock to arbitrate a stale temporary marker', async () => {
+  const temporary = { status: 'temporary' }
+  const stale = fixture((_, n) => n <= 2 ? temporary : state())
+  assert.equal(await trayAction(input('start'), stale.adapters), `ready ${generation}`)
+  assert.equal(stale.starts.length, 1)
+  const live = fixture(() => temporary)
+  live.adapters.start = async () => () => true
+  assert.equal(await trayAction(input('start'), live.adapters), 'temporary')
+})
+
 test('first-run tray can observe and start without a precreated data directory', async () => {
-  const first = fixture(() => state())
-  first.adapters.isMissing = async () => first.starts.length === 0
+  const first = fixture(() => first.starts.length ? state() : absent)
   assert.equal(await trayAction(input('status'), first.adapters), 'absent')
-  assert.equal(first.calls.length, 0)
+  assert.equal(first.calls.length, 1)
   assert.equal(await trayAction(input('start'), first.adapters), `ready ${generation}`)
   assert.equal(first.starts.length, 1)
-  assert.deepEqual(first.calls, [statusArgs])
+  assert.deepEqual(first.calls, [{ store, timeoutMs: 5000 }, { store, timeoutMs: 5000 }, { store, timeoutMs: 2000 }])
 })
 
 test('a failed launch is not reported as an indefinitely pending startup', async () => {
@@ -104,55 +109,106 @@ test('desktop actions do not open a browser or claim that a window is visible', 
 })
 
 test('stop guards generation and does not replay exit or equate a request with completion', async () => {
-  const release = fixture(args => args[1] === 'exit' ? accepted : args[1] === 'operation' ? operation('completed') : absent)
-  assert.equal(await trayAction(input('stop'), release.adapters), 'released')
-  assert.deepEqual(release.calls, [
-    ['host', 'exit', '--expected-generation', generation, '--budget-ms', '15000', '--store', statusArgs[3], '--json'],
-    ['host', 'operation', operationId, '--expected-generation', generation, '--store', statusArgs[3], '--json'],
-    statusArgs,
-  ])
-  const blocked = fixture(args => args[1] === 'exit' ? accepted : operation('blocked'))
-  assert.equal(await trayAction(input('stop'), blocked.adapters), 'blocked')
-  const unconfirmed = fixture(args => args[1] === 'exit' ? accepted :
-    args[1] === 'operation' ? operation('completed') : state('stopping'))
-  assert.equal(await trayAction(input('stop'), unconfirmed.adapters), 'pending-stop')
-  assert.equal(unconfirmed.elapsed(), 18_000)
-  assert.equal(unconfirmed.calls.filter(args => args[1] === 'exit').length, 1)
-  for (const respond of [
-    () => error('stale-generation'),
-    args => args[1] === 'exit' ? accepted : args[1] === 'operation' ? operation() : state('ready', later),
+  const proof = { operationId, generation, processExited: true, ownerReleased: true,
+    observation: 'stopped', cleanupOutcome: 'confirmed' }
+  for (const [result, status] of [
+    [accepted, 'unknown'],
+    [{ ...accepted, exitObservation: proof }, 'stopped'],
+    [{ ...accepted, exitObservation: { ...proof, cleanupOutcome: 'unknown' } }, 'stopped-unconfirmed'],
+    [{ ...accepted, operationStatus: 'blocked', exitObservation: { ...proof, observation: 'unknown' } }, 'blocked'],
+    [{ ...accepted, exitObservation: { ...proof, observation: 'unknown' } }, 'pending-stop'],
+    [{ ...accepted, exitObservation: { ...proof, processExited: false } }, 'pending-stop'],
+    [{ ...accepted, exitObservation: { ...proof, ownerReleased: false } }, 'pending-stop'],
+    [{ ...accepted, exitObservation: { ...proof, processExited: 'false' } }, 'pending-stop'],
+    [{ ...accepted, exitObservation: { ...proof, ownerReleased: 1 } }, 'pending-stop'],
+    [{ ...accepted, exitObservation: { ...proof, generation: later } }, 'unknown'],
+    [{ ...accepted, exitObservation: { ...proof, operationId: later } }, 'unknown'],
   ]) {
-    const stale = fixture(respond)
-    assert.equal(await trayAction(input('stop'), stale.adapters), 'changed')
-    assert.equal(stale.calls.filter(args => args[1] === 'exit').length, 1)
+    const f = fixture(() => result)
+    assert.equal(await trayAction(input('stop'), f.adapters), status)
+    assert.deepEqual(f.calls, [{ store, expectedGeneration: generation, budgetMs: 15_000 }])
   }
+  const stale = fixture(() => { throw Object.assign(new Error(), { details: { reason: 'stale-generation' } }) })
+  assert.equal(await trayAction(input('stop'), stale.adapters), 'changed')
+  assert.equal(stale.calls.length, 1)
   const unbound = fixture(() => assert.fail('Never submit an unbound stop'))
   assert.equal(await trayAction({ ...input('stop'), generation: '' }, unbound.adapters), 'unknown')
 })
 
-test('tray summary uses an existing owner only, and never changes its MCP state', async () => {
-  const requests = []
-  const { adapters, starts } = fixture(() => assert.fail('unexpected CLI'))
-  let disposed = 0
-  adapters.attach = async () => ({ generation, dispose: () => disposed++, client: {
-    attached: state(),
-    async request(action, params) {
-      requests.push([action, params])
-      return { generation, mcp: { available: true, busy: false, enabled: true }, running: 2, queued: 1 }
+function mcpFixture({ generation: selected = generation, reply, snapshot = {}, enabled = true, state: overrides = {} } = {}) {
+  const attempts = [], reads = [], disposed = []
+  const owner = {
+    generation: selected,
+    attached: {
+      state: { state: 'ready', acceptingBusiness: true, lifetime: 'resident', storeOwnership: 'held',
+        generation: selected, ...overrides },
+      ownerProcess: { pid: 123, nonce: operationId },
     },
-  } })
-  assert.equal(await trayAction(input('summary'), adapters), `ready ${generation} 1 2 1`)
-  assert.deepEqual(requests, [['shellStatus', undefined]])
-  assert.equal(await trayAction({ ...input('mcp-off'), generation: later }, adapters), 'changed')
-  assert.equal(requests.length, 1)
-  assert.equal(await trayAction(input('mcp-off'), adapters), `ready ${generation} 1 2 1`)
-  assert.deepEqual(requests.slice(1), [['shellMcp', { enabled: false }], ['shellStatus', undefined]])
-  assert.equal(disposed, 3)
-  adapters.attach = async () => { throw error('temporary-owner').error }
-  assert.equal(await trayAction(input('summary'), adapters), 'temporary')
-  adapters.isMissing = async () => true
-  assert.equal(await trayAction(input('summary'), adapters), 'absent')
-  assert.equal(starts.length, 0)
+    client: { async request(...args) { attempts.push(args); return reply?.() } },
+    async dispose() { disposed.push(true) },
+  }
+  return {
+    attempts, reads, disposed,
+    adapters: {
+      async attach(options) { assert.deepEqual(options, { store, timeoutMs: 5000 }); return owner },
+      async summary(options) {
+        reads.push(options)
+        return { status: 'ready', generation, ownerPid: 123, running: 2, queued: 3,
+          mcp: { available: true, enabled, busy: false }, ...snapshot }
+      },
+      async start() { assert.fail('Entry control must never launch a host or window') },
+    },
+  }
+}
+
+test('MCP commands request one explicit value and confirm it after a lost reply', async () => {
+  for (const enabled of [true, false]) {
+    const f = mcpFixture({ enabled, reply() { throw new Error('Reply lost') } })
+    assert.equal(await trayAction(input(enabled ? 'mcp-on' : 'mcp-off'), f.adapters),
+      `ready ${generation} ${Number(enabled)} 2 3 123`)
+    assert.deepEqual(f.attempts, [['shellMcp', { enabled }, { timeoutMs: 5000 }]])
+    assert.deepEqual(f.reads, [{ store, timeoutMs: 5000 }])
+    assert.deepEqual(f.disposed, [true])
+  }
+})
+
+test('MCP readback must match the generation, PID and idle entry without retrying a write', async () => {
+  for (const [snapshot, expected] of [
+    [{ generation: later }, 'changed'],
+    [{ ownerPid: 456 }, 'unknown'],
+    [{ status: 'draining' }, 'unknown'],
+    [{ generation: undefined }, 'unknown'],
+    [{ mcp: null }, 'mcp-failed'],
+    [{ mcp: { enabled: false, busy: false, available: true } }, 'mcp-failed'],
+    [{ mcp: { enabled: true, busy: true, available: true } }, 'mcp-failed'],
+    [{ mcp: { enabled: true, busy: false, available: false } }, 'mcp-failed'],
+  ]) {
+    const f = mcpFixture({ snapshot })
+    assert.equal(await trayAction(input('mcp-on'), f.adapters), expected)
+    assert.equal(f.attempts.length, 1)
+    assert.equal(f.reads.length, 1)
+    assert.deepEqual(f.disposed, [true])
+  }
+})
+
+test('MCP controls require an attached ready resident of the selected generation', async () => {
+  for (const [choice, expected] of [
+    [{ generation: later }, 'changed'],
+    [{ state: { state: 'stopping' } }, 'unknown'],
+    [{ state: { acceptingBusiness: false } }, 'unknown'],
+    [{ state: { lifetime: 'ephemeral' } }, 'unknown'],
+    [{ state: { storeOwnership: 'released' } }, 'unknown'],
+  ]) {
+    const f = mcpFixture(choice)
+    assert.equal(await trayAction(input('mcp-off'), f.adapters), expected)
+    assert.deepEqual([f.attempts.length, f.reads.length, f.disposed.length], [0, 0, 1])
+  }
+  const stale = mcpFixture({ reply() { throw Object.assign(new Error(), { details: { reason: 'stale-generation' } }) } })
+  assert.equal(await trayAction(input('mcp-on'), stale.adapters), 'changed')
+  assert.deepEqual([stale.attempts.length, stale.reads.length, stale.disposed.length], [1, 0, 1])
+  const unset = mcpFixture()
+  assert.equal(await trayAction({ ...input('mcp-on'), generation: '' }, unset.adapters), 'unknown')
+  assert.equal(unset.disposed.length, 0)
 })
 
 test('Web settings uses its own launch intent and missing Web assets cannot start a process', async () => {
@@ -162,4 +218,12 @@ test('Web settings uses its own launch intent and missing Web assets cannot star
   adapters.isFile = async () => false
   assert.equal(await trayAction(input('web'), adapters), 'no-web')
   assert.equal(starts.length, 1)
+})
+
+test('only the initial minimized launch requests a minimized desktop', async () => {
+  const { adapters, starts } = fixture(() => assert.fail('unexpected observation'))
+  for (const intent of ['workbench-minimized', 'workbench', 'settings']) {
+    assert.equal(await trayAction(input(intent), adapters), 'opening')
+  }
+  assert.deepEqual(starts.map(([, args]) => args.includes('--minimized')), [true, false, false])
 })

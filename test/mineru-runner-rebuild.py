@@ -44,6 +44,21 @@ with tempfile.TemporaryDirectory(prefix="mineru-replay-test-") as temporary:
     params = {"bundlePath": str(bundle), "outputPath": str(work / "output.pdf"),
               "files": inventory(bundle), "replacements": [replacement], "layout": "original"}
 
+    # One joined revision must reach every page even when no renderer is available.
+    projection_path = bundle / "projection.json"
+    projection_path.write_text(json.dumps({"version": 4, "pagePlan": {"rotations": [], "repaired": False},
+                                            "tableJoins": [{"from": "0/0", "to": "1/0"}]}), encoding="utf-8")
+    for page in (0, 1):
+        half = {**replacement, "grid": True, "pageIndex": page}
+        try:
+            runner.rebuild({**params, "files": inventory(bundle), "replacements": [half],
+                            "projectionVersion": 4, "rotations": []})
+        except runner.SidecarError as error:
+            assert "continuation is incomplete" in str(error)
+        else:
+            raise AssertionError("half a table was accepted")
+    projection_path.unlink()
+
     # Model-free renderer/diagnostics peers also model upstream's swallowed
     # PdfAssetError, rather than assuming an exception always propagates.
     base = types.ModuleType("mineru")
@@ -130,6 +145,7 @@ with tempfile.TemporaryDirectory(prefix="mineru-replay-test-") as temporary:
 
     for bad in ({**replacement, "blockIndex": -1},
                 {**replacement, "pageIndex": -1},
+                {**replacement, "grid": 1},
                 {**replacement, "blockIndex": True}):
         params["replacements"] = [bad]
         try:

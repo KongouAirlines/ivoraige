@@ -23,6 +23,9 @@ jobs:
   package-smoke:
     name: ${{ matrix.os }} / Node 26.13.0
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'cmd' || 'bash' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -61,6 +64,18 @@ jobs:
       - name: Kernel and cross-platform regression tests
         timeout-minutes: 10
         run: npm run test:ci
+      - name: Check native Windows builds from a second source path
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: node test/native/host-build-windows.mjs
+      - name: Resident tray refresh, process handoff and cancellation
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        run: node test/native/tray-resident-windows.mjs
+      - name: Windows native tray commands and authenticated MCP readback
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: node test/native/tray-actions-windows.mjs
       - name: Isolated package install and reinstall acceptance
         timeout-minutes: 10
         run: npm run smoke:package

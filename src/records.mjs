@@ -10,6 +10,7 @@ import { documentRequiresRetention, importRequiresRetention } from './retention-
 import { pageCursor, paginate } from './protocol.mjs'
 import { directIndex, failurePages, isFallback, preservationReasons } from './direct-translation.mjs'
 import { managedPathKey } from './managed-path.mjs'
+import { canSetContext, documentWindows, termChanges } from './document-context.mjs'
 import { projectTermsSnapshotSchema } from './project-terms.mjs'
 
 const clone = value => structuredClone(value)
@@ -56,6 +57,8 @@ const taskSchema = z.object({
   progress: z.object({ stage: z.string(), done: z.number(), total: z.number() }),
   cursor: z.number(), checkpoints: z.array(checkpointSchema),
   retryFailedFrom: z.string().optional(), fillMissing: z.literal(true).optional(),
+  retrySources: z.array(z.string().min(1)).nonempty().optional(),
+  termRefresh: z.array(z.object({ revisionId: z.string().min(1), basisKey: z.string().length(64) })).nonempty().optional(),
   stats: z.object({ stageDurationsMs: z.record(z.string(), z.number()), llmCalls: z.number(),
     reusedUnits: z.number(), reuseRatio: z.number(), tokens: z.record(z.string(),
       z.object({ input: z.number().nullable(), output: z.number().nullable() })) }),
@@ -67,15 +70,17 @@ const taskSchema = z.object({
   workflowAttempt: workflowAttemptSchema.optional(),
   profileId: z.string().optional(), error: z.object({ stage: z.string(), unitId: z.string().optional(), message: z.string(), traceId: z.string().optional() }).optional(),
 })
-const operationTaskSchema = taskSchema.omit({ fillMissing: true, retryFailedFrom: true, mode: true, unitIds: true, checkpoints: true, profileId: true, modelAdmission: true, termsSnapshot: true })
+const operationTaskSchema = taskSchema.omit({ fillMissing: true, retryFailedFrom: true, retrySources: true, termRefresh: true,
+  mode: true, unitIds: true, checkpoints: true, profileId: true, modelAdmission: true, termsSnapshot: true })
   .extend({ kind: z.enum(['import', 'export']), targetLang: z.string().optional(),
     adapterId: z.string().optional(), adapterVersion: z.string().optional(),
     snapshotId: z.string().optional(), outputs: z.array(z.object({ format: z.string(), adapterId: z.string().optional(),
       adapterVersion: z.string().optional(),
       out: z.string().optional(), parameters: z.record(z.string(), z.unknown()).optional() })).optional() })
+const defaultTarget = () => ({ purpose: 'scientific translation', style: 'faithful' })
 const defaultConstraints = (units, index) => ({
   effectiveContext: { before: units[index - 1]?.sourceText ?? null, after: units[index + 1]?.sourceText ?? null },
-  effectiveTarget: { purpose: 'scientific translation', style: 'faithful' },
+  effectiveTarget: defaultTarget(),
   termConstraintSetId: 'none',
 })
 function assertJson(value, path = '$', seen = new Set()) {
@@ -143,11 +148,25 @@ const spec = version => StorageDomain.defineDomain({ name: 'ivoraige_records', v
   tables: { documents: StorageDomain.domainTable(recordSchema), imports: StorageDomain.domainTable(importTaskSchema),
     projects: StorageDomain.domainTable(projectSchema) } })
 
+// Flatten retries of retries to the completed run holding the frozen settings.
+// Each reference corresponds to the unit at the same position in source order.
+function retryRun(record, task, index) {
+  if (!task.retrySources) return task
+  const source = record.tasks.find(row => row.id === task.retrySources[index])
+  if (task.retrySources.length !== task.unitIds.length || !task.fillMissing || task.mode !== 'careful' ||
+      !source?.fillMissing || source.mode !== 'careful' || source.state !== 'succeeded' || source.retrySources ||
+      source.docId !== record.document.id || source.targetLang !== task.targetLang ||
+      !source.checkpoints.some(row => row.unitId === task.unitIds[index] && isFallback(row)))
+    throw new KernelError('PRECONDITION_FAILED', 'Invalid draft retry source', { taskId: task.id })
+  return source
+}
+
 export class Records {
   static inject = ['storageDomain']
 
-  constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace, activateProjects, activateDirectTranslation, activateProjectTerms, activateDirectRecovery, activateCurrentTranslation } = {}) {
-    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(storageVersion) ||
+  constructor(ctx, { storageVersion = 2, activateRetention, activatePromptTrace, activateProjects, activateDirectTranslation,
+    activateProjectTerms, activateDirectRecovery, activateCurrentTranslation, activateDraftBatchRetry, activateTermRefresh } = {}) {
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(storageVersion) ||
         (storageVersion === 1 && typeof activateRetention !== 'function') ||
         (activateRetention !== undefined && typeof activateRetention !== 'function') ||
         (activatePromptTrace !== undefined && typeof activatePromptTrace !== 'function') ||
@@ -155,6 +174,8 @@ export class Records {
         (activateDirectTranslation !== undefined && typeof activateDirectTranslation !== 'function') ||
         (activateDirectRecovery !== undefined && typeof activateDirectRecovery !== 'function') ||
         (activateCurrentTranslation !== undefined && typeof activateCurrentTranslation !== 'function') ||
+        (activateTermRefresh !== undefined && typeof activateTermRefresh !== 'function') ||
+        (activateDraftBatchRetry !== undefined && typeof activateDraftBatchRetry !== 'function') ||
         (activateProjectTerms !== undefined && typeof activateProjectTerms !== 'function')) {
       throw new KernelError('INVALID_ARGUMENT', 'Records storage version and retention activation are invalid')
     }
@@ -178,6 +199,12 @@ export class Records {
     this.activateCurrentTranslation = activateCurrentTranslation ?? (storageVersion >= 8 ? () => {} : () => {
       throw new KernelError('PRECONDITION_FAILED', 'Current translation requires a Records storage gate')
     })
+    this.activateDraftBatchRetry = activateDraftBatchRetry ?? (storageVersion >= 9 ? () => {} : () => {
+      throw new KernelError('PRECONDITION_FAILED', 'Batch draft retries require a Records storage gate')
+    })
+    this.activateTermRefresh = activateTermRefresh ?? (storageVersion >= 10 ? () => {} : () => {
+      throw new KernelError('PRECONDITION_FAILED', 'Term refresh requires a Records storage gate')
+    })
     this.directCheckpointIndexes = new WeakMap()
     this.warningIndexes = new WeakMap()
     this.leases = new Map()
@@ -190,6 +217,7 @@ export class Records {
     this.ownership = Object.fromEntries(['units', 'revisions', 'tasks', 'artifacts'].map(key => [key, new Map()]))
     this.indexedDocuments = new Map()
     this.indexedImports = new Map()
+    this.activeCounts = { running: 0, queued: 0 }
     this.imports = new Map()
     this.ready = ctx.get('storageDomain').open(spec(storageVersion)).then(domain => {
       this.domain = domain
@@ -291,6 +319,8 @@ export class Records {
     return parse.validateTranslation(record.sourceBinding, unit, text, record.document, options)
   }
   record(docId) { this.requireReady(); return this.table.get(docId) ?? missing('docId', docId) }
+  // A process-local cache key that changes only when DSH commits this record.
+  recordVersion(docId) { this.requireReady(); return this.indexedDocuments.get(docId)?.version }
   async update(docId, transform, { directTranslation = false } = {}) {
     this.record(docId)
     return this.table.update(docId, current => {
@@ -314,6 +344,10 @@ export class Records {
       }
       assertJson(next)
       recordSchema.parse(next)
+      // A v9 reader could resume a refresh as an unrestricted rewrite.
+      if (next.tasks?.some(task => task.termRefresh)) this.activateTermRefresh()
+      // A v8 reader would drop the per-unit model, prompt and terms lineage.
+      if (next.tasks?.some(task => task.retrySources)) this.activateDraftBatchRetry()
       if (next.tasks?.some(task => task.fillMissing) || next.revisions.some(row => row.copiedFromRevisionId) ||
           next.snapshots.some(snapshot => snapshot.contentMode === 'current-translation'))
         this.activateCurrentTranslation()
@@ -337,12 +371,17 @@ export class Records {
   replaceOwnership(collection, previous, docId, items = []) {
     const index = this.ownership[collection === 'operationTasks' || collection === 'imports' ? 'tasks' : collection]
     for (const entry of previous ?? []) {
+      if (entry.activeState) this.activeCounts[entry.activeState]--
       const matches = index.get(entry.id)
       matches.delete(entry)
       if (!matches.size) index.delete(entry.id)
     }
     return items.map((item, position) => {
       const entry = { id: item.id, docId, collection, position }
+      if (index === this.ownership.tasks && (item.state === 'running' || item.state === 'queued')) {
+        entry.activeState = item.state
+        this.activeCounts[item.state]++
+      }
       if (!index.has(item.id)) index.set(item.id, new Set())
       index.get(item.id).add(entry)
       return entry
@@ -357,7 +396,7 @@ export class Records {
     }
     if (!previous || previous.record.accepted !== record?.accepted || previous.record.revisions !== record?.revisions)
       this.indexAccepted(docId, record)
-    if (record) this.indexedDocuments.set(docId, { record, entries })
+    if (record) this.indexedDocuments.set(docId, { record, entries, version: {} })
     else this.indexedDocuments.delete(docId)
   }
   indexImport(taskId, task) {
@@ -669,20 +708,63 @@ export class Records {
     return parser.shouldKeepOriginal(record.sourceBinding, unit, record.document)
   }
 
-  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', fillMissing, retryFailedFrom, profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot, workflowAttempt, workflowPromptSelection, workflowTermsSnapshot } = {}) {
+  draftRetryPlan(docId, { retryFailedTaskIds, retryFailedFrom, unitIds, targetLang }, record = this.record(docId)) {
+    const taskIds = retryFailedTaskIds ?? [retryFailedFrom]
+    required(Array.isArray(taskIds) && taskIds.length >= (retryFailedTaskIds === undefined ? 1 : 2) &&
+      taskIds.every(id => typeof id === 'string' && id) && new Set(taskIds).size === taskIds.length &&
+      (retryFailedTaskIds === undefined || retryFailedFrom === undefined),
+    'Batch retry requires distinct draft tasks')
+    const parents = new Map()
+    for (const id of taskIds) {
+      const parent = record.tasks?.find(task => task.id === id)
+      if (!parent?.fillMissing || parent.mode !== 'careful' || parent.docId !== docId)
+        throw new KernelError('NOT_FOUND', 'Translation not found')
+      if (parent.state !== 'succeeded' || parent.targetLang !== targetLang)
+        throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed run and target')
+      parents.set(id, parent)
+    }
+    const requested = unitIds === undefined ? null : new Set(unitIds)
+    const plan = new Map()
+    for (const { taskId, decision, unit } of this.currentTranslation(record, targetLang).items) {
+      const parent = parents.get(taskId)
+      if (!parent || !isFallback(decision) || requested && !requested.has(unit.id)) continue
+      const source = parent.retrySources ? retryRun(record, parent, parent.unitIds.indexOf(unit.id)) : parent
+      plan.set(unit.id, source.id)
+    }
+    if (!plan.size || requested && plan.size !== requested.size)
+      throw new KernelError('PRECONDITION_FAILED', 'Only unresolved segments from this task can be retried')
+    return plan
+  }
+  retrySettings(task, index) {
+    const { promptTemplateId, promptSelection, modelAdmission, termsSnapshot } = retryRun(this.record(task.docId), task, index)
+    return clone({ promptTemplateId, promptSelection, modelAdmission, termsSnapshot })
+  }
+  async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', fillMissing, retryFailedFrom,
+    retryFailedTaskIds, checkedRetryPlan, documentContext, termPreviewKey, profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot,
+    workflowAttempt, workflowPromptSelection, workflowTermsSnapshot } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
     required(['fast', 'careful', 'direct'].includes(mode), 'Invalid translation mode')
     required(mode !== 'direct' || unitIds === undefined, 'Direct translation runs on the entire document')
     required(fillMissing === undefined || (fillMissing === true && mode === 'careful' &&
-      (unitIds === undefined || retryFailedFrom !== undefined && unitIds?.length > 0)),
+      (unitIds === undefined || (retryFailedFrom !== undefined || retryFailedTaskIds !== undefined) && unitIds?.length > 0)),
     'Only a draft retry can select a nonempty set of failed segments')
+    if (documentContext !== undefined) required(documentContext === true && fillMissing && !retryFailedFrom &&
+      !retryFailedTaskIds && !workflowAttempt, 'Document context requires a fresh project draft')
+    if (termPreviewKey !== undefined) required(mode === 'careful' && typeof termPreviewKey === 'string' &&
+      /^[0-9a-f]{64}$/.test(termPreviewKey) && !fillMissing && !retryFailedFrom && !retryFailedTaskIds &&
+      !workflowAttempt && !unitIds && !promptTemplateId, 'Term refresh requires the previewed draft selection')
     required(profileId === undefined, 'Translation profiles are deferred')
     required(promptTemplateId === undefined || (typeof promptTemplateId === 'string' && promptTemplateId.trim()),
       'promptTemplateId must be a nonempty string')
     required(unitIds === undefined || (Array.isArray(unitIds) &&
       unitIds.every(unitId => typeof unitId === 'string') && new Set(unitIds).size === unitIds.length),
     'unitIds must be a unique string array')
+    if (retryFailedTaskIds !== undefined) {
+      required(fillMissing && retryFailedFrom === undefined && !workflowAttempt && !promptTemplateId &&
+        !workflowPromptSelection && workflowTermsSnapshot === undefined && expectedTermsSnapshot === undefined,
+      'Batch retry requires draft translation without overrides')
+    }
     if (retryFailedFrom !== undefined) {
       required(typeof retryFailedFrom === 'string' && retryFailedFrom && (mode === 'direct' || fillMissing) &&
         !workflowAttempt && !promptTemplateId && !workflowPromptSelection && workflowTermsSnapshot === undefined,
@@ -703,28 +785,53 @@ export class Records {
       }
       const existing = (current.tasks ?? []).find(task => task.kind === 'translate' && activeTask(task.state))
       if (existing) throw new KernelError('CONFLICT', 'Translation task already active', { taskId: existing.id })
-      let parent, failures
-      const draft = fillMissing ? this.currentTranslation(current, targetLang) : null
-      if (retryFailedFrom) {
-        parent = current.tasks?.find(task => task.id === retryFailedFrom) ?? missing('translationTaskId', retryFailedFrom)
-        if (parent.mode !== mode || parent.fillMissing !== fillMissing || parent.state !== 'succeeded' ||
-            parent.targetLang !== targetLang ||
-            !isDeepStrictEqual(parent.modelAdmission, modelAdmission))
-          throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed run and model')
-        this.validateTaskCheckpoints(parent.id)
-        failures = draft ? draft.items.filter(row => row.taskId === parent.id && isFallback(row.decision))
-          .map(row => row.unit.id) : parent.checkpoints.filter(isFallback).map(item => item.unitId)
-        if (!failures.length) throw new KernelError('PRECONDITION_FAILED', 'No failed segments to retry')
-        if (unitIds !== undefined) {
-          // Resolve ownership and freshness in the same transaction as admission.
-          // An edit or a later retry must never turn a stale click into paid work.
-          const eligible = new Set(failures)
-          if (!unitIds.every(id => eligible.has(id)))
-            throw new KernelError('PRECONDITION_FAILED', 'Only unresolved segments from this task can be retried')
-          failures = unitIds
+      if (documentContext) {
+        if (!canSetContext(current, targetLang))
+          throw new KernelError('CONFLICT', 'A translation already exists for this language. Refresh the document.')
+        const constraints = { ...current.constraints }
+        for (const [unitId, effectiveContext] of documentWindows(current.units)) {
+          const key = keyFor(unitId, targetLang)
+          constraints[key] ??= { effectiveContext, effectiveTarget: defaultTarget(), termConstraintSetId: 'none' }
+        }
+        current = { ...current, constraints }
+      }
+      let termRefresh
+      if (termPreviewKey) {
+        if (!current.document.projectId || !this.ctx.get('ivoraige.projectTerms'))
+          throw new KernelError('PRECONDITION_FAILED', 'Refresh requires a project with terminology enabled')
+        const changes = termChanges(this, current, targetLang)
+        if (changes.key !== termPreviewKey || !changes.selected.length)
+          throw new KernelError('CONFLICT', 'The affected drafts changed. Refresh the term check.')
+        unitIds = changes.selected.map(row => row.unitId)
+        termRefresh = changes.selected.map(({ revisionId, basisKey }) => ({ revisionId, basisKey }))
+      }
+      let parent, failures, retrySources
+      const draftRetry = fillMissing && (retryFailedFrom || retryFailedTaskIds)
+      if (draftRetry) {
+        // An edit during model validation may narrow the selection. Never
+        // admit a replacement failure or another source that was not checked.
+        const plan = this.draftRetryPlan(docId, { targetLang, retryFailedFrom, retryFailedTaskIds, unitIds }, current)
+        for (const taskId of retryFailedTaskIds ?? [retryFailedFrom]) this.validateTaskCheckpoints(taskId)
+        failures = [...plan.keys()]
+        if (retryFailedTaskIds || current.tasks.find(task => task.id === retryFailedFrom).retrySources) {
+          if (modelAdmission !== undefined || failures.some(id => checkedRetryPlan?.get(id) !== plan.get(id)))
+            throw new KernelError('PRECONDITION_FAILED', 'Draft retry selection changed before admission')
+          retrySources = [...plan.values()]
         }
       }
-      const incomplete = draft && !parent ? draft.items.filter(row => row.decision.type === 'missing' ||
+      if (retryFailedFrom && !retrySources) {
+        parent = current.tasks?.find(task => task.id === retryFailedFrom) ?? missing('translationTaskId', retryFailedFrom)
+        if (parent.mode !== mode || parent.fillMissing !== fillMissing || parent.state !== 'succeeded' ||
+            parent.targetLang !== targetLang || !isDeepStrictEqual(parent.modelAdmission, modelAdmission))
+          throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed run and model')
+        if (mode === 'direct') {
+          this.validateTaskCheckpoints(parent.id)
+          failures = parent.checkpoints.filter(isFallback).map(item => item.unitId)
+          if (!failures.length) throw new KernelError('PRECONDITION_FAILED', 'No failed segments to retry')
+        }
+      }
+      const draft = fillMissing && !draftRetry ? this.currentTranslation(current, targetLang) : null
+      const incomplete = draft ? draft.items.filter(row => row.decision.type === 'missing' ||
         (isFallback(row.decision) && !draft.retryGroups.some(group => group.taskId === row.taskId))) : null
       if (incomplete && !incomplete.length)
         throw new KernelError('PRECONDITION_FAILED', 'There are no untranslated segments to fill')
@@ -736,7 +843,7 @@ export class Records {
       required(ordered.length === selected.size, 'unitIds must identify translatable units in the document')
       const projectId = current.document.projectId
       const termsService = this.ctx.get('ivoraige.projectTerms')
-      const selection = parent ? parent.termsSnapshot ?? null : workflowTermsSnapshot === undefined
+      const selection = retrySources ? null : parent ? parent.termsSnapshot ?? null : workflowTermsSnapshot === undefined
         ? projectId && termsService ? termsService.freezeProject({ projectId }) : null
         : frozenTerms?.data ?? null
       if (selection && selection.projectId !== projectId)
@@ -755,7 +862,10 @@ export class Records {
       const timestamp = now()
       created = { id: `${docId}.${id()}`, kind: 'translate', docId, targetLang, mode,
         ...(fillMissing ? { fillMissing: true } : {}),
-        ...(parent ? { retryFailedFrom,
+        ...(retrySources ? { retrySources } : {}),
+        ...(termRefresh ? { termRefresh } : {}),
+        ...(retryFailedFrom ? { retryFailedFrom } : {}),
+        ...(parent ? {
           ...(parent.promptSelection ? { promptSelection: parent.promptSelection } : {}),
           ...(parent.promptTemplateId ? { promptTemplateId: parent.promptTemplateId } : {}) } : {}),
         ...(promptTemplateId ? { promptTemplateId } : {}),
@@ -774,6 +884,11 @@ export class Records {
   }
   getTask(taskId) {
     return clone(this.locateTask(taskId).task)
+  }
+  // Updated alongside the committed ownership index, including imports and exports.
+  activeTaskCounts() {
+    this.requireReady()
+    return { ...this.activeCounts }
   }
   listTasks({ docId } = {}) {
     this.requireReady()
@@ -860,12 +975,14 @@ export class Records {
     const revisions = new Map(record.revisions.map(revision => [revision.id, revision]))
     const completed = task.mode === 'direct' && task.retryFailedFrom ?
       new Map(this.directIndex(record, record.tasks.find(row => row.id === task.retryFailedFrom)).entries) : new Map()
-    for (const checkpoint of task.checkpoints) completed.set(checkpoint.unitId, { checkpoint, taskId })
-    for (const { checkpoint, taskId: owner } of completed.values()) {
+    for (const [index, checkpoint] of task.checkpoints.entries())
+      completed.set(checkpoint.unitId, { checkpoint, taskId, index })
+    for (const { checkpoint, taskId: owner, index } of completed.values()) {
+      const termsSnapshot = retryRun(record, task, index).termsSnapshot ?? null
       const unit = units.get(checkpoint.unitId)
       if (checkpoint.reason) {
         if ((!task.fillMissing && task.mode !== 'direct') || !unit || digest(this.basis(record, unit, task.targetLang,
-          { termsSnapshot: task.termsSnapshot ?? null, rejectConflicts: true })) !== checkpoint.basisHash)
+          { termsSnapshot, rejectConflicts: true })) !== checkpoint.basisHash)
           throw new KernelError('PRECONDITION_FAILED', 'Preserved unit is no longer applicable', { taskId, unitId: checkpoint.unitId })
         continue
       }
@@ -873,7 +990,7 @@ export class Records {
       if (!unit || !revision || revision.unitId !== checkpoint.unitId ||
         revision.targetLang !== task.targetLang ||
         (task.mode === 'direct' ? revision.directTaskId !== owner : revision.directTaskId !== undefined) ||
-        !this.applicable(record, unit, revision, { termsSnapshot: task.termsSnapshot ?? null, rejectConflicts: true })) {
+        !this.applicable(record, unit, revision, { termsSnapshot, rejectConflicts: true })) {
         throw new KernelError('PRECONDITION_FAILED', 'Completed task unit is no longer applicable',
           { taskId, unitId: checkpoint.unitId, revisionId: checkpoint.revisionId })
       }
@@ -924,13 +1041,17 @@ export class Records {
         updated.kind === 'translate' && updated.targetLang === tasks[index].targetLang &&
         updated.mode === tasks[index].mode && updated.profileId === tasks[index].profileId &&
         updated.fillMissing === tasks[index].fillMissing && updated.retryFailedFrom === tasks[index].retryFailedFrom &&
+        isDeepStrictEqual(updated.retrySources, tasks[index].retrySources) &&
+        isDeepStrictEqual(updated.termRefresh, tasks[index].termRefresh) &&
+        isDeepStrictEqual(updated.modelAdmission, tasks[index].modelAdmission) &&
+        updated.promptTemplateId === tasks[index].promptTemplateId &&
         updated.cursor === tasks[index].cursor &&
         updated.unitIds.length === tasks[index].unitIds.length &&
         updated.unitIds.every((value, i) => value === tasks[index].unitIds[i]) &&
         JSON.stringify(updated.checkpoints) === JSON.stringify(tasks[index].checkpoints) &&
         isDeepStrictEqual(updated.termsSnapshot, tasks[index].termsSnapshot) &&
         isDeepStrictEqual(updated.workflowAttempt, tasks[index].workflowAttempt) &&
-        (!tasks[index].workflowAttempt || !tasks[index].promptSelection ||
+        (!tasks[index].promptSelection && !tasks[index].retrySources ||
           isDeepStrictEqual(updated.promptSelection, tasks[index].promptSelection)) &&
         updated.progress.done === tasks[index].cursor,
       'Task identity and cursor are immutable outside commitTaskUnit')
@@ -943,6 +1064,29 @@ export class Records {
         tasks: tasks.map((task, i) => i === index ? updated : task) }
     })
     return clone(updated)
+  }
+  // Check again before dispatch and inside the write transaction. A fresher
+  // applicable revision wins, including a manual edit while the model runs.
+  refreshReplacement(task, index, record = this.record(task.docId)) {
+    const unitId = task.unitIds[index]
+    const guard = task.termRefresh?.[index]
+    const unit = record.units.find(u => u.id === unitId)
+    const key = keyFor(unitId, task.targetLang)
+    const latestId = record.latest[key] ?? record.accepted[key]
+    const row = record.revisions.find(r => r.id === latestId)
+    if (!guard || !unit || !unit.translatable || task.mode !== 'careful' || task.fillMissing || task.retrySources ||
+        task.termRefresh.length !== task.unitIds.length || !row || row.directTaskId ||
+        row.unitId !== unitId || row.targetLang !== task.targetLang ||
+        guard.basisKey !== digest(this.basis(record, unit, task.targetLang, { rejectConflicts: true })) ||
+        guard.basisKey !== digest(this.basis(record, unit, task.targetLang, {
+          termsSnapshot: task.termsSnapshot ?? null, rejectConflicts: true,
+        })))
+      throw new KernelError('CONFLICT', 'Terminology or context changed. Refresh the term check.', { unitId })
+    if (latestId !== guard.revisionId && guard.basisKey === digest(row.basis)) return row
+    if (latestId !== guard.revisionId || row.origin !== 'machine' || row.copiedFromRevisionId ||
+        record.accepted[key] === latestId)
+      throw new KernelError('CONFLICT', 'The edited segment requires review.', { unitId })
+    return null
   }
   async incrementTaskCall(taskId) {
     return this.updateTask(taskId, task => {
@@ -984,7 +1128,7 @@ export class Records {
         { taskId, cursor: task.cursor })
       const unit = current.units.find(item => item.id === unitId) ?? missing('unitId', unitId)
       const basis = this.basis(current, unit, task.targetLang,
-        { termsSnapshot: task.termsSnapshot ?? null, rejectConflicts: true })
+        { termsSnapshot: retryRun(current, task, task.cursor).termsSnapshot ?? null, rejectConflicts: true })
       if (!sameBasis(expectedBasis, basis)) throw new KernelError('PRECONDITION_FAILED',
         'Translation basis changed', { unitId })
       const key = keyFor(unitId, task.targetLang)
@@ -993,7 +1137,8 @@ export class Records {
       const direct = task.mode === 'direct'
       // A save while queued or while awaiting the model wins this segment.
       // It stays local to its unit, never becoming a reusable accepted draft.
-      const saved = task.fillMissing && latestId ? current.revisions.find(row => row.id === latestId) : null
+      const saved = task.termRefresh ? this.refreshReplacement(task, task.cursor, current) :
+        task.fillMissing && latestId ? current.revisions.find(row => row.id === latestId) : null
       if (task.fillMissing && latestId && (!saved || saved.directTaskId || saved.unitId !== unitId ||
           saved.targetLang !== task.targetLang || !sameBasis(saved.basis, basis)))
         throw new KernelError('CONFLICT', 'The saved translation needs review', { unitId })
@@ -1077,7 +1222,7 @@ export class Records {
     return { task: clone(committed), ...(revision ? { revision: this.viewRevision(next, revision) } : {}), reused: committed.checkpoints.at(-1).reused }
   }
 
-  async writeRevision(unitId, { targetLang, text, baseRevisionId, origin = 'human', modelId, promptVersion } = {}) {
+  async writeRevision(unitId, { targetLang, text, baseRevisionId, origin = 'human', modelId, promptVersion, expectedBasisKey } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
     required(typeof text === 'string' && text.trim(), 'text must be nonempty')
@@ -1097,7 +1242,9 @@ export class Records {
       if (baseRevisionId !== latestId) throw new KernelError('CONFLICT', 'Latest revision changed',
         { latestRevision: current.revisions.find(r => r.id === latestId) ?
           this.viewRevision(current, current.revisions.find(r => r.id === latestId)) : null })
-      const basis = this.basis(current, unit, targetLang)
+      const basis = this.basis(current, unit, targetLang, { rejectConflicts: expectedBasisKey !== undefined })
+      if (expectedBasisKey !== undefined && expectedBasisKey !== digest(basis))
+        throw new KernelError('CONFLICT', 'The segment context changed. Refresh the checks.')
       created = { id: `${docId}.${unit.order.toString(36)}.${id()}`, unitId, targetLang, text,
         origin, ...(modelId ? { modelId } : {}), ...(promptVersion ? { promptVersion } : {}),
         reuseKey: basis.reuseKey, basis, createdAt: now() }
@@ -1277,6 +1424,7 @@ export class Records {
     const first = page.items[0]?.unit.order ?? rows.length
     return { ...page, targetLang, coverage, ...(firstOutdatedUnitId ? { firstOutdatedUnitId } : {}),
       retryGroups: [...retries].map(([taskId, count]) => ({ taskId, count })),
+      ...(paging ? { canSetContext: canSetContext(record, targetLang) } : {}),
       ...(paging && first > 0 ? { previousCursor: pageCursor(Math.max(0, first - limit)) } : {}),
       ...(paging ? failurePages({ failures }, first, limit) : {}) }
   }

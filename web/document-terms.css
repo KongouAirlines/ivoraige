@@ -1,0 +1,56 @@
+.document-terms {
+  container: document-terms / inline-size;
+  border-block: 1px solid var(--line);
+  background: var(--paper);
+  padding: 8px 14px;
+  margin-block: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--ui-label)/1.5 var(--ui);
+}
+.term-tools, .term-refresh, .term-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.term-tools > *, .term-refresh > *, .term-columns > * { min-width: 0; max-width: 100%; }
+.term-context { gap: 6px; flex-wrap: nowrap; color: var(--muted); cursor: pointer; }
+.term-context input { accent-color: var(--green); flex-shrink: 0; }
+.term-flag { color: var(--danger); font-weight: 600; }
+.term-body { border-top: 1px solid var(--line); padding: 8px 0; margin-top: 8px; }
+.term-body p { margin: 6px 0; }
+.term-refresh { border-inline-start: 3px solid var(--green); padding: 10px 14px; background: var(--soft); }
+.term-refresh p:not(.hint), .term-kept { flex-basis: 100%; }
+.term-columns { display: grid; grid-template-columns: minmax(190px, 28%) minmax(0, 1fr); gap: 22px; padding-top: 10px; }
+.term-options { display: grid; gap: 2px; margin-bottom: 8px; }
+.term-options button[data-ui] {
+  display: flex;
+  flex-wrap: wrap;
+  text-align: start;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 10px 12px;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  border-inline-start: 3px solid transparent;
+}
+.term-options button[aria-pressed="true"] { background: var(--soft); border-inline-start-color: var(--green); }
+.term-options .term-flag { font-size: var(--ui-small-label); }
+.term-evidence { padding-inline-start: 18px; border-inline-start: 1px solid var(--line); }
+.term-evidence strong { font-size: 1.2em; }
+.term-variants { color: var(--green); }
+.term-editor { background: var(--soft); padding: 10px; margin-top: 8px; align-items: flex-end; }
+.term-editor label { display: grid; gap: 4px; flex: 1 1 150px; }
+.term-editor :is(input, select, .select-wrap) { width: 100%; min-width: 0; max-width: 100%; }
+.term-example { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+.term-example p { font-size: 1.05em; }
+.term-example p + p { color: var(--muted); }
+@container document-terms (max-width: 650px) {
+  .term-columns { display: block; }
+  .term-options { max-height: 156px; overflow-y: auto; }
+  .term-evidence { margin-top: 12px; padding-inline-start: 0; border-inline-start: none; }
+  .term-editor label { flex-basis: 100%; }
+  .document-terms button[data-ui] { white-space: normal; }
+}

@@ -96,6 +96,18 @@ export class Tasks extends Service {
     }
   }
 
+  async checkRetryModels(docId, model, sources) {
+    // Verify all selected routes before starting work. Each segment also
+    // checks its own frozen selection immediately before translation.
+    for (const source of sources) {
+      const { modelAdmission, promptSelection } = source
+      const pinned = modelAdmission || promptSelection
+      if (!model || modelAdmission === null || pinned && typeof model.resolvePromptSelection !== 'function')
+        throw new KernelError('COMPONENT_MISSING', 'The original translation service is unavailable')
+      if (pinned) await model.resolvePromptSelection({ docId, pinned: { ...promptSelection, ...modelAdmission } })
+    }
+  }
+
   async submit(docId, options = {}) {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
@@ -105,24 +117,52 @@ export class Tasks extends Service {
       const model = this.ctx.get('ivoraige.translationModel')
       // Record a known absence; a mounted provider without freezing keeps its existing contract.
       const { modelRef, timeoutMs, expectedModelAdmission, workflowAttempt, workflowPromptSelection } = options
-      if (options.retryFailedFrom === undefined && (modelRef || timeoutMs !== undefined) && typeof model?.selectReference !== 'function')
+      const retry = options.retryFailedFrom !== undefined || options.retryFailedTaskIds !== undefined
+      if (!retry && (modelRef || timeoutMs !== undefined) && typeof model?.selectReference !== 'function')
         throw new KernelError('PRECONDITION_FAILED', 'This translation service does not support run overrides')
-      let modelAdmission
-      if (options.retryFailedFrom !== undefined) {
+      let modelAdmission, checkedRetryPlan
+      if (retry) {
+        const batch = options.retryFailedTaskIds !== undefined
         if (!(options.mode === 'direct' || options.mode === 'careful' && options.fillMissing) ||
+            batch && (!options.fillMissing || options.retryFailedFrom !== undefined) ||
             modelRef !== undefined || timeoutMs !== undefined || (options.unitIds !== undefined && !options.fillMissing) ||
             options.promptTemplateId !== undefined || workflowAttempt !== undefined)
           throw new KernelError('INVALID_ARGUMENT', 'Retry uses the original run without overrides')
-        const parent = this.records.getTask(options.retryFailedFrom)
-        if (parent.docId !== docId || parent.mode !== options.mode || parent.fillMissing !== options.fillMissing)
+        const parent = batch ? null : this.records.getTask(options.retryFailedFrom)
+        if (parent && (parent.docId !== docId || parent.mode !== options.mode || parent.fillMissing !== options.fillMissing))
           throw new KernelError('NOT_FOUND', 'Translation not found')
-        if (parent.state !== 'succeeded' || parent.targetLang !== options.targetLang)
+        if (parent && (parent.state !== 'succeeded' || parent.targetLang !== options.targetLang))
           throw new KernelError('PRECONDITION_FAILED', 'Retry requires the original completed run and target')
-        modelAdmission = parent.modelAdmission
-        if (!model || modelAdmission === null || (modelAdmission || parent.promptSelection) && !model.resolvePromptSelection)
-          throw new KernelError('COMPONENT_MISSING', 'The original translation service is unavailable')
-        if (modelAdmission || parent.promptSelection)
-          await model.resolvePromptSelection({ docId, pinned: { ...parent.promptSelection, ...modelAdmission } })
+        if (options.fillMissing) {
+          checkedRetryPlan = this.records.draftRetryPlan(docId, options)
+          if (!batch && !parent.retrySources) modelAdmission = parent.modelAdmission
+          const blocked = [], availableUnitIds = []
+          const orders = new Map(this.records.record(docId).units.map(unit => [unit.id, unit.order + 1]))
+          const sources = new Map()
+          for (const id of new Set(checkedRetryPlan.values())) {
+            const source = this.records.getTask(id)
+            try { await this.checkRetryModels(docId, model, [source]); sources.set(id, null) }
+            catch (error) {
+              if (!['COMPONENT_MISSING', 'PRECONDITION_FAILED'].includes(error.code)) throw error
+              const pinned = source.modelAdmission || source.promptSelection
+              const group = { taskId: id, provider: pinned?.provider ?? null, model: pinned?.model ?? null,
+                ...(typeof pinned?.configurationId === 'string' && /^[a-f\d]{64}$/.test(pinned.configurationId)
+                  ? { configurationTag: pinned.configurationId.slice(0, 8) } : {}), segments: [] }
+              sources.set(id, group)
+              blocked.push(group)
+            }
+          }
+          for (const [unitId, id] of checkedRetryPlan) {
+            const group = sources.get(id)
+            if (group) group.segments.push({ unitId, number: orders.get(unitId) })
+            else availableUnitIds.push(unitId)
+          }
+          if (blocked.length) throw new KernelError('PRECONDITION_FAILED', 'Some segments cannot use their original translation service',
+            { reason: 'blocked-retry-segments', blocked, availableUnitIds })
+        } else {
+          modelAdmission = parent.modelAdmission
+          await this.checkRetryModels(docId, model, [parent])
+        }
       } else modelAdmission = model ? model.freezeAdmission?.({ modelRef, timeoutMs }) : null
       if (expectedModelAdmission !== undefined && !isDeepStrictEqual(modelAdmission, expectedModelAdmission))
         throw new KernelError('PRECONDITION_FAILED', 'Translation model configuration changed before admission',
@@ -144,7 +184,7 @@ export class Tasks extends Service {
             { reason: 'workflow-prompt-mismatch' })
       }
       const task = await this.records.createTranslationTask(docId,
-        { ...options, modelAdmission, workflowPromptSelection: verifiedWorkflowPrompt })
+        { ...options, modelAdmission, checkedRetryPlan, workflowPromptSelection: verifiedWorkflowPrompt })
       if (this.closing) {
         await this.records.updateTask(task.id, current => ({ ...current, state: 'paused' }))
       } else {
@@ -470,9 +510,9 @@ export class Tasks extends Service {
       // A concurrent save can land during preflight or after a rejected
       // response. Do not send another request for that segment.
       const task = this.records.getTask(taskId)
-      if (task.fillMissing) {
-        const view = this.records.getUnit(commit.unitId, { targetLang: task.targetLang })
-        const saved = view.draft ?? view.accepted
+      if (task.fillMissing || task.termRefresh) {
+        const view = task.fillMissing && this.records.getUnit(commit.unitId, { targetLang: task.targetLang })
+        const saved = task.termRefresh ? this.records.refreshReplacement(task, task.cursor) : view.draft ?? view.accepted
         if (saved) return this.records.commitTaskUnit(taskId, { ...commit, reusedRevisionId: saved.id })
       }
       const previousStats = task.stats
@@ -545,14 +585,15 @@ export class Tasks extends Service {
         }
         const unitId = task.unitIds[index]
         const view = task.mode === 'direct' ? null : this.records.getUnit(unitId, { targetLang: task.targetLang })
-        const termsSnapshot = task.termsSnapshot ?? null
+        const settings = task.retrySources ? this.records.retrySettings(task, index) : task
+        const termsSnapshot = settings.termsSnapshot ?? null
         const basis = this.records.getBasis(unitId, { targetLang: task.targetLang, termsSnapshot, rejectConflicts: true })
         const baseRevisionId = view?.draft?.id ?? view?.accepted?.id ?? null
         const expectedAcceptedRevisionId = view?.accepted?.id ?? null
         const commit = { unitId, expectedBasis: basis, baseRevisionId, expectedAcceptedRevisionId }
         let outcome
         const allowPreservation = task.mode === 'direct' || task.fillMissing
-        if (task.fillMissing && baseRevisionId) {
+        if ((task.fillMissing && baseRevisionId) || (task.termRefresh && this.records.refreshReplacement(task, index))) {
           outcome = await this.records.commitTaskUnit(taskId, { ...commit, reusedRevisionId: baseRevisionId })
         } else if (allowPreservation && !basis.effectiveTerms && this.records.shouldKeepOriginal(unitId)) {
           outcome = await this.records.commitTaskUnit(taskId, { ...commit, keepOriginal: 'not-needed' })
@@ -561,16 +602,16 @@ export class Tasks extends Service {
           const claimsPrompts = Boolean(model && this.ctx.get('ivoraige.prompts')?.hasFeature?.(TRANSLATION_FEATURE))
           const resolvesPrompts = typeof model?.resolvePromptSelection === 'function'
           const checksBasis = typeof model?.preflight === 'function'
-          if ((task.promptTemplateId || task.promptSelection || task.modelAdmission) && !resolvesPrompts)
+          if ((settings.promptTemplateId || settings.promptSelection || settings.modelAdmission) && !resolvesPrompts)
             throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot resolve the prompt template')
           if ((claimsPrompts || resolvesPrompts) && (!resolvesPrompts || !checksBasis))
             throw new KernelError('COMPONENT_MISSING', 'Translation model prompt contract requires selection and preflight')
-          let selection = task.promptSelection
-          const frozenWithoutModel = task.modelAdmission === null
-          const liveConfigurationMissing = !task.modelAdmission?.explicitModel &&
+          let selection = settings.promptSelection
+          const frozenWithoutModel = settings.modelAdmission === null
+          const liveConfigurationMissing = !settings.modelAdmission?.explicitModel &&
             (claimsPrompts || resolvesPrompts) && model?.configuration?.() === null
           const configurationMissing = frozenWithoutModel || liveConfigurationMissing
-          const noConfiguredModel = !task.promptTemplateId && !task.promptSelection && !task.modelAdmission &&
+          const noConfiguredModel = !settings.promptTemplateId && !settings.promptSelection && !settings.modelAdmission &&
             configurationMissing
           const missingMessage = frozenWithoutModel && model && !liveConfigurationMissing
             ? 'No translation model was configured when this task was admitted; start a new translation to generate'
@@ -580,16 +621,16 @@ export class Tasks extends Service {
           // Resolve the selected prompt before reuse; basis preflight is only for an actual model call.
           if (resolvesPrompts && !noConfiguredModel) {
             selection = await model.resolvePromptSelection({ docId: task.docId,
-              promptTemplateId: task.promptTemplateId, pinned: task.modelAdmission ? { ...selection, ...task.modelAdmission } : selection })
+              promptTemplateId: settings.promptTemplateId, pinned: settings.modelAdmission ? { ...selection, ...settings.modelAdmission } : selection })
           }
-          if ((task.promptTemplateId || task.promptSelection || (claimsPrompts && !noConfiguredModel) ||
+          if ((settings.promptTemplateId || settings.promptSelection || (claimsPrompts && !noConfiguredModel) ||
                selection?.prompt || selection?.promptTrace) &&
               (!selection?.prompt || !selection?.promptTrace))
             throw new KernelError('COMPONENT_MISSING', 'Selected translation model did not resolve the prompt template')
-          if (!task.promptSelection && selection?.promptTrace) {
+          if (!task.retrySources && !settings.promptSelection && selection?.promptTrace) {
             task = await this.records.updateTask(taskId, current => ({ ...current, promptSelection: selection }))
           }
-          const pinned = selection?.prompt ? selection : task.modelAdmission
+          const pinned = selection?.prompt ? selection : settings.modelAdmission
           const promptTrace = selection?.promptTrace
           const reusable = task.mode === 'direct' ? null :
             this.records.findReusable(unitId, { targetLang: task.targetLang, promptTrace, termsSnapshot })
@@ -603,7 +644,7 @@ export class Tasks extends Service {
             if (basis.effectiveTerms && model.supportsTerms !== true)
               throw new KernelError('COMPONENT_MISSING', 'Selected translation model cannot apply project terminology')
             outcome = await this.translateUnit(live, model, { basis, signal: controller.signal, docId: task.docId,
-              promptTemplateId: task.promptTemplateId, pinned }, commit, allowPreservation)
+              promptTemplateId: settings.promptTemplateId, pinned }, commit, allowPreservation)
             if (!outcome) {
               if (this.tearingDown) return
               break
@@ -743,6 +784,18 @@ export class Tasks extends Service {
       'Translation profiles are not implemented')
     if (!['paused', 'failed'].includes(task.state)) throw new KernelError('PRECONDITION_FAILED', 'Task cannot be resumed')
     const admission = (async () => {
+      if (task.termRefresh) {
+        for (let i = task.cursor; i < task.unitIds.length; i++) this.records.refreshReplacement(task, i)
+      }
+      if (task.retrySources) {
+        const sources = new Map()
+        for (let i = task.cursor; i < task.unitIds.length; i++) {
+          if (sources.has(task.retrySources[i])) continue
+          const view = this.records.getUnit(task.unitIds[i], { targetLang: task.targetLang })
+          if (!view.draft && !view.accepted) sources.set(task.retrySources[i], this.records.retrySettings(task, i))
+        }
+        await this.checkRetryModels(task.docId, this.ctx.get('ivoraige.translationModel'), sources.values())
+      }
       const queued = await this.records.updateTask(taskId, current => {
         if (!['paused', 'failed'].includes(current.state)) throw new KernelError('CONFLICT', 'Task state changed')
         if (current.kind === 'translate') this.records.validateTaskCheckpoints(taskId)

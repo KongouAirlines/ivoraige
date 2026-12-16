@@ -2,110 +2,150 @@
 
 The Windows notification-area process is separate from the desktop application.
 It does not load Tauri, Wry, WebView2, or a hidden browser window. The process has
-one invisible Win32 message window for the notification area and Explorer restart;
-the Node launcher exits. Short-lived Node helpers query the authenticated local owner on demand.
-The tray can launch the host and workbench independently. A hidden or minimized
-workbench retains its renderer. Closing the last window normally releases it.
+one invisible Win32 message window for the notification area and Explorer restart.
+The Node source launcher exits. On initial display and refresh a native worker
+authenticates the selected publication, reads one limited summary and verifies
+the binding again. It never launches Node, a command interpreter or an Owner.
+The worker checks the registration, generation, SID, pipe PID and current process
+handle. Closing the tray cancels pending reads and waits for I/O completion.
+An optional local event and process termination can wake the worker. The event
+carries no commands or data. There is no periodic idle query.
+
+The short-lived Node action bridge shares the local controller with the CLI.
+Explicit Start opens no UI. Stop targets the displayed generation once and separately checks its
+process, store release and final cleanup receipt. Quitting the tray leaves the
+Owner running.
+
+## Packaged launcher
+
+Use `ivoraige tray --binary FILE --data-dir DIR` or the portable `ivoraige.cmd tray` with the same options.
+The executable is optional and supplied separately. Pass an absolute path to a
+matching, trusted build. See [optional Windows entries](../docs/plan/0.1.x/host-control-guide.md#optional-windows-entries).
+The HTTP MCP command sets the value shown on the menu for the displayed
+generation. Only a fresh, authenticated observation enables it. A lost response
+allows a readback but no second write. Existing clients still need authorization.
 
 ## Source build and launch
 
-On Windows, use the x64 Native Tools Command Prompt for Visual Studio (C++ tools
-and Windows SDK). From the repository root:
+On Windows x64, install Visual Studio C++20 tools and a Windows SDK with C++/WinRT. Run the
+following commands from the repository root after preparing dependencies and DSH.
 
 ```bat
-if not exist dist\tray mkdir dist\tray
-cl.exe /nologo /std:c++17 /utf-8 /EHsc /MT /W4 /DUNICODE /D_UNICODE tray\main.cpp /Fo:dist\tray\main.obj /link /SUBSYSTEM:WINDOWS /OUT:dist\tray\ivoraige-tray.exe Shell32.lib User32.lib
+npm run build
+node scripts/build-windows-host.mjs --tray
 node --test tray/bridge.test.mjs
-node scripts/tray.mjs --tray-only --no-host
+node scripts/tray.mjs --tray-only --no-host --data-dir "%LOCALAPPDATA%\ivoraige-tray-owner"
 ```
 
-First prepare the checkout with `npm ci`, `npm run setup:dsh` and `npm run build`
-(see the [source prerequisites](../README.md)). To also use the desktop, install
-Cargo and WebView2 and run these commands in the same x64 developer prompt.
+This development entry reuses the repository's Node runtime/kernel build
+prerequisites. It does not build or install the desktop app. To enable the
+desktop for Workbench and Settings, add `--desktop-binary "path to a matching
+ivoraige desktop executable"`. The native window needs WebView2 and built Web
+assets. With only Web installed the graphical launcher opens the browser.
+Use `--binary` to select an external tray. The CLI observer stays passive unless
+you request graphical startup. See [launch options and exit behavior](../docs/plan/0.1.x/host-control-guide.md#optional-windows-entries).
+
+For the interactive lifecycle check use an isolated Windows session and a private
+temporary directory. Build the tray as above. In an x64 Developer Command Prompt run
 
 ```bat
 cargo build --locked --manifest-path desktop/Cargo.toml
-node scripts/tray.mjs --desktop-binary desktop/target/debug/ivoraige-desktop.exe
-```
-
-The default working data directory is the launcher's normal user directory.
-Pass `--data-dir "absolute path"` to all entries to select a separate private
-directory. Use `--binary` to select a tray executable outside `dist/tray`.
-The source shell detects a matching desktop placed in `dist/native` or accepts
-the explicit path above. Both window types currently need `dist/web/index.html`.
-With just the built WebUI, browser launch is the default. Without either UI the
-tray offers status and host control. A managed install can add a workbench
-from its signed channel. Ordinary source checkouts have no configured feed.
-
-- Graphical startup prefers desktop when available. Choose `--desktop`, `--web`
-  or `--tray-only` for this launch. Opening either workbench needs an owner.
-- Icon-only startup starts or reuses the owner by default. Add `--no-host` to
-  avoid starting it, or `--host` to override a saved opt-out. Explicit menu
-  commands can always start the host. CLI and stdio startup are independent.
-- **启动** selects a single startup view. The host toggle appears only for
-  tray-only startup. **窗口与退出** contains the desktop behavior preferences.
-  Choices are scoped to the Windows user and canonical data path.
-  Login launch is opt-in via the user's Startup folder. A registered shortcut
-  does not guarantee Windows will run it. Remove the entry before moving a
-  checkout. Overrides on a single launch are never written to the shortcut.
-- **刷新状态** reads the current task counts and HTTP MCP state. Opening a
-  workbench or settings does not enable MCP. Turning MCP off leaves the host,
-  WebUI and external stdio callers in place.
-- **退出托盘** reveals hidden views and removes the icon. **停止后台** requests
-  window release before a generation-bound host shutdown and retains the tray.
-  **退出 ivoraige** also exits the tray after confirmed registry release.
-  **退出时仅关闭桌面** changes that last command to leave tray and host running.
-  The tray does not terminate processes or close browser tabs.
-
-## Managed application updates
-
-An installation can provide `desktop-channel.json` beside its base
-`package.json`. Set `manifest` to a fixed HTTPS URL and `publicKey` to the PEM
-encoding of a trusted Ed25519 SPKI key. Provision this file with the trusted
-bootstrap. Never take the key from a download, an imported store or a browser.
-A normal checkout has no channel. No official package is published by this PR.
-
-The **更新** menu and paired workbench share preferences. Reminders default on.
-Automatic download, next-start installation and Windows notifications default
-off. A manual install queues a verified package for the next safe cold start.
-Finish active tasks and quit the application before reopening it. Starting
-a second window, refreshing the browser or leaving the host running cannot
-activate the update. The bootstrap, tray executable and Node runtime stay in
-place. The selected application directory includes the host and chosen UI.
-
-For a controlled release, assemble a clean app directory with the matching
-package files, production dependencies, src, plugins, built dist, and license
-files. A desktop bundle additionally needs the matching native binary in
-`dist/native` and the desktop scripts. In an isolated signing environment, set
-`IVORAIGE_RELEASE_KEY_FILE` to an Ed25519 private key file outside that tree.
-Use only variants supported by the assembled application.
-
-```text
-node scripts/build-managed-update.mjs APP NEW_OUTPUT_DIR core web desktop
-```
-
-Review the generated archives before distributing them. The builder writes
-versioned tarballs and a signed `current.json` envelope valid for 30 days.
-The envelope holds a base64 payload and its base64 Ed25519 signature. Publish
-the assets alongside the manifest on the same origin, without redirects.
-Renew the signed metadata before expiry. The build command never uploads.
-
-After a source build, `node test/native/managed-update.mjs` exercises packaging,
-signature checks, deferred activation and startup of the resulting WebUI
-in a disposable directory. See the [scope and evidence](../docs/plan/0.1.x/evidence/managed-update-0.1.x.md).
-
-## Opt-in acceptance
-
-Run in a disposable interactive Windows session with a private temp directory.
-Build the debug desktop and tray as above. The test driver is a separate tool
-that operates the native popup of the fixture PID. The test uses an isolated
-WebView2 profile with a local debugging port and a loopback model fixture.
-
-```bat
 cl.exe /nologo /std:c++17 /utf-8 /EHsc /MT /W4 /DUNICODE /D_UNICODE test\native\tray-driver.cpp /Fo:dist\tray\driver.obj /link /OUT:dist\tray\driver.exe User32.lib
 node test/native/tray-lifecycle-windows.mjs
 ```
 
-The smaller `node scripts/tray.mjs --smoke --data-dir "<fresh directory>"`
-checks just icon registration/removal. [Results and gaps](../docs/plan/0.1.x/evidence/tray-lifecycle-0.1.x.md)
-separate observed process release from expected behavior on other platforms.
+The test opens the fixture's menu, holds one loopback translation, checks the
+running count across close and reopen, then exercises the exit choices.
+It uses a private WebView2 profile and removes its own preference key.
+
+`node scripts/tray.mjs --smoke --data-dir "<fresh isolated directory>"` waits for
+`Shell_NotifyIconW(NIM_ADD)`, deletes the icon and checks the native exit code. It
+does not start or query an Owner. Failure on a session without an accessible
+Explorer notification area is not a pass. This is only icon registration/removal,
+not a test of menus, independent install, desktop focus or shutdown.
+
+## Inspect and verify
+
+Run `dist\tray\ivoraige-tray.exe --probe-status "C:\absolute\data"` with
+captured stdout to use the same query without an icon. An absent, temporary
+or unknown result has no extra fields. A ready line gives generation, HTTP MCP
+flag, running count, queued count and PID. The MCP flag is 0 or 1 for disabled
+or enabled, -1 for unknown, -2 for unavailable and -3 for changing. A count
+of -1 means unknown. This diagnostic cannot issue any control action.
+
+On the development machine, `node scripts/build-windows-probe.mjs` builds the
+tray and the test-only monitors. `node --import ./test/fixtures/host-test-env.mjs --test test/host-tray-windows.test.mjs`
+checks the cumulative process count for each probe with a Windows Job Object.
+On an interactive Windows desktop, `node test/native/tray-resident-windows.mjs`
+verifies repeated refreshes in the same process, coalesced notifications, owner
+handoff and quitting during a pending read. The monitor closes only the window
+it started. `node test/native/tray-actions-windows.mjs` builds a separate test driver
+that runs the production observer, choice validation and action bridge against
+an isolated owner without sending desktop input. `node test/native/tray-observation-windows.mjs` records cold and
+resident timings. See the [measurement record](../docs/plan/0.1.x/evidence/tray-observer-0.1.x.md)
+for the tested scope. Ship only the matching tray executable with an installation
+that supports the direct summary. Existing owners without the extension can be
+controlled through their matching CLI.
+
+## Reading the Windows tray
+
+Hover or open the menu to check the most recent observation time. When Windows
+sends a popup notification and the observation is over five seconds old, the
+tray requests a new summary. **刷新状态** requests one explicitly. Counts refer
+to the selected data directory. A missing count stays unknown. The tray never
+asks for the task list or displays document names.
+
+| Observation | Icon and actions |
+| --- | --- |
+| No owner | Plain mark. **启动后台** starts without a view. Workbench and Settings appear only with a suitable installation. |
+| Temporary CLI registration | Clock. Explicit Start lets the writer lock decide. No owner counts, Stop or HTTP MCP switch. |
+| Ready | Plain when idle, clock when queued, running or changing services. The HTTP MCP switch targets the observed generation. Unavailable entries are omitted. |
+| Starting or shutting down | Clock. Wait for the transition or refresh. |
+| Unverified or failed | Red diamond. Refresh to check. Owner controls require an authenticated generation. |
+
+**退出托盘** leaves the owner running. **停止后台** asks for confirmation.
+The startup submenu and exit choices follow the same preferences as Settings.
+
+## Interactive status check
+
+Build the test driver as above. In a private interactive session run from the
+repository root, with the built Web assets for the view-enabled cases.
+
+```bat
+node scripts/build-windows-probe.mjs
+node test/native/tray-status-windows.mjs
+dist\tray\driver.exe samples dist\tray\samples.png
+```
+
+The test first checks a separate layout without UI assets, including a Job
+Object count across a refresh. It removes its own test icon and sends
+`TaskbarCreated` twice to the fixture window. It then checks task changes,
+HTTP MCP and a temporary registration. To capture the actual popup at selected
+screen coordinates, append space-separated `x,y` pairs to the Node command.
+The sample sheet uses the production renderer offscreen. See the
+[Windows evidence and remaining checks](../docs/plan/0.1.x/evidence/tray-status-0.1.x.md)
+for actual capture sizes, Explorer recovery scope and other platforms.
+
+## Managed application updates
+
+The Windows preview uses a trusted `desktop-channel.json` beside the base
+`package.json`. It supplies a fixed HTTPS manifest URL and an Ed25519 SPKI
+public key in PEM format. Supply the trust anchor separately from the media.
+No default channel is configured. Ordinary refresh continues to use the native
+observer, including when there is no channel.
+
+Build the tray and portable application, then run
+`node test/native/managed-install.mjs` in a private Windows test directory.
+The test constructs a local kit using temporary keys and production dependencies.
+The source setup command takes `setup MEDIA TRUSTED_CONFIG DESTINATION user|machine core|web|desktop [DATA_DIR]`
+after `node src/managed-install.mjs`. Use a new destination. Machine scope
+requires an authorized Program Files parent and uses per-account data.
+No elevation helper is included.
+
+The installed `ivoraige.cmd` opens the tray. Use `status` to inspect the selection,
+`web MEDIA`, `desktop MEDIA` or `core MEDIA` to stage a signed offline selection,
+or `check`, `download`, `install` for the configured online channel.
+Activation waits for a safe graphical cold start. Exit all windows, the tray
+and host before using the local `rollback` command. It switches the program
+pointer only. Verify data compatibility before reverting. The runtime and
+tray remain fixed in this preview. See the [Windows evidence](../docs/plan/0.1.x/evidence/managed-update-0.1.x.md).

@@ -14,7 +14,7 @@ async function windowsAcl(path, { createFile = false, createDirectory = false, d
     const result = await windowsFsOperation(operation, path)
     if (result === 'EEXIST' && createFile)
       throw Object.assign(new Error('Private file already exists'), { code: 'EEXIST' })
-    if (result !== 'ok') throw new Error('Windows ACL worker returned an unexpected result')
+    if (result !== 'ok') throw new Error('Unexpected Windows file operation result')
   } catch (error) {
     if (error.code === 'EEXIST') throw error
     throw denied(error)

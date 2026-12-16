@@ -2,13 +2,14 @@
 // No upload, registry access, signing key generation or release publication.
 import { createHash, sign } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as tar from 'tar'
+import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import semver from 'semver'
 
-export async function buildManagedUpdate({ app, output, variants, privateKey, expires }) {
+export async function buildManagedUpdate({ app, output, variants, privateKey, expires, bootstrap }) {
   const pkg = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'))
   const version = pkg.version
   if (pkg.name !== 'ivoraige' || !semver.valid(version) || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version) ||
@@ -19,11 +20,10 @@ export async function buildManagedUpdate({ app, output, variants, privateKey, ex
   for (const variant of new Set(variants)) {
     const file = ['ivoraige', version, process.platform, process.arch, variant].join('-') + '.tgz'
     const path = join(output, file)
-    const sources = ['package.json', 'package-lock.json', 'node_modules', 'src', 'plugins', 'dist/dsh.mjs',
+    const sources = ['package.json', 'package-lock.json', 'node_modules', 'src', ...hostNativeFiles(), ...shellLauncherFiles(), 'dist/dsh.mjs',
       'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', 'LICENSE', 'COPYING', 'COPYING.LESSER']
     if (variant !== 'core') sources.push('dist/web')
-    if (variant === 'desktop') sources.push('dist/native/ivoraige-desktop.exe',
-      'scripts/desktop.mjs', 'scripts/desktop-owner.mjs', 'scripts/shell-domain.mjs')
+    if (variant === 'desktop') sources.push('dist/native/ivoraige-desktop.exe')
     const seen = new Set()
     await tar.c({ file: path, cwd: app, gzip: true, portable: true, strict: true,
       filter(name, stat) {
@@ -40,6 +40,21 @@ export async function buildManagedUpdate({ app, output, variants, privateKey, ex
     const hash = createHash('sha256')
     for await (const chunk of createReadStream(path)) hash.update(chunk)
     manifest.assets[variant] = { file, bytes, sha256: hash.digest('hex') }
+  }
+  if (bootstrap) {
+    // Separate signed local media. The network updater never accepts this
+    // timeless envelope as an online release.
+    const assets = { ...manifest.assets }
+    for (const file of ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe']) {
+      const destination = join(output, file)
+      await copyFile(join(bootstrap, file), destination)
+      const content = await readFile(destination)
+      assets[file] = { file, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') }
+    }
+    const local = Buffer.from(JSON.stringify({ ...manifest, expires: undefined, offline: true, assets }))
+    await writeFile(join(output, 'offline.json'), JSON.stringify({
+      payload: local.toString('base64'), signature: sign(null, local, privateKey).toString('base64'),
+    }), { flag: 'wx' })
   }
   const payload = Buffer.from(JSON.stringify(manifest))
   const envelope = { payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') }

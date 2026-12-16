@@ -14,7 +14,9 @@ function capabilityHandlers(ctx, ops) {
       const components = parser?.componentStatus() ?? {}
       return { features: [
         ...(hasRecords ? ['documents', 'workbench', 'current-translation'] : []),
-        ...(hasRecords && hasTasks ? ['draft-segment-retry'] : []),
+        ...(hasRecords && hasTasks ? ['draft-segment-retry', 'draft-batch-retry'] : []),
+        ...(hasRecords && hasTasks ? ['document-context'] : []),
+        ...(hasRecords && hasTasks && ctx.get('ivoraige.projectTerms') ? ['document-term-refresh'] : []),
         ...(hasRecords ? ['projects'] : []),
         ...(hasTasks ? ['tasks'] : []),
         ...(hasTasks && typeof ctx.get('ivoraige.translationModel')?.selectReference === 'function'

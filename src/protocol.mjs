@@ -1,10 +1,9 @@
-import { reportFailure } from './diagnostics.mjs'
 import { z } from '../dist/dsh.mjs'
 import { MAX_TRANSLATION_TIMEOUT_MS } from './request-timeout.mjs'
 import { translationLanguages } from './translation-languages.mjs'
-import { ERROR_STATUSES, KernelError } from './errors.mjs'
+import { KernelError } from './errors.mjs'
 
-export const API_VERSION = '2.0'
+export { API_VERSION, serialize, errorEnvelope } from './protocol-envelope.mjs'
 export const canonicalInputFormats = formats => [...new Set(formats.map(format => format === 'markdown' ? 'md' : format))]
 const id = z.string().min(1)
 const lang = z.string().regex(/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/).refine(value => value !== 'auto')
@@ -53,12 +52,21 @@ export const parameters = {
   unaccept: shape({ ...unit, expectedAcceptedRevisionId: lock }),
   translate: shape({ ...document, targetLang: lang, mode: z.enum(['fast', 'careful', 'direct']).default('fast'),
     unitIds: z.array(id).optional(), promptTemplateId: id.optional(), retryFailedFrom: id.optional(),
-    fillMissing: z.literal(true).optional(),
+    fillMissing: z.literal(true).optional(), retryFailedTaskIds: z.array(id).min(2).optional(),
+    documentContext: z.literal(true).optional(), termPreviewKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     modelRef: modelReference.optional(),
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() })
     .refine(p => !p.fillMissing || p.mode === 'careful' && (p.unitIds === undefined ||
-      !!p.retryFailedFrom && p.unitIds.length > 0 && new Set(p.unitIds).size === p.unitIds.length),
-      { message: 'Only a draft retry can select a nonempty set of failed segments' }),
+      (p.retryFailedFrom || p.retryFailedTaskIds) && p.unitIds.length > 0 && new Set(p.unitIds).size === p.unitIds.length),
+      { message: 'Only a draft retry can select a nonempty set of failed segments' })
+    .refine(p => !p.documentContext || p.fillMissing && !p.retryFailedTaskIds && !p.retryFailedFrom,
+      { message: 'Document context requires a fresh project draft' })
+    .refine(p => !p.termPreviewKey || p.mode === 'careful' && !p.fillMissing && !p.unitIds &&
+      !p.retryFailedTaskIds && !p.retryFailedFrom && !p.promptTemplateId,
+      { message: 'Term refresh requires the previewed draft selection' })
+    .refine(p => !p.retryFailedTaskIds || p.fillMissing && !p.retryFailedFrom &&
+      new Set(p.retryFailedTaskIds).size === p.retryFailedTaskIds.length && !p.promptTemplateId && !p.modelRef && !p.timeoutMs,
+      { message: 'Batch retry requires distinct draft tasks and no overrides' }),
   ordinaryCandidate: shape({ ...document, ...unit, baseRevisionId: lock,
     mode: z.enum(['word', 'sentence']), draftText: z.string().min(1).max(32000),
     start: z.number().int().nonnegative(), end: z.number().int().positive(),
@@ -169,6 +177,7 @@ export const results = {
     targetLang: lang.optional(), outputFormats: z.array(z.string()).optional(),
     coverage: directCoverage.extend({ missing: segmentCount, outdated: segmentCount }).optional(),
     retryGroups: z.array(shape({ taskId: id, count: segmentCount })).optional(),
+    canSetContext: z.boolean().optional(),
     firstOutdatedUnitId: id.optional(), firstFailureCursor: id.optional(), nextFailureCursor: id.optional(), previousCursor: id.optional(),
   }), getUnit: result({ unit: z.object({ id }).passthrough(),
     directSuggestion: shape({ translationTaskId: id, text: z.string() }).optional() }), listRevisions: pageResult,
@@ -210,18 +219,6 @@ export function validate(name, value) {
   })
   return result.data
 }
-export const serialize = value => JSON.stringify(value)
-export function errorEnvelope(error) {
-  const code = error instanceof KernelError && Object.hasOwn(ERROR_STATUSES, error.code) ? error.code : 'INTERNAL'
-  const canceled = error?.details?.canceled === true
-  const traceId = code === 'INTERNAL' ? reportFailure(error) : undefined
-  const details = traceId ? { traceId, ...(canceled ? { canceled: true } : {}) } : error?.details ?? {}
-  const status = ERROR_STATUSES[code]
-  return { status, body: { apiVersion: API_VERSION, error: { code,
-    message: code === 'INTERNAL' ? 'Internal operation failed' : error.message, details } },
-    exitCode: details.canceled ? 5 : status < 404 ? 2 : status < 500 || status === 503 ? 3 : 4 }
-}
-
 export const pageCursor = offset => Buffer.from(JSON.stringify({ offset })).toString('base64url')
 
 export function paginate(items, { cursor, limit = 100 }) {
@@ -239,6 +236,8 @@ export function paginate(items, { cursor, limit = 100 }) {
 }
 
 export function taskView(task) {
-  const { mode, unitIds, checkpoints, profileId, outputs, preparedDocId, ...view } = task
-  return mode === 'direct' || task.fillMissing ? { ...view, mode } : view
+  const { mode, unitIds, checkpoints, retrySources, termRefresh, profileId, outputs, preparedDocId, ...view } = task
+  if (termRefresh) view.termRefresh = true
+  if (retrySources) view.batchRetry = true
+  return mode === 'direct' || task.fillMissing || termRefresh ? { ...view, mode } : view
 }

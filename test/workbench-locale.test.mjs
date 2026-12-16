@@ -55,6 +55,8 @@ function openWindow(app, path, languages) {
       const operation = scoped[2] === 'documents' ? 'listProjectDocuments' :
         scoped[2] === 'tasks' ? 'listProjectTasks' : 'getProject'
       result = await app.operations.invoke(operation, { ...input, projectId: decodeURIComponent(scoped[1]) })
+    } else if (path === '/desktop-preferences' && method === 'GET') {
+      result = { preferences: null }
     } else if (path === '/state') {
       const session = app.events.getSession(input.subscriptionId)
       result = session.snapshot()
@@ -86,7 +88,7 @@ test('two workbench windows adopt the committed locale and retain the open edito
   const pending = await app.records.createTranslationTask(document.id, { mode: 'fast', targetLang: 'ja' })
   const main = open('#/translate', ['ja-JP', 'en-US'])
   const settings = open('?view=desktop-settings#/settings/general', ['zh-CN'])
-  const chooser = page => page.document.querySelector('.settings-preference-page select:not([disabled])')
+  const chooser = page => page.document.querySelector('.settings-preference-page select:not([disabled]):has(option[value="zh"])')
   await until(() => chooser(settings) && main.document.querySelector('#ordinary-source:not([disabled])'), 'settings and editor load')
   assert.equal(main.document.documentElement.lang, 'en')
   assert.equal(settings.document.documentElement.lang, 'zh-CN')
@@ -100,11 +102,52 @@ test('two workbench windows adopt the committed locale and retain the open edito
     select.value = value
     select.dispatchEvent(new page.window.Event('change', { bubbles: true }))
   }
-  await choose(settings, 'zh')
+  const firstLocaleWrite = Promise.withResolvers()
+  const fetchSettings = settings.window.fetch
+  settings.window.fetch = async (url, options) => {
+    if (url === '/api/settings/locale' && options?.method === 'PATCH') await firstLocaleWrite.promise
+    return fetchSettings(url, options)
+  }
+  const mayUnload = () => settings.window.dispatchEvent(new settings.window.Event('beforeunload', { cancelable: true }))
+  const navigate = () => settings.window.dispatchEvent(new settings.window.CustomEvent('ivoraige:navigate', { detail: '/settings/appearance' }))
+  try {
+    await choose(settings, 'zh')
+    await until(() => settings.document.querySelector('.settings-preference-page select:disabled'), 'locale write did not start')
+    assert.equal(mayUnload(), false, 'the pending locale must block browser close')
+    navigate()
+    await new Promise(setImmediate)
+    assert.equal(settings.window.location.hash, '#/settings/general')
+    assert.equal(settings.document.querySelector('.settings-confirm'), null)
+  } finally { firstLocaleWrite.resolve() }
   await until(() => main.document.documentElement.lang === 'zh-CN', 'owner event reaches the main window')
+  await until(() => chooser(settings) && mayUnload(), 'completed locale write still blocks closing')
+  navigate()
+  await until(() => settings.window.location.hash === '#/settings/appearance', 'completed locale write still blocks navigation')
+  settings.window.dispatchEvent(new settings.window.CustomEvent('ivoraige:navigate', { detail: '/settings/general' }))
+  settings.window.fetch = fetchSettings
   assert.ok(main.document.querySelector('.workspace-nav [aria-label="项目"]'))
+
+  const leavePrompts = []
+  let discard = false
+  main.window.confirm = message => { leavePrompts.push(message); return discard }
+  const html = main.document.documentElement
+  const nativeLang = Object.getOwnPropertyDescriptor(main.window.HTMLElement.prototype, 'lang')
+  const projectsLink = () => main.document.querySelector('.workspace-nav a[href="#/projects"]')
+  // Click as soon as the English layout commits, before passive effects run.
+  Object.defineProperty(html, 'lang', {
+    configurable: true,
+    get() { return nativeLang.get.call(this) },
+    set(value) {
+      nativeLang.set.call(this, value)
+      if (value !== 'en') return
+      delete this.lang
+      projectsLink()?.click()
+    },
+  })
   await choose(settings, 'en')
   await until(() => settings.document.title === 'ivoraige Settings' && main.document.documentElement.lang === 'en', 'English in both windows')
+  assert.deepEqual(leavePrompts, ['Discard unsaved text and leave?'])
+  assert.equal(main.window.location.hash, '#/translate')
   assert.ok(main.document.querySelector('.workspace-nav [aria-label="Projects"]'))
   assert.equal(main.document.querySelector('#ordinary-source'), editor)
   assert.equal(editor.value, '未保存 Δ draft')
@@ -116,17 +159,8 @@ test('two workbench windows adopt the committed locale and retain the open edito
   assert.deepEqual([...main.calls, ...settings.calls].filter(call => call.method !== 'GET'),
     [{ path: '/settings/locale', method: 'PATCH' }, { path: '/settings/locale', method: 'PATCH' }])
 
-  const destination = main.document.querySelector('.workspace-nav a[href="#/projects"]')
+  const destination = projectsLink()
   assert.ok(destination, 'workspace destination is linked')
-  const leavePrompts = []
-  let discard = false
-  main.window.confirm = message => { leavePrompts.push(message); return discard }
-  destination.click()
-  await until(() => leavePrompts.length === 1, 'leaving a dirty editor prompts')
-  assert.equal(main.window.location.hash, '#/translate')
-  assert.equal(main.document.querySelector('#ordinary-source'), editor)
-  assert.equal(editor.value, '未保存 Δ draft')
-
   discard = true
   destination.click()
   await until(() => main.window.location.hash === '#/projects', 'confirmed navigation leaves the editor')

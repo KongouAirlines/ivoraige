@@ -1,3 +1,4 @@
+import { preferenceCommand } from './desktop-preferences.mjs'
 import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
@@ -253,15 +254,25 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     available: Boolean(app.mcp), enabled: Boolean(mcpEndpoint), busy: mcpChanging,
     address: mcpEndpoint ? actualOrigin + '/mcp' : null,
   } })
-  async function setMcpEnabled(enabled) {
-    if (!app.mcp) throw new KernelError('COMPONENT_MISSING', 'This owner has no MCP plugin')
-    if (mcpChanging) throw new KernelError('CONFLICT', 'MCP is already changing state')
+  async function setMcpEnabled(enabled, signal) {
+    function assertChangeAllowed() {
+      if (closing) throw new KernelError('PRECONDITION_FAILED', 'HTTP entry is closing', { reason: 'entry-not-ready' })
+      if (signal?.aborted) throw new KernelError('CONFLICT', 'Entry request was cancelled', { reason: 'request-cancelled' })
+      app.host?.control.assertAcceptingBusiness()
+    }
+    assertChangeAllowed()
+    if (!app.mcp) throw new KernelError('COMPONENT_MISSING', 'This owner has no MCP plugin', { reason: 'entry-unavailable' })
+    if (mcpChanging) throw new KernelError('CONFLICT', 'MCP is already changing state', { reason: 'entry-busy' })
     if (enabled === Boolean(mcpEndpoint)) return
+    // Both authenticated entry points share the same admission and mutation.
+    // Once endpoint cleanup starts it must finish even if its caller leaves.
+    const release = app.host?.control.beginAdmission()
     mcpChanging = true
     try {
+      app.host?.signalEntryChange?.()
       if (enabled) {
         const { createMcpHttp } = await import('./mcp.mjs')
-        if (closing) throw new KernelError('PRECONDITION_FAILED', 'HTTP entry is closing')
+        assertChangeAllowed()
         mcpEndpoint = createMcpHttp(app)
       } else {
         // Refuse new MCP requests while the old transport closes; WebUI stays online.
@@ -269,7 +280,11 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         mcpEndpoint = undefined
         await previous.close()
       }
-    } finally { mcpChanging = false }
+    } finally {
+      mcpChanging = false
+      release?.()
+      app.host?.signalEntryChange?.()
+    }
   }
   const activeEvents = new Set()
   const controllers = new Set()
@@ -339,8 +354,10 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
       if (app.host && pathname === '/api/host-control' && req.method === 'POST') {
         const request = validateHostRequest(await readBody(req))
         if (!['state', 'drain', 'exit', 'operation'].includes(request.action) ||
-          Object.hasOwn(request, 'capability')) throw new KernelError('INVALID_ARGUMENT', 'Invalid host control action',
-          { reason: 'invalid-request' })
+          Object.hasOwn(request, 'capability') || Object.hasOwn(request, 'expectedProcess')) {
+          throw new KernelError('INVALID_ARGUMENT', 'Invalid host control action',
+            { reason: 'invalid-request' })
+        }
         if (request.expectedGeneration !== app.host.generation) throw new KernelError('CONFLICT',
           'Host generation changed', { reason: 'stale-generation' })
         const result = await app.host.handleControl(request.action, { ...request.params,
@@ -348,6 +365,13 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         const key = request.action === 'state' ? 'state' : request.action === 'operation' ? 'operation' : null
         send(res, 200, { apiVersion: '2.0', interfaceVersion: 'HostControl@1', minor: 0,
           requestId: request.requestId, ...(key ? { [key]: result } : result) })
+        return
+      }
+      if (app.host && pathname === '/api/desktop-preferences' && ['GET', 'POST'].includes(req.method)) {
+        const command = req.method === 'POST' ? preferenceCommand(await readBody(req)) : undefined
+        const preferences = await app.host.desktopPreferences?.(command)
+        if (command && !preferences) throw new KernelError('COMPONENT_MISSING', 'No active tray')
+        send(res, 200, { preferences: preferences ?? null })
         return
       }
       if (app.host && pathname === '/api/desktop-updates') {
@@ -372,7 +396,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         const body = await readBody(req)
         if (Object.keys(body).length !== 1 || typeof body.enabled !== 'boolean')
           throw new KernelError('INVALID_ARGUMENT', 'MCP entry requires a Boolean enabled value')
-        await setMcpEnabled(body.enabled)
+        await setMcpEnabled(body.enabled, signal)
         send(res, 200, entryStatus()); return
       }
       if (pathname === '/mcp') {
@@ -495,7 +519,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
   }
   const address = server.address()
   const actualOrigin = `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`
-  try { if (app.host) app.host.bindHttp(actualOrigin, { entryStatus, setMcpEnabled }) }
+  try { if (app.host) app.host.bindHttp(actualOrigin, { entryStatus: () => closing ? null : entryStatus(), setMcpEnabled }) }
   catch (error) {
     await new Promise(resolveClose => server.close(() => resolveClose()))
     await mcpEndpoint?.close()
@@ -506,6 +530,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     close: () => {
       if (closePromise) return closePromise
       closing = true
+      app.host?.signalTray?.()
       closePromise = (async () => {
       let failure
       const stopped = new Promise((resolveClose, rejectClose) => server.close(error => error ? rejectClose(error) : resolveClose()))

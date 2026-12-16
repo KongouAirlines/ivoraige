@@ -3,6 +3,7 @@ import { createServer, createConnection } from 'node:net'
 import { chmod, lstat, readFile, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
+import { hostErrorDetails } from './host-error-details.mjs'
 import { ERROR_STATUSES, KernelError } from './errors.mjs'
 import { assertPrivateDirectory, assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
 
@@ -14,6 +15,7 @@ import { acquireRegistryLockBounded } from './host-domain.mjs'
 export const HOST_INTERFACE_VERSION = 'HostControl@1'
 export const HOST_INTERFACE_MINOR = 0
 const MAX_FRAME = 1024 * 1024
+const MAX_FAILURE_DETAILS = MAX_FRAME - 256 // Fixed error envelope and terminating LF.
 // Bound an entire business result independently of the one-megabyte wire frame.
 const MAX_RESPONSE = 32 * 1024 * 1024
 const TRANSFER_CHUNK = 512 * 1024
@@ -21,21 +23,31 @@ const TRANSFER_CHUNK = 512 * 1024
 const TRANSFER_TIMEOUT_MS = 30_000
 const MAX_CONNECTIONS = 64
 const MAX_BUSINESS_CONNECTIONS = 56
-// The native Windows broker may need its existing 20-second cold start before
-// the pipe can connect; its own connect deadline is 25 seconds.
-const CONNECT_TIMEOUT_MS = process.platform === 'win32' ? 25_000 : 5000
+const CONNECT_TIMEOUT_MS = 5000
 const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/)
 const shape = fields => z.object(fields).strict()
 const empty = shape({})
+const count = z.number().int().min(0).max(0x7fffffff).nullable()
+const summaryShape = shape({
+  dataDomainRef: id, registrationId: id, generation: id, requestId: id,
+  lifetime: z.literal('resident'), storeOwnership: z.literal('held'),
+  ownerPid: z.number().int().min(1).max(0x7fffffff),
+  status: z.enum(['starting', 'ready', 'draining', 'stopping', 'failed']),
+  mcp: shape({ available: z.boolean(), enabled: z.boolean(), busy: z.boolean() }).nullable(),
+  running: count, queued: count,
+}).refine(value => value.status === 'ready' ||
+  value.mcp === null && value.running === null && value.queued === null)
+const shellMcpInput = shape({ enabled: z.boolean() })
+const shellMcpReply = shape({ generation: id, requestId: id, enabled: z.boolean() })
 const actions = {
+  shellMcp: shape({ dataDomainRef: id, registrationId: id, enabled: z.boolean() }),
+  summary: shape({ dataDomainRef: id, registrationId: id }),
   state: empty,
   drain: shape({ budgetMs: z.number().int().min(1).max(120_000) }),
   exit: shape({ budgetMs: z.number().int().min(1).max(120_000) }),
   operation: shape({ operationId: id }),
   ownerBootstrap: empty,
   transportInfo: empty,
-  shellStatus: empty,
-  shellMcp: shape({ enabled: z.boolean() }),
   prepareForceExit: shape({ operationId: id }),
   forceExit: shape({ operationId: id, challengeId: id, acknowledgeUnknownOutcome: z.literal(true) }),
   business: shape({ method: id, input: z.unknown() }),
@@ -45,7 +57,10 @@ const actions = {
 }
 const requestShape = shape({ interfaceVersion: z.string(), minor: z.number().int(), requestId: id,
   action: z.string(), expectedGeneration: id, params: z.unknown(), capability: z.string().min(1).optional(),
-  acceptTransfer: z.literal('base64-json').optional() })
+  expectedProcess: id.optional(), acceptTransfer: z.literal('base64-json').optional() })
+const exitAcceptance = shape({ accepted: z.literal(true), generation: id, operationId: id, requestId: id })
+const finalization = shape({ type: z.literal('host.finalized'), dataDomainRef: id, generation: id,
+  operationId: id, requestId: id, storeOwnership: z.literal('released') })
 const attachShape = shape({ interfaceVersion: z.string(), minor: z.number().int(), requestId: id,
   action: z.literal('attach'), params: shape({ dataDomainRef: id, requiredLifetime: z.enum(['resident', 'ephemeral']) }),
   capability: z.string().min(1).optional() })
@@ -88,6 +103,17 @@ async function readRecord(directory, dataDomainRef) {
   }
 }
 
+// An activation must stop for any publication, including a stale, malformed
+// or temporary one. Only a missing entry in the verified registry qualifies.
+export async function assertHostUnpublished(directory, dataDomainRef) {
+  try { await lstat(recordPath(directory, dataDomainRef)) }
+  catch (error) {
+    if (error.code === 'ENOENT') return
+    throw fail('CONFLICT', 'owner-unreachable')
+  }
+  throw fail('CONFLICT', 'maintenance-owner-published')
+}
+
 async function writeRecord(directory, record) {
   await assertPrivateDirectory(directory)
   const lease = await acquireRegistryLockBounded(directory)
@@ -117,15 +143,11 @@ async function removeOwnedRecord(directory, record) {
   finally { lease.release() }
 }
 
-export function formatHostFailure(error) {
+export function formatHostFailure(error, request) {
   const code = error instanceof KernelError && Object.hasOwn(ERROR_STATUSES, error.code) ? error.code : 'INTERNAL'
-  const reason = code !== 'INTERNAL' && id.safeParse(error.details?.reason).success
-    ? error.details.reason : 'internal-error'
-  // Never return raw exception text or a received frame; either could contain
-  // a browser bootstrap credential or business secret.
-  return { ok: false, apiVersion: '2.0', error: { code, message: 'Host control request failed',
-    details: { reason, ...(reason === 'interface-version-unsupported'
-      ? { supportedMinors: [HOST_INTERFACE_MINOR] } : {}) } } }
+  const details = hostErrorDetails(code, code === 'INTERNAL' ? undefined : error.details, request, MAX_FAILURE_DETAILS)
+  if (details.reason === 'interface-version-unsupported') details.supportedMinors = [HOST_INTERFACE_MINOR]
+  return { ok: false, apiVersion: '2.0', error: { code, message: 'Host control request failed', details } }
 }
 
 function equalSecret(a, b) {
@@ -135,22 +157,30 @@ function equalSecret(a, b) {
 }
 
 function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreachable', invalidFrameReason = 'invalid-request', socketErrorReason, signal,
-  allowTransfer = false } = {}) {
+  allowTransfer = false, checkAcceptance } = {}) {
   return new Promise((resolveFrame, reject) => {
-    let buffered = Buffer.alloc(0), transfer, received = 0
+    let buffered = Buffer.alloc(0), transfer, received = 0, accepted, receipt
     const chunks = []
     const timer = timeoutMs === undefined ? undefined : setTimeout(() => socket.destroy(fail('CONFLICT', timeoutReason)), timeoutMs)
-    const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); socket.off('data', data); socket.off('error', error); socket.off('end', end); socket.off('close', end) }
-    const rejectFrame = cause => { cleanup(); reject(cause) }
-    // Native broker failures are KernelErrors, not necessarily network errno.
+    const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); socket.off('data', data); socket.off('error', error); socket.off('end', end); socket.off('close', closed) }
+    // Exit is the only action with two replies on one authenticated stream.
+    // Losing the receipt cannot undo a verified acceptance.
+    const rejectFrame = cause => { cleanup(); if (accepted) resolveFrame(accepted); else reject(cause) }
+    // Native transport failures are KernelErrors, not necessarily network errno.
     // Once waiting for a reply, any local transport failure leaves delivery
     // uncertain. Keep received failure frames and local input errors separate.
     const error = cause => rejectFrame(socketErrorReason
       ? fail('CONFLICT', signal?.aborted ? 'request-cancelled' : socketErrorReason) : cause)
-    const end = () => error(fail('CONFLICT', timeoutReason))
+    const closed = () => error(fail('CONFLICT', timeoutReason))
+    const end = () => {
+      if (!accepted || receipt === undefined) return closed()
+      cleanup()
+      resolveFrame({ ok: true, result: { ...accepted.result, receipt } })
+    }
     const abort = () => socket.destroy(fail('CONFLICT', 'request-cancelled'))
     const invalidFrame = () => fail(invalidFrameReason === 'invalid-request' ? 'INVALID_ARGUMENT' : 'CONFLICT', invalidFrameReason)
     const data = chunk => {
+      if (receipt !== undefined) { rejectFrame(invalidFrame()); return }
       buffered = Buffer.concat([buffered, chunk])
       while (true) {
         const newline = buffered.indexOf(10)
@@ -163,6 +193,20 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
         try { parsed = JSON.parse(buffered.subarray(0, newline).toString('utf8')) }
         catch { rejectFrame(invalidFrame()); return }
         buffered = buffered.subarray(newline + 1)
+        if (accepted) {
+          if (buffered.length) { rejectFrame(invalidFrame()); return }
+          // Do not let packet boundaries decide whether trailing data is
+          // accepted. Require an orderly EOF within the existing deadline.
+          receipt = parsed
+          return
+        }
+        if (checkAcceptance && parsed?.ok === true) {
+          if (Object.keys(parsed).length !== 2 || !Object.hasOwn(parsed, 'result') || !checkAcceptance(parsed.result)) {
+            rejectFrame(invalidFrame()); return
+          }
+          accepted = parsed
+          continue // The receipt may share a read or arrive in a later read.
+        }
         if (!transfer) {
           if (allowTransfer && parsed?.ok === true && parsed.transfer) {
             const info = parsed.transfer
@@ -175,7 +219,10 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
             transfer = info
             continue
           }
-          if (buffered.length) { rejectFrame(invalidFrame()); return }
+          // A legacy exit client consumes only its first reply.
+          if (buffered.length && !(payload?.action === 'exit' && parsed?.ok && parsed.result?.accepted === true)) {
+            rejectFrame(invalidFrame()); return
+          }
           cleanup(); resolveFrame(parsed); return
         }
         const expected = Math.min(TRANSFER_CHUNK, transfer.bytes - received)
@@ -196,7 +243,7 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
         }
       }
     }
-    socket.on('data', data).once('error', error).once('end', end).once('close', end)
+    socket.on('data', data).once('error', error).once('end', end).once('close', closed)
     signal?.addEventListener('abort', abort, { once: true })
     if (signal?.aborted) { abort(); return }
     if (payload !== undefined) {
@@ -222,49 +269,40 @@ async function sendFrame(socket, frame, { allowTransfer = false } = {}) {
     if (frame.ok === true && frame.result === undefined) throw new Error('Missing result')
     bytes = Buffer.from(`${JSON.stringify(frame)}\n`)
   } catch { throw fail('CONFLICT', 'outcome-unknown') }
-  if (bytes.length > MAX_FRAME) {
-    if (!allowTransfer) throw fail('CONFLICT', 'outcome-unknown')
-    if (bytes.length > MAX_RESPONSE) throw fail('CONFLICT', 'response-too-large')
-    let rejectPendingWrite
-    const timeout = setTimeout(() => {
-      // Reject directly as well as destroying: a broker may delay its close
-      // event. The dispatch finally block must still release the business slot.
-      rejectPendingWrite?.(fail('CONFLICT', 'outcome-unknown'))
-      socket.destroy()
-    }, TRANSFER_TIMEOUT_MS)
-    const writeChunk = wire => new Promise((resolveWrite, rejectWrite) => {
-      let settled = false
-      const closed = () => done(fail('CONFLICT', 'outcome-unknown'))
-      const done = error => {
-        if (settled) return
-        settled = true
-        socket.off('close', closed)
-        rejectPendingWrite = undefined
-        if (error) rejectWrite(error)
-        else resolveWrite()
-      }
-      if (socket.destroyed) { closed(); return }
-      rejectPendingWrite = done
-      socket.once('close', closed)
-      try { socket.write(wire, done) } catch (error) { done(error) }
-    })
-    try {
-      await writeChunk(Buffer.from(`${JSON.stringify({ ok: true, transfer: { encoding: 'base64-json', bytes: bytes.length,
+  if (bytes.length > MAX_FRAME && !allowTransfer) throw fail('CONFLICT', 'outcome-unknown')
+  if (bytes.length > MAX_RESPONSE) throw fail('CONFLICT', 'response-too-large')
+  // One frame can exceed the kernel pipe buffer. A stalled single-frame
+  // response must retain its business slot and expire just like a transfer.
+  const timeout = setTimeout(() => socket.destroy(), TRANSFER_TIMEOUT_MS)
+  const write = wire => new Promise((resolveWrite, rejectWrite) => {
+    let settled = false
+    const closed = () => done(fail('CONFLICT', 'outcome-unknown'))
+    const done = error => {
+      if (settled) return
+      settled = true
+      socket.off('close', closed)
+      if (error) rejectWrite(error)
+      else resolveWrite()
+    }
+    if (socket.destroyed) { closed(); return }
+    socket.once('close', closed)
+    try { socket.write(wire, done) } catch (error) { done(error) }
+  })
+  try {
+    if (bytes.length <= MAX_FRAME) await write(bytes)
+    else {
+      await write(Buffer.from(`${JSON.stringify({ ok: true, transfer: { encoding: 'base64-json', bytes: bytes.length,
         chunks: Math.ceil(bytes.length / TRANSFER_CHUNK) } })}\n`))
       for (let offset = 0, index = 0; offset < bytes.length; offset += TRANSFER_CHUNK, index++) {
         const part = bytes.subarray(offset, offset + TRANSFER_CHUNK)
         const wire = Buffer.from(`${JSON.stringify({ index, data: part.toString('base64') })}\n`)
         if (wire.length > MAX_FRAME) throw fail('CONFLICT', 'outcome-unknown')
-        await writeChunk(wire)
+        await write(wire)
       }
-      socket.end()
-    } catch { socket.destroy() }
-    finally { clearTimeout(timeout) }
-    return
-  }
-  // A disconnect can race the write even after destroyed was checked. The
-  // lifetime error observer contains asynchronous EPIPE/broker errors.
-  try { socket.end(bytes) } catch { socket.destroy() }
+    }
+    socket.end()
+  } catch { socket.destroy() }
+  finally { clearTimeout(timeout) }
 }
 
 function writeFrame(socket, frame) {
@@ -279,6 +317,8 @@ export function validateHostRequest(value) {
   validVersion(base.data)
   const params = actions[base.data.action].safeParse(base.data.params)
   if (!params.success) throw fail('INVALID_ARGUMENT', 'invalid-request')
+  if (base.data.action === 'shellMcp' ? !base.data.expectedProcess :
+      base.data.expectedProcess && base.data.action !== 'exit') throw fail('INVALID_ARGUMENT', 'invalid-request')
   if (base.data.acceptTransfer && !['business', 'mcp.describe', 'mcp.call', 'mcp.read'].includes(base.data.action))
     throw fail('INVALID_ARGUMENT', 'invalid-request')
   const method = params.data.method ?? params.data.name
@@ -301,7 +341,7 @@ export function validateHostAttach(value) {
 // Ephemeral owners publish only a protected marker, never a connectable IPC.
 export function createHostTransport({ directory, dataDomainRef, registrationId, generation, lifetime,
   getState, handleControl, handleBusiness, session, getSession = () => session,
-  getInfo = () => ({}), waitForAttempt } = {}) {
+  getInfo = () => ({}), getSummary, waitForAttempt } = {}) {
   if (!id.safeParse(dataDomainRef).success || (registrationId !== undefined && !id.safeParse(registrationId).success) || !id.safeParse(generation).success ||
     !['resident', 'ephemeral'].includes(lifetime) || typeof getState !== 'function' ||
     (lifetime === 'resident' && typeof handleControl !== 'function'))
@@ -330,7 +370,7 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
     try {
       const hello = await frameSocket(socket, undefined, { timeoutMs: 5000 })
       if (hello?.action !== 'attach') { await dispatchHostAction(socket, hello, { dataDomainRef, generation, capability,
-        getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness }); return }
+        getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess, registrationId, getSummary }); return }
       const parsed = validateHostAttach(hello)
       if (parsed.params.dataDomainRef !== dataDomainRef) throw fail('CONFLICT', 'stale-generation')
       if (parsed.params.requiredLifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
@@ -340,18 +380,18 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
       if (state.dataDomainRef !== dataDomainRef || state.generation !== generation ||
         state.storeOwnership !== 'held') throw fail('CONFLICT', 'owner-unreachable')
       await sendFrame(socket, { ok: true, result: { reused: true, dataDomainRef, generation,
-        supportedMinors: [HOST_INTERFACE_MINOR], supportedTransfers: ['base64-json'], state, ownerProcess,
+        supportedMinors: [HOST_INTERFACE_MINOR], supportedTransfers: ['base64-json'], state, ownerProcess, exitObservation: 1,
         ...(registrationId === undefined ? {} : { registrationId }) } })
     } catch (error) {
       try { await sendFrame(socket, formatHostFailure(error)) } catch { socket.destroy() }
     }
   }
 
-  function onAcceptedExit(socket, result) {
+  function onAcceptedExit(socket, result, requestId) {
     let peers = exitWaiters.get(result.operationId)
-    if (!peers) exitWaiters.set(result.operationId, peers = new Set())
-    peers.add(socket)
-    writeFrame(socket, { ok: true, result })
+    if (!peers) exitWaiters.set(result.operationId, peers = new Map())
+    peers.set(socket, requestId)
+    writeFrame(socket, { ok: true, result: requestId ? { ...result, requestId } : result })
     // Preserve the finalization channel until this attempt settles; a blocked
     // attempt closes without a receipt instead of waiting for a later retry.
     if (typeof waitForAttempt === 'function') Promise.resolve().then(() => waitForAttempt()).finally(() => {
@@ -417,10 +457,10 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
       throw fail('PRECONDITION_FAILED', 'finalization-unavailable')
     const peers = exitWaiters.get(receipt.operationId)
     if (!peers) return
-    for (const socket of peers) {
+    for (const [socket, requestId] of peers) {
       if (socket.destroyed) continue
       finalizedSockets.add(socket)
-      try { await sendFrame(socket, receipt) } catch { socket.destroy() }
+      try { await sendFrame(socket, requestId ? { ...receipt, requestId } : receipt) } catch { socket.destroy() }
     }
   }
 
@@ -430,11 +470,16 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
     closing = (async () => {
       // Permit a queued finalization frame to leave the host before tearing
       // down its authenticated channel. A client that never reads is bounded.
-      if (finalizedSockets.size) await Promise.race([
-        Promise.all([...finalizedSockets].map(socket => socket.destroyed ? undefined :
-          new Promise(resolveClose => socket.once('close', resolveClose)))),
-        new Promise(resolveTimeout => setTimeout(resolveTimeout, 500)),
-      ])
+      if (finalizedSockets.size) {
+        let timer
+        try {
+          await Promise.race([
+            Promise.all([...finalizedSockets].map(socket => socket.closed ? undefined :
+              new Promise(resolveClose => socket.once('close', resolveClose)))),
+            new Promise(resolveTimeout => { timer = setTimeout(resolveTimeout, 500) }),
+          ])
+        } finally { clearTimeout(timer) }
+      }
       for (const socket of sockets) socket.destroy()
       if (server) await new Promise((resolveClose, reject) => server.close(error => {
         // Failed POSIX listen never owned a socket. Do not mask its original
@@ -457,8 +502,8 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
 }
 
 export async function dispatchHostAction(socket, frame, { dataDomainRef, generation, capability,
-  getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness } = {}) {
-  let businessController, cancelBusiness, releaseBusiness
+  getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess, registrationId, getSummary } = {}) {
+  let businessController, cancelBusiness, releaseBusiness, businessRequest
   guardSocket(socket)
   try {
     // Each connection is one authenticated action. The protected socket
@@ -466,8 +511,9 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
     const parsed = validateHostRequest(frame)
     if (process.platform === 'win32' && !equalSecret(frame.capability, capability))
       throw fail('UNAUTHORIZED', 'owner-authentication-required')
-    if (parsed.expectedGeneration !== generation) throw fail('CONFLICT', 'stale-generation')
-    if (parsed.action === 'business' || parsed.action.startsWith('mcp.')) {
+    if (parsed.expectedGeneration !== generation || parsed.expectedProcess && parsed.expectedProcess !== ownerProcess?.nonce)
+      throw fail('CONFLICT', 'stale-generation')
+    if (parsed.action === 'shellMcp' || parsed.action === 'business' || parsed.action.startsWith('mcp.')) {
       businessController = new AbortController()
       cancelBusiness = () => businessController.abort()
       socket.once('close', cancelBusiness)
@@ -482,7 +528,32 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
     if (parsed.action === 'prepareForceExit' || parsed.action === 'forceExit')
       throw fail('PRECONDITION_FAILED', 'force-unavailable')
     let result
-    if (parsed.action === 'ownerBootstrap') {
+    if (parsed.action === 'summary') {
+      if (parsed.params.dataDomainRef !== dataDomainRef || parsed.params.registrationId !== registrationId)
+        throw fail('CONFLICT', 'stale-generation')
+      if (typeof getSummary !== 'function') throw fail('PRECONDITION_FAILED', 'owner-unavailable')
+      const { mcp, running, queued } = await getSummary()
+      const current = await getState()
+      if (current.dataDomainRef !== dataDomainRef || current.generation !== generation ||
+          current.storeOwnership !== 'held' || current.lifetime !== 'resident')
+        throw fail('CONFLICT', 'owner-unreachable')
+      const ready = current.state === 'ready' && current.acceptingBusiness
+      // Explicit projection on both sides. Never forward a state, entry,
+      // capability, path, application object or operation blocker here.
+      result = summaryShape.parse({ dataDomainRef, registrationId, generation,
+        requestId: parsed.requestId, lifetime: 'resident', storeOwnership: 'held',
+        status: current.state, ownerPid: process.pid,
+        mcp: ready && mcp ? { available: mcp.available, enabled: mcp.enabled, busy: mcp.busy } : null,
+        running: ready ? running : null, queued: ready ? queued : null })
+    } else if (parsed.action === 'shellMcp') {
+      if (parsed.params.dataDomainRef !== dataDomainRef || parsed.params.registrationId !== registrationId)
+        throw fail('CONFLICT', 'stale-generation')
+      if (state.lifetime !== 'resident' || state.state !== 'ready' || !state.acceptingBusiness)
+        throw fail('PRECONDITION_FAILED', 'host-draining')
+      releaseBusiness = acquireBusiness?.()
+      const reply = await handleControl(parsed.action, parsed.params, { signal: businessController.signal })
+      result = shellMcpReply.parse({ requestId: parsed.requestId, generation: reply.generation, enabled: reply.enabled })
+    } else if (parsed.action === 'ownerBootstrap') {
       const currentSession = getSession()
       if (!currentSession) throw fail('PRECONDITION_FAILED', 'owner-unavailable')
       result = currentSession.issueBootstrap()
@@ -492,6 +563,7 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
       if (state.storeOwnership !== 'held' || !state.acceptingBusiness || typeof handleBusiness !== 'function')
         throw fail('PRECONDITION_FAILED', 'host-draining')
       releaseBusiness = acquireBusiness?.()
+      businessRequest = parsed
       result = parsed.action === 'business'
         ? await handleBusiness(parsed.params.method, parsed.params.input, { signal: businessController.signal })
         : await handleBusiness(parsed.action, parsed.params, { signal: businessController.signal })
@@ -499,13 +571,13 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
     if (!socket.destroyed) {
       if (parsed.action === 'exit' && result?.accepted === true &&
           id.safeParse(result.operationId).success && typeof onAcceptedExit === 'function')
-        onAcceptedExit(socket, result)
+        onAcceptedExit(socket, result, parsed.expectedProcess ? parsed.requestId : undefined)
       else await sendFrame(socket, { ok: true, result },
         { allowTransfer: parsed.acceptTransfer === 'base64-json' &&
           (parsed.action === 'business' || parsed.action.startsWith('mcp.')) })
     }
   } catch (error) {
-    if (!socket.destroyed) try { await sendFrame(socket, formatHostFailure(error)) } catch { socket.destroy() }
+    if (!socket.destroyed) try { await sendFrame(socket, formatHostFailure(error, businessRequest)) } catch { socket.destroy() }
   } finally {
     if (cancelBusiness) socket.off('close', cancelBusiness)
     releaseBusiness?.()
@@ -513,18 +585,21 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
 }
 
 
-export async function exchangeHostFrame(address, frame, { timeoutMs, signal,
+export async function exchangeHostFrame(address, frame, { timeoutMs, signal, peer, checkAcceptance,
   createSocket = process.platform === 'win32' ? connectWindowsPipe : createConnection } = {}) {
   if ((timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)) ||
     (signal !== undefined && (typeof signal?.addEventListener !== 'function' ||
       typeof signal?.removeEventListener !== 'function' || typeof signal?.aborted !== 'boolean')))
     throw fail('INVALID_ARGUMENT', 'invalid-request')
+  if (signal?.aborted) throw fail('CONFLICT', 'request-cancelled')
+  const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs
   const socket = createSocket(address)
   let connected = false
   try {
     if (signal?.aborted) throw fail('CONFLICT', 'request-cancelled')
     await new Promise((resolveConnect, reject) => {
-      const timer = setTimeout(() => socket.destroy(fail('CONFLICT', 'owner-unreachable')), CONNECT_TIMEOUT_MS)
+      const timer = setTimeout(() => socket.destroy(fail('CONFLICT', 'owner-unreachable')),
+        Math.min(CONNECT_TIMEOUT_MS, timeoutMs ?? CONNECT_TIMEOUT_MS))
       const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); socket.off('connect', connect); socket.off('error', error); socket.off('close', close) }
       const connect = () => { cleanup(); connected = true; resolveConnect() }
       const error = cause => { cleanup(); reject(cause) }
@@ -534,7 +609,10 @@ export async function exchangeHostFrame(address, frame, { timeoutMs, signal,
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()
     })
-    const response = await frameSocket(socket, frame, { timeoutMs,
+    peer?.(socket.peerPid)
+    const remaining = deadline === undefined ? undefined : Math.ceil(deadline - performance.now())
+    if (remaining !== undefined && remaining < 1) throw fail('CONFLICT', 'owner-unreachable')
+    const response = await frameSocket(socket, frame, { timeoutMs: remaining, checkAcceptance,
       timeoutReason: frame.action === 'attach' ? 'owner-unreachable' : 'outcome-unknown',
       invalidFrameReason: frame.action === 'attach' ? 'owner-unreachable' : 'outcome-unknown',
       socketErrorReason: frame.action === 'attach' ? 'owner-unreachable' : 'outcome-unknown', signal,
@@ -544,11 +622,18 @@ export async function exchangeHostFrame(address, frame, { timeoutMs, signal,
       : response?.ok === false && response.apiVersion === '2.0' &&
         Object.hasOwn(ERROR_STATUSES, response.error?.code) && typeof response.error?.message === 'string' &&
         id.safeParse(response.error?.details?.reason).success
-    if (!validResponse)
+    if (!validResponse || frame.action === 'summary' && response.ok &&
+        (Object.keys(response).length !== 2 || !summaryShape.safeParse(response.result).success))
       throw fail('CONFLICT', frame.action === 'attach' ? 'owner-unreachable' : 'outcome-unknown')
-    if (!response.ok) throw new KernelError(response.error?.code || 'CONFLICT',
-      'Host control request failed', { reason: response.error?.details?.reason,
-        ...(response.error?.details?.supportedMinors ? { supportedMinors: response.error.details.supportedMinors } : {}) })
+    if (!response.ok) throw new KernelError(response.error.code, 'Host control request failed',
+      hostErrorDetails(response.error.code, response.error.details, frame, MAX_FAILURE_DETAILS))
+    if (frame.action === 'shellMcp') {
+      const reply = response.result
+      if (Object.keys(response).length !== 2 || !shellMcpReply.safeParse(reply).success ||
+          reply.requestId !== frame.requestId || reply.generation !== frame.expectedGeneration ||
+          reply.enabled !== frame.params.enabled) throw fail('CONFLICT', 'outcome-unknown')
+      return { generation: reply.generation, enabled: reply.enabled }
+    }
     return response.result
   } catch (error) {
     if (['ENOENT', 'ECONNREFUSED', 'EPIPE', 'ECONNRESET', 'ETIMEDOUT'].includes(error.code))
@@ -557,10 +642,23 @@ export async function exchangeHostFrame(address, frame, { timeoutMs, signal,
   } finally { socket.destroy() }
 }
 
-export async function connectHostTransport({ directory, dataDomainRef, expectedRegistrationId, signal, requiredLifetime = 'resident' } = {}) {
-  if (!id.safeParse(dataDomainRef).success || (expectedRegistrationId !== undefined && !id.safeParse(expectedRegistrationId).success) || requiredLifetime !== 'resident')
-    throw fail('INVALID_ARGUMENT', 'invalid-request')
-  directory = resolve(directory)
+// Validate both replies against this exact request, even when another caller
+// has joined the same operation or a receipt arrives after a retry.
+export async function exchangeExitFrame(address, frame, { dataDomainRef, serverPid, timeoutMs, signal, createSocket } = {}) {
+  const { requestId, expectedGeneration: generation } = frame
+  const result = await exchangeHostFrame(address, frame, {
+    timeoutMs, signal, createSocket,
+    peer: pid => { if (pid !== serverPid) throw fail('CONFLICT', 'stale-generation') },
+    checkAcceptance: ack => exitAcceptance.safeParse(ack).success &&
+      ack.requestId === requestId && ack.generation === generation,
+  })
+  const receipt = result?.receipt
+  const confirmed = finalization.safeParse(receipt).success && receipt.dataDomainRef === dataDomainRef &&
+    receipt.generation === generation && receipt.requestId === requestId && receipt.operationId === result.operationId
+  return { operationId: result.operationId, generation, dataDomainRef, cleanupOutcome: confirmed ? 'confirmed' : 'unknown' }
+}
+
+async function readEndpoint(directory, dataDomainRef) {
   const record = await readRecord(directory, dataDomainRef)
   if (record.lifetime === 'ephemeral') throw fail('CONFLICT', 'temporary-owner')
   let capability
@@ -585,14 +683,76 @@ export async function connectHostTransport({ directory, dataDomainRef, expectedR
       info.uid !== process.getuid() || (info.mode & 0o777) !== 0o600)
       throw fail('CONFLICT', 'owner-unreachable')
   }
+  return { record, capability }
+}
+
+async function confirmEndpoint(directory, record) {
+  const current = await readRecord(directory, record.dataDomainRef).catch(() => {
+    throw fail('CONFLICT', 'owner-unreachable')
+  })
+  if (current.generation !== record.generation || current.address !== record.address ||
+      current.lifetime !== record.lifetime) throw fail('CONFLICT', 'owner-unreachable')
+}
+
+// One bounded exchange can verify this precise publication and read a
+// limited projection. It cannot issue a browser bootstrap or change state.
+export async function requestHostSummary({ directory, dataDomainRef, registrationId, signal }) {
+  const { record, capability } = await readEndpoint(directory, dataDomainRef)
+  const requestId = randomUUID()
+  let serverPid
+  try {
+    const summary = await exchangeHostFrame(record.address, {
+      interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId,
+      action: 'summary', expectedGeneration: record.generation,
+      params: { dataDomainRef, registrationId }, ...(capability ? { capability } : {}),
+    }, { timeoutMs: 5000, signal, peer: pid => { serverPid = pid } })
+    if (summary.requestId !== requestId || summary.generation !== record.generation ||
+        summary.dataDomainRef !== dataDomainRef || summary.registrationId !== registrationId ||
+        process.platform === 'win32' && summary.ownerPid !== serverPid)
+      throw fail('CONFLICT', 'owner-unreachable')
+    await confirmEndpoint(directory, record)
+    const { status, generation, mcp, running, queued, ownerPid } = summary
+    return { status, generation, mcp, running, queued, ownerPid }
+  } catch {
+    // Once a resident was discovered, neither a retired publication nor an
+    // old peer's invalid-request is evidence of absence or bad CLI input.
+    throw fail('CONFLICT', signal?.aborted ? 'request-cancelled' : 'owner-unreachable')
+  }
+}
+
+export async function connectHostTransport({ directory, dataDomainRef, expectedRegistrationId, signal, requiredLifetime = 'resident' } = {}) {
+  if (!id.safeParse(dataDomainRef).success || (expectedRegistrationId !== undefined && !id.safeParse(expectedRegistrationId).success) || requiredLifetime !== 'resident')
+    throw fail('INVALID_ARGUMENT', 'invalid-request')
+  directory = resolve(directory)
+  const { record, capability } = await readEndpoint(directory, dataDomainRef)
+  let serverPid
   const attached = await exchangeHostFrame(record.address, { interfaceVersion: HOST_INTERFACE_VERSION,
     minor: HOST_INTERFACE_MINOR, requestId: randomUUID(), action: 'attach',
-    params: { dataDomainRef, requiredLifetime }, ...(capability ? { capability } : {}) }, { timeoutMs: 5000, signal })
-  if ((expectedRegistrationId !== undefined && attached.registrationId !== expectedRegistrationId) ||
+    params: { dataDomainRef, requiredLifetime }, ...(capability ? { capability } : {}) }, { timeoutMs: 5000, signal,
+    peer: pid => { serverPid = pid } })
+  if (process.platform === 'win32' && attached?.ownerProcess && attached.ownerProcess.pid !== serverPid)
+    throw fail('CONFLICT', 'owner-unreachable')
+  if (!attached || (expectedRegistrationId !== undefined && attached.registrationId !== expectedRegistrationId) ||
     attached.generation !== record.generation || attached.dataDomainRef !== dataDomainRef ||
     attached.state?.generation !== record.generation || attached.state?.dataDomainRef !== dataDomainRef ||
     attached.state?.storeOwnership !== 'held') throw fail('CONFLICT', 'owner-unreachable')
-  return { attached, generation: record.generation, async request(action, params = {}, options = {}) {
+  if (expectedRegistrationId !== undefined) {
+    // An owner can release and be replaced during a delayed attach. A stale
+    // reply must not be published as the current generation.
+    await confirmEndpoint(directory, record)
+  }
+  async function requestExit({ budgetMs, signal, timeoutMs }) {
+    if (attached.exitObservation !== 1 || !id.safeParse(attached.ownerProcess?.nonce).success)
+      throw fail('PRECONDITION_FAILED', 'exit-observation-unavailable')
+    const requestId = randomUUID()
+    const generation = record.generation
+    return exchangeExitFrame(record.address, {
+      interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId,
+      action: 'exit', expectedGeneration: generation, expectedProcess: attached.ownerProcess.nonce,
+      params: { budgetMs }, ...(capability ? { capability } : {}),
+    }, { dataDomainRef, serverPid, timeoutMs, signal })
+  }
+  return { attached, generation: record.generation, requestExit, async request(action, params = {}, options = {}) {
     if (!Object.hasOwn(actions, action)) throw fail('INVALID_ARGUMENT', 'invalid-request')
     if (options === null || typeof options !== 'object' || Array.isArray(options) ||
       (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) ||
@@ -601,6 +761,19 @@ export async function connectHostTransport({ directory, dataDomainRef, expectedR
         typeof options.signal?.removeEventListener !== 'function' || typeof options.signal?.aborted !== 'boolean')))
       throw fail('INVALID_ARGUMENT', 'invalid-request')
     if (options.signal?.aborted) throw fail('CONFLICT', 'request-cancelled')
+    if (action === 'shellMcp') {
+      if (!shellMcpInput.safeParse(params).success) throw fail('INVALID_ARGUMENT', 'invalid-request')
+      if (!id.safeParse(attached.registrationId).success || !id.safeParse(attached.ownerProcess?.nonce).success)
+        throw fail('PRECONDITION_FAILED', 'entry-not-ready')
+      return exchangeHostFrame(record.address, {
+        interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId: randomUUID(),
+        action, expectedGeneration: record.generation, expectedProcess: attached.ownerProcess.nonce,
+        params: { enabled: params.enabled, dataDomainRef, registrationId: attached.registrationId },
+        ...(capability ? { capability } : {}),
+      }, { timeoutMs: options.timeoutMs ?? 5000, signal: options.signal, peer: pid => {
+        if (process.platform === 'win32' && pid !== serverPid) throw fail('CONFLICT', 'owner-unreachable')
+      } })
+    }
     const timeoutMs = options.timeoutMs ?? (['business', 'mcp.describe', 'mcp.call', 'mcp.read'].includes(action)
       ? undefined : ['drain', 'exit'].includes(action) ? params.budgetMs + 5000 : 5000)
     return exchangeHostFrame(record.address, { interfaceVersion: HOST_INTERFACE_VERSION,

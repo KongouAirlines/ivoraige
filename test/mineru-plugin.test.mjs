@@ -48,6 +48,12 @@ const send = result => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:req
 if (request.method === 'handshake') {send({protocolVersion:1,capabilities:{parse:['pdf'],rebuild:['pdf']}});continue;}
 if (request.method === 'configure') {send({});continue;}
 if (request.method === 'shutdown') {send(null);break;}
+if (request.method === 'inspectPage') {
+ const {page,region}=request.params;
+ send({png:page===2?'bad-data':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+   width:1,height:1,...(region ? {text:'42'} : {}),privatePath:request.params.path});
+ continue;
+}
 if (request.method === 'rebuild') {
  const output=Buffer.from('%PDF-1.4\\n'+request.params.replacements.map(row=>row.text).join('|')+'\\n%%EOF\\n');
  await writeFile(request.params.outputPath,output,{flag:'wx'});
@@ -67,7 +73,7 @@ await writeFile(join(output, 'structured_content.json'), JSON.stringify({pages:r
 await writeFile(join(output, 'markdown.md'), '# A\\n\\nB\\n');
 if (rich) await writeFile(join(output,'projection.json'),JSON.stringify(rich.projection));
 send({doc:{engineVersion:'4.0.10',schema:'docvortex.middle',schemaVersion:'2.0',
- ...(rich ? {projectionVersion:3,pagePlan:rich.plan ?? rich.projection.pagePlan} : {})}});
+ ...(rich ? {projectionVersion:rich.projection.version,pagePlan:rich.plan ?? rich.projection.pagePlan} : {})}});
 }
 `)
   return path
@@ -293,7 +299,7 @@ test('MinerU PDF output replays frozen accepted text without a translation call'
   future.sourceBinding.projectionVersion = 3
   await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
     { code: 'PRECONDITION_FAILED', message: 'MinerU translation projection does not match source' })
-  future.sourceBinding.projectionVersion = 4
+  future.sourceBinding.projectionVersion = 6
   await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
     { code: 'PRECONDITION_FAILED', message: 'MinerU text projection version is unsupported' })
   future.sourceBinding.projectionVersion = '2'
@@ -707,7 +713,8 @@ test('Python runner checks the saved MiddleJson producer, not only its response 
     `middle={'schema':'docvortex.middle','schema_version':'2.0','metadata':{'producer':{'version':'4.0.9'}}}\n` +
     `parser.parse=lambda path,tier,ocr_mode: types.SimpleNamespace(save=lambda output: Path(output,'middle_json.json').write_text(json.dumps(middle)))\n` +
     `pages=types.ModuleType('pdf_pages');pages.PdfInputError=ValueError;pages.parse_pages=lambda path,work,tier,mode,ocr_tier: (parser.parse(path,tier,mode),{})\n` +
-    `sys.modules.update({'mineru':types.ModuleType('mineru'),'mineru.parser':parser,'mineru.parser.writer':writer,'pdf_pages':pages})\n` +
+    `recovery=types.ModuleType('pdf_recovery');recovery.recover_layout=lambda result,plan,ocr: {}\n` +
+    `sys.modules.update({'mineru':types.ModuleType('mineru'),'mineru.parser':parser,'mineru.parser.writer':writer,'pdf_pages':pages,'pdf_recovery':recovery})\n` +
     `with tempfile.TemporaryDirectory() as directory:\n` +
     `    source=Path(directory,'source.pdf');source.write_bytes(b'%PDF-1.4')\n` +
     `    try: module.parse({'path':str(source),'options':{'outputDir':directory,'tier':'flash','ocrMode':'auto'}})\n` +
@@ -900,13 +907,16 @@ test('MinerU v3 validates editable spans and table cells before persistence and 
 const grid = rows => [rows[0], rows[0].map(() => '---'), ...rows.slice(1)]
   .map(row => '| ' + row.join(' | ') + ' |').join('\n')
 
-async function gridFixture(t) {
-  const dir = await fixture(t), rich = complexPdf()
-  const rows = [['Date', 'Count', 'Level', 'Status'], ['6 February 2026', '007', '1.460 m', 'Clear'],
-    ['29 Oct', '008', '2.750 m', 'Check']]
-  rich.pages[0].blocks[3].content[0].content = '<table>' +
-    rows.map(row => '<tr>' + row.map(cell => '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</table>'
-  rich.projection.items['0/3'].text = grid(rows)
+async function gridFixture(t, rich) {
+  const dir = await fixture(t)
+  if (!rich) {
+    rich = complexPdf()
+    const rows = [['Date', 'Count', 'Level', 'Status'], ['6 February 2026', '007', '1.460 m', 'Clear'],
+      ['29 Oct', '008', '2.750 m', 'Check']]
+    rich.pages[0].blocks[3].content[0].content = '<table>' +
+      rows.map(row => '<tr>' + row.map(cell => '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</table>'
+    rich.projection.items['0/3'].text = grid(rows)
+  }
   const store = join(dir, 'db.sqlite')
   const config = { directory: join(dir, 'mineru-data'), command: process.execPath,
     runner: await fakeRunner(dir, { rich }), ocrTier: 'basic' }
@@ -921,7 +931,7 @@ async function gridFixture(t) {
   class Model extends Service {
     constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
     translate({ basis: { sourceText } }) {
-      if (sourceText !== grid(rows)) return { text: '译' + sourceText }
+      if (!sourceText.includes('| ---')) return { text: '译' + sourceText }
       calls.push(sourceText)
       return { text: answer }
     }
@@ -947,6 +957,153 @@ async function gridFixture(t) {
   })).items.find(item => item.unit.id === table.id)
   return { app, open, calls, docId, targetLang, table, run, read, translated }
 }
+
+function continuedPdf() {
+  const header = ['Code', 'Level', 'Notes']
+  const grids = [
+    [header, ['100', '1.20', 'Clear'], ['101', '', 'Wait until']],
+    [header, ['', '1.21', 'the tide turns.'], ['102', '1.22', 'Checked'], ['103', '1.23', 'Keep the']],
+    [header, ['', '', 'door closed.'], ['104', '1.24', 'Ready']],
+  ]
+  const pages = grids.map((rows, page_idx) => ({ page_idx, blocks: [{
+    type: 'table', index: 0, bbox: [.1, .1, .9, .9], continues_prev: page_idx !== 0,
+    content: [{ type: 'table_body', content: '<table>' +
+      rows.map(row => '<tr>' + row.map(s => '<td>' + s + '</td>').join('') + '</tr>').join('') + '</table>' }],
+  }] }))
+  const views = pages.map(({ page_idx, blocks: [{ type, bbox }] }) =>
+    ({ page_idx, blocks: [{ type, bbox, content: 'Table' }] }))
+  return { pages, views, projection: { version: 4,
+    pagePlan: { ocr: [], rotations: [], normalized: false, repaired: false },
+    items: Object.fromEntries(grids.map((rows, i) => [i + '/0', { grid: true, editable: true, text: grid(rows) }])),
+    tableJoins: [
+      { from: '0/0', to: '1/0', headers: 1, headerSpans: [], cells: ['101', '1.21', 'Wait until the tide turns.'] },
+      { from: '1/0', to: '2/0', headers: 1, headerSpans: [], cells: ['103', '1.23', 'Keep the door closed.'] },
+    ],
+  } }
+}
+
+test('MinerU review follows physical pages and never exposes storage paths or trusts changed resources', async t => {
+  const { app, docId, targetLang, table, calls } = await gridFixture(t, continuedPdf())
+  const { projectId } = app.records.getDocument(docId)
+  const ref = { docId, projectId }
+  const report = await app.operations.invoke('checkDocument', { ...ref, targetLang })
+  assert.equal(report.pageCount, 3)
+  assert.equal(report.canInspect, true)
+  const [issue] = report.items
+  assert.equal(issue.unitId, table.id)
+  assert.deepEqual(issue.region, [.1, .1, .9, .9])
+  assert.deepEqual(issue.more.map(({ page }) => page), [2, 3])
+  const inspect = (page, region) => app.operations.invoke('inspectSourcePage', { ...ref, page, region })
+  assert.deepEqual(Object.keys(await inspect(1)).sort(), ['apiVersion', 'height', 'png', 'width'])
+  assert.equal((await inspect(3, issue.region)).text, '42')
+  await assert.rejects(inspect(2), { code: 'UPSTREAM_FAILURE' })
+  await writeFile(app.records.record(docId).sourceBinding.sourcePath, 'modified test copy')
+  await assert.rejects(inspect(1), { code: 'PRECONDITION_FAILED' })
+  assert.deepEqual(calls, [])
+})
+
+test('MinerU v4 requires a chain of matching physical tables and lossless row joins', () => {
+  const read = ({ pages, views, projection }) => projectStructured({
+    schema: 'docvortex.middle', schema_version: '2.0', pages,
+  }, { pages: views }, 'bundle', [], { projectionVersion: projection.version, projection })
+  const doc = read(continuedPdf())
+  assert.equal(doc.units.length, 1)
+  const [unit] = doc.units
+  assert.deepEqual(unit.locator.continuations.map(({ pageIndex, headers, row, carried }) =>
+    [pageIndex, headers, row, carried]), [[1, 1, 3, [1]], [2, 1, 5, []]])
+  assert.deepEqual(unit.locator.continuations[0].splits, [{ column: 2, left: 10, right: 15 }])
+  assert.equal(unit.sourceText, grid([['Code', 'Level', 'Notes'], ['100', '1.20', 'Clear'],
+    ['101', '1.21', 'Wait until the tide turns.'], ['102', '1.22', 'Checked'],
+    ['103', '1.23', 'Keep the door closed.'], ['104', '1.24', 'Ready']]))
+  for (const alter of [
+    x => { x.projection.version = 3 },
+    x => delete x.projection.tableJoins,
+    x => { x.projection.tableJoins = [] },
+    x => x.projection.tableJoins.reverse(),
+    x => { x.projection.tableJoins[1] = x.projection.tableJoins[0] },
+    x => { x.projection.tableJoins[0].to = '2/0' },
+    x => { x.projection.tableJoins[1].headers = 2 },
+    x => { x.projection.tableJoins[0].headerSpans = [[0, 0, 1, 2]] },
+    x => { x.projection.tableJoins[0].headerSpans = [[0, 0, 2, 1]] },
+    x => { x.projection.tableJoins[0].headerSpans = [[0, 0, 1, -1]] },
+    x => { x.projection.tableJoins[0].cells[0] = '099' },
+    x => { x.projection.tableJoins[0].cells[1] = null },
+    x => { x.projection.tableJoins[0].cells[2] = 'Wait' },
+    x => { x.projection.items['1/0'].text = x.projection.items['1/0'].text.replace('Code', 'Name') },
+    x => { x.projection.items['2/0'].text = x.projection.items['2/0'].text.replace('|  |', '| 103 |') },
+    x => delete x.pages[1].blocks[0].continues_prev,
+  ]) {
+    const bad = continuedPdf()
+    alter(bad)
+    assert.throws(() => read(bad), { code: 'UPSTREAM_FAILURE' })
+  }
+  const separate = continuedPdf()
+  separate.projection.version = 3
+  delete separate.projection.tableJoins
+  assert.equal(read(separate).units.length, 3)
+})
+
+test('MinerU v4 edits one table, reports physical cells, and replays all three pages from one revision', async t => {
+  const { app, open, calls, docId, targetLang, table, run, read } = await gridFixture(t, continuedPdf())
+  const binding = app.records.record(docId).sourceBinding
+  assert.equal(binding.projectionVersion, 4)
+  assert.equal(binding.parseOptions.tableProjection, 4)
+  const translated = grid([['编号', '水位', '备注'], ['100', '1.20', '晴'],
+    ['101', '1.21', '等待潮汐转向，随后复查。'], ['102', '1.22', '已检查'],
+    ['103', '1.23', 'Keep doors shut.'], ['104', '1.24', '准备就绪']])
+  const wrong = translated.replace('1.21', '1.210').replace('1.24', '1.240')
+  const task = await run(wrong)
+  assert.deepEqual(calls, [table.sourceText])
+  assert.deepEqual(task.warnings, ['Segment 1: Table cells kept the original text: P2R2C2, P3R3C2'])
+  const draft = await read()
+  assert.equal(draft.text, translated)
+  const put = text => app.records.writeRevision(table.id, { text, targetLang, baseRevisionId: draft.decision.revisionId })
+  await assert.rejects(put(translated.replace('Keep doors shut.', 'Sealed')), {
+    code: 'PRECONDITION_FAILED', message: /split table cell/,
+  })
+  await assert.rejects(put(translated.replace('Keep doors shut.', '重置')), {
+    code: 'PRECONDITION_FAILED', message: /split table cell/,
+  })
+  for (const invalid of [wrong,
+    translated.replace('Keep doors shut.', 'airtight-seal'), translated.replace('Keep doors shut.', '关'),
+    translated.replace('Keep doors shut.', '锁住 2 次'), translated.replace('备注', '')]) {
+    await assert.rejects(put(invalid), { code: 'PRECONDITION_FAILED' })
+  }
+  const options = { contentMode: 'current-translation', targetLang, outputs: ['pdf', 'md', 'json'].map(format => ({ format })) }
+  const { taskId, snapshotId } = await app.tasks.exportDocument(docId, options)
+  const result = await app.tasks.wait(taskId)
+  assert.equal(result.state, 'succeeded', result.error?.message)
+  assert.equal(result.stats.llmCalls, 0)
+  const readOutput = (task, format) => readFile(task.artifacts.find(a => a.format === format).path, 'utf8')
+  const pdfText = await readOutput(result, 'pdf')
+  assert.equal(pdfText.split('| 编号 | 水位 | 备注 |').length - 1, 3)
+  assert.match(pdfText, /101 \|  \| 等待潮汐转向， \|/)
+  assert.match(pdfText, /\|  \| 1\.21 \| 随后复查。 \|/)
+  assert.match(pdfText, /103 \| 1\.23 \| Keep \|/)
+  assert.match(pdfText, /\|  \|  \| doors shut\. \|/)
+  assert.equal((await readOutput(result, 'md')).split(translated).length, 2)
+  assert.deepEqual(JSON.parse(await readOutput(result, 'json')).units.map(u => u.text), [translated])
+  const frozen = app.records.resolveSnapshot(docId, snapshotId)
+  frozen.units[0].unit.locator.continuations[0].row++
+  await assert.rejects(app.outputs.adapters.get('mineru-pdf').rebuild(frozen), { code: 'PRECONDITION_FAILED' })
+  await put(translated.replace('Keep doors shut.', '请关好舱门。'))
+  await app.dispose()
+  const reopened = await open()
+  assert.equal((await read(reopened)).warning, undefined)
+  const replay = await reopened.exporter.exportDocument(docId, { ...options, snapshotId })
+  assert.equal(await readOutput(replay, 'pdf'), pdfText)
+  assert.equal(calls.length, 1)
+})
+
+test('MinerU v4 restores an unsplittable generated word in both cells and maps repeated headings', async t => {
+  const { run, read, table } = await gridFixture(t, continuedPdf())
+  const task = await run(table.sourceText.replace('Notes', '').replace('Clear', '晴')
+    .replace('Keep the door closed.', 'Sealed'))
+  assert.deepEqual(task.warnings, [
+    'Segment 1: Table cells kept the original text: P1R1C3, P2R1C3, P3R1C3, P2R4C3, P3R2C3',
+  ])
+  assert.equal((await read()).text, table.sourceText.replace('Clear', '晴'))
+})
 
 test('MinerU recovers invalid cells before freezing the draft and exposes their positions', async t => {
   const { app, open, calls, docId, targetLang, table, run, read, translated } = await gridFixture(t)
@@ -1042,4 +1199,81 @@ test('MinerU page confidence, range merging and editable projection work without
   const script = fileURLToPath(new URL('./mineru-pdf-guards.py', import.meta.url))
   const result = spawnSync(python, ['-B', script], { encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
+})
+
+function layoutPdf() {
+  const a = 'Please read the field guide and verify that'
+  const b = 'the mark is visible again before recording.'
+  const image = { type: 'image', index: 0, bbox: [.1, .1, .9, .4], content: [{
+    type: 'image_body', image_path: 'images/page_0_image_1.png', bbox: [.1, .1, .9, .4],
+  }] }
+  const prose = (index, text, y) => ({ type: 'text', index, bbox: [.1, y, .9, y + .1],
+    content: [{ type: 'text', content: text }] })
+  const table = { type: 'table', index: 1, bbox: [.1, .3, .9, .5],
+    content: [{ type: 'table_body', content: '<table><tr><td>Site</td><td>Days</td></tr>' +
+      '<tr><td rowspan="2">Coast</td><td>42</td></tr><tr><td>38</td></tr></table>' }] }
+  const pages = [{ page_idx: 0, blocks: [image, prose(1, a, .8)] }, { page_idx: 1, blocks: [prose(0, b, .05), table] }]
+  const views = pages.map(({ page_idx, blocks }) => ({ page_idx,
+    blocks: blocks.map(({ type, bbox, content }) => ({ type, bbox, content: type === 'text' ? content[0].content : '' })) }))
+  const projection = { version: 5, tableJoins: [], textJoins: [{ from: '0/1', to: '1/0' }],
+    figureLabels: { '0/0/0': [{ text: 'Level 5%', box: [.25, .25, .75, .5], fill: [240, 250, 241] }] },
+    pagePlan: { ocr: [1], rotations: [], deskewed: [], scripts: [], uncertain: [], repaired: false,
+      normalized: false, recoveredTables: [1] },
+    items: {
+      '0/1': { text: a, editable: true }, '1/0': { text: b, editable: true },
+      '1/1': { grid: true, editable: true, layout: { headers: 1, spans: [[1, 0, 2, 1]] },
+        text: grid([['Site', 'Days'], ['Coast', '42'], ['', '38']]) },
+    } }
+  return { pages, views, projection }
+}
+
+test('MinerU v5 rejects orphan or overlapping image masks, shifted spans and ambiguous page joins', () => {
+  const read = ({ pages, views, projection }) => projectStructured({
+    schema: 'docvortex.middle', schema_version: '2.0', pages,
+  }, { pages: views }, 'bundle', [], { projectionVersion: projection.version, projection })
+  const { units } = read(layoutPdf())
+  assert.deepEqual(units.map(u => u.order), [0, 1, 2, 3])
+  assert.equal(units[1].locator.part, 'label')
+  assert.deepEqual(units[1].locator.childBbox.map(x => x.toFixed(3)), ['0.300', '0.175', '0.700', '0.250'])
+  assert.equal(units[2].locator.nextPage.blockIndex, 0)
+  assert.match(units[2].sourceText, /that<f0>the mark/)
+  assert.deepEqual(units[3].locator.gridLayout, { headers: 1, spans: [[1, 0, 2, 1]] })
+  for (const alter of [
+    p => { p.version = 4 },
+    p => { delete p.figureLabels },
+    p => { p.figureLabels['1/0/0'] = p.figureLabels['0/0/0'] },
+    p => { p.figureLabels['0/0/0'].push(p.figureLabels['0/0/0'][0]) },
+    p => { p.figureLabels['0/0/0'][0].box[0] = -1 },
+    p => { p.figureLabels['0/0/0'][0].fill[1] = 0 },
+    p => { p.figureLabels['0/0/0'][0].text = '<f0>' },
+    p => { p.items['1/1'].layout.spans[0][1] = 1 },
+    p => { p.items['1/1'].layout.headers = 2 },
+    p => { p.textJoins.push(p.textJoins[0]) },
+    p => { p.textJoins[0].to = '1/1' },
+    p => { p.textJoins[0] = { from: '1/0', to: '0/1' } },
+  ]) {
+    const bad = layoutPdf()
+    alter(bad.projection)
+    assert.throws(() => read(bad), { code: 'UPSTREAM_FAILURE' })
+  }
+})
+
+test('MinerU v5 checks edits and renders one prose revision back to two pages', async t => {
+  const { app, docId, targetLang, table, run } = await gridFixture(t, layoutPdf())
+  const header = app.records.record(docId).sourceBinding
+  assert.equal(header.parseOptions.layoutProjection, 5)
+  await run(table.sourceText.replace('Site', '地区').replace('Days', '日数').replace('Coast', '海岸'))
+  const units = app.records.listUnits(docId, { targetLang })
+  const edit = (u, text) => app.records.writeRevision(u.id, { targetLang, text, baseRevisionId: u.draftRevisionId })
+  for (const bad of ['水位 6%', '水位 5', '水\n位 5%', '水位 <f1> 5%'])
+    await assert.rejects(edit(units[1], bad), { code: 'PRECONDITION_FAILED' })
+  for (const bad of ['请检查标记', '请检查<f0>', ' <f0>标记', '请<f0>检查<f0>标记'])
+    await assert.rejects(edit(units[2], bad), { code: 'PRECONDITION_FAILED' })
+  await edit(units[1], '水位 5%')
+  await edit(units[2], '请检查<f0>标记是否清晰。')
+  const result = await app.exporter.exportDocument(docId, { contentMode: 'current-translation',
+    targetLang, outputs: [{ format: 'pdf' }, { format: 'md' }] })
+  const read = format => readFile(result.artifacts.find(a => a.format === format).path, 'utf8')
+  assert.match(await read('pdf'), /水位 5%\|请检查\|标记是否清晰。/)
+  assert.match(await read('md'), /请检查标记是否清晰。/)
 })

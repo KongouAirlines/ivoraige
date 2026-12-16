@@ -8,6 +8,7 @@ import { KernelError } from './errors.mjs'
 import { documentRequiresRetention, importRequiresRetention } from './retention-payload.mjs'
 
 const unitName = 'ivoraige_records'
+const supportedVersions = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 // This small adapter touches the private layout of exactly this DSH build.
 const supportedPin = '639ed015397290b3745d163aafe02ffee4aa3f84'
 
@@ -122,9 +123,9 @@ function promote(storePath, target = 2) {
     db.exec('BEGIN IMMEDIATE')
     try {
       const layoutVersion = verifyLayout(db)
-      if (![1, 2, 3, 4, 5, 6, 7, 8].includes(layoutVersion)) throw versionError(layoutVersion)
+      if (!supportedVersions.has(layoutVersion)) throw versionError(layoutVersion)
       const current = db.prepare('SELECT version FROM units WHERE name = ?').get(unitName)?.version
-      if (![1, 2, 3, 4, 5, 6, 7, 8].includes(current)) throw versionError(current)
+      if (!supportedVersions.has(current)) throw versionError(current)
       if (current < target) {
         const result = db.prepare('UPDATE units SET version = ? WHERE name = ? AND version = ?')
           .run(target, unitName, current)
@@ -145,7 +146,7 @@ export function inspectRetentionDomain(storePath) {
     db = new DatabaseSync(storePath, { readOnly: true })
     version = verifyLayout(db)
     if (version === 'new' || version === 'new-unit') return activationGate(storePath, 2)
-    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(version)) throw versionError(version)
+    if (!supportedVersions.has(version)) throw versionError(version)
     preexistingRetention = version === 1 && hasRetentionRows(db)
     preexistingPrompt = version < 3 && hasPromptRows(db)
   } catch (error) { throw inspectError(error) }
@@ -170,5 +171,7 @@ function activationGate(storePath, version) {
     activateProjectTerms: activate(6),
     activateDirectRecovery: activate(7),
     activateCurrentTranslation: activate(8),
+    activateDraftBatchRetry: activate(9),
+    activateTermRefresh: activate(10),
   }
 }

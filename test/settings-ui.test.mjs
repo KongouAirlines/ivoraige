@@ -20,7 +20,8 @@ const capabilities = {
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
-function fixture({ hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
+function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
+  deferWrite,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -51,6 +52,7 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
   window.fetch = async (url, options = {}) => {
     const path = String(url).replace(/^\/api/, '')
     calls.push({ path, method: options.method ?? 'GET', body: options.body })
+    if (options.method && options.method !== 'GET') await deferWrite?.(path)
     if (path.startsWith('/state?')) return new Promise(resolve => snapshots.push(value =>
       resolve({ ok: true, status: 200, json: async () => value })))
     if (path === '/settings/modelconfig' && failures-- > 0) {
@@ -61,6 +63,11 @@ function fixture({ hash = '#/projects/fixture-project/documents/doc/review', mod
     }
     let data
     if (path === '/capabilities') data = { ...capabilities, features, settingsPages, operations }
+    else if (path === '/settings/locale') data = { preference: null }
+    else if (path === '/desktop-preferences') {
+      if (options.method === 'POST') Object.assign(desktopPreferences, JSON.parse(options.body))
+      data = { preferences: desktopPreferences }
+    }
     else if (path === '/entries' || path === '/entries/mcp') {
       if (options.method === 'POST') mcpEnabled = JSON.parse(options.body).enabled
       data = { mcp: { available: true, enabled: mcpEnabled, busy: false,
@@ -169,6 +176,9 @@ function setInput(window, node, value) {
   setter.call(node, value)
   node.dispatchEvent(new window.Event('input', { bubbles: true }))
 }
+function mayUnload(window) {
+  return window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }))
+}
 function writes(calls) { return calls.filter(call => call.method !== 'GET') }
 
 test('settings overlay preserves Workbench draft and suspends its shortcuts', async () => {
@@ -176,12 +186,14 @@ test('settings overlay preserves Workbench draft and suspends its shortcuts', as
   const { window, calls } = app
   try {
     const editor = await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'Workbench editor did not load')
+    assert.equal(mayUnload(window), true)
     setInput(window, editor, 'Unsaved translation')
     await until(() => window.document.body.textContent.includes('尚未保存'), 'draft was not marked dirty')
     click(window, window.document.querySelector('a[title="设置"]'))
     await until(() => window.document.querySelector('dialog[open] .settings-navigation button'), 'settings did not open')
     assert.equal(window.document.querySelector('textarea[aria-label="译文编辑"]'), editor)
     assert.equal(editor.value, 'Unsaved translation')
+    assert.equal(mayUnload(window), false, 'Opening settings must not hide an unsaved workbench draft')
     for (const modifier of ['ctrlKey', 'metaKey']) {
       assert.equal(key(window, 'Enter', modifier).defaultPrevented, false)
       assert.equal(key(window, 'r', modifier).defaultPrevented, false)
@@ -192,6 +204,7 @@ test('settings overlay preserves Workbench draft and suspends its shortcuts', as
     assert.equal(key(window, 'Enter').defaultPrevented, true)
     await until(() => writes(calls).some(call => call.path === '/units/unit-1' && call.method === 'PATCH'), 'save shortcut did not resume')
     await until(() => window.document.body.textContent.includes('草稿已保存'), 'save did not finish')
+    await until(() => mayUnload(window), 'the saved draft still blocks closing')
     assert.equal(key(window, 'r').defaultPrevented, true)
     await until(() => writes(calls).some(call => call.path === '/documents/doc/translate'), 'Workbench shortcut did not resume')
   } finally { app.close() }
@@ -215,10 +228,25 @@ test('nested settings Back cancellation preserves history and Forward returns to
     const historyLength = window.history.length
     window.history.back()
     const cancel = await until(() => [...window.document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '继续编辑'), 'dirty navigation did not prompt')
+    const prompt = window.document.querySelector('#settings-confirm-message')
+    const discardButton = window.document.querySelector('.settings-confirm button:last-child')
+    await until(() => window.document.activeElement === cancel, 'confirmation did not receive focus')
+    discardButton.focus()
+    assert.ok(window.document.activeElement === discardButton, 'changing a translated prompt moved keyboard focus')
+    assert.equal(prompt.textContent, '设置修改尚未保存。放弃修改并离开吗？')
+    setBrowserLanguages(window, ['en-US'])
+    window.dispatchEvent(new window.Event('languagechange'))
+    await until(() => cancel.textContent === 'Keep editing', 'open prompt did not follow browser language')
+    assert.equal(prompt.textContent, 'Discard unsaved settings and leave?')
+    assert.equal(window.document.querySelector('#settings-confirm-title').textContent, 'Unsaved changes')
+    assert.ok(window.document.activeElement === discardButton, 'changing a translated prompt moved keyboard focus')
     click(window, cancel)
     await until(() => window.location.hash === detailHash && !window.document.querySelector('.settings-confirm'), 'canceled Back did not restore detail')
     assert.equal(window.history.length, historyLength)
     assert.equal(provider.value, 'pending-provider')
+    assert.deepEqual(writes(app.calls), [])
+    setBrowserLanguages(window, ['zh-CN'])
+    window.dispatchEvent(new window.Event('languagechange'))
     window.history.back()
     const discard = await until(() => [...window.document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '放弃修改'), 'second Back did not prompt')
     click(window, discard)
@@ -422,14 +450,17 @@ test('a pending model save blocks Back without a discard prompt', async () => {
     setInput(window, window.document.querySelector('dialog input[placeholder="服务实际支持的模型 ID"]'), 'model')
     const save = await until(() => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === '仅保存' && !button.disabled), 'save did not enable')
     const detailHash = window.location.hash
+    assert.equal(mayUnload(window), false, 'The unsaved setting must block a close')
     click(window, save)
     await until(() => calls.some(call => call.path === '/settings/modelconfig' && call.method === 'PATCH'), 'save request did not start')
     window.history.back()
     await until(() => window.location.hash === detailHash, 'busy Back was not reversed')
+    assert.equal(mayUnload(window), false, 'A pending setting save must block a close')
     assert.equal(window.document.querySelector('.settings-confirm'), null)
     assert.equal(calls.filter(call => call.path === '/settings/modelconfig' && call.method === 'PATCH').length, 1)
     app.releaseSave()
     await until(() => window.location.hash.includes('provider=provider'), 'save did not settle before teardown')
+    await until(() => mayUnload(window), 'a completed setting save still blocks closing')
   } finally { app.releaseSave(); app.close() }
 })
 
@@ -468,7 +499,11 @@ for (const identity of ['new', 'changed']) {
         setInput(window, window.document.querySelector('.credential-form input:not([type="password"])'), 'TEST_KEY_REF')
         setInput(window, secret, 'test-only-unsaved-secret')
         click(window, await until(() => button(action)?.disabled === false && button(action), 'save not enabled'))
-        await until(() => window.location.hash.includes('provider=target-provider') && window.document.querySelector('[role="status"]'), 'saved detail missing')
+        // The route can change while the old form still shows its pending
+        // state. A status elsewhere on the page says nothing about this save.
+        await until(() => window.location.hash.includes('provider=target-provider') &&
+          [...window.document.querySelectorAll('dialog .hint')].some(node => node.textContent.includes('API Key 尚未保存')),
+        'saved detail did not preserve the unsubmitted credential warning')
         assert.equal(window.document.querySelector('input[type="password"]').value, 'test-only-unsaved-secret')
         assert.equal(window.document.querySelector('.credential-form input:not([type="password"])').value, 'TEST_KEY_REF')
         assert.match(window.document.body.textContent, /API Key 尚未保存/)
@@ -642,6 +677,62 @@ const selectedService = { provider: 'custom', model: 'same/model' }
 const alternateService = { connectionId: independentConnection, model: 'same/model' }
 const translationServiceFixtures = { ...twoConnections, selected: selectedService,
   savedModels: [...twoConnections.savedModels, selectedService] }
+
+for (const view of ['', '?view=desktop-settings']) {
+  test(`pending translation preferences block setting exits (${view ? 'desktop' : 'web'})`, async () => {
+    const write = Promise.withResolvers()
+    const app = fixture({ hash: `${view}#/settings/translation`, operations: translationOps,
+      languages: ['en-US'], deferWrite: path => path === '/settings/translation-entry' && write.promise })
+    const { window, calls } = app
+    const navigate = () => window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: '/settings/appearance' }))
+    try {
+      const select = await until(() => window.document.querySelector('.translation-entry-preferences select:not([disabled])'),
+        'translation preferences did not load')
+      select.value = 'ja'
+      select.dispatchEvent(new window.Event('change', { bubbles: true }))
+      await until(() => select.disabled && writes(calls).length === 1, 'preference write did not start')
+      assert.equal(mayUnload(window), false, 'the pending preference must block browser close')
+      window.document.querySelector('button[aria-label="Close settings"]')?.click()
+      navigate()
+      await new Promise(setImmediate)
+      assert.equal(window.location.hash, '#/settings/translation')
+      assert.equal(window.document.querySelector('.settings-confirm'), null)
+      write.resolve()
+      await until(() => !select.disabled && mayUnload(window), 'completed preference still blocks closing')
+      navigate()
+      await until(() => window.location.hash === '#/settings/appearance', 'completed preference still blocks navigation')
+    } finally { write.resolve(); app.close() }
+  })
+}
+
+test('two queued service preference changes guard closing until the last response', async () => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const waiting = [first.promise, second.promise]
+  const app = fixture({ hash: '#/translate', operations: translationOps, features: translationFeatures,
+    initialSettings: translationServiceFixtures, deferWrite: path => path === '/settings/translation-entry' && waiting.shift() })
+  const { window, calls } = app
+  const key = ref => JSON.stringify([ref.connectionId ?? ref.provider, ref.model])
+  try {
+    const service = await until(() => {
+      const select = window.document.querySelector('.ordinary-service select:not([disabled])')
+      return select?.value === key(selectedService) && select
+    }, 'initial service did not load')
+    service.value = key(alternateService)
+    service.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => service.value === key(alternateService) && writes(calls).length === 1, 'first service write did not start')
+    service.value = key(selectedService)
+    service.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => service.value === key(selectedService), 'second service selection did not render')
+    assert.equal(writes(calls).length, 1, 'the second service write must wait for the first')
+    assert.equal(mayUnload(window), false, 'pending service changes must block closing outside settings too')
+    first.resolve()
+    await until(() => writes(calls).length === 2, 'queued service write did not start')
+    assert.equal(mayUnload(window), false, 'the first response must not release the last pending write')
+    second.resolve()
+    await until(() => mayUnload(window), 'both service writes settled but still block closing')
+  } finally { first.resolve(); second.resolve(); app.close() }
+})
 
 test('legacy preview settings link opens the preview category without a separate model chooser', async () => {
   const app = fixture({ hash: '#/settings/models?tab=preview', operations: translationOps, features: translationFeatures,
@@ -1182,8 +1273,10 @@ test('service sidebar opens a full workspace page, not the settings dialog', asy
 
 
 test('interface settings reports the actual loopback MCP status and only changes it on an explicit action', async () => {
-  const app = fixture({ hash: '#/settings/interfaces' })
+  const write = Promise.withResolvers()
+  const app = fixture({ hash: '#/settings/interfaces', deferWrite: path => path === '/entries/mcp' && write.promise })
   const { window, calls } = app
+  const navigate = () => window.dispatchEvent(new window.CustomEvent('ivoraige:navigate', { detail: '/settings/appearance' }))
   try {
     const page = await until(() => window.document.querySelector('section[aria-label="本机接口"]'), 'interface settings did not mount')
     const button = await until(() => page.querySelector('[role="switch"]'), 'MCP control not available')
@@ -1191,10 +1284,20 @@ test('interface settings reports the actual loopback MCP status and only changes
     assert.equal(button.getAttribute('aria-checked'), 'false')
     assert.deepEqual(writes(calls), [])
     click(window, button)
+    await until(() => button.disabled && writes(calls).length === 1, 'MCP write did not start')
+    assert.equal(mayUnload(window), false, 'the pending MCP switch must block browser close')
+    navigate()
+    await new Promise(setImmediate)
+    assert.equal(window.location.hash, '#/settings/interfaces')
+    assert.equal(window.document.querySelector('.settings-confirm'), null)
+    write.resolve()
     await until(() => page.querySelector('input[readonly]')?.value === 'http://localhost/mcp', 'enabled address did not render')
     assert.equal(button.getAttribute('aria-checked'), 'true')
     assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]), [['/entries/mcp', { enabled: true }]])
-  } finally { app.close() }
+    await until(() => mayUnload(window), 'completed MCP write still blocks closing')
+    navigate()
+    await until(() => window.location.hash === '#/settings/appearance', 'completed MCP write still blocks navigation')
+  } finally { write.resolve(); app.close() }
 })
 
 test('locale negotiation, missing messages and legacy plugin labels have readable fallbacks', async t => {
@@ -1217,4 +1320,33 @@ test('locale negotiation, missing messages and legacy plugin labels have readabl
   assert.deepEqual(labels(chinese), ['笔记', 'My plugin', 'Read me'])
   assert.deepEqual(labels(english), ['Study notes', 'My plugin', 'Read me'])
   assert.equal(chinese.label({ 'zh-CN': '简中名称', zh: '通用名称' }, 'Notes'), '简中名称')
+})
+
+test('workbench selects one startup view and refreshes available tray actions on focus', async () => {
+  const desktopPreferences = { desktop: true, web: true, startup: 'desktop', autoHost: true, login: false,
+    hide: false, minimize: false, desktopOnly: false, startMinimized: false }
+  const app = fixture({ hash: '#/settings/general', desktopPreferences,
+    settingsPages: [{ id: 'general', label: '常规', order: 1 }, ...capabilities.settingsPages] })
+  const { window, calls } = app
+  try {
+    const page = await until(() => window.document.querySelector('.settings-preference-page'), 'general settings')
+    const select = await until(() => page.querySelector('select[data-preference="startup"]:not(:disabled)'), 'startup views')
+    assert.deepEqual([...select.options].map(item => item.value), ['desktop', 'web', 'tray'])
+    assert.equal(select.value, 'desktop')
+    assert.doesNotMatch(page.textContent, /随托盘启动后台/)
+    select.value = 'tray'
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => page.textContent.includes('随托盘启动后台') && !select.disabled, 'host preference')
+    assert.deepEqual(writes(calls).map(call => JSON.parse(call.body)), [{ startup: 'tray' }])
+    const autoHost = page.querySelector('[data-preference="autoHost"]')
+    assert.equal(autoHost.getAttribute('aria-checked'), 'true')
+    click(window, autoHost)
+    await until(() => autoHost.getAttribute('aria-checked') === 'false' && !select.disabled, 'host setting did not save')
+    assert.deepEqual(JSON.parse(writes(calls)[1].body), { autoHost: false })
+    Object.assign(desktopPreferences, { desktop: false, startup: 'web' })
+    window.dispatchEvent(new window.Event('focus'))
+    await until(() => select.value === 'web', 'external preference changed')
+    assert.doesNotMatch(page.textContent, /隐藏到托盘|随托盘启动后台/)
+    assert.equal(writes(calls).length, 2)
+  } finally { app.close() }
 })
