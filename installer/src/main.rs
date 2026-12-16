@@ -170,6 +170,35 @@ fn finish_retired(path: &Path) -> Result<()> {
     Err("Setup is still open".into())
 }
 
+// Stdio::null changes the child's standard streams, but CreateProcess can
+// still inherit the original pipe handles. This short-lived launch mode
+// spawns only the tray. Leave the caller's own handles untouched.
+#[cfg(windows)]
+fn detach_pipes() -> Result<()> {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(kind: u32) -> *mut c_void;
+        fn GetFileType(handle: *mut c_void) -> u32;
+        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+    }
+    const FILE_TYPE_PIPE: u32 = 3;
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for kind in [-10_i32, -11, -12] {
+        // SAFETY: the OS owns these standard handle values. We only query
+        // their type and clear the inheritance flag in our process.
+        unsafe {
+            let handle = GetStdHandle(kind as u32);
+            if GetFileType(handle) == FILE_TYPE_PIPE
+                && SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) == 0
+            {
+                return Err(std::io::Error::last_os_error().into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn launch(kit: &Path, smoke: bool) -> Result<()> {
     let receipt: Value = serde_json::from_slice(&fs::read(kit.join("installation.json"))?)?;
     let id = receipt["active"]["id"].as_str().ok_or("Missing release")?;
@@ -213,8 +242,19 @@ fn launch(kit: &Path, smoke: bool) -> Result<()> {
         }
     }
     let app = root.join("app");
+    #[cfg(windows)]
+    detach_pipes()?;
     let mut process = child(&root.join("ivoraige-tray.exe"))
         .current_dir(&root)
+        // The resident tray must not keep a caller's pipes alive after this
+        // launcher exits. The revision is a wake-up hint, never authority.
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .env(
+            "IVORAIGE_INSTALL_REVISION",
+            receipt["revision"].as_str().ok_or("Missing revision")?,
+        )
         .env("IVORAIGE_APP_ROOT", &app)
         .arg(root.join("node.exe"))
         .arg(app.join("tray").join("bridge.mjs"))

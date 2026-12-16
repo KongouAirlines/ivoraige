@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Private worker for the native launcher. Trust settings and binaries are
 // pinned by the launcher. Only payloads may come from an external folder.
-import { createPublicKey, randomUUID } from 'node:crypto'
+import { createHash, createPublicKey, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { copyFile, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import * as tar from 'tar'
 import semver from 'semver'
 import { stageApplication } from './managed-install.mjs'
-import { verified, fetchManifest, response, transfer } from './shell-updates.mjs'
+import { verified, fetchManifest, response, transfer, reconcileUpdates } from './shell-updates.mjs'
 import { choices, essentials, planInstallation, workbenches } from './install-plan.mjs'
 import { canonicalDirectory, defaultDataDirectory } from './data-directory.mjs'
 import { shellKey } from './host-notification.mjs'
@@ -57,6 +57,36 @@ async function catalog(bundle, channel, online) {
   return { local, remote }
 }
 
+// The candidate was just extracted from authenticated media. Seal the
+// installed file names and bytes once, not on every normal tray startup.
+// Before executing any previous runtime, check the same complete tree.
+async function releaseDigest(folder, spec) {
+  check((await lstat(folder)).isDirectory())
+  const app = join(folder, 'app')
+  const config = await read(join(app, 'desktop-channel.json'))
+  check(config.managed && config.variant === spec.variant &&
+    config.mineru === spec.mineru && config.mcp === spec.mcp &&
+    (await read(join(app, 'package.json'))).version === spec.version)
+  const files = await inventory(folder, { filesOnly: true })
+  const required = [...essentials, 'ivoraige.cmd', 'app/tray/bridge.mjs', 'app/src/managed-install.mjs',
+    'app/src/launch.mjs', 'app/src/cli.mjs', 'app/dist/host/win32-x64/ivoraige.node']
+  if (spec.variant !== 'core') required.push('app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css')
+  if (spec.variant === 'desktop') required.push('app/dist/native/ivoraige-desktop.exe')
+  if (spec.mineru) required.push('app/plugins/mineru/index.mjs', 'app/plugins/mineru/pdf_recovery.py')
+  for (const name of required) check(files.includes(join(name)))
+  const hash = createHash('sha256')
+  for (let i = 0; i < files.length; i += 16) {
+    const names = files.slice(i, i + 16)
+    const sums = await Promise.all(names.map(async name => {
+      const content = createHash('sha256')
+      for await (const chunk of createReadStream(join(folder, name))) content.update(chunk)
+      return content.digest()
+    }))
+    for (const [index, name] of names.entries()) hash.update(name).update('\0').update(sums[index])
+  }
+  return hash.digest('hex')
+}
+
 async function probe(folder, spec) {
   const runtime = join(folder, 'node.exe')
   // Execute only after package verification. No profile, host or real DB.
@@ -93,7 +123,7 @@ async function mineru(folder, item, source) {
   await rm(file)
 }
 
-async function inventory(dir) {
+async function inventory(dir, { filesOnly = false } = {}) {
   const pending = [''], files = []
   while (pending.length) {
     const current = pending.pop()
@@ -101,7 +131,7 @@ async function inventory(dir) {
       const path = join(current, entry.name)
       if (entry.isDirectory()) pending.push(path)
       else if (!entry.isFile()) throw new Error('Unexpected link in installation')
-      files.push(path)
+      if (!filesOnly || entry.isFile()) files.push(path)
     }
   }
   return files.sort()
@@ -166,14 +196,26 @@ export async function manageSetup(request, kit, cached) {
     if (installed) check((await inspect(target))?.revision === installed.revision)
     else check(!existsSync(target))
   }
+  async function committed(record) {
+    // Never misreport the pointer switch if the optional per-user cache
+    // was busy. Both the database reader and native launcher gate on revision.
+    if (!cached && scope === 'user') {
+      try { await reconcileUpdates(target, data, record.revision) }
+      catch { return { installed: record, updateRefreshPending: true } }
+    }
+    return { installed: record }
+  }
   if (action === 'rollback') {
     check(installed.previous)
-    await probe(join(target, installed.previous.id), installed.previous)
+    const previous = installed.previous
+    const folder = join(target, previous.id)
+    check(previous.integrity && await releaseDigest(folder, previous) === previous.integrity)
+    check(await probe(folder, previous) === previous.runtime)
     return commit(async () => {
       await current()
       const record = { ...installed, active: installed.previous, previous: null, revision: randomUUID() }
       await save(target, record)
-      return { installed: record }
+      return committed(record)
     })
   }
   if (action === 'uninstall') {
@@ -224,9 +266,10 @@ export async function manageSetup(request, kit, cached) {
     if (selected.mineru) await mineru(folder, selected.files.find(f => f.name === 'mineru'), source)
     cancelled()
     if (!cached) emit({ progress: 'probe' })
+    const integrity = await releaseDigest(folder, selected)
     const runtime = await probe(folder, selected)
     const active = { id, variant: selected.variant, version: selected.version,
-      mcp: selected.mcp, mineru: selected.mineru, runtime }
+      mcp: selected.mcp, mineru: selected.mineru, runtime, integrity }
     const record = { product: 'ivoraige', format: 1, revision: randomUUID(), destination: target,
       key: scope === 'user' ? shellKey(data) : undefined,
       dataDir: scope === 'user' ? data : undefined, scope, active, previous: installed?.active }
@@ -258,7 +301,7 @@ export async function manageSetup(request, kit, cached) {
         await rename(folder, join(target, id))
         await save(target, record)
       }
-      return { installed: record }
+      return committed(record)
     })
   } finally { await rm(stage, { force: true, recursive: true, maxRetries: 3 }) }
 }

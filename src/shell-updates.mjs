@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import semver from 'semver'
 import * as tar from 'tar'
 import { hostNativeFiles, shellLauncherFiles } from './host-artifacts.mjs'
+import { KernelError } from './errors.mjs'
 import { essentials } from './install-plan.mjs'
 import { prepareHostMaintenance } from './host-maintenance.mjs'
 import { ensurePrivateDirectory } from './host-permissions.mjs'
@@ -96,6 +97,44 @@ export async function transfer(body, asset, destination) {
   requireValid(length === asset.bytes && hash.digest('hex') === asset.sha256)
 }
 
+function channelRoot(parent, base, dataDir) {
+  const path = resolve(base) + '\0' + resolve(dataDir)
+  return join(parent, '.ivoraige-updates-' + sha(process.platform === 'win32' ? path.toLowerCase() : path))
+}
+
+// Activation authority stays in the receipt and signed channel. A stale
+// wake-up file must not dispatch a helper after a different release won.
+function publishHint(root, result, revision) {
+  if (process.platform !== 'win32') return
+  const scheduled = result.phase === 'pending' || (result.phase === 'ready' && result.nextStart)
+  const bits = [result.download, result.nextStart, result.remind, result.windows].map(Number).join('')
+  const temp = join(root, randomUUID() + '.tmp')
+  try {
+    writeFileSync(temp, bits + (revision ?? result.variant[0]) + Number(scheduled), { flag: 'wx' })
+    renameSync(temp, join(root, 'tray.hint'))
+  } finally { rmSync(temp, { force: true }) }
+}
+
+// Setup (unlike the channel's own boot transaction) commits outside the
+// update database. Retain preferences, invalidate only older candidates.
+// Called under the same maintenance lease as the receipt replacement.
+export async function reconcileUpdates(installation, dataDir, revision) {
+  const root = channelRoot(process.env.LOCALAPPDATA, installation, dataDir)
+  const path = join(root, 'state.sqlite')
+  try { await lstat(path) } catch (error) { if (error.code === 'ENOENT') return; throw error }
+  await ensurePrivateDirectory(root)
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    const state = JSON.parse(db.prepare('SELECT value FROM channel WHERE id=1').get()?.value ?? '{}')
+    if (state.revision === revision) return
+    const preferences = state.preferences
+    db.prepare('INSERT OR REPLACE INTO channel VALUES (1, ?)').run(JSON.stringify({ revision, preferences }))
+    publishHint(root, { ...defaults, ...preferences }, revision)
+    db.exec('COMMIT')
+  } finally { db.close() }
+}
+
 // A private user-owned directory, separate from documents, even for a copied store.
 export async function openUpdates({ base, dataDir, variant, registryRoot, fetcher = fetch, now = Date.now,
   parent = process.platform === 'win32' ? process.env.LOCALAPPDATA : homedir() }) {
@@ -110,9 +149,7 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
   if (installation) requireValid(receipt && receipt.scope === config.scope)
   const original = (await json(join(base, 'package.json'))).version
   requireValid(version(original))
-  const path = resolve(installation || base) + '\0' + resolve(dataDir)
-  const id = sha(process.platform === 'win32' ? path.toLowerCase() : path)
-  const root = join(parent, '.ivoraige-updates-' + id)
+  const root = channelRoot(parent, installation || base, dataDir)
   await ensurePrivateDirectory(root)
   const dbPath = join(root, 'state.sqlite')
   const db = new DatabaseSync(dbPath)
@@ -155,21 +192,16 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
       const save = () => {
         if (receipt) state.revision = receipt.revision
         writer.prepare('INSERT OR REPLACE INTO channel VALUES (1, ?)').run(JSON.stringify(state))
-        // A five-byte wake-up hint only. Never grant permission to install
-        // or choose a path from this file. Publish in transaction order.
         const result = view(state)
-        const temp = join(root, randomUUID() + '.tmp')
-        if (process.platform === 'win32') {
-          const scheduled = result.phase === 'pending' || (result.phase === 'ready' && result.nextStart)
-          const bits = [result.download, result.nextStart, result.remind, result.windows, scheduled]
-          try {
-            writeFileSync(temp, bits.map(Number).join(''), { flag: 'wx' })
-            renameSync(temp, join(root, 'tray.hint'))
-          } finally { rmSync(temp, { force: true }) }
-        }
+        publishHint(root, result, receipt?.revision)
         writer.exec('COMMIT')
         return result
       }
+      // Paired clients may add missing views, never remove a desktop by
+      // asking for Web. Replacements require explicit local media.
+      if (!bundle && ((action === 'web' && before.variant !== 'core') ||
+          (action === 'desktop' && before.variant === 'desktop')))
+        throw new KernelError('INVALID_ARGUMENT', 'Use local maintenance to change installed views')
       const preference = action.split('-')[0]
       if (action.includes('-') && Object.hasOwn(defaults, preference)) {
         state.preferences = { ...state.preferences, [preference]: action.endsWith('-on') }
@@ -245,6 +277,7 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
           if (!adding && (!before.download || state.phase !== 'available')) return save()
         }
         const candidate = state.candidate
+        requireValid(candidate.offline || before.variant !== 'desktop' || candidate.variant === 'desktop')
         const asset = verified(candidate.envelope, key, candidate.variant, now(), candidate.offline)
         requireValid(asset.version === candidate.version && candidate.digest === asset.sha256 &&
           (semver.gt(asset.version, before.current) ||

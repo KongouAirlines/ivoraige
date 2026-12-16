@@ -112,6 +112,15 @@ test('silent download activates at next full start only, and a concurrent reques
   assert.equal((await f.run('boot')).current, '0.1.1')
 })
 
+test('a Web add-on request cannot remove an installed desktop', async t => {
+  const f = await fixture(t, { variant: 'desktop', version: '0.1.0' })
+  const before = await f.run('status')
+  await assert.rejects(f.run('web'), { code: 'INVALID_ARGUMENT' })
+  assert.equal(f.checks(), 0)
+  assert.equal(f.transfers(), 0)
+  assert.deepEqual(await (await f.open()).run('boot'), before)
+})
+
 test('a core-only install can explicitly acquire Web at its current version', async t => {
   const f = await fixture(t, { variant: 'core', version: '0.1.0' })
   assert.equal((await f.run('web')).phase, 'pending')

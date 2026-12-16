@@ -1,6 +1,9 @@
 // Windows x64 only. Run after build-distribution.mjs and the native tray build.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { setTimeout as wait } from 'node:timers/promises'
+import { shellKey } from '../../src/host-notification.mjs'
+import { execFileSync, spawn } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -31,6 +34,38 @@ const run = (...args) => execFileSync(join(destination, 'node.exe'), args,
   { env, cwd: work, encoding: 'utf8', windowsHide: true, timeout: 300000 }).trim()
 const maintain = (...args) => JSON.parse(run(join(app, 'src/managed-install.mjs'), ...args))
 const bridge = action => run(join(app, 'tray/bridge.mjs'), action, dataDir, '', '')
+async function checkLegacyMenu() {
+  const driver = join(root, 'dist/tray/driver.exe')
+  const key = shellKey(dataDir)
+  for (const iteration of [1, 2]) {
+    const tray = spawn(join(destination, 'ivoraige-tray.exe'), [join(destination, 'node.exe'),
+      join(app, 'tray/bridge.mjs'), dataDir, '', key, 'launch', '--tray-only', 'off'],
+    { env, cwd: destination, stdio: 'ignore', windowsHide: true })
+    const exit = once(tray, 'exit')
+    const command = action => execFileSync(driver, [String(tray.pid), action],
+      { encoding: 'utf8', windowsHide: true, timeout: 10000 })
+    try {
+      for (let retry = 0; retry < 100; retry++) {
+        await wait(1200)
+        assert.equal(tray.exitCode, null)
+        if (maintain('status').variant === 'web') break
+      }
+      await wait(2800)
+      const active = maintain('status')
+      assert.equal(active.variant, 'web')
+      assert.equal(active.phase, 'current')
+      const menu = command('0')
+      assert.match(menu, /打开工作台/)
+      assert.doesNotMatch(menu, /安装 Web 工作台/)
+      assert.equal(existsSync(join(dataDir, 'store.sqlite')), false)
+      console.log('Legacy tray launch', iteration, 'offers installed Web')
+    } finally {
+      if (tray.exitCode === null) command('close')
+      const [code] = await Promise.race([exit, wait(18000, [-1], { ref: false })])
+      assert.equal(code, 0)
+    }
+  }
+}
 try {
   await mkdir(bootstrap)
   await mkdir(dataDir)
@@ -54,8 +89,11 @@ try {
   run(join(app, 'src/managed-install.mjs'), 'smoke')
   assert.equal(maintain('status').variant, 'core')
   await rename(web + '.offline', web)
+  assert.equal(maintain('remind-off').remind, false)
+  assert.equal(maintain('download-off').download, false)
   assert.equal(maintain('web', bundle).phase, 'pending')
-  assert.equal(bridge('boot'), 'web')
+  if (process.argv.includes('--menu')) await checkLegacyMenu()
+  else assert.equal(bridge('boot'), 'web')
   assert.equal(maintain('status').variant, 'web')
   assert.equal(maintain('core', bundle).phase, 'pending')
   assert.equal(bridge('boot'), 'core')

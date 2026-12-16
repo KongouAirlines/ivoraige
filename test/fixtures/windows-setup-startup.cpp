@@ -43,15 +43,28 @@ int wmain(int argc, wchar_t** argv) {
   if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
       !SetInformationJobObject(job, JobObjectAssociateCompletionPortInformation, &assoc, sizeof(assoc))) return 4;
   STARTUPINFOW si{sizeof(si)};
+  SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+  HANDLE out{}, err{};
+  if (!CreatePipe(&out, &si.hStdOutput, &inherit, 0) || !CreatePipe(&err, &si.hStdError, &inherit, 0) ||
+      !SetHandleInformation(out, HANDLE_FLAG_INHERIT, 0) || !SetHandleInformation(err, HANDLE_FLAG_INHERIT, 0)) return 11;
+  si.hStdInput = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
+  si.dwFlags = STARTF_USESTDHANDLES;
   PROCESS_INFORMATION pi{};
   auto args = L"\"" + std::wstring(argv[1]) + L"\" --launch";
   const auto start = GetTickCount64();
-  if (!CreateProcessW(argv[1], args.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW,
+  if (!CreateProcessW(argv[1], args.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED | CREATE_NO_WINDOW,
                       nullptr, nullptr, &si, &pi)) return 5;
   if (!AssignProcessToJobObject(job, pi.hProcess)) { TerminateProcess(pi.hProcess, 1); return 6; }
+  CloseHandle(si.hStdInput);
+  CloseHandle(si.hStdOutput);
+  CloseHandle(si.hStdError);
   ResumeThread(pi.hThread);
   CloseHandle(pi.hThread);
-  CloseHandle(pi.hProcess);
+  bool eof = false;
+  const auto ended = [](HANDLE pipe) {
+    DWORD available{};
+    return !PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) && GetLastError() == ERROR_BROKEN_PIPE;
+  };
   const auto title = L"ivoraige-" + id;
   HWND tray{};
   ULONGLONG visible = 0;
@@ -78,6 +91,12 @@ int wmain(int argc, wchar_t** argv) {
     if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &stats, sizeof(stats), nullptr)) return 7;
     if (!stats.ActiveProcesses) break;
     const auto now = GetTickCount64();
+    if (!eof && WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0 && ended(out) && ended(err)) {
+      DWORD code{};
+      if (!GetExitCodeProcess(pi.hProcess, &code) || code != 0) return 12;
+      std::cout << "launcher exited 0 and both pipes reached EOF at " << now-start << " ms" << std::endl;
+      eof = true;
+    }
     if (!visible) {
       tray = FindWindowW(L"ivoraige.Tray", title.c_str());
       if (!tray) continue;
@@ -93,6 +112,7 @@ int wmain(int argc, wchar_t** argv) {
       PostMessageW(tray, WM_APP+1, 0, NIN_POPUPOPEN);
       refreshed = true;
     } else if (!closing && now-visible >= 6800 && (mode != L"boot" || stats.ActiveProcesses == 1)) {
+      if (!eof || !IsWindow(tray)) return 13;
       PostMessageW(tray, WM_CLOSE, 0, 0);
       closing = true;
     }

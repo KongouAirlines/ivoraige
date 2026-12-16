@@ -134,14 +134,16 @@ async function compile(source, target, { tray = false, consoleTest = false } = {
 }
 
 async function main(args) {
-  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-actions-test', '--setup-startup-test'].includes(args[0]))) {
-    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-actions-test|--setup-startup-test]')
+  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-actions-test', '--setup-startup-test', '--tray-driver'].includes(args[0]))) {
+    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-actions-test|--setup-startup-test|--tray-driver]')
   }
   const [addon] = hostNativeFiles()
   if (!addon) {
     console.log('Skipping Windows native build on this platform')
     return
   }
+  if (args[0] === '--tray-driver')
+    return compile('test/native/tray-driver.cpp', 'dist/tray/driver.exe', { tray: true, consoleTest: true })
   if (args[0] === '--setup-startup-test')
     return compile('test/fixtures/windows-setup-startup.cpp', 'dist/test/windows-setup-startup.exe', { tray: true, consoleTest: true })
   if (args[0] === '--tray-actions-test')

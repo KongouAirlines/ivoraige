@@ -141,6 +141,12 @@ hint allows the first timer (three seconds) and hourly checks to skip
 Node when reminders and automatic downloads are both disabled. A pending
 activation runs on a separate worker after icon registration. The hint
 never replaces manifest verification, revision checks or the store lease.
+The managed launcher passes the active receipt revision and does not pass
+its standard streams to the tray. A scheduled bit from another revision
+cannot wake Node. The original CLI layout uses a view hint so a subsequent
+cold start can show the installed Web entry without an idle bridge call.
+To exercise both starts, build with `--tray-driver` as well and pass
+`--menu` to the legacy installation test below.
 
 For the original CLI-only layout, build the tray and portable application, then run
 `node test/native/managed-install.mjs` in a private Windows test directory.

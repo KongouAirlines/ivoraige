@@ -61,7 +61,7 @@ struct Handle {
 };
 
 struct Tray {
-  bool managed = false, managedDesktop = false, updating = false;
+  bool managed = false, selectedVariant = false, managedDesktop = false, updating = false;
   std::wstring schedule, launcher;
   Menu initial = refresh;
   bool scheduled = false, activating = false;
@@ -211,7 +211,7 @@ void updateIcon(HWND window, Tray& tray) {
 }
 
 bool hasDesktop(const Tray& tray) {
-  if (tray.managedDesktop) return true;
+  if (tray.selectedVariant) return tray.managedDesktop;
   if (!tray.webInstalled || tray.desktop.empty()) return false;
   const auto attrs = GetFileAttributesW(tray.desktop.c_str());
   return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
@@ -364,15 +364,30 @@ void loadSchedule(Tray& tray) {
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
       FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   if (input.value == INVALID_HANDLE_VALUE) return;
-  char bits[6]{};
+  // Four preference bits, a receipt revision (legacy: active view), then
+  // the scheduled bit. An old five-bit hint still supplies preferences.
+  char bits[42]{};
   DWORD count{};
-  if (!ReadFile(input.value, bits, sizeof(bits), &count, nullptr) || count != 5 ||
-      std::string_view(bits, 5).find_first_not_of("01") != std::string_view::npos) return;
+  if (!ReadFile(input.value, bits, sizeof(bits), &count, nullptr) ||
+      (count != 5 && count != 6 && count != 41) ||
+      std::string_view(bits, 4).find_first_not_of("01") != std::string_view::npos) return;
   tray.download = bits[0] == '1';
   tray.next = bits[1] == '1';
   tray.reminders = bits[2] == '1';
   tray.notifications = bits[3] == '1';
-  tray.scheduled = bits[4] == '1';
+  tray.scheduled = false;
+  if (!tray.launcher.empty()) {
+    char revision[37]{};
+    if (count == 41 && GetEnvironmentVariableA("IVORAIGE_INSTALL_REVISION", revision, 37) == 36 &&
+        std::string_view(bits + 4, 36) == revision) tray.scheduled = bits[40] == '1';
+  } else {
+    tray.scheduled = bits[count - 1] == '1';
+    if (count == 6 && (bits[4] == 'c' || bits[4] == 'w' || bits[4] == 'd')) {
+      tray.selectedVariant = true;
+      tray.managedDesktop = bits[4] == 'd';
+      tray.webInstalled = bits[4] != 'c';
+    }
+  }
 }
 
 void configureUpdates(Tray& tray) {
@@ -791,6 +806,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         if (tray->closePending) { DestroyWindow(window); return 0; }
         const auto& active = result->output;
         if (active == "base" || active == "desktop" || active == "web" || active == "core") {
+          tray->selectedVariant = active != "base";
           tray->managedDesktop = active == "desktop";
           if (active != "base") tray->webInstalled = tray->managedDesktop || active == "web";
           begin(window, *tray, tray->initial);
@@ -957,10 +973,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (!window) return 1;
   installIcon(window, tray);
   if (IsWindow(window) && !tray.smoke) {
-    Menu action = initial == refresh && withHost ? start : initial;
+    if (tray.managed) configureUpdates(tray);
+    // A legacy base may lack assets that the active signed release supplies.
+    const auto view = graphical && intent.empty() && !tray.iconOnly ? preferred(tray) : initial;
+    Menu action = view == refresh && withHost ? start : view;
     if (action == workbench && tray.minimized) action = minimizedView;
     if (tray.managed) {
-      configureUpdates(tray);
       // Allow Explorer to paint first. A scheduled activation is the only
       // reason to defer a requested view/owner until a verified switch.
       SetTimer(window, updateTimer, 3000, nullptr);

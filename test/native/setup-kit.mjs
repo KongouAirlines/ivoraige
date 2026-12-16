@@ -88,6 +88,48 @@ try {
     assert.ok(update('status').checked)
     update('remind-off')
     assert.equal(update('web', media).phase, 'pending')
+    const receipt = join(destination, 'installation.json')
+    const folder = (await readdir(profile)).find(name => name.startsWith('.ivoraige-updates-'))
+    const hint = join(profile, folder, 'tray.hint')
+    const pending = await readFile(hint, 'utf8')
+    assert.ok(pending.endsWith('1'))
+    const changed = (await invoke('modify', { selection: { ...selection,
+      variant: available.some(item => item.variant === 'desktop') ? 'desktop' : 'web' } }, installed)).installed
+    assert.deepEqual(changed.previous, base)
+    assert.equal(update('status').phase, 'idle')
+    const idle = await readFile(hint, 'utf8')
+    assert.equal(idle, '0000' + changed.revision + '0')
+    console.log('Explicit modify retired the queued update')
+    observe('disabled')
+    observe('disabled')
+    // Simulate a crash or a concurrent stale publisher. Even if the file
+    // survives, only the current revision can ask the tray to wake Node.
+    await writeFile(hint, pending)
+    observe('disabled')
+    await writeFile(hint, idle)
+    const before = await readFile(receipt)
+    const tray = join(dir(base), 'ivoraige-tray.exe')
+    const backup = join(root, 'tray-backup')
+    await rename(tray, backup)
+    try {
+      await assert.rejects(invoke('rollback', {}, installed), /Invalid installation/)
+      assert.deepEqual(await readFile(receipt), before)
+      await writeFile(tray, 'not a tray')
+      await assert.rejects(invoke('rollback', {}, installed), /Invalid installation/)
+      assert.deepEqual(await readFile(receipt), before)
+      await checkData()
+      run(installed, ['--smoke'])
+    } finally {
+      await rm(tray, { force: true })
+      await rename(backup, tray)
+    }
+    console.log('Missing and replaced previous tray rejected, receipt and working launcher preserved')
+    assert.equal(update('web', media).phase, 'pending')
+    const restored = (await invoke('rollback', {}, installed)).installed
+    assert.deepEqual(restored.active, base)
+    assert.equal(await readFile(hint, 'utf8'), '0000' + restored.revision + '0')
+    observe('disabled')
+    assert.equal(update('web', media).phase, 'pending')
     observe('boot')
     assert.equal((await status()).variant, 'web')
     assert.deepEqual((await invoke('rollback', {}, installed)).installed.active, base)
@@ -119,6 +161,10 @@ try {
   await writeFile(unrelated, 'keep')
   await assert.rejects(invoke('uninstall'), /Unrecognized files/)
   await rename(unrelated, join(root, 'safe.txt'))
+  if (process.argv.includes('--startup')) {
+    const cmd = [join(dir(base), 'app/src/managed-install.mjs'), 'web', media]
+    assert.equal(JSON.parse(run(join(dir(base), 'node.exe'), cmd)).phase, 'pending')
+  }
   const store = await readFile(join(dataDir, 'store.sqlite'))
   const removed = await invoke('uninstall', {}, installed)
   assert.ok(removed.retired)
@@ -132,6 +178,34 @@ try {
   const restored = (await invoke('install', { selection: { ...selection, variant } })).installed.active
   if (variant === 'desktop') assert.ok(existsSync(join(dir(restored), 'app/dist/native/ivoraige-desktop.exe')))
   assert.deepEqual(await readFile(join(dataDir, 'store.sqlite')), store)
+  if (process.argv.includes('--startup')) {
+    const folder = (await readdir(profile)).find(name => name.startsWith('.ivoraige-updates-'))
+    const { revision } = (await invoke('status')).installed
+    assert.equal(await readFile(join(profile, folder, 'tray.hint'), 'utf8'), '0000' + revision + '0')
+  }
+  if (variant === 'desktop') {
+    // Pair with the actual installed owner's loopback API. A browser can
+    // request missing views but cannot downgrade desktop to Web.
+    const response = JSON.parse(run(join(dir(restored), 'node.exe'), ['--input-type=module', '-e', [
+      "import { launch } from './src/launch.mjs'",
+      'process.env.IVORAIGE_CHANNEL_ROOT = process.cwd()',
+      "process.env.IVORAIGE_CHANNEL_VARIANT = 'desktop'",
+      'const host = await launch({ open: false, port: 0 })',
+      'try {',
+      "  const headers = { Origin: host.url, 'Content-Type': 'application/json' }",
+      "  const session = await fetch(host.url + '/api/host/session', { method: 'POST', headers,",
+      '    body: JSON.stringify({ credential: host.app.host.browserBootstrap().credential }) })',
+      "  headers.Cookie = session.headers.get('set-cookie').split(';')[0]",
+      "  headers['X-Ivoraige-CSRF'] = (await session.json()).csrfToken",
+      "  const url = host.url + '/api/desktop-updates'",
+      "  const result = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ action: 'web' }) })",
+      '  const state = await (await fetch(url, { headers })).json()',
+      '  console.log(JSON.stringify({ status: result.status, variant: state.variant, phase: state.phase }))',
+      '} finally { await host.close() }',
+    ].join('\n')], join(dir(restored), 'app')))
+    assert.deepEqual(response, { status: 400, variant: 'desktop', phase: 'idle' })
+    console.log('Paired installed desktop rejected a Web replacement via HTTP')
+  }
   assert.deepEqual(host(restored), { adapters: ['txt', 'markdown'], mcp: false })
   await invoke('uninstall')
   await checkData()
