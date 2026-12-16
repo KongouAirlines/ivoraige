@@ -11,6 +11,13 @@ handle. Closing the tray cancels pending reads and waits for I/O completion.
 An optional local event and process termination can wake the worker. The event
 carries no commands or data. There is no periodic idle query.
 
+Use a matching launcher and tray executable. On Windows, the single-instance
+lock and the refresh event use the same per-directory case rules as the owner.
+A source launcher without the host addon asks the selected tray executable for
+those rules once, before starting the icon. This metadata probe opens no view
+and creates no data directory. An unreadable or incompatible response stops
+the launch. Installed builds read the same rules in the addon.
+
 The short-lived Node action bridge shares the local controller with the CLI.
 Explicit Start opens no UI. Stop targets the displayed generation once and separately checks its
 process, store release and final cleanup receipt. Quitting the tray leaves the

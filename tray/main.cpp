@@ -399,12 +399,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   int count = 0;
   auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!argv) return 1;
-  if (count == 3 && std::wstring_view(argv[1]) == L"--probe-status") {
-    const auto status = ivoraige::observer::observe(argv[2]) + "\n";
+  if (count == 3 && (std::wstring_view(argv[1]) == L"--probe-status" ||
+                     std::wstring_view(argv[1]) == L"--probe-case")) {
+    // Only the standalone source launcher needs this metadata. No icon,
+    // registration, host discovery or Node process is involved in this mode.
+    std::string output;
+    try {
+      output = (std::wstring_view(argv[1]) == L"--probe-case"
+          ? ivoraige::win::private_files::shellCaseFlags(argv[2])
+          : ivoraige::observer::observe(argv[2])) + "\n";
+    } catch (...) { LocalFree(argv); return 1; }
     LocalFree(argv);
     DWORD written{};
-    return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), status.data(), static_cast<DWORD>(status.size()),
-                     &written, nullptr) && written == status.size() ? 0 : 1;
+    return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), output.data(), static_cast<DWORD>(output.size()),
+                     &written, nullptr) && written == output.size() ? 0 : 1;
   }
   if (count != 7) {
     LocalFree(argv);

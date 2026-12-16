@@ -20,7 +20,7 @@ export async function runTray(args, { source = false, stdout = process.stdout, s
   }
   if (options['--smoke'] && !options['--data-dir']) throw new Error('--smoke requires an explicit isolated --data-dir.')
   const binary = await shellExecutable(options['--binary'] ?? (source ? join(root, 'dist/tray/ivoraige-tray.exe') : undefined))
-  const { dataDir, key } = await shellDomain(options['--data-dir'])
+  const { dataDir, key } = await shellDomain(options['--data-dir'], undefined, binary)
   const desktop = options['--desktop-binary'] ? await shellExecutable(options['--desktop-binary'], '--desktop-binary') : ''
   const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, key,
     options['--smoke'] ? 'smoke' : 'run']

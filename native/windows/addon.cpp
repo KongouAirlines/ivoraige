@@ -359,29 +359,8 @@ napi_value start(const Args& args) {
   return promise;
 }
 
-// The session hint follows the spelling rules of each parent. Query only
-// directory attributes, without creating either a leaf or a case probe.
-napi_value directoryCaseSensitive(const Args& args) {
-  namespace fs = ivoraige::win::private_files;
-  const fs::Path path(args.wide(0), true);
-  require(path.rootLength == 7 && GetDriveTypeW(path.name.substr(0, 7).c_str()) != DRIVE_REMOTE);
-  Handle parent(CreateFileW(path.name.c_str(), FILE_READ_ATTRIBUTES, fs::shareAll, nullptr,
-                            OPEN_EXISTING, fs::noFollow, nullptr));
-  napi_value result;
-  if (parent.get() == INVALID_HANDLE_VALUE) {
-    const DWORD error = GetLastError();
-    if (!fs::missing(error)) fail(error);
-    check(napi_get_undefined(args.env, &result));
-    return result;
-  }
-  FILE_CASE_SENSITIVE_INFO info{};
-  if (!GetFileInformationByHandleEx(parent.get(), FileCaseSensitiveInfo, &info, sizeof(info))) {
-    const DWORD error = GetLastError();
-    if (error != ERROR_INVALID_PARAMETER && error != ERROR_NOT_SUPPORTED && error != ERROR_INVALID_FUNCTION)
-      fail(error);
-  }
-  check(napi_get_boolean(args.env, (info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR) != 0, &result));
-  return result;
+napi_value shellCaseFlags(const Args& args) {
+  return string(args.env, ivoraige::win::private_files::shellCaseFlags(args.wide(0)).c_str());
 }
 
 // An existing, local event is only an invalidation hint. No PID, capability,
@@ -404,7 +383,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"read", nullptr, invoke<start<Action::read>>},
     {"write", nullptr, invoke<start<Action::write>>},
     {"close", nullptr, invoke<closePipe>},
-    {"directoryCaseSensitive", nullptr, invoke<directoryCaseSensitive>},
+    {"shellCaseFlags", nullptr, invoke<shellCaseFlags>},
     {"signalTray", nullptr, invoke<signalTray>},
     {"watchProcess", nullptr, invoke<watchProcess>},
     {"processExited", nullptr, invoke<processExited>},
