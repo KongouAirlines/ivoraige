@@ -134,8 +134,8 @@ async function compile(source, target, { tray = false, consoleTest = false } = {
 }
 
 async function main(args) {
-  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-actions-test', '--setup-startup-test', '--tray-driver'].includes(args[0]))) {
-    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-actions-test|--setup-startup-test|--tray-driver]')
+  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-tips-test', '--tray-actions-test', '--setup-startup-test', '--tray-driver'].includes(args[0]))) {
+    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-tips-test|--tray-actions-test|--setup-startup-test|--tray-driver]')
   }
   const [addon] = hostNativeFiles()
   if (!addon) {
@@ -148,6 +148,8 @@ async function main(args) {
     return compile('test/fixtures/windows-setup-startup.cpp', 'dist/test/windows-setup-startup.exe', { tray: true, consoleTest: true })
   if (args[0] === '--tray-actions-test')
     return compile('test/fixtures/windows-tray-actions.cpp', 'dist/test/windows-tray-actions.exe', { tray: true, consoleTest: true })
+  if (args[0] === '--tray-tips-test')
+    return compile('test/fixtures/windows-tray-tips.cpp', 'dist/test/windows-tray-tips.exe', { tray: true })
   if (args[0] === '--tray') return compile('tray/main.cpp', 'dist/tray/ivoraige-tray.exe', { tray: true })
   await compile('native/windows/addon.cpp', addon)
 }

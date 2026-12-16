@@ -25,22 +25,6 @@ pub fn configure<'a, R: Runtime, M: tauri::Manager<R>>(
             return;
         }
         let title: &str = signal.as_ref();
-        #[cfg(target_os = "macos")]
-        if crate::QUIT.load(std::sync::atomic::Ordering::Acquire) {
-            use tauri::Manager;
-            if title == "ivoraige:quit-cancelled" {
-                crate::QUIT.store(false, std::sync::atomic::Ordering::Release);
-                let _ = window.eval("document.title = 'ivoraige'");
-                return;
-            }
-            if title == "ivoraige:quit-confirmed" {
-                for view in window.app_handle().webview_windows().values() {
-                    crate::reveal(view);
-                    crate::release(view);
-                }
-                return;
-            }
-        }
         if matches!(
             title,
             "ivoraige:release-confirmed" | "ivoraige:release-cancelled"
@@ -59,8 +43,6 @@ pub fn configure<'a, R: Runtime, M: tauri::Manager<R>>(
                 let _ = window.set_title(&saved);
             }
             let _ = window.eval("document.title = 'ivoraige'");
-            #[cfg(target_os = "macos")]
-            crate::QUIT.store(false, std::sync::atomic::Ordering::Release);
             return;
         }
         if matches!(

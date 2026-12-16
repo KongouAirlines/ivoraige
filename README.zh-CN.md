@@ -83,6 +83,8 @@ Windows x64 的本地 npm 包和便携 ZIP 都可以调用另行提供的托盘�
 
 Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。在首页选择文件后，先选已有项目再确认，导入由宿主在后台继续处理。主题和水纹在**设置 → 外观**。关闭窗口后，后台和已受理的任务继续运行。重新打开同一数据目录即可查看原任务，无需再次提交。关闭桌面预览前请先保存编辑。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
+macOS 桌面源码预览中，按 **⌘Q** 可选择停止后台并退出，或仅退出桌面。后台拒绝停止或无法确认退出时，工作台会保留，并提示可以采取的操作。[macOS 桌面退出](docs/plan/0.1.x/host-control-guide.md#macos-desktop-source-preview)
+
 桌面浏览器打开程序失败时，启动器会提示警告，但保留本地 owner 供 CLI/MCP 使用。请在有浏览器的会话中重新运行启动器进行配对。Linux 沙箱浏览器可能无法读取私有配对页，该桌面路径仍待实测，详见[主机控制指南](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits)。
 
 ### 可选 PDF 与独立来源插件
