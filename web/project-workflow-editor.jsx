@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
 import { navigate } from './navigation.mjs'
 import { useLocale } from './interface-locale.jsx'
-import { Button, ErrorBox, Select } from './ui.jsx'
+import { Button, ErrorBox, Select, useSavingGuard } from './ui.jsx'
 import { workflowCopy } from './project-workflow-copy.mjs'
 import {
   blankDefinition, moveStep, nextStepId, projectWorkflowPath, removeInput, stepHasDependents, updateStep,
@@ -166,6 +166,7 @@ export function WorkflowEditor({ projectId, saved, capabilities, templates, canS
   const [addOperation, setAddOperation] = useState('')
   const [templateKey, setTemplateKey] = useState('')
   const [busy, setBusy] = useState(false)
+  useSavingGuard(busy)
   const [error, setError] = useState(null)
   const [message, setMessage] = useState('')
   const [baseline, setBaseline] = useState(() => ({ name: saved?.name ?? '', definition: revision?.definition ?? blankDefinition(), revisionId: revision?.id }))

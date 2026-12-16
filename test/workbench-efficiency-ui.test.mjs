@@ -145,6 +145,7 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
     },
   }
 
+  const firstBatch = Promise.withResolvers()
   let releasePatch
   const firstPatch = new Promise(resolve => { releasePatch = resolve })
   let patchCount = 0
@@ -220,6 +221,7 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
       delete units[0].draftRevisionId
       data = { acceptedRevisionId: units[0].acceptedRevisionId }
     } else if (path === '/revisions/rev-u1-draft/accept' && method === 'POST') {
+      await firstBatch.promise
       assert.equal(body.expectedAcceptedRevisionId, 'rev-u1-old')
       delete units[1].draftRevisionId
       unitDetails.u1.accepted = { ...unitDetails.u1.draft, status: 'accepted' }
@@ -291,6 +293,12 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
       setValue.call(editor(), newerText)
       editor().dispatchEvent(new window.Event('input', { bubbles: true }))
     }
+    function assertSaving() {
+      const leave = new window.CustomEvent('beforeunload', { cancelable: true, detail: {} })
+      assert.equal(window.dispatchEvent(leave), false)
+      assert.equal(leave.detail.busy, true)
+    }
+    assertSaving()
     releasePatch()
     await until(() => window.document.body.textContent.includes('暂时无法接受') && !editor().disabled)
     assert.equal(calls.filter(c => c.method === 'PATCH').length, 1)
@@ -342,6 +350,9 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
       'Batch accept button did not appear after selecting draft unit'
     )
     batchAcceptBtn.click()
+    await until(() => calls.some(c => c.path === '/revisions/rev-u1-draft/accept'))
+    assertSaving()
+    firstBatch.resolve()
     await until(() => window.document.body.textContent.includes('已接受 1 段，第 3 段接受失败'))
     const remaining = [...window.document.querySelectorAll('.unit-item input:checked')]
     assert.equal(remaining.length, 1)

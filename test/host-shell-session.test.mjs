@@ -45,10 +45,11 @@ async function fixture(t) {
     if (failed.length) throw new AggregateError(failed.map(result => result.reason), 'Could not reap owned children')
     await rm(dir, { recursive: true, force: true, maxRetries: 3 })
   })
-  function run(entry, args, { key, linger = false, stream = false, output = 'pipe' } = {}) {
+  function run(entry, args, { key, observe = false, linger = false, stream = false, output = 'pipe' } = {}) {
     const child = spawn(process.execPath,
       [...(linger ? ['--import=' + keepStdin] : []), join(root, 'scripts', entry + '.mjs'), ...args], {
-        cwd: dir, env: { ...env, ...(key === undefined ? {} : { IVORAIGE_DESKTOP_KEY: key }) },
+        cwd: dir, env: { ...env, IVORAIGE_DESKTOP_OBSERVE: observe ? '1' : '0',
+          ...(key === undefined ? {} : { IVORAIGE_DESKTOP_KEY: key }) },
         windowsHide: true, stdio: [linger ? 'pipe' : 'ignore', output, 'pipe'],
       })
     let stdout = '', stderr = '', error
@@ -165,8 +166,18 @@ test('desktop pairing reuses the resident and shell stop is bound to its generat
     const { key } = await shellDomain(firstTarget.dataDir)
     const { key: otherKey } = await shellDomain(otherTarget.dataDir)
 
+    async function expectGeneration(expected) {
+      const probe = f.run('desktop-owner', ['--data-dir', firstTarget.dataDir], { key, observe: true })
+      const answer = await done(probe, 'Desktop generation check')
+      assert.equal(answer.code, 0)
+      assert.equal(answer.stderr, '')
+      assert.ok(answer.stdout.trim() === JSON.stringify(expected), 'Check must reveal only a generation or absence')
+    }
+    await expectGeneration(null)
+    assert.deepEqual(await observeHostSummary(firstTarget), { status: 'absent' })
     const initialOwner = f.launch(firstTarget, { key })
     const initial = await readGrant(initialOwner)
+    await expectGeneration(initial.generation)
     const domainRef = await exchange(initial, 200)
     assert.equal(typeof domainRef, 'string')
     await assertReady(firstTarget, initialOwner, initial)
@@ -192,9 +203,11 @@ test('desktop pairing reuses the resident and shell stop is bound to its generat
     await assertReady(firstTarget, initialOwner, initial)
     await stopAndVerify(f, firstTarget, initialOwner, initial, key)
 
+    await expectGeneration(null)
     const replacement = f.launch(firstTarget)
     const next = await readGrant(replacement)
     assert.notEqual(next.generation, initial.generation)
+    await expectGeneration(next.generation)
     assert.equal(await exchange(next, 200), domainRef)
     await exchange({ ...initial, url: next.url }, 401)
     await refuse(f.stop(firstTarget, initial.generation), [3], [initial.credential, next.credential])

@@ -189,19 +189,36 @@ bool signalWindow(const Tray& tray, const wchar_t* intent) {
   return event.value && SetEvent(event.value);
 }
 
-bool releaseWindows(const Tray& tray) {
-  // Only the desktop holds its activation event for the lifetime of its UI.
-  // Never stop the owner if a window refuses, is still starting or is hung.
+enum class Release { closed, cancelled, busy };
+
+Release releaseWindows(const Tray& tray) {
   const auto name = eventName(tray, L"workbench");
-  for (unsigned attempt = 0; attempt < 300; ++attempt) {
-    {
-      Handle live(OpenEventW(SYNCHRONIZE, FALSE, name.c_str()));
-      if (!live.value) return GetLastError() == ERROR_FILE_NOT_FOUND;
-    }
-    if (!attempt && !signalWindow(tray, L"release")) return false;
-    Sleep(100);
+  Handle live(OpenEventW(SYNCHRONIZE, FALSE, name.c_str()));
+  if (!live.value) return GetLastError() == ERROR_FILE_NOT_FOUND ? Release::closed : Release::busy;
+
+  // Only one request may own this reply pair. The desktop retains its handles
+  // through the prompt, so a late answer cannot acknowledge a later request.
+  const auto yes = eventName(tray, L"release-approved");
+  const auto no = eventName(tray, L"release-cancelled");
+  Handle approved(CreateEventW(nullptr, FALSE, FALSE, yes.c_str()));
+  if (!approved.value || GetLastError() == ERROR_ALREADY_EXISTS) return Release::busy;
+  Handle cancelled(CreateEventW(nullptr, FALSE, FALSE, no.c_str()));
+  if (!cancelled.value || GetLastError() == ERROR_ALREADY_EXISTS) return Release::busy;
+  if (!signalWindow(tray, L"release")) return Release::busy;
+  live.close();
+  HANDLE replies[] = { cancelled.value, approved.value };
+  const auto answer = WaitForMultipleObjects(2, replies, FALSE, 30000);
+  if (answer == WAIT_OBJECT_0) return Release::cancelled;
+  if (answer != WAIT_OBJECT_0 + 1) return Release::busy;
+
+  // Consent and actual teardown are both required before touching the owner.
+  for (unsigned attempt = 0; attempt < 100; ++attempt) {
+    Handle active(OpenEventW(SYNCHRONIZE, FALSE, name.c_str()));
+    if (!active.value) return GetLastError() == ERROR_FILE_NOT_FOUND ? Release::closed : Release::busy;
+    active.close();
+    Sleep(50);
   }
-  return false;
+  return Release::busy;
 }
 
 std::wstring prefKey(const Tray& tray) { return L"Software\\ivoraige\\Tray\\" + tray.key; }
@@ -378,7 +395,9 @@ void begin(HWND window, Tray& tray, Menu action) {
       if (action == refresh) result.output = ivoraige::observer::observe(config.dataDir, config.cancel, &result.owner);
       else try {
         if (action == exitAll || action == stop) {
-          if (!releaseWindows(config)) result.output = "window-busy";
+          const auto release = releaseWindows(config);
+          if (release == Release::cancelled) result.output = "window-cancelled";
+          else if (release != Release::closed) result.output = "window-busy";
           else if (action == exitAll && config.quitDesktopOnly) result.output = "desktop-closed";
           else if (config.absent) result.output = ivoraige::observer::observe(config.dataDir, config.cancel, &result.owner);
           else result.output = callBridge(config, command);
@@ -453,6 +472,7 @@ void complete(HWND window, Tray& tray, const Completion& result) {
     return;
   }
   if (state == "desktop-closed") tray.status = L"桌面已关闭";
+  else if (state == "window-cancelled") tray.status = L"已取消关闭";
   else if (state == "window-busy") tray.status = L"窗口未关闭，已保留后台";
   else if (state == "no-web") tray.status = L"Web 工作台不可用";
   else if (state == "opening-web") tray.status = L"已请求打开浏览器";
@@ -473,6 +493,7 @@ void complete(HWND window, Tray& tray, const Completion& result) {
   else tray.status = L"无法确认宿主状态";
   updateIcon(window, tray);
   if (result.action != refresh) scheduleRefresh(window, tray);
+  if (state == "window-cancelled") return;
   if ((result.action == exitAll && state != "desktop-closed") || (result.action == stop && state != "stopped") || (mcpAction(result.action) && state != "ready"))
     MessageBoxW(window, tray.status, L"ivoraige 宿主", MB_OK | MB_ICONINFORMATION);
 }

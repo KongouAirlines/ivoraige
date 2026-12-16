@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createApp } from '../../src/app.mjs'
-import { attachHost, observeHostSummary } from '../../src/host-client.mjs'
+import { attachHost, observeHostSummary, residentHttp } from '../../src/host-client.mjs'
 import { shellKey } from '../../src/host-notification.mjs'
 import { desktopPreferences } from '../../src/desktop-preferences.mjs'
 import { trayAction } from '../../tray/bridge.mjs'
@@ -118,14 +118,15 @@ async function evaluate(expression) {
   return reply.result.value
 }
 
-async function connect(mode) {
+async function connect(mode, origin) {
   const target = await eventually(async () => {
     for (const file of [join(profile, 'EBWebView', 'DevToolsActivePort'), join(profile, 'DevToolsActivePort')]) {
       try {
         port = Number((await readFile(file, 'utf8')).split(/\r?\n/)[0])
         if (!Number.isInteger(port) || port < 1 || port > 65535) continue
         const response = await fetch('http://127.0.0.1:' + port + '/json/list', { signal: AbortSignal.timeout(500) })
-        return (await response.json()).find(t => t.type === 'page' && new URL(t.url).searchParams.get('view') === mode)
+        return (await response.json()).find(t => t.type === 'page' && (!origin || new URL(t.url).origin === origin)
+          && new URL(t.url).searchParams.get('view') === mode)
       } catch { /* Wait for the new profile endpoint, including after a full release. */ }
     }
   }, 'WebView2 did not load ' + mode)
@@ -161,25 +162,45 @@ async function caption(action) {
     await request('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
 }
 
-async function closeWindow(cancel = false) {
-  let asked = 0
-  if (cancel) {
-    await request('Page.enable')
-    ws.addEventListener('message', event => {
-      const { method, params } = JSON.parse(event.data)
-      if (method === 'Page.javascriptDialogOpening' && params.type === 'confirm') {
-        asked++
-        ws.send(JSON.stringify({ id: ++sequence, method: 'Page.handleJavaScriptDialog', params: { accept: false } }))
-      }
-    })
+async function guard(action, type = 'confirm', accept = false) {
+  await request('Page.enable')
+  const socket = ws
+  const dialogs = []
+  const answer = event => {
+    const { method, params } = JSON.parse(event.data)
+    if (method !== 'Page.javascriptDialogOpening') return
+    dialogs.push(params.type)
+    socket.send(JSON.stringify({ id: ++sequence, method: 'Page.handleJavaScriptDialog', params: { accept } }))
   }
-  await caption('close')
-  if (cancel) {
-    await eventually(() => asked, 'Unsaved edit did not prompt')
+  socket.addEventListener('message', answer)
+  try {
+    await action()
+    await eventually(() => dialogs.length, 'No guard dialog')
     await delay(650)
-    assert.equal(asked, 1, 'Cancelled close replayed')
-  }
-  else ws.close()
+    assert.deepEqual(dialogs, [type], 'Unexpected or replayed close dialog')
+  } finally { socket.removeEventListener('message', answer) }
+}
+
+async function closeWindow() {
+  await caption('close')
+  ws.close()
+}
+
+async function replaceOwner() {
+  const before = new URL((await residentHttp(host.client)).url).origin
+  const generation = host.generation
+  assert.equal(await evaluate('location.origin'), before)
+  await host.dispose()
+  host = undefined
+  assert.equal(await trayAction({ action: 'stop', dataDir: data, generation }), 'stopped')
+  assert.equal((await ownerState()).status, 'absent')
+  assert.match(await trayAction({ action: 'start', dataDir: data }), /^ready /)
+  host = await attach()
+  assert.notEqual(host.generation, generation)
+  const after = new URL((await residentHttp(host.client)).url).origin
+  assert.notEqual(after, before)
+  await menu(1)
+  return after
 }
 
 try {
@@ -288,13 +309,44 @@ try {
   const previous = await edit('12345')
   await menu(4)
   await delay(1000)
-  await closeWindow(true)
+  await guard(() => caption('close'))
   await delay(350)
   assert.equal(await edit(previous), '12345')
   console.log('Repeated settings open and cancelled close retained draft')
-  await delay(250)
+  // Keep the real PATCH in flight while clicking the native close button.
+  await edit('23456')
+  let paused
+  const pause = event => {
+    const { method, params } = JSON.parse(event.data)
+    if (method === 'Fetch.requestPaused') paused = params.requestId
+  }
+  ws.addEventListener('message', pause)
+  await request('Fetch.enable', { patterns: [{ urlPattern: '*/settings/runtime' }] })
+  try {
+    await evaluate('document.querySelector(\'.settings-preference-page button[type="submit"]\').click()')
+    await eventually(() => paused, 'No runtime write')
+    await guard(() => caption('close'), 'alert', true)
+    await request('Fetch.continueRequest', { requestId: paused })
+  } finally {
+    ws.removeEventListener('message', pause)
+    await request('Fetch.disable')
+  }
+  await eventually(() => evaluate('Boolean(document.querySelector(\'.settings-preference-page [role="status"]\'))'), 'Save did not finish')
+  assert.equal(await edit('12345'), '23456')
+  console.log('In-flight runtime save blocked close and finished')
+  await menu(1)
+  await guard(() => menu(5))
+  assert.equal((await ownerState()).generation, generation)
+  assert.equal(await edit('23456'), '12345')
+  await delay(350)
   await closeWindow()
   await closed()
+  // Still inside the old 30 s stop timeout, past the observed erroneous stop.
+  await delay(5000)
+  const retained = await ownerState()
+  assert.equal(retained.status, 'ready')
+  assert.equal(retained.generation, generation)
+  console.log('Cancelled stop followed by ordinary close retained the original owner')
   await menu(6)
   await eventually(() => !named(snapshot(), tray).length, 'Tray still running')
   assert.equal((await ownerState()).generation, generation)
@@ -347,6 +399,41 @@ try {
   await menu(2)
   host = await attach()
   assert.notEqual(host.generation, generation)
+  await menu(3)
+  await connect('desktop')
+  const workspace = () => evaluate('Boolean(document.querySelector(".workspace-nav"))')
+  await eventually(workspace, 'Workspace not ready')
+  const origin = await replaceOwner()
+  await menu(3)
+  await connect('desktop', origin)
+  await eventually(workspace, 'New workspace not paired')
+  assert.equal(await evaluate('location.origin'), origin)
+  await count(0)
+  // The profile still maps the close button to hide. Use explicit desktop-only exit.
+  await menu(11)
+  await closed()
+  console.log('Clean workbench followed replacement owner on another port')
+  await menu(4)
+  await connect('desktop-settings', origin)
+  await evaluate('location.hash = "#/settings/runtime"')
+  await eventually(() => evaluate('Boolean(document.querySelector(\'.settings-preference-page input[type="number"]\'))'), 'No settings')
+  assert.equal(await edit('34567'), '23456')
+  const replacement = await replaceOwner()
+  await guard(() => menu(3))
+  assert.equal(await evaluate('location.origin'), origin)
+  assert.equal(await evaluate('document.querySelector(\'.settings-preference-page input[type="number"]\').value'), '34567')
+  assert.equal((await ownerState()).generation, host.generation)
+  await guard(() => menu(3), 'confirm', true)
+  await connect('desktop', replacement)
+  await eventually(workspace, 'New workspace not paired after consent')
+  assert.equal(await evaluate('location.origin'), replacement)
+  assert.equal((await ownerState()).generation, host.generation)
+  assert.deepEqual((await host.operations.invoke('listTasks', {})).items.map(task => task.id), [taskId])
+  assert.equal(model.requests, 1)
+  assert.equal(named(snapshot(), desktop).length, 1)
+  console.log('Reconnect respected draft cancellation, fresh pairing, same task, one model request')
+  await menu(11)
+  await closed()
   await host.dispose()
   host = undefined
   await menu(4)

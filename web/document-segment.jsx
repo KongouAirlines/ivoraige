@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import { useLocale } from './interface-locale.jsx'
 import { api } from './client.mjs'
-import { Button, ErrorBox, Icon } from './ui.jsx'
+import { Button, ErrorBox, Icon, useSavingGuard } from './ui.jsx'
 import { DocumentTable } from './document-table.jsx'
 import { validatePdfPlaceholders } from './workbench-helpers.mjs'
 
@@ -15,6 +15,7 @@ function InlineEditor({ row, targetLang, pdf, onClose, onWorkspaceDirtyChange })
   }))
   const [text, setText] = useState(base.text)
   const [saving, setSaving] = useState(false)
+  useSavingGuard(saving)
   const [error, setError] = useState(null)
   const input = useRef(null)
   const pending = useRef(false)

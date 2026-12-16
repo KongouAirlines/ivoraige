@@ -1,5 +1,20 @@
 import { useLocale } from './interface-locale.jsx'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useState } from 'react'
+
+// A draft can be discarded. An editor write that is already in flight cannot.
+// Track just the write, never the lifetime of a background translation task.
+export function useSavingGuard(saving) {
+  useLayoutEffect(() => {
+    if (!saving) return
+    const warn = event => {
+      event.preventDefault()
+      if (event instanceof CustomEvent && event.detail) event.detail.busy = true
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [saving])
+}
 
 export function Icon({ name }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
