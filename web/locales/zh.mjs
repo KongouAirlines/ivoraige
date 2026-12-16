@@ -578,6 +578,7 @@ export const zh = {
   'After you pause typing, send the source and language pair to {model} ({destination}). Charges may apply.': '输入停顿时向 {model}（{destination}）发送原文和语言方向，可能计费。',
   'Segment {n} already has a translation. Review it in the editor before making changes.': '第 {n} 段已有译文，请在编辑区核对并修改，避免覆盖现有修订。',
   'Reviewed or saved {n} segments. The remaining text is still in the editor. {error}': '已核对或保存 {n} 段；其余内容仍在暂存区。{error}',
+  'Authorization expired. Copy unsaved changes, then reopen from the launcher. Check saved changes before retrying.': '授权已失效。请先复制未保存的内容，再从启动器重新打开。重试前请核对保存结果。',
   'Local authorization required': '需要本机授权',
   'Open the workbench from the ivoraige launcher to access documents, tasks and settings.': '请从 ivoraige 启动器重新打开管理页面。普通链接不会显示文档、任务或设置。',
   'General': '通用',

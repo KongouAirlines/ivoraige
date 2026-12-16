@@ -40,11 +40,13 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   }
 
   if (action === 'status') return readState(5000)
-  if (action === 'start') {
+  if (action === 'start' || action === 'recover') {
+    // Only an explicit menu command after the tray witnessed this process
+    // exit uses recover. Never infer death from an unknown read or a timeout.
+    const recovering = action === 'recover'
+    if (recovering && !isHostUuid(generation)) return 'unknown'
     const initial = await readState(5000)
-    // A temporary marker can outlive a crashed command. Only an explicit
-    // launch may test the real lock. An unverifiable resident stays unknown.
-    if (initial !== 'absent' && initial !== 'temporary') return initial
+    if (recovering ? initial !== 'unknown' : initial !== 'absent' && initial !== 'temporary') return initial
     const launchFailed = await start(runtime, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
     const until = now() + 12_000
     while (now() < until) {

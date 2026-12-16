@@ -99,9 +99,16 @@ asks for the task list or displays document names.
 | --- | --- |
 | No owner | Plain mark. **启动后台** starts without a view. Workbench and Settings appear only with a suitable installation. |
 | Temporary CLI registration | Clock. Explicit Start lets the writer lock decide. No owner counts, Stop or HTTP MCP switch. |
+| Previous owner confirmed dead, registration still present | Red diamond. Explicit Start or opening an installed view rechecks the registration and uses the normal launcher. Stop and HTTP MCP remain unavailable. |
 | Ready | Plain when idle, clock when queued, running or changing services. The HTTP MCP switch targets the observed generation. Unavailable entries are omitted. |
 | Starting or shutting down | Clock. Wait for the transition or refresh. |
 | Unverified or failed | Red diamond. Refresh to check. Owner controls require an authenticated generation. |
+
+Recovery requires a signalled process handle from this tray's authenticated
+observation, the same registration and publication, and a missing pipe.
+A timeout, a busy pipe or a cold `--probe-status` cannot establish death.
+Refresh never starts an owner. The source-tree action test also exercises
+these cases without creating a notification icon or activating a window.
 
 **退出托盘** leaves the owner running. **停止后台** asks for confirmation.
 The startup submenu and exit choices follow the same preferences as Settings.

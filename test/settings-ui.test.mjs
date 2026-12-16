@@ -63,6 +63,9 @@ function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project
     }
     let data
     if (path === '/capabilities') data = { ...capabilities, features, settingsPages, operations }
+    else if (path === '/settings/runtime') data = { settings: { revision: 1, translationTimeout: {
+      overrideMs: 23456, effectiveMs: 23456, builtInMs: 120000, maximumMs: 2147483647,
+    } } }
     else if (path === '/settings/locale') data = { preference: null }
     else if (path === '/desktop-preferences') {
       if (options.method === 'POST') Object.assign(desktopPreferences, JSON.parse(options.body))
@@ -524,12 +527,66 @@ for (const identity of ['new', 'changed']) {
   }
 }
 
+test('rejected shortcut save keeps the workbench translation available to copy', async t => {
+  const f = fixture()
+  t.after(f.close)
+  const { window } = f
+  const editor = await until(() => window.document.querySelector('textarea[aria-label="译文编辑"]'), 'No editor')
+  setInput(window, editor, 'Keep this draft')
+  await until(() => !mayUnload(window), 'Missing draft guard')
+  const requests = []
+  const fetch = window.fetch
+  window.fetch = async (url, options) => {
+    if (options.method !== 'PATCH') return fetch(url, options)
+    requests.push(url)
+    return { ok: false, status: 401, json: async () => ({ error: { message: 'Local authorization required' } }) }
+  }
+  key(window, 'Enter')
+  await until(() => window.document.body.textContent.includes('授权已失效'), 'No lost session notice')
+  assert.equal(window.document.querySelector('textarea[aria-label="译文编辑"]'), editor)
+  assert.equal(editor.value, 'Keep this draft')
+  assert.equal(mayUnload(window), false)
+  assert.deepEqual(requests, ['/api/units/unit-1'])
+})
+
+for (const loss of ['save', 'snapshot', 'replacement stream']) {
+  test('runtime draft and close guard survive expired owner during ' + loss, async t => {
+    const f = fixture({ hash: '?view=desktop-settings#/settings/runtime',
+      settingsPages: [{ id: 'runtime', label: 'Runtime', order: 10 }] })
+    t.after(f.close)
+    const { window, streams } = f
+    const doc = window.document
+    const input = await until(() => doc.querySelector('input[type="number"]'), 'Runtime input unavailable')
+    setInput(window, input, '34567')
+    const save = await until(() => doc.querySelector('button[type="submit"]:not(:disabled)'), 'No save')
+    const stream = streams[0]
+    const requests = []
+    window.fetch = async (path, options) => {
+      requests.push([path, options.method])
+      return { ok: false, status: 401, json: async () => ({ error: { message: 'Local authorization required' } }) }
+    }
+    if (loss === 'save') save.click()
+    else stream.emit('state.ready', { generation: loss === 'snapshot' ? 'test-generation' : 'replacement',
+      subscriptionId: 'fixture', scope: {}, barrierRevision: 0 })
+    await until(() => stream.closed && doc.body.textContent.includes('授权已失效'), 'Expired session not reported')
+    assert.equal(doc.querySelector('input[type="number"]'), input)
+    assert.equal(input.value, '34567')
+    assert.equal(mayUnload(window), false)
+    save.click()
+    await new Promise(resolve => setTimeout(resolve, 40))
+    assert.deepEqual(requests, loss === 'save' ? [['/api/settings/runtime', 'PATCH']]
+      : loss === 'snapshot' ? [['/api/state?subscriptionId=fixture', 'GET']] : [])
+    assert.equal(input.value, '34567')
+    assert.equal(mayUnload(window), false)
+  })
+}
+
 test('existing WebUI waits for the ready barrier and drains a final invalidation during snapshot application', async () => {
   const f = fixture()
   try {
     const stream = await until(() => f.streams[0], 'state stream did not mount')
     assert.equal(stream.url, '/api/events/state')
-    const ready = { subscriptionId: 'ui-session', generation: 'ui-host', scope: {}, barrierRevision: 0 }
+    const ready = { subscriptionId: 'ui-session', generation: 'test-generation', scope: {}, barrierRevision: 0 }
     stream.emit('state.ready', ready)
     await until(() => f.snapshots.length === 1, 'ready did not trigger authoritative read')
     assert.equal(f.window.document.querySelector('.connection.online'), null)
