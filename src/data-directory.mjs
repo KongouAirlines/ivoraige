@@ -9,14 +9,16 @@ export function defaultDataDirectory() {
     : process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), 'ivoraige')
 }
 
+async function existingDirectory(path) {
+  const canonical = await realpath(path)
+  if (!(await stat(canonical)).isDirectory()) throw new KernelError('INVALID_ARGUMENT', 'Expected a directory path')
+  return canonical
+}
+
 export async function canonicalDirectory(path) {
   if (path === undefined) return null
   const absolute = resolve(path)
-  try {
-    const canonical = await realpath(absolute)
-    if (!(await stat(canonical)).isDirectory()) throw new KernelError('INVALID_ARGUMENT', 'Expected a directory path')
-    return canonical
-  }
+  try { return await existingDirectory(absolute) }
   catch (error) {
     if (error.code !== 'ENOENT') throw error
     // A missing leaf must still bind to the real parent. macOS commonly
@@ -24,8 +26,14 @@ export async function canonicalDirectory(path) {
     // comparing the unresolved spelling before creation would reject the
     // same composition on the next start. Do not treat dangling links as
     // missing leaves, since their future target could change the binding.
-    try { await lstat(absolute); throw new KernelError('INVALID_ARGUMENT', 'Directory path is a dangling link') }
+    let entry
+    try { entry = await lstat(absolute) }
     catch (cause) { if (cause.code !== 'ENOENT') throw cause }
+    // A competing launcher may have created the directory after realpath
+    // missed it. Recheck its canonical path and type once, without recursion.
+    if (entry?.isDirectory()) return existingDirectory(absolute)
+    if (entry) throw new KernelError('INVALID_ARGUMENT',
+      entry.isSymbolicLink() ? 'Directory path is a dangling link' : 'Expected a directory path')
     const parent = dirname(absolute)
     if (parent === absolute) throw error
     return join(await canonicalDirectory(parent), basename(absolute))
