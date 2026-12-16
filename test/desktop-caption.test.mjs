@@ -67,3 +67,33 @@ test('caption control names follow the document language on the same buttons', a
   assert.equal(close.title, '关闭窗口')
   assert.equal(document.querySelector('[data-window-action="close"]'), close)
 })
+
+test('macOS final quit checks guard both editors and restore input after cancel', async t => {
+  const query = await readFile(new URL('../desktop/src/quit-editor.js', import.meta.url), 'utf8')
+  const inspect = (view, freeze) => view.eval(query.replace('FREEZE', String(freeze)))
+  const first = await page(t)
+  const second = await page(t)
+  const dialog = first.document.querySelector('dialog')
+  dialog.open = true
+  const field = dialog.appendChild(first.document.createElement('textarea'))
+  field.value = 'draft'
+  field.focus()
+  // JSDOM does not implement the user-agent inert property.
+  for (const root of [first.document.documentElement, dialog, second.document.documentElement]) root.inert = false
+  first.addEventListener('beforeunload', event => event.preventDefault())
+  second.addEventListener('beforeunload', event => { event.detail.busy = true })
+  assert.equal(inspect(first, false).dirty, true)
+  assert.equal(dialog.inert, false, 'the host decision must leave the draft editable')
+  assert.equal(inspect(first, true).dirty, true)
+  assert.equal(inspect(second, true).busy, true)
+  assert.ok(first.document.documentElement.inert && dialog.inert)
+  assert.equal(inspect(first, true).dirty, true)
+  field.blur()
+  for (const view of [first, second]) {
+    view.dispatchEvent(new view.Event('ivoraige:resume-editing'))
+    assert.equal(view.document.documentElement.inert, false)
+  }
+  assert.equal(dialog.inert, false)
+  assert.equal(first.document.activeElement, field)
+  assert.equal(field.value, 'draft')
+})

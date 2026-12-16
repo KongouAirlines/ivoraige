@@ -116,20 +116,14 @@ struct View {
     dirty: bool,
 }
 
-fn editor_state<R: Runtime>(window: &WebviewWindow<R>) -> Option<View> {
+fn editor_state<R: Runtime>(window: &WebviewWindow<R>, freeze: bool) -> Option<View> {
     let (send, receive) = mpsc::channel();
+    let script =
+        include_str!("quit-editor.js").replace("FREEZE", if freeze { "true" } else { "false" });
     window
-        .eval_with_callback(
-            r#"(() => {
-                const leave = new CustomEvent('beforeunload', { cancelable: true, detail: {} });
-                const clean = window.dispatchEvent(leave);
-                return { zh: document.documentElement.lang.startsWith('zh'),
-                    busy: Boolean(leave.detail.busy), dirty: !clean };
-            })()"#,
-            move |json| {
-                let _ = send.send(serde_json::from_str::<View>(&json).ok());
-            },
-        )
+        .eval_with_callback(&script, move |json| {
+            let _ = send.send(serde_json::from_str::<View>(&json).ok());
+        })
         .ok()?;
     receive.recv_timeout(Duration::from_secs(3)).ok().flatten()
 }
@@ -138,10 +132,11 @@ fn check_editors<R: Runtime>(
     app: &AppHandle<R>,
     front: &WebviewWindow<R>,
     zh: bool,
+    freeze: bool,
 ) -> Option<bool> {
     let mut dirty = false;
     for window in app.webview_windows().values() {
-        if let Some(state) = editor_state(window) {
+        if let Some(state) = editor_state(window, freeze) {
             if !state.busy {
                 dirty |= state.dirty;
                 continue;
@@ -230,14 +225,14 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, generation: &str, settings: bool) {
         else {
             return;
         };
-        let zh = editor_state(front).is_some_and(|state| state.zh);
+        let zh = editor_state(front, false).is_some_and(|state| state.zh);
         if windows
             .values()
             .any(|window| crate::closing(window.label()).lock().unwrap().is_some())
         {
             return;
         }
-        let Some(dirty) = check_editors(&app, front, zh) else {
+        let Some(dirty) = check_editors(&app, front, zh, false) else {
             return;
         };
         let choice = if env::var_os("IVORAIGE_QUIT_DESKTOP_ONLY").is_some() {
@@ -266,9 +261,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, generation: &str, settings: bool) {
                 _ => Quit::KeepOpen,
             }
         };
-        if complete_quit(
+        let mut frozen = false;
+        let exiting = complete_quit(
             choice,
-            || check_editors(&app, front, zh).map(|_| stop_host(&generation, settings)),
+            || check_editors(&app, front, zh, false).map(|_| stop_host(&generation, settings)),
             |result| {
                 let choices: &[Text] = if result.can_retry() {
                     &[KEEP, DESKTOP, RETRY]
@@ -287,27 +283,35 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, generation: &str, settings: bool) {
                     _ => Quit::KeepOpen,
                 }
             },
-            || match check_editors(&app, front, zh) {
-                Some(false) => true,
-                Some(true) => {
-                    // Edits may have changed while the host was responding.
-                    // Get consent before destroying them, and recheck for any
-                    // save started in a sibling while this sheet was open.
-                    choose(
-                        front,
-                        zh,
-                        ("Close all desktop windows?", "关闭全部桌面窗口？"),
-                        ("Some changes have not been saved.", "仍有未保存的修改。"),
-                        &[KEEP, DISCARD],
-                    ) == 1
-                        && check_editors(&app, front, zh).is_some()
+            || {
+                // Freeze each editor in the same WebKit evaluation that reads it.
+                // Another window may take seconds to answer. Keep the first one
+                // guarded through the discard sheet and the queued native exit.
+                frozen = true;
+                match check_editors(&app, front, zh, true) {
+                    Some(false) => true,
+                    Some(true) => {
+                        choose(
+                            front,
+                            zh,
+                            ("Close all desktop windows?", "关闭全部桌面窗口？"),
+                            ("Some changes have not been saved.", "仍有未保存的修改。"),
+                            &[KEEP, DISCARD],
+                        ) == 1
+                            && check_editors(&app, front, zh, true).is_some()
+                    }
+                    None => false,
                 }
-                None => false,
             },
-        ) {
+        );
+        if exiting {
             app.exit(0);
             // The exit event is queued. Keep the quit gate closed until it runs.
             std::mem::forget(attempt);
+        } else if frozen {
+            for window in windows.values() {
+                let _ = window.eval("window.dispatchEvent(new Event('ivoraige:resume-editing'))");
+            }
         }
     }) {
         eprintln!("ivoraige desktop: cannot begin quit: {error}");
