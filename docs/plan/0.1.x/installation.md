@@ -2,7 +2,7 @@
 
 [工作包 D05](work-packages.md#状态与证据) · [桌面与托盘](desktop-lifecycle.md) · [迁移与分发](migration-distribution.md) · [更新原型验收](evidence/managed-update-0.1.x.md)
 
-[PR #127](https://github.com/KongouAirlines/ivoraige/pull/127) 已有 [Windows 命令行安装与受管更新原型](evidence/managed-update-0.1.x.md)，用真实托盘、Node 和生产依赖验证离线安装。当前仍使用三种应用整包以及按数据域隔离的版本记录。以下是 Windows、macOS、Linux 的产品决策和实施计划。三端安装程序、真实更新源和正式离线包尚未交付。
+[PR #127](https://github.com/KongouAirlines/ivoraige/pull/127) 已在 Windows x64 接入 [Slint 安装与维护入口](../../../installer/README.md)，用临时签名介质和真实托盘、Node、桌面程序验证当前用户路径。当前使用三种应用整包，MinerU 单独交付，MCP 为注册选项。共享安装后的维护仍保守拒绝。下文是三平台目标和验收计划，已测范围以[实测记录](evidence/managed-update-0.1.x.md)为准。
 
 ## 用户怎样安装
 

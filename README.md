@@ -75,7 +75,7 @@ Use `ivoraige host observe --store FILE --json` for a read-only status check. It
 
 On Windows x64, both the local npm package and portable ZIP can launch separately supplied desktop and tray programs. Use `ivoraige tray --binary FILE --data-dir DIR` for the tray alone or `ivoraige desktop --binary FILE --data-dir DIR` for a window. Use `ivoraige.cmd` in the ZIP. Supply only a matching executable you trust. The tray can enable or disable HTTP MCP for the selected running owner. See [optional Windows entries](docs/plan/0.1.x/host-control-guide.md#optional-windows-entries).
 
-The Windows managed installation preview adds a separate maintenance entry and signed updates. Source checkouts, npm and portable ZIPs have no default update channel.
+The [Windows installation preview](installer/README.md) uses a standalone Rust and Slint window for component selection, repair, rollback and removal. Test kits include a private runtime. The tray can start without Node when the host, workbench and automatic checks are off. Source checkouts, npm and portable ZIPs have no default update channel.
 
 Add `--launch` to the tray command to use graphical startup preferences. The workbench and tray share **Settings → General**. Use `--tray-only --no-host` for an icon without a new owner or window.
 

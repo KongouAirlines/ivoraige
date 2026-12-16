@@ -134,7 +134,15 @@ public key in PEM format. Supply the trust anchor separately from the media.
 No default channel is configured. Ordinary refresh continues to use the native
 observer, including when there is no channel.
 
-Build the tray and portable application, then run
+For the current [Slint setup and maintenance kit](../installer/README.md),
+the installed launcher starts the selected native tray directly. New managed
+login shortcuts reference the stable executable with `--launch`. A local
+hint allows the first timer (three seconds) and hourly checks to skip
+Node when reminders and automatic downloads are both disabled. A pending
+activation runs on a separate worker after icon registration. The hint
+never replaces manifest verification, revision checks or the store lease.
+
+For the original CLI-only layout, build the tray and portable application, then run
 `node test/native/managed-install.mjs` in a private Windows test directory.
 The test constructs a local kit using temporary keys and production dependencies.
 The source setup command takes `setup MEDIA TRUSTED_CONFIG DESTINATION user|machine core|web|desktop [DATA_DIR]`

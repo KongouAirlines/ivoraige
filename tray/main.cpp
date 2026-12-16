@@ -33,7 +33,7 @@ enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, m
                    exitAll = 11, preferWeb, trayOnly, autoHost, login, hide, minimize, desktopOnly,
                    preferDesktop, startMinimized, minimizedView,
                    checkUpdates = 100, fetchUpdate, applyUpdate, autoDownload, nextStart, remind,
-                   notifyWindows, installWeb, installDesktop, updateTick, updateRead };
+                   notifyWindows, installWeb, installDesktop, updateTick, updateRead, updateBoot };
 
 struct Completion {
   Menu action;
@@ -62,6 +62,9 @@ struct Handle {
 
 struct Tray {
   bool managed = false, managedDesktop = false, updating = false;
+  std::wstring schedule, launcher;
+  Menu initial = refresh;
+  bool scheduled = false, activating = false;
   bool download = false, next = false, reminders = true, notifications = false;
   std::wstring version, updateText, notified;
   std::string phase;
@@ -144,7 +147,7 @@ std::string callBridge(const Tray& config, const wchar_t* action) {
   writer.close();
   // Bridge writes one small line at exit; wait first, then peek to avoid blocking
   // if a broken/mismatched bridge left another writer open. Never kill an Owner.
-  const DWORD timeout = !wcscmp(action, L"boot") ? INFINITE :
+  const DWORD timeout = !wcscmp(action, L"boot") ? 180'000 :
       wcsncmp(action, L"update-", 7) == 0 ? 150'000 : 40'000;
   if (WaitForSingleObject(child.value, timeout) != WAIT_OBJECT_0) return {};
   DWORD code = 0, available = 0, read = 0;
@@ -279,10 +282,10 @@ bool loginToggle(const Tray& tray) {
   if (length && length < ARRAYSIZE(binary) &&
       SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
     // Use the console-free native entry; never persist a one-shot CLI override.
-    const auto args = quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
+    const auto args = !tray.launcher.empty() ? L"--launch" : quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
         L" " + quote(tray.desktop) + L" " + tray.key + L" login \"\" default";
     IPersistFile* file = nullptr;
-    if (SUCCEEDED(link->SetPath(binary)) && SUCCEEDED(link->SetArguments(args.c_str())) &&
+    if (SUCCEEDED(link->SetPath(tray.launcher.empty() ? binary : tray.launcher.c_str())) && SUCCEEDED(link->SetArguments(args.c_str())) &&
         SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))) {
       saved = SUCCEEDED(file->Save(tray.startup.c_str(), TRUE));
       file->Release();
@@ -353,6 +356,47 @@ const wchar_t* mcpCommand(const Tray& tray, Menu action) {
   return nullptr;
 }
 
+// A hint can wake the signed updater but cannot select a release or
+// authorize a change. Never open SQLite or invoke the bridge to read it.
+void loadSchedule(Tray& tray) {
+  if (tray.schedule.empty()) return;
+  Handle input(CreateFileW(tray.schedule.c_str(), GENERIC_READ,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (input.value == INVALID_HANDLE_VALUE) return;
+  char bits[6]{};
+  DWORD count{};
+  if (!ReadFile(input.value, bits, sizeof(bits), &count, nullptr) || count != 5 ||
+      std::string_view(bits, 5).find_first_not_of("01") != std::string_view::npos) return;
+  tray.download = bits[0] == '1';
+  tray.next = bits[1] == '1';
+  tray.reminders = bits[2] == '1';
+  tray.notifications = bits[3] == '1';
+  tray.scheduled = bits[4] == '1';
+}
+
+void configureUpdates(Tray& tray) {
+  namespace fs = std::filesystem;
+  const auto app = fs::path(tray.bridge).parent_path().parent_path();
+  const auto target = app.parent_path().parent_path();
+  if (GetFileAttributesW((target / L"installation.json").c_str()) != INVALID_FILE_ATTRIBUTES)
+    tray.launcher = (target / L"ivoraige-setup.exe").wstring();
+  try {
+    wchar_t profile[32768];
+    const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", profile, ARRAYSIZE(profile));
+    if (!length || length >= ARRAYSIZE(profile)) return;
+    auto value = (tray.launcher.empty() ? app : target).wstring() + L'\0' + tray.dataDir;
+    std::wstring lower(value.size() * 2, L'\0');
+    const int size = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, value.data(),
+        static_cast<int>(value.size()), lower.data(), static_cast<int>(lower.size()), nullptr, nullptr, 0);
+    if (!size) return;
+    lower.resize(size);
+    const auto id = ivoraige::observer::hashed(winrt::to_string(lower), true);
+    tray.schedule = (fs::path(profile) / (L".ivoraige-updates-" + id) / L"tray.hint").wstring();
+    loadSchedule(tray);
+  } catch (...) { tray.schedule.clear(); }
+}
+
 void updateRequest(HWND window, Tray& tray, Menu action) {
   if (tray.updating) return;
   const wchar_t* command;
@@ -366,6 +410,7 @@ void updateRequest(HWND window, Tray& tray, Menu action) {
     case nextStart: command = tray.next ? L"update-nextStart-off" : L"update-nextStart-on"; break;
     case remind: command = tray.reminders ? L"update-remind-off" : L"update-remind-on"; break;
     case notifyWindows: command = tray.notifications ? L"update-windows-off" : L"update-windows-on"; break;
+    case updateBoot: command = L"boot"; break;
     case updateTick: command = L"update-tick"; break;
     default: command = L"update-status"; break;
   }
@@ -416,7 +461,7 @@ void updateResult(HWND window, Tray& tray, const Completion& result) {
 }
 
 void begin(HWND window, Tray& tray, Menu action) {
-  if (tray.busy) return;
+  if (tray.busy || tray.activating) return;
   const wchar_t* command = nullptr;
   if (action == trayOnly || action == preferWeb || action == preferDesktop) {
     if (!setStartupView(tray, action))
@@ -605,6 +650,7 @@ void complete(HWND window, Tray& tray, const Completion& result) {
 }
 
 void quitTray(HWND window, Tray& tray) {
+  if (tray.activating) { tray.closePending = true; return; }
   if (tray.refreshing) {
     tray.closePending = true;
     SetEvent(tray.cancel);
@@ -617,7 +663,7 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
   if (!menu) return;
   tray.inMenu = true;
   const auto displayed = tray.generation;
-  const UINT enabled = tray.busy ? MF_GRAYED : MF_ENABLED;
+  const UINT enabled = tray.busy || tray.activating ? MF_GRAYED : MF_ENABLED;
   const auto view = preferred(tray);
   std::wstring title = tray.busy ? (tray.refreshing ? L"正在刷新…" : L"正在处理…") : tray.status;
   if (!tray.busy && !tray.checked.empty()) title += L"  " + tray.checked;
@@ -740,12 +786,28 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         const std::lock_guard guard(tray->updates->mutex);
         result.swap(tray->updates->result);
       }
-      if (result) updateResult(window, *tray, *result);
+      if (result && result->action == updateBoot) {
+        tray->activating = tray->updating = false;
+        if (tray->closePending) { DestroyWindow(window); return 0; }
+        const auto& active = result->output;
+        if (active == "base" || active == "desktop" || active == "web" || active == "core") {
+          tray->managedDesktop = active == "desktop";
+          if (active != "base") tray->webInstalled = tray->managedDesktop || active == "web";
+          begin(window, *tray, tray->initial);
+        } else {
+          tray->status = L"无法确认版本，请重试或运行维护程序";
+          updateIcon(window, *tray);
+        }
+      } else if (result) updateResult(window, *tray, *result);
       return 0;
     }
     case WM_TIMER:
       if (wp == updateTimer) {
-        if (!tray->inMenu && !tray->updating) updateRequest(window, *tray, updateTick);
+        SetTimer(window, updateTimer, 3600000, nullptr);
+        if (tray->managed && tray->icon && !tray->inMenu && !tray->updating) {
+          loadSchedule(*tray);
+          if (tray->download || tray->reminders) updateRequest(window, *tray, updateTick);
+        }
         return 0;
       }
       if (wp == iconLayout) {
@@ -849,15 +911,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (!lock.value) return 1;
   const auto channel = std::filesystem::path(tray.bridge).parent_path().parent_path() / L"desktop-channel.json";
   tray.managed = (mode == L"login" || mode == L"launch") && GetFileAttributesW(channel.c_str()) != INVALID_FILE_ATTRIBUTES;
-  if (tray.managed) {
-    SetLastError(ERROR_SUCCESS);
-    Handle live(OpenEventW(SYNCHRONIZE, FALSE, eventName(tray, L"workbench").c_str()));
-    const bool safeBoot = !duplicate && !live.value && GetLastError() == ERROR_FILE_NOT_FOUND;
-    const auto active = callBridge(tray, !safeBoot ? L"active" : L"boot");
-    if (active != "base" && active != "desktop" && active != "web" && active != "core") return 1;
-    tray.managedDesktop = active == "desktop";
-    if (active != "base") tray.webInstalled = tray.managedDesktop || active == "web";
-  }
   tray.minimized = readPreference(tray, L"StartMinimized");
   tray.launchHost = readPreference(tray, L"AutoHost", true);
   tray.closeToTray = readPreference(tray, L"Hide");
@@ -904,13 +957,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (!window) return 1;
   installIcon(window, tray);
   if (IsWindow(window) && !tray.smoke) {
-    if (tray.managed) {
-      SetTimer(window, updateTimer, 3600000, nullptr);
-      updateRequest(window, tray, updateTick);
-    }
     Menu action = initial == refresh && withHost ? start : initial;
     if (action == workbench && tray.minimized) action = minimizedView;
-    begin(window, tray, action);
+    if (tray.managed) {
+      configureUpdates(tray);
+      // Allow Explorer to paint first. A scheduled activation is the only
+      // reason to defer a requested view/owner until a verified switch.
+      SetTimer(window, updateTimer, 3000, nullptr);
+      if (tray.scheduled) {
+        SetLastError(ERROR_SUCCESS);
+        Handle live(OpenEventW(SYNCHRONIZE, FALSE, eventName(tray, L"workbench").c_str()));
+        if (!live.value && GetLastError() == ERROR_FILE_NOT_FOUND) {
+          tray.initial = action;
+          tray.activating = true;
+          tray.status = L"正在准备已下载的版本…";
+          updateRequest(window, tray, updateBoot);
+          tray.activating = tray.updating;
+        }
+      }
+    }
+    if (!tray.activating) begin(window, tray, action);
   }
   MSG message{};
   // There is no idle timer. A hint carries no commands or data. Coalesce

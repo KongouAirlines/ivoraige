@@ -7,7 +7,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { canonicalDirectory, defaultDataDirectory } from './data-directory.mjs'
 import { prepareHostMaintenance } from './host-maintenance.mjs'
-import { openUpdates, transfer, unpack, verified } from './shell-updates.mjs'
+import { openUpdates, updateCommands, transfer, unpack, verified } from './shell-updates.mjs'
 
 const variants = ['core', 'web', 'desktop']
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
@@ -38,23 +38,7 @@ export async function installBundle({ bundle, channel, destination, scope, varia
   const commit = await prepareHostMaintenance({ store: join(data, 'store.sqlite'), registryRoot })
   const stage = await mkdtemp(join(parent, '.ivoraige-setup-'))
   try {
-    const app = join(stage, 'app')
-    await mkdir(app)
-    for (const file of ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe']) {
-      const item = verified(envelope, key, file, undefined, true)
-      if (item.file !== file) throw new Error('Invalid bootstrap file')
-      await transfer(createReadStream(join(bundle, file)), item, join(stage, file))
-    }
-    const archive = join(stage, 'selected.tgz')
-    await transfer(createReadStream(join(bundle, asset.file)), asset, archive)
-    await unpack(archive, app, variant, asset.version)
-    await rm(archive)
-    await writeFile(join(app, 'desktop-channel.json'), JSON.stringify({
-      publicKey: channel.publicKey, manifest: url.href, scope, variant,
-      dataDir: scope === 'user' ? data : undefined,
-    }), { flag: 'wx' })
-    await writeFile(join(stage, 'ivoraige.cmd'),
-      '@echo off\r\n"%~dp0node.exe" "%~dp0app\\src\\managed-install.mjs" %*\r\n', { flag: 'wx' })
+    await stageApplication({ stage, envelope, key, variant, channel, scope, data, source: item => createReadStream(join(bundle, item.file)) })
     return await commit(async () => {
       // Fail on any existing destination, even an empty directory or link.
       try { await lstat(target); throw new Error('Installation destination exists') }
@@ -63,6 +47,33 @@ export async function installBundle({ bundle, channel, destination, scope, varia
       return { target, scope, variant, version: asset.version }
     })
   } finally { await rm(stage, { recursive: true, force: true, maxRetries: 3 }) }
+}
+
+// Both the original CLI and the graphical installer prepare immutable files here.
+export async function stageApplication({ stage, envelope, key, variant, channel, scope, data, source, offline = true, selection }) {
+  const url = new URL(channel.manifest)
+  const selected = name => selection ? selection.files.find(file => file.name === name)
+    : verified(envelope, key, name, Date.now(), offline)
+  const asset = selected(variant)
+  const app = join(stage, 'app')
+  await mkdir(app)
+  for (const file of ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe']) {
+    const item = selected(file)
+    if (item.file !== file) throw new Error('Invalid bootstrap file')
+    await transfer(await source(item), item, join(stage, file))
+  }
+  const archive = join(stage, 'selected.tgz')
+  await transfer(await source(asset), asset, archive)
+  await unpack(archive, app, variant, asset.version)
+  await rm(archive)
+  await writeFile(join(app, 'desktop-channel.json'), JSON.stringify({
+    publicKey: channel.publicKey, manifest: url.href, scope, variant,
+    ...(selection ? { managed: true, mineru: selection.mineru, mcp: selection.mcp } : {}),
+    dataDir: scope === 'user' ? data : undefined,
+  }), { flag: 'wx' })
+  await writeFile(join(stage, 'ivoraige.cmd'),
+    '@echo off\r\n"%~dp0node.exe" "%~dp0app\\src\\managed-install.mjs" %*\r\n', { flag: 'wx' })
+  return asset.version
 }
 
 async function main(args) {
@@ -82,16 +93,17 @@ async function main(args) {
       '--data-dir', dataDir, '--' + action])
     return
   }
-  if (!['status', 'rollback', 'check', 'download', 'install', ...variants].includes(action))
+  if (!['status', 'rollback', ...updateCommands, ...variants].includes(action))
     throw new Error('Unknown maintenance action')
   const channel = await openUpdates({ base, dataDir, variant: config.variant })
   return { scope: config.scope, ...await channel.run(action, { bundle }) }
 }
 
-if (import.meta.main) {
-  try {
-    const result = await main(process.argv.slice(2))
+if (import.meta.main && basename(import.meta.filename) === 'managed-install.mjs') {
+  // Let module evaluation finish before the slot controller imports
+  // stageApplication from this module during a managed CLI request.
+  main(process.argv.slice(2)).then(result => {
     if (result) console.log(JSON.stringify(result))
     if (result?.error || result?.busy) process.exitCode = 1
-  } catch (error) { console.error(error.message); process.exitCode = 1 }
+  }).catch(error => { console.error(error.message); process.exitCode = 1 })
 }

@@ -3,13 +3,13 @@
 import { createHash, sign } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as tar from 'tar'
 import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import semver from 'semver'
 
-export async function buildManagedUpdate({ app, output, variants, privateKey, expires, bootstrap }) {
+export async function buildManagedUpdate({ app, output, variants, privateKey, expires, bootstrap, desktop, mineru = false }) {
   const pkg = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'))
   const version = pkg.version
   if (pkg.name !== 'ivoraige' || !semver.valid(version) || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version) ||
@@ -23,9 +23,18 @@ export async function buildManagedUpdate({ app, output, variants, privateKey, ex
     const sources = ['package.json', 'package-lock.json', 'node_modules', 'src', ...hostNativeFiles(), ...shellLauncherFiles(), 'dist/dsh.mjs',
       'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', 'LICENSE', 'COPYING', 'COPYING.LESSER']
     if (variant !== 'core') sources.push('dist/web')
-    if (variant === 'desktop') sources.push('dist/native/ivoraige-desktop.exe')
+    if (variant === 'desktop' && !desktop) sources.push('dist/native/ivoraige-desktop.exe')
+    if (variant === 'desktop' && desktop) {
+      if (!(await lstat(desktop)).isFile()) throw new Error('Expected a matching desktop executable')
+      if (basename(desktop) !== 'ivoraige-desktop.exe') throw new Error('Unexpected desktop name')
+      sources.push(relative(app, desktop))
+    }
     const seen = new Set()
     await tar.c({ file: path, cwd: app, gzip: true, portable: true, strict: true,
+      onWriteEntry(entry) {
+        if (desktop && variant === 'desktop' && resolve(entry.absolute) === resolve(desktop))
+          entry.path = 'dist/native/ivoraige-desktop.exe'
+      },
       filter(name, stat) {
         if (name.split(/[\\/]/).some(part => ['.bin', '.git', '__pycache__'].includes(part))) return false
         if (!stat.isDirectory() && !stat.isFile()) throw new Error('Only plain release files are supported')
@@ -44,7 +53,20 @@ export async function buildManagedUpdate({ app, output, variants, privateKey, ex
   if (bootstrap) {
     // Separate signed local media. The network updater never accepts this
     // timeless envelope as an online release.
-    const assets = { ...manifest.assets }
+    if (mineru) {
+      const file = 'ivoraige-mineru-' + version + '.tgz'
+      const directory = join(app, 'plugins/mineru')
+      const pkg = JSON.parse(await readFile(join(directory, 'package.json')))
+      const members = ['package.json', ...pkg.files]
+      for (const name of members) {
+        if (!/^[a-z0-9._-]+$/i.test(name) || !(await lstat(join(directory, name))).isFile())
+          throw new Error('Invalid MinerU source member')
+      }
+      await tar.c({ file: join(output, file), cwd: directory, gzip: true, portable: true, strict: true }, members)
+      const content = await readFile(join(output, file))
+      manifest.assets.mineru = { file, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') }
+    }
+    const assets = manifest.assets
     for (const file of ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe']) {
       const destination = join(output, file)
       await copyFile(join(bootstrap, file), destination)

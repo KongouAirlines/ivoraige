@@ -1,7 +1,7 @@
 // Managed graphical installs only. The bootstrap and trust anchor stay outside
 // release directories. Never run an installer or metadata from the data store.
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream, writeFileSync, renameSync, rmSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import semver from 'semver'
 import * as tar from 'tar'
 import { hostNativeFiles, shellLauncherFiles } from './host-artifacts.mjs'
+import { essentials } from './install-plan.mjs'
 import { prepareHostMaintenance } from './host-maintenance.mjs'
 import { ensurePrivateDirectory } from './host-permissions.mjs'
 
@@ -30,7 +31,7 @@ export function verified(envelope, key, variant, now, offline = false) {
     manifest.platform === process.platform && manifest.arch === process.arch &&
     (offline ? manifest.offline === true : !manifest.offline && Number.isSafeInteger(manifest.expires) && manifest.expires > now))
   const asset = manifest.assets[variant]
-  const bootstrap = offline && ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe'].includes(variant)
+  const bootstrap = ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe'].includes(variant)
   requireValid(asset && (bootstrap ? asset.file === variant : /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}\.tgz$/.test(asset.file)) &&
     /^[a-f0-9]{64}$/.test(asset.sha256) && Number.isSafeInteger(asset.bytes) &&
     asset.bytes > 0 && asset.bytes <= maxBytes)
@@ -66,13 +67,13 @@ export async function unpack(file, directory, variant, expected) {
   for (const name of files) requireValid((await lstat(join(directory, name))).isFile())
 }
 
-async function response(fetcher, url) {
+export async function response(fetcher, url) {
   const res = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(120000), cache: 'no-store' })
   requireValid(res.ok && res.body)
   return res.body
 }
 
-async function fetchManifest(fetcher, url) {
+export async function fetchManifest(fetcher, url) {
   const chunks = []
   let length = 0
   for await (const chunk of await response(fetcher, url)) {
@@ -103,9 +104,13 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
   const key = createPublicKey(config.publicKey)
   requireValid(url.protocol === 'https:' && !url.username && !url.password && !url.hash &&
     key.asymmetricKeyType === 'ed25519' && ['desktop', 'web', 'core'].includes(variant))
+  const installation = config.managed && resolve(base, '../..')
+  const slots = installation && await import('./install-slots.mjs')
+  let receipt = installation && await slots.inspect(installation)
+  if (installation) requireValid(receipt && receipt.scope === config.scope)
   const original = (await json(join(base, 'package.json'))).version
   requireValid(version(original))
-  const path = resolve(base) + '\0' + resolve(dataDir)
+  const path = resolve(installation || base) + '\0' + resolve(dataDir)
   const id = sha(process.platform === 'win32' ? path.toLowerCase() : path)
   const root = join(parent, '.ivoraige-updates-' + id)
   await ensurePrivateDirectory(root)
@@ -114,26 +119,31 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
   try { db.exec('CREATE TABLE IF NOT EXISTS channel (id INTEGER PRIMARY KEY, value TEXT NOT NULL)') }
   finally { db.close() }
 
-  const read = connection => JSON.parse(connection.prepare('SELECT value FROM channel WHERE id=1').get()?.value ?? '{}')
+  const read = connection => {
+    const state = JSON.parse(connection.prepare('SELECT value FROM channel WHERE id=1').get()?.value ?? '{}')
+    if (receipt && receipt.revision !== state.revision) return { preferences: state.preferences }
+    return state
+  }
   const active = state => state.active?.version && semver.gte(state.active.version, original) ? state.active : null
   function view(state) {
-    const current = active(state)
+    const current = receipt?.active ?? active(state)
     return { available: true, current: current?.version ?? original, variant: current?.variant ?? variant,
       version: state.candidate?.version ?? null, phase: state.phase ?? 'idle', error: state.error ?? false,
-      canRollback: Object.hasOwn(state, 'previous'), checked: state.checked ?? null, ...defaults, ...state.preferences }
+      canRollback: receipt ? Boolean(receipt.previous) : Object.hasOwn(state, 'previous'), checked: state.checked ?? null, ...defaults, ...state.preferences }
   }
   function snapshot() {
     const reader = new DatabaseSync(dbPath, { readOnly: true })
     try { return read(reader) } finally { reader.close() }
   }
   function location() {
+    if (receipt) return join(installation, receipt.active.id, 'app')
     const current = active(snapshot())
     if (!current) return base
     requireValid(/^release-[a-f0-9-]{36}$/.test(current.directory))
     return join(root, current.directory)
   }
 
-  async function run(action, { bundle } = {}) {
+  async function run(action, { bundle, signal } = {}) {
     if (action === 'status') return view(snapshot())
     requireValid(updateCommands.includes(action) || action === 'tick' || action === 'boot' || action === 'rollback' || action === 'core')
     const writer = new DatabaseSync(dbPath)
@@ -143,9 +153,22 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
       const state = read(writer)
       const before = view(state)
       const save = () => {
+        if (receipt) state.revision = receipt.revision
         writer.prepare('INSERT OR REPLACE INTO channel VALUES (1, ?)').run(JSON.stringify(state))
+        // A five-byte wake-up hint only. Never grant permission to install
+        // or choose a path from this file. Publish in transaction order.
+        const result = view(state)
+        const temp = join(root, randomUUID() + '.tmp')
+        if (process.platform === 'win32') {
+          const scheduled = result.phase === 'pending' || (result.phase === 'ready' && result.nextStart)
+          const bits = [result.download, result.nextStart, result.remind, result.windows, scheduled]
+          try {
+            writeFileSync(temp, bits.map(Number).join(''), { flag: 'wx' })
+            renameSync(temp, join(root, 'tray.hint'))
+          } finally { rmSync(temp, { force: true }) }
+        }
         writer.exec('COMMIT')
-        return view(state)
+        return result
       }
       const preference = action.split('-')[0]
       if (action.includes('-') && Object.hasOwn(defaults, preference)) {
@@ -161,11 +184,21 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
       // staging and commit the pointer while the same store lease is held.
       async function admission() {
         await mkdir(dataDir, { recursive: true })
-        return prepareHostMaintenance({ store: join(dataDir, 'store.sqlite'), registryRoot })
+        return prepareHostMaintenance({ store: join(dataDir, 'store.sqlite'), registryRoot, signal })
       }
       try {
         if (action === 'rollback') {
           requireValid(before.canRollback)
+          if (receipt) {
+            committing = true
+            const result = await slots.manageSetup({ action, destination: installation, bundle: installation }, installation,
+              { registryRoot, revision: receipt.revision })
+            receipt = result.installed
+            delete state.candidate
+            state.preferences = { ...state.preferences, nextStart: false }
+            state.phase = 'idle'
+            return save()
+          }
           committing = true
           const commit = await admission()
           return await commit(async () => {
@@ -217,6 +250,27 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
           (semver.gt(asset.version, before.current) ||
             (asset.version === before.current && candidate.explicit)))
         const archive = join(root, asset.sha256 + '.tgz')
+        const files = {}
+        if (receipt) {
+          for (const name of [...essentials, candidate.variant, ...(receipt.active.mineru ? ['mineru'] : [])])
+            files[name] = verified(candidate.envelope, key, name, now(), candidate.offline)
+        }
+        if (action === 'boot' && receipt) {
+          // The receipt is authoritative. A crash before the cache bookkeeping
+          // commit invalidates this candidate by revision on the next launch.
+          committing = true
+          const result = await slots.manageSetup({ action: 'modify', destination: installation, bundle: installation,
+            selection: { variant: candidate.variant, mineru: receipt.active.mineru, mcp: receipt.active.mcp } },
+          installation, { files, registryRoot, signal, revision: receipt.revision,
+            open: item => createReadStream(join(root, item.sha256 + '.tgz')) })
+          receipt = result.installed
+          delete state.candidate
+          state.phase = 'current'
+          const updated = save()
+          for (const item of Object.values(files))
+            await rm(join(root, item.sha256 + '.tgz'), { force: true }).catch(() => {})
+          return updated
+        }
         if (action === 'boot') {
           committing = true
           const commit = await admission()
@@ -246,10 +300,12 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
           temporary = await mkdtemp(join(root, 'download-'))
           const file = join(temporary, 'download')
           if (candidate.offline) requireValid(bundle)
-          const source = candidate.offline ? createReadStream(join(bundle, asset.file))
-            : await response(fetcher, new URL(asset.file, url))
-          await transfer(source, asset, file)
-          await rename(file, archive)
+          for (const item of receipt ? Object.values(files) : [asset]) {
+            const source = candidate.offline ? createReadStream(join(bundle, item.file))
+              : await response(fetcher, new URL(item.file, url))
+            await transfer(source, item, file)
+            await rename(file, join(root, item.sha256 + '.tgz'))
+          }
           state.phase = adding ? 'pending' : 'ready'
         }
       } catch (error) {
@@ -257,6 +313,11 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
         // Closing the writer aborts an uncommitted transaction.
         if (committing) {
           if (error.details?.reason === 'maintenance-release-unconfirmed') throw error
+          if (receipt && action === 'boot' && !error.details && writer.isTransaction) {
+            state.error = true
+            state.phase = 'available'
+            return save()
+          }
           return { ...before, busy: true, deferred: error.details?.reason ?? 'maintenance-unavailable' }
         }
         state.error = true

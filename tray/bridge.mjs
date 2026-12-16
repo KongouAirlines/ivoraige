@@ -8,6 +8,7 @@ import { isHostUuid, setHostMcp, stopHostGeneration } from '../src/host-shell.mj
 
 const bootstrap = resolve(import.meta.dirname, '..')
 let root = bootstrap
+let runtime = process.execPath
 const phases = new Set(['starting', 'ready', 'draining', 'stopping', 'failed'])
 const observeLocal = async options => (await import('../src/host-client.mjs')).observeHost(options)
 
@@ -44,7 +45,7 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     // A temporary marker can outlive a crashed command. Only an explicit
     // launch may test the real lock. An unverifiable resident stays unknown.
     if (initial !== 'absent' && initial !== 'temporary') return initial
-    const launchFailed = await start(process.execPath, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
+    const launchFailed = await start(runtime, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
     const until = now() + 12_000
     while (now() < until) {
       await pause(Math.min(400, until - now()))
@@ -60,12 +61,12 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   }
   if (action === 'web' || action === 'web-settings') {
     if (!await isFile(join(root, 'dist/web/index.html')) || !await isFile(join(root, 'dist/web/app.js'))) return 'no-web'
-    await start(process.execPath, [join(root, 'src/launch.mjs'), '--' + action, '--data-dir', dataDir])
+    await start(runtime, [join(root, 'src/launch.mjs'), '--' + action, '--data-dir', dataDir])
     return 'opening-web'
   }
   if (action === 'workbench' || action === 'workbench-minimized' || action === 'settings') {
     if (!desktop || !await isFile(desktop)) return 'no-desktop'
-    await start(process.execPath, [join(root, 'scripts/desktop.mjs'), '--binary', desktop,
+    await start(runtime, [join(root, 'scripts/desktop.mjs'), '--binary', desktop,
       ...(action === 'settings' ? ['--settings'] : action === 'workbench-minimized' ? ['--minimized'] : []), '--data-dir', dataDir])
     // Spawn acknowledged by the launcher, not evidence of a visible window.
     return 'opening'
@@ -98,7 +99,7 @@ async function managedAction(action, dataDir, desktop, generation) {
     root = channel.location()
     if (action === 'active') return root === bootstrap ? 'base' : (await channel.run('status')).variant
     if (action === 'boot') {
-      const status = await channel.run('boot')
+      const status = await channel.run('boot', { signal: AbortSignal.timeout(155000) })
       return channel.location() === bootstrap ? 'base' : status.variant
     }
     if (update) {
@@ -112,6 +113,8 @@ async function managedAction(action, dataDir, desktop, generation) {
     process.env.IVORAIGE_CHANNEL_VARIANT = variant
     if (root !== bootstrap) {
       process.env.IVORAIGE_APP_ROOT = root
+      const selectedNode = join(root, '..', 'node.exe')
+      if (await localFile(selectedNode)) runtime = selectedNode
       desktop = join(root, 'dist/native/ivoraige-desktop.exe')
     }
   }

@@ -27,6 +27,7 @@
 /node_modules/
 /dist/
 /desktop/target/
+/installer/target/
 /desktop/gen/
 /.ivoraige/
 __pycache__/
