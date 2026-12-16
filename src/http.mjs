@@ -333,6 +333,11 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
               generation: exchanged.generation, csrfToken: exchanged.csrfToken }, { 'Set-Cookie': exchanged.setCookie })
             return
           }
+          // A replacement owner can reuse the same loopback port and cookie name.
+          // Reject stale pages before reading data, rotating CSRF or dispatching a write.
+          const expected = req.headers['x-ivoraige-generation']
+          if (expected !== undefined && expected !== app.host.generation)
+            throw new KernelError('UNAUTHORIZED', 'Local authorization required', { reason: 'owner-authentication-required' })
           if (pathname === '/api/host/session/refresh' && req.method === 'POST') {
             send(res, 200, { apiVersion: '2.0', ...ownerSession.refreshCsrf({ cookie: req.headers.cookie,
               requestOrigin: req.headers.origin, host: req.headers.host, method: req.method }) })

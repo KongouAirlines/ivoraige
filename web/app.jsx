@@ -40,7 +40,7 @@ import { readPreference, writePreference } from './preferences.mjs'
 import { defaultTranslationEntry, initialTranslationModel } from './translation-service-preferences.mjs'
 import { DefaultPreviewSettings } from './translation-preview-settings.jsx'
 import { clearEntryPreview, entryPreviewStorage, readEntryPreview, writeEntryPreview } from './preview-entry-consent.mjs'
-import { bootstrapOwnerSession, clearOwnerSession } from './host-session.mjs'
+import { bootstrapOwnerSession, ownerSessionLost, subscribeOwnerLoss } from './host-session.mjs'
 import './watercolor.css'
 
 const desktopView = new URLSearchParams(location.search).get('view')
@@ -349,6 +349,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     pendingSettingsWrites.current++
     return () => { pendingSettingsWrites.current-- }
   }, [])
+  const lost = useSyncExternalStore(subscribeOwnerLoss, ownerSessionLost)
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
   const [water, setWater] = useState(() => readPreference('ivoraige.bridge-water') || 'little')
@@ -729,6 +730,7 @@ function App({ dataDomainRef, ownerGeneration }) {
   }, [collapsed])
 
   useEffect(() => {
+    if (lost) return
     const sync = observeOwnerState({
       onState(value) {
         setSnapshot(value)
@@ -741,7 +743,7 @@ function App({ dataDomainRef, ownerGeneration }) {
       },
     })
     return () => sync.stop()
-  }, [])
+  }, [lost])
 
   const pages = [
     ['/', t('Home'), 'home'],
@@ -765,8 +767,11 @@ function App({ dataDomainRef, ownerGeneration }) {
     return () => window.removeEventListener('keydown', key)
   }, [pages.map(p => p[0]).join(','), settingsOpen])
 
-  const connection = <span className={`connection ${connected ? 'online' : 'offline'}`} role="status">
-    {connected ? t('Connected') : t('Connecting')}
+  // Keep the same editor and its unload guards mounted. Re-pairing is an
+  // explicit launcher action, never a reason to copy drafts to another owner.
+  const sessionError = lost ? t('Authorization expired. Copy unsaved changes, then reopen from the launcher. Check saved changes before retrying.') : ''
+  const connection = <span className={`connection ${connected && !lost ? 'online' : 'offline'}`} role="status">
+    {lost ? t('Local authorization required') : connected ? t('Connected') : t('Connecting')}
   </span>
 
   const redirectingLegacyPlugin = catalogExists.current && canonicalPluginPath(locationState.path) !== locationState.path
@@ -805,7 +810,7 @@ function App({ dataDomainRef, ownerGeneration }) {
           refreshKey={capabilityTick}
           capabilities={{
             ...capabilities,
-            error: capabilities.error || settingsError,
+            error: sessionError || capabilities.error || settingsError,
           }}
           refreshCapabilities={refreshCapabilities}
           api={api}
@@ -851,7 +856,7 @@ function App({ dataDomainRef, ownerGeneration }) {
 
         <div className="content">
           <div className="content-scroll">
-            {capabilities.error && <ErrorBox message={capabilities.error} />}
+            {(sessionError || capabilities.error) && <ErrorBox message={sessionError || capabilities.error} />}
             {servicePage && settingsSurface}
             {pluginPage && <PluginCatalog key={canonicalPluginPath(locationState.path).split('?')[0]}
               path={canonicalPluginPath(locationState.path)} capabilities={capabilities.value}
@@ -930,7 +935,6 @@ function Pairing() {
   </main>
 }
 const pairing = <Pairing />
-window.addEventListener('ivoraige:owner-lost', () => { clearOwnerSession(); root.render(pairing) })
 bootstrapOwnerSession().then(result => {
   if (result.authorized && !settingsOnly) {
     if (desktopView === 'settings') history.replaceState(history.state, '', '/#/settings')

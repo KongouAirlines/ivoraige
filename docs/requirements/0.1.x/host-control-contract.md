@@ -216,7 +216,9 @@ Windows x64 构建、运行及成品核验共用 `hostNativeFiles()`。任何使
 
 ## 7. 管理会话与旧入口迁移
 
-常驻启动器通过已认证本机通道获取一次性 bootstrap 凭证，候选 TTL 60 秒，绑定域/generation/真实 origin，重放原子拒绝。首轮默认最多保留 64 个未兑换凭证与 64 个活动会话：签发时清理过期凭证并淘汰最旧的超额条目，会话满额时淘汰最旧会话；不能让常驻 owner 的内存随打开管理页次数无限增长。WebUI 只从 fragment 接收、立即清除 fragment，再同源 POST 交换；不放 query/日志/Referer/连接地址或长期存储。浏览器仅持有 HttpOnly、SameSite=Strict 的 host-only 会话 cookie，HTTPS 加 Secure；写操作另有 CSRF 校验与完整 Origin/Host 验证。CSRF 刷新会改变服务端状态，A3 接线只允许 POST 且必须核验完整 request Origin 与本页 origin 相同，不能由带 cookie 的跨端口 GET 触发。同浏览器多页面共享 cookie，但 CSRF token 各自仅存内存。HTTP 鉴权在业务分发前确认 token 不匹配时返回 `403`、`owner-csrf-stale` 及 `X-Ivoraige-CSRF-Refresh: required`；页面只对该信号同源刷新并重试原请求一次。业务层的 403 或同名 reason 不带该信号，不能自动重试；再次冲突保留编辑器与未保存内容。401 才视为会话失效并要求配对。会话在重启、owner 撤销时失效；网络断连本身不升级身份。
+常驻启动器通过已认证本机通道获取一次性 bootstrap 凭证，候选 TTL 60 秒，绑定域/generation/真实 origin，重放原子拒绝。首轮默认最多保留 64 个未兑换凭证与 64 个活动会话：签发时清理过期凭证并淘汰最旧的超额条目，会话满额时淘汰最旧会话；不能让常驻 owner 的内存随打开管理页次数无限增长。WebUI 只从 fragment 接收、立即清除 fragment，再同源 POST 交换；不放 query/日志/Referer/连接地址或长期存储。浏览器仅持有 HttpOnly、SameSite=Strict 的 host-only 会话 cookie，HTTPS 加 Secure；写操作另有 CSRF 校验与完整 Origin/Host 验证。CSRF 刷新会改变服务端状态，A3 接线只允许 POST 且必须核验完整 request Origin 与本页 origin 相同，不能由带 cookie 的跨端口 GET 触发。同浏览器多页面共享 cookie，但 CSRF token 各自仅存内存。HTTP 鉴权在业务分发前确认 token 不匹配时返回 `403`、`owner-csrf-stale` 及 `X-Ivoraige-CSRF-Refresh: required`；页面只对该信号同源刷新并重试原请求一次。业务层的 403 或同名 reason 不带该信号，不能自动重试；再次冲突保留编辑器与未保存内容。会话在重启、owner 撤销时失效。网络断连本身不升级身份。
+
+已配对页面发起 API 请求和 CSRF 刷新时携带 `X-Ivoraige-Generation`。服务端在业务处理和刷新前拒绝代次不符的请求（401）。省略此头的客户端仍须通过原有认证。页面仅在刷新结果与原数据域、原代次相同且本页会话仍有效时使用新令牌。401、刷新身份不符或状态流宣布新代次后，页面停止同步，拒绝后续请求，保留现有编辑和关闭确认。迟到的刷新不能恢复失效会话。重新配对由用户从启动入口发起，旧页面不跨代提交写入。
 
 桌面启动器把同一数据目录解析成绝对路径。未创建的路径保留尚不存在的后缀，不创建目录。已存在的部分先解析真实路径。Windows 提示键逐级读取父目录的大小写规则，只折叠不区分大小写的部分。缺失后缀暂用最近已存在父目录的规则，避免先起托盘后创建目录时遗漏唤醒。仅构建图标且无宿主原生组件时采用默认不区分大小写的提示，这条路径无法提供宿主鉴权。会话提示键仅用于选窗、唤醒和拒绝目录变更，不能代替本机鉴权。桌面子进程仅通过私有管道交回 `{ url, credential, generation }`，窗口应保留原代次供显式退出使用。凭据不放进参数、日志或提示键。旧窗口配对后发生重启时，显式停止必须拒绝操作新一代宿主。
 

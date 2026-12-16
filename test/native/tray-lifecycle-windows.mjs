@@ -1,7 +1,8 @@
 // Opt-in Windows acceptance. Use a disposable interactive desktop with WebView2.
 // Only the fixture's tray receives menu input. The model never leaves loopback.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { loopbackModel, seedTranslation, submitTranslation } from '../fixtures/view-lifecycle.mjs'
 import { join } from 'node:path'
@@ -434,10 +435,73 @@ try {
   console.log('Reconnect respected draft cancellation, fresh pairing, same task, one model request')
   await menu(11)
   await closed()
+  const prior = host.generation
   await host.dispose()
   host = undefined
+  assert.equal(await trayAction({ action: 'stop', dataDir: data, generation: prior }), 'stopped')
+
+  // Only our isolated child exits without cleanup. Bind its replacement to
+  // the exact same port using the real launcher.
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { launch } from './src/launch.mjs'
+    const owner = await launch({ dataDir: process.argv[1], open: false })
+    if (owner.reused) throw Error('Expected an isolated owner')
+    process.stdin.once('data', () => process.exit(24))
+  `, data], { stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true })
+  const exited = once(child, 'exit')
+  host = await attach()
+  assert.equal(host.attached.ownerProcess.pid, child.pid)
+  const old = host.generation
+  const endpoint = new URL((await residentHttp(host.client)).url)
+  await menu(1)
   await menu(4)
-  await connect('desktop-settings')
+  await connect('desktop-settings', endpoint.origin)
+  await evaluate('location.hash = "#/settings/runtime"')
+  const field = `document.querySelector('.settings-preference-page input[type="number"]')`
+  await eventually(() => evaluate('Boolean(' + field + ')'), 'Runtime settings missing')
+  assert.equal(await edit('45678'), '23456')
+  await host.dispose()
+  host = undefined
+  child.stdin.end('exit-fixture')
+  assert.equal((await exited)[0], 24)
+  const restarted = spawn(process.execPath, ['src/launch.mjs', '--no-open', '--data-dir', data,
+    '--port', endpoint.port], { stdio: 'ignore', windowsHide: true })
+  restarted.unref()
+  host = await attach()
+  assert.notEqual(host.generation, old)
+  assert.equal(host.attached.ownerProcess.pid, restarted.pid)
+  assert.equal(new URL((await residentHttp(host.client)).url).origin, endpoint.origin)
+  const current = host.generation
+  const writes = new Set(), statuses = []
+  await request('Network.enable')
+  ws.addEventListener('message', event => {
+    const { method, params } = JSON.parse(event.data)
+    if (method === 'Network.requestWillBeSent' && params.request.method === 'PATCH' &&
+        new URL(params.request.url).pathname === '/api/settings/runtime') writes.add(params.requestId)
+    if (method === 'Network.responseReceived' && writes.has(params.requestId)) statuses.push(params.response.status)
+  })
+  await evaluate('document.querySelector(\'.settings-preference-page button[type="submit"]\').click()')
+  await eventually(() => statuses.length, 'No expired-session response')
+  await eventually(() => evaluate('Boolean(document.querySelector(\'.settings-content [role="alert"]\'))'), 'No authorization notice')
+  assert.equal(await evaluate(field + '.value'), '45678')
+  await guard(() => caption('close'))
+  await menu(1)
+  await guard(() => menu(4))
+  assert.equal(await evaluate(field + '.value'), '45678')
+  assert.deepEqual(statuses, [401])
+  assert.equal(writes.size, 1)
+  const saved = async () => (await host.operations.invoke('getRuntimeSettings', {})).settings.translationTimeout.overrideMs
+  assert.equal(await saved(), 23456)
+  await guard(() => menu(4), 'confirm', true)
+  await connect('desktop-settings', endpoint.origin)
+  await evaluate('location.hash = "#/settings/runtime"')
+  await eventually(() => evaluate(field + '?.value === "23456"'), 'Paired settings did not read original value')
+  assert.equal((await ownerState()).generation, current)
+  assert.equal(await saved(), 23456)
+  assert.equal(model.requests, 1)
+  console.log('Same-port restart after abnormal exit: one 401, retained draft until discard, no replay')
+  await host.dispose()
+  host = undefined
   await evaluate('location.hash = "#/settings/general"')
   await choose('desktopOnly', false)
   await choose('minimize', false)
