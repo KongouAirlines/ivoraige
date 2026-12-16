@@ -291,16 +291,61 @@ fn label(ui: &Setup, en: &str, zh: &str) -> SharedString {
     if ui.get_en() { en.into() } else { zh.into() }
 }
 
-fn estimate(ui: &Setup, catalog: &[Value]) {
-    let Some(item) = catalog.get(ui.get_selected() as usize) else {
-        ui.set_can_mineru(false);
-        ui.set_estimate("".into());
+// Keep intent independent of row numbers. An empty local pass and a
+// reordered online pass are both normal during maintenance.
+#[derive(Default)]
+struct Catalog {
+    rows: Vec<Value>,
+    revision: Value,
+    wanted: Value,
+}
+
+impl Catalog {
+    fn refresh(&mut self, record: &Value, available: Option<&Vec<Value>>) -> bool {
+        let changed = self.revision != record["revision"];
+        if changed || available.is_none() {
+            self.revision = record["revision"].clone();
+            self.wanted = record["active"]["variant"].clone();
+        }
+        if let Some(rows) = available {
+            self.rows = rows.clone();
+        }
+        if self.wanted.is_null() {
+            self.wanted = json!("core");
+        }
+        self.rows.retain(|row| row["missing"] != true);
+        if !self.revision.is_null() && !self.rows.iter().any(|r| r["variant"] == self.wanted) {
+            self.rows
+                .push(json!({ "variant": self.wanted, "missing": true }));
+        }
+        changed || available.is_none()
+    }
+
+    fn index(&self) -> i32 {
+        self.rows
+            .iter()
+            .position(|r| r["variant"] == self.wanted)
+            .map_or(-1, |i| i as i32)
+    }
+
+    fn selection(&self, index: i32, mineru: bool) -> Option<&Value> {
+        self.rows.get(index as usize).filter(|row| {
+            row["variant"] == self.wanted
+                && row["missing"] != true
+                && (!mineru || !row["mineru"].is_null())
+        })
+    }
+}
+
+fn estimate(ui: &Setup, catalog: &Catalog) {
+    let index = ui.get_selected();
+    let item = catalog.selection(index, ui.get_mineru());
+    ui.set_can_apply(item.is_some());
+    ui.set_can_mineru(catalog.selection(index, true).is_some());
+    let Some(item) = item else {
+        ui.set_estimate(label(ui, "Selection unavailable", "所选组件不齐"));
         return;
     };
-    ui.set_can_mineru(!item["mineru"].is_null());
-    if !ui.get_can_mineru() {
-        ui.set_mineru(false);
-    }
     let entry = if ui.get_mineru() {
         &item["mineru"]
     } else {
@@ -311,9 +356,10 @@ fn estimate(ui: &Setup, catalog: &[Value]) {
     ui.set_estimate(format!("{text}  {size:.1} MiB").into());
 }
 
-fn render(ui: &Setup, result: Value, catalog: &mut Vec<Value>, initial: bool) {
+fn render(ui: &Setup, result: Value, catalog: &mut Catalog) {
     let record = &result["installed"];
     let active = &record["active"];
+    let reset = catalog.refresh(record, result["available"].as_array());
     ui.set_installed(!active.is_null());
     ui.set_can_restore(!record["previous"].is_null());
     if ui.get_installed() {
@@ -328,43 +374,33 @@ fn render(ui: &Setup, result: Value, catalog: &mut Vec<Value>, initial: bool) {
         );
         ui.set_machine(record["scope"] == "machine");
         ui.set_data(record["dataDir"].as_str().unwrap_or("").into());
-        if initial || result["available"].is_null() {
+        if reset {
             ui.set_mineru(active["mineru"].as_bool().unwrap_or(false));
             ui.set_mcp(active["mcp"].as_bool().unwrap_or(false));
         }
     }
+    let labels: Vec<SharedString> = catalog
+        .rows
+        .iter()
+        .map(|row| {
+            let title = match row["variant"].as_str() {
+                Some("desktop") => label(ui, "Desktop · recommended", "桌面工作台 · 推荐"),
+                Some("web") => label(ui, "Web workbench", "Web 工作台"),
+                _ => label(ui, "Tray only", "仅托盘"),
+            };
+            let source = if row["missing"] == true {
+                label(ui, "Unavailable", "介质缺少此组件")
+            } else if row["download"] == 0 {
+                label(ui, "Included", "已内置")
+            } else {
+                label(ui, "Online", "需下载")
+            };
+            format!("{title}     /     {source}").into()
+        })
+        .collect();
+    ui.set_variants(slint::ModelRc::new(slint::VecModel::from(labels)));
+    ui.set_selected(catalog.index());
     if let Some(rows) = result["available"].as_array() {
-        let desired = if initial && ui.get_installed() {
-            active["variant"].clone()
-        } else {
-            catalog
-                .get(ui.get_selected() as usize)
-                .map(|v| v["variant"].clone())
-                .unwrap_or(json!("core"))
-        };
-        *catalog = rows.clone();
-        let labels: Vec<SharedString> = rows
-            .iter()
-            .map(|row| {
-                let title = match row["variant"].as_str() {
-                    Some("desktop") => label(ui, "Desktop · recommended", "桌面工作台 · 推荐"),
-                    Some("web") => label(ui, "Web workbench", "Web 工作台"),
-                    _ => label(ui, "Tray only", "仅托盘"),
-                };
-                let source = if row["download"] == 0 {
-                    label(ui, "Included", "已内置")
-                } else {
-                    label(ui, "Online", "需下载")
-                };
-                format!("{title}     /     {source}").into()
-            })
-            .collect();
-        ui.set_variants(slint::ModelRc::new(slint::VecModel::from(labels)));
-        ui.set_selected(
-            rows.iter()
-                .position(|r| r["variant"] == desired)
-                .map_or(-1, |i| i as i32),
-        );
         ui.set_message(if rows.is_empty() {
             label(
                 ui,
@@ -380,17 +416,11 @@ fn render(ui: &Setup, result: Value, catalog: &mut Vec<Value>, initial: bool) {
         } else {
             label(
                 ui,
-                "Offline · only complete local choices are shown.",
-                "离线 · 仅显示本地能装齐的组合。",
+                "Offline · select complete local components to apply.",
+                "离线 · 选齐本地可用组件后才能应用。",
             )
         });
     } else {
-        if let Some(idx) = catalog
-            .iter()
-            .position(|r| r["variant"] == active["variant"])
-        {
-            ui.set_selected(idx as i32);
-        }
         ui.set_message(if result["removed"] == true {
             label(
                 ui,
@@ -451,6 +481,30 @@ fn failure(ui: &Setup, error: &str) {
     );
 }
 
+fn bind_selection(ui: &Setup, rows: &Rc<RefCell<Catalog>>) {
+    let weak = ui.as_weak();
+    let catalog = rows.clone();
+    let choice = rows.clone();
+    let view = ui.as_weak();
+    ui.on_choose(move |index| {
+        if let Some(ui) = view.upgrade() {
+            if ui.get_busy() {
+                return;
+            }
+            let mut catalog = choice.borrow_mut();
+            if let Some(row) = catalog.rows.get(index as usize) {
+                catalog.wanted = row["variant"].clone();
+            }
+            estimate(&ui, &catalog);
+        }
+    });
+    ui.on_recalculate(move || {
+        if let Some(ui) = weak.upgrade() {
+            estimate(&ui, &catalog.borrow());
+        }
+    });
+}
+
 fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
     let ui = Setup::new()?;
     let temp = tempfile::tempdir()?;
@@ -470,9 +524,7 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
     let default_data =
         PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ivoraige");
     ui.set_data(default_data.to_string_lossy().as_ref().into());
-    let rows = Rc::new(RefCell::new(Vec::<Value>::new()));
-    let weak = ui.as_weak();
-    let catalog = rows.clone();
+    let rows = Rc::new(RefCell::new(Catalog::default()));
     let opener = ui.as_weak();
     ui.on_open_program(move || {
         if let Some(ui) = opener.upgrade() {
@@ -487,11 +539,7 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
             }
         }
     });
-    ui.on_recalculate(move || {
-        if let Some(ui) = weak.upgrade() {
-            estimate(&ui, &catalog.borrow());
-        }
-    });
+    bind_selection(&ui, &rows);
     let weak = ui.as_weak();
     ui.on_switch_scope(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -541,8 +589,9 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
         let _ = fs::remove_file(&cancel_file);
         let cancel = cancel_file.clone();
         let name = action.to_string();
-        let variant = catalog.borrow().get(ui.get_selected() as usize)
+        let variant = catalog.borrow().selection(ui.get_selected(), ui.get_mineru())
             .map(|r|r["variant"].clone()).unwrap_or(Value::Null);
+        if (name == "install" || name == "modify") && variant.is_null() { return; }
         let mut request = json!({"action": name, "scope": if ui.get_machine() {"machine"} else {"user"},
             "destination": ui.get_destination().to_string(), "bundle": ui.get_media().to_string(),
             "dataDir": ui.get_data().to_string(), "online": name != "list",
@@ -588,10 +637,10 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
                         if value["retired"].is_string() {
                             let _ = slint::quit_event_loop();
                         }
-                        let initial = !ui.get_installed();
-                        render(&ui, value, &mut rows.borrow_mut(), initial);
+                        render(&ui, value, &mut rows.borrow_mut());
                         if done && smoke {
-                            *complete.borrow_mut() = !rows.borrow().is_empty();
+                            *complete.borrow_mut() =
+                                rows.borrow().rows.iter().any(|r| r["missing"] != true);
                         }
                     }
                     Err(error) => failure(&ui, &error),
@@ -637,5 +686,157 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("{}", json!({"error":error.to_string()}));
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slint::Model;
+    use slint::platform::{
+        self, Platform, PlatformError, WindowAdapter,
+        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+    };
+
+    struct Headless;
+    impl Platform for Headless {
+        fn create_window_adapter(
+            &self,
+        ) -> std::result::Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer))
+        }
+    }
+
+    #[test]
+    fn refresh_preserves_the_installed_selection_until_explicitly_changed() {
+        platform::set_platform(Box::new(Headless)).unwrap();
+        for extras in [false, true] {
+            let ui = Setup::new().unwrap();
+            let catalog = Rc::new(RefCell::new(Catalog::default()));
+            bind_selection(&ui, &catalog);
+            let record = json!({"revision":"one","active":{"variant":"desktop","mineru":extras,"mcp":extras}});
+            let core = json!({"variant":"core","download":0});
+            let desktop = json!({"variant":"desktop","download":0,"mineru":{"download":0}});
+            let refresh = |rows: Value| {
+                render(
+                    &ui,
+                    json!({"installed":record,"available":rows}),
+                    &mut catalog.borrow_mut(),
+                );
+            };
+            let selected = || {
+                ui.get_variants()
+                    .row_data(ui.get_selected() as usize)
+                    .unwrap()
+            };
+            for rows in [json!([]), json!([core])] {
+                refresh(rows);
+                assert!(selected().contains("桌面工作台"));
+                assert!(selected().contains("介质缺少"));
+                assert!(!ui.get_can_apply());
+                assert!(catalog.borrow().selection(0, false).is_none());
+            }
+            refresh(json!([core,{"variant":"desktop"}]));
+            assert_eq!(ui.get_can_apply(), !extras);
+            for rows in [json!([core, desktop]), json!([desktop, core])] {
+                refresh(rows);
+                assert!(selected().contains("桌面工作台"));
+                assert!(selected().contains("已内置"));
+                assert_eq!(ui.get_mineru(), extras);
+                assert_eq!(ui.get_mcp(), extras);
+                assert!(ui.get_can_apply());
+            }
+            // Only a deliberate change can select the smaller installation.
+            ui.set_selected(1);
+            ui.invoke_choose(1);
+            assert_eq!(ui.get_can_apply(), !extras);
+            ui.set_mineru(false);
+            ui.set_mcp(false);
+            ui.invoke_recalculate();
+            refresh(json!([core, desktop]));
+            assert!(selected().contains("仅托盘"));
+            assert!(ui.get_can_apply());
+            assert!(!ui.get_mineru() && !ui.get_mcp());
+            // A new receipt supersedes the previous request.
+            render(
+                &ui,
+                json!({"installed":{"revision":"two","active":{"variant":"web"}}}),
+                &mut catalog.borrow_mut(),
+            );
+            assert!(selected().contains("Web"));
+            assert!(!ui.get_can_apply());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a desktop kit built from this checkout"]
+    fn refresh_installed_desktop_from_real_media() -> Result<()> {
+        platform::set_platform(Box::new(Headless)).unwrap();
+        let kit =
+            std::path::absolute(env::var_os("IVORAIGE_TEST_KIT").ok_or("Set IVORAIGE_TEST_KIT")?)?;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let program = root.join("program");
+        let data = root.join("data");
+        let profile = root.join("profile");
+        fs::create_dir(&data)?;
+        fs::create_dir(&profile)?;
+        let media = kit.join("media");
+        let request = root.join("request.json");
+        let invoke = |dir: &Path, action: &str, bundle: &Path| -> Result<Value> {
+            let payload = json!({"action":action,"scope":"user","destination":program,"dataDir":data,
+                "online":false,"bundle":bundle,"selection":{"variant":"desktop","mineru":true,"mcp":true}});
+            fs::write(&request, serde_json::to_vec(&payload)?)?;
+            let mut cmd = child(&dir.join("ivoraige-setup.exe"));
+            cmd.env_clear().current_dir(root);
+            for key in ["SystemRoot", "WINDIR", "ProgramFiles"] {
+                cmd.env(key, env::var_os(key).ok_or(key)?);
+            }
+            for key in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+                cmd.env(key, &profile);
+            }
+            let output = cmd
+                .env("TEMP", root)
+                .env("TMP", root)
+                .env(
+                    "PATH",
+                    PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32"),
+                )
+                .env("IVORAIGE_HOST_REGISTRY_ROOT", root.join("registry"))
+                .env("IVORAIGE_DATA_DIR", &data)
+                .arg("--request")
+                .arg(&request)
+                .output()?;
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            Ok(serde_json::from_slice(&output.stdout)?)
+        };
+        invoke(&kit, "install", &media)?;
+        let receipt = program.join("installation.json");
+        let before = digest(&receipt)?;
+        let ui = Setup::new()?;
+        let mut catalog = Catalog::default();
+        for (path, ready) in [(program.join("media"), false), (media, true)] {
+            render(&ui, invoke(&program, "list", &path)?, &mut catalog);
+            let choice = ui
+                .get_variants()
+                .row_data(ui.get_selected() as usize)
+                .unwrap();
+            println!(
+                "{choice} MCP={} MinerU={} Apply={}",
+                ui.get_mcp(),
+                ui.get_mineru(),
+                ui.get_can_apply()
+            );
+            assert!(choice.contains("桌面工作台"));
+            assert!(ui.get_mineru() && ui.get_mcp());
+            assert_eq!(ui.get_can_apply(), ready);
+        }
+        assert_eq!(digest(&receipt)?, before);
+        Ok(())
     }
 }

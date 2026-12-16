@@ -6,7 +6,7 @@ import { shellKey } from '../../src/host-notification.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { buildManagedUpdate } from '../../scripts/build-managed-update.mjs'
@@ -14,6 +14,8 @@ import { installBundle } from '../../src/managed-install.mjs'
 import { hostNativeFiles } from '../../src/host-artifacts.mjs'
 
 assert.equal(process.platform, 'win32')
+const headless = process.argv.includes('--headless')
+assert.ok(!headless || !process.argv.includes('--menu'))
 const root = resolve(import.meta.dirname, '../..')
 const { version } = JSON.parse(await readFile(join(root, 'package.json')))
 const stage = join(root, 'evaluation/runs/distribution-' + version, 'windows-x64')
@@ -86,22 +88,51 @@ try {
   assert.equal(existsSync(join(app, hostNativeFiles()[0])), true)
   for (const path of ['dist/web', 'dist/native', 'plugins/mineru'])
     assert.equal(existsSync(join(app, path)), false)
-  run(join(app, 'src/managed-install.mjs'), 'smoke')
+  if (!headless) run(join(app, 'src/managed-install.mjs'), 'smoke')
   assert.equal(maintain('status').variant, 'core')
   await rename(web + '.offline', web)
   assert.equal(maintain('remind-off').remind, false)
   assert.equal(maintain('download-off').download, false)
   assert.equal(maintain('web', bundle).phase, 'pending')
   if (process.argv.includes('--menu')) await checkLegacyMenu()
-  else assert.equal(bridge('boot'), 'web')
+  else {
+    assert.equal(bridge('boot'), 'web')
+    assert.equal(bridge('active'), 'web')
+    assert.equal(bridge('boot'), 'web')
+    console.log('Legacy Web survived two headless boots')
+  }
   assert.equal(maintain('status').variant, 'web')
   assert.equal(maintain('core', bundle).phase, 'pending')
   assert.equal(bridge('boot'), 'core')
   assert.equal(maintain('status').variant, 'core')
+  // The prior Web release is separate from both the base and active core.
+  const [channel] = (await readdir(work)).filter(name => name.startsWith('.ivoraige-updates-'))
+  const cache = join(work, channel)
+  const webReleases = (await readdir(cache)).filter(name => name.startsWith('release-') &&
+    existsSync(join(cache, name, 'dist/web/app.js')))
+  assert.equal(webReleases.length, 1)
+  const script = join(cache, webReleases[0], 'dist/web/app.js')
+  const original = await readFile(script)
+  const saved = join(work, 'held-app.js')
+  const before = maintain('status')
+  const hint = await readFile(join(cache, 'tray.hint'))
+  assert.equal(before.canRollback, true)
+  await rename(script, saved)
+  try {
+    assert.throws(() => maintain('rollback'), error =>
+      error.status === 1 && JSON.parse(error.stdout).deferred === 'rollback-target-invalid')
+    assert.deepEqual(maintain('status'), before)
+    assert.equal(bridge('active'), 'core')
+    assert.deepEqual(await readFile(join(cache, 'tray.hint')), hint)
+    assert.equal(await readFile(join(dataDir, 'keep.txt'), 'utf8'), 'keep')
+    assert.equal(existsSync(join(dataDir, 'store.sqlite')), false)
+    console.log('Legacy Web missing app.js refused, active core and previous preserved')
+  } finally { await rename(saved, script) }
+  assert.deepEqual(await readFile(script), original)
   assert.equal(maintain('rollback').variant, 'web')
   assert.equal(bridge('active'), 'web')
   assert.equal(await readFile(join(dataDir, 'keep.txt'), 'utf8'), 'keep')
   assert.equal(existsSync(join(dataDir, 'store.sqlite')), false)
-  console.log('Offline setup, installed tray, Web add/remove and rollback passed', version,
+  console.log('Offline setup, Web add/remove and rollback passed', version,
     'core', assets.core.bytes, 'web', assets.web.bytes)
 } finally { await rm(work, { recursive: true, force: true, maxRetries: 5 }) }

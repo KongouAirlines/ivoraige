@@ -2,7 +2,7 @@ import './fixtures/host-test-env.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as tar from 'tar'
@@ -22,7 +22,6 @@ async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', ba
   await writeFile(join(base, 'desktop-channel.json'), JSON.stringify({
     manifest, publicKey: publicKey.export({ type: 'spki', format: 'pem' }),
   }))
-  await writeFile(join(base, 'package.json'), JSON.stringify({ name: 'ivoraige', version: '0.1.0' }))
   await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'ivoraige', version, dependencies: {}, engines: { node: '>=24' } }))
   for (const path of ['src/launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'src/managed-install.mjs', 'dist/dsh.mjs', 'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css'])
     await writeFile(join(app, path), 'fixture ' + version)
@@ -30,6 +29,10 @@ async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', ba
     await mkdir(dirname(join(app, name)), { recursive: true })
     await writeFile(join(app, name), 'fixture')
   }
+  await cp(app, base, { recursive: true })
+  await writeFile(join(base, 'package.json'), JSON.stringify({
+    name: 'ivoraige', version: '0.1.0', dependencies: {}, engines: { node: '>=24' },
+  }))
   const file = 'ivoraige-web.tgz'
   await tar.c({ file: join(parent, file), gzip: true, cwd: app, ...(badPath ? { prefix: '../outside' } : {}) },
     ['package.json', 'src', 'dist', 'scripts', 'tray'])
@@ -91,6 +94,53 @@ test('scheduled download and reminders coexist, manual install waits through liv
   assert.equal((await restarted.run('rollback')).current, '0.1.0')
   assert.equal(restarted.location(), f.base)
   assert.equal(JSON.parse(await readFile(join(f.base, 'package.json'))).version, '0.1.0')
+})
+
+test('incomplete legacy base preserves the active release and rollback choice until repaired', async t => {
+  const f = await fixture(t)
+  await f.run('download-on')
+  await f.run('nextStart-on')
+  await f.run('tick')
+  const before = await f.run('boot')
+  const current = f.location()
+  assert.equal(before.current, '0.1.1')
+  const script = join(f.base, 'dist/web/app.js')
+  const saved = await readFile(script)
+  await rm(script)
+  for (const empty of [false, true]) {
+    if (empty) await writeFile(script, '')
+    const failed = await f.run('rollback')
+    assert.equal(failed.deferred, 'rollback-target-invalid')
+    assert.equal(failed.error, true)
+    const reopened = await f.open()
+    assert.equal(reopened.location(), current)
+    assert.deepEqual(await reopened.run('status'), before)
+  }
+  await writeFile(script, saved)
+  assert.equal((await f.run('rollback')).current, '0.1.0')
+})
+
+test('legacy rollback checks the prior Web directory even when core has the same version', async t => {
+  const f = await fixture(t, { variant: 'core', version: '0.1.0' })
+  await f.run('web')
+  assert.equal((await f.run('boot')).variant, 'web')
+  const web = f.location()
+  const script = join(web, 'dist/web/app.js')
+  const contents = await readFile(script)
+  await f.run('core')
+  const before = await f.run('boot')
+  assert.equal(before.variant, 'core')
+  const core = f.location()
+  await rm(script)
+  const failed = await f.run('rollback')
+  assert.equal(failed.deferred, 'rollback-target-invalid')
+  assert.equal(failed.canRollback, true)
+  const reopened = await f.open()
+  assert.equal(reopened.location(), core)
+  assert.deepEqual(await reopened.run('status'), before)
+  await writeFile(script, contents)
+  assert.equal((await reopened.run('rollback')).variant, 'web')
+  assert.equal(reopened.location(), web)
 })
 
 test('silent download activates at next full start only, and a concurrent request cannot duplicate transfer', async t => {

@@ -55,6 +55,15 @@ export async function unpack(file, directory, variant, expected) {
   } })
   requireValid(!invalid)
   await tar.x({ file, cwd: directory, strict: true, preserveOwner: false, noChmod: true })
+  await checkApplication(directory, variant, expected)
+}
+
+// The original CLI layout can roll back either to the base app or to a
+// previously unpacked release. Both must still satisfy the same entry-point
+// contract used at installation, before changing the active pointer.
+async function checkApplication(directory, variant, expected) {
+  requireValid(['core', 'web', 'desktop'].includes(variant) && (await lstat(directory)).isDirectory())
+  requireValid((await lstat(join(directory, 'package.json'))).isFile())
   const pkg = await json(join(directory, 'package.json'))
   requireValid(pkg.name === 'ivoraige' && pkg.version === expected && semver.satisfies(process.version, pkg.engines?.node ?? ''))
   requireValid(pkg.engines?.node && pkg.dependencies && typeof pkg.dependencies === 'object')
@@ -65,7 +74,18 @@ export async function unpack(file, directory, variant, expected) {
   }
   if (variant !== 'core') files.push('dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css')
   if (variant === 'desktop') files.push('dist/native/ivoraige-desktop.exe')
-  for (const name of files) requireValid((await lstat(join(directory, name))).isFile())
+  const directories = new Set()
+  for (const name of files) {
+    let folder = directory
+    for (const part of name.split('/').slice(0, -1)) {
+      folder = join(folder, part)
+      if (directories.has(folder)) continue
+      requireValid((await lstat(folder)).isDirectory())
+      directories.add(folder)
+    }
+    const stat = await lstat(join(directory, name))
+    requireValid(stat.isFile() && stat.size > 0)
+  }
 }
 
 export async function response(fetcher, url) {
@@ -237,7 +257,14 @@ export async function openUpdates({ base, dataDir, variant, registryRoot, fetche
             const previous = state.previous
             if (previous) requireValid(/^release-[a-f0-9-]{36}$/.test(previous.directory))
             const target = previous ? join(root, previous.directory) : base
-            requireValid((await json(join(target, 'package.json'))).version === (previous?.version ?? original))
+            try {
+              await checkApplication(target, previous ? previous.variant : config.variant ?? variant,
+                previous?.version ?? original)
+            } catch {
+              // Do not consume previous, overwrite the wake-up hint, or
+              // describe a damaged installation as a busy owner.
+              return { ...before, error: true, deferred: 'rollback-target-invalid' }
+            }
             state.active = previous
             delete state.previous
             delete state.candidate

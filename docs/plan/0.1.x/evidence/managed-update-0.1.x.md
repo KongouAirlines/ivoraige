@@ -26,6 +26,28 @@
 - 原命令行布局的 `ivoraige.cmd status` 可脱离工作台查看状态。`web MEDIA`、`desktop MEDIA` 和 `core MEDIA` 从本地签名介质暂存相应组合。确认数据兼容并退出应用后，用本地 `rollback` 恢复上一程序目录并关闭下次启动自动安装。该命令不恢复业务库。`core` 取消工作台入口，历史目录及原始安装仍可保留相关文件。
 - 不执行压缩包中的安装脚本，不覆盖原应用和用户数据，不自动降级数据库。启动后健康检查、跨版本数据回滚、历史目录回收、信任密钥轮换和完整的断电恢复仍需发布阶段验收。已安排的版本解包可能延后启动工作台。
 
+## 维护选择与旧布局回退
+
+基线为 #127 的 `8ee32636`，直接上游为 #129 的 `1ef896a0`。以下测试使用 Windows x64、Node 26.13.0、临时签名密钥和隔离的当前用户目录。先重新构建 Web 与便携目录。首次使用已有 Web 构建时，批量保存的 4 个用例失败。重新构建后 41 个界面用例全部通过，便携目录内的 `dist/web/app.js` 与本次 Web 构建的 SHA-256 相同。
+
+- **维护选择**。原来空列表会丢失组件选择，下一次刷新时按默认值选中仅托盘。现在按安装记录的修订和工作台类型保留选择。刷新介质不取消已选的 MCP 或 MinerU。当前组合缺包时仍显示原选择，禁止应用。补齐介质、主动改选或读到新安装记录后重新计算。
+- **旧版回退**。原来只核对 `package.json` 的版本号。现在在维护锁内，按目标版本的实际组合复用解包入口检查。旧布局没有逐文件摘要，本次覆盖必需文件缺失、为空或类型不符，无法据此识别全部非空内容损坏。新布局继续核对已记录的完整性摘要。
+- **复现**。按[安装预览说明](../../../../installer/README.md)构建含桌面的测试介质，运行其中的无头检查。另运行下列 Node 定向回归。
+
+```text
+node --import ./test/fixtures/host-test-env.mjs --test --test-concurrency=3 --test-timeout=180000 test/host-maintenance*.test.mjs test/shell-*.test.mjs test/host-tray-windows.test.mjs test/host-shell-*.test.mjs test/host-entry-race.test.mjs test/host-http-auth.test.mjs test/workbench-locale.test.mjs test/ui-style.test.mjs test/release-docs.test.mjs test/install-plan.test.mjs test/host-entry-binding.test.mjs
+```
+
+定向回归 81 项通过。其中两项覆盖基础目录和同版本独立目录，分开验证 `app.js` 缺失或空文件、重新打开更新通道和修复后重试。
+
+### Windows 实包复验范围
+
+- [Slint 无头测试](../../../../installer/src/main.rs)两项通过。一项覆盖纯桌面和带选装组件的桌面、空列表、缺少桌面或 MinerU、重排、用户主动改选和新修订。另一项用真实 `ivoraige-setup.exe --request` 安装桌面、MCP、MinerU，并从已装入口分别读取无介质和完整离线介质的列表。在 Slint 内存窗口中，两次均选中桌面、MCP 和 MinerU，应用从禁用变为可用，安装收据 SHA-256 不变。
+- [旧布局实包测试](../../../../test/native/managed-install.mjs)从仅托盘加装 Web，连续两次通过已装桥接入口读到 Web，再切回同版本仅托盘。移走上一版 Web 的 `app.js` 后，回退命令以 1 退出并返回 `rollback-target-invalid`。状态、回退入口、`tray.hint` 和数据标记不变，未创建业务库。放回原文件后回退到 Web 成功。
+- `node test/native/managed-update.mjs` 用临时签名的 Web 包与模拟传输激活独立宿主，读取首页和前端脚本，宿主占用时回退被推迟，释放后成功回退到具备真实入口的基础目录。
+
+早期测试介质上完成了两次稳定启动器探针，分别在禁用、启用更新时运行。禁用时两条输出管道在 94 ms 读到 EOF，图标在 172 ms 响应，7.125 秒内只见启动器和托盘。启用时分别为 578 ms 和 750 ms，3.844 秒出现 Node。这是单次观察，整套启动测试其后中断。该介质早于本次 Web 重建，不将这些数字视为最终联验。独立桌面仍需复测窗口点击、托盘菜单和重建介质的实际冷启动。没有注销用户、跨账户安装、生产签名或发布。
+
 ## 原命令行布局的 Windows x64 复验
 
 基于 #129 的 `b59c09a` 和 #127 的 `78f1c39` 在独立检出上合入本轮改动。以下样本来自开发工作树，使用 Node 26.13.0、固定 DSH 源码和 Visual Studio 2026。宿主要求私有目录。本机默认临时目录触发 `owner-permissions-unverified`（Win32 5），改用用户目录下新建的私有测试根，保留原有权限检查。安装与更新均使用临时 Ed25519 密钥，未改动真实更新渠道。

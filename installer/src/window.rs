@@ -11,6 +11,7 @@ slint::slint! {
         in-out property <bool> mcp;
         in-out property <bool> can-restore;
         in-out property <bool> can-mineru;
+        in-out property <bool> can-apply;
         in-out property <bool> removing;
         in-out property <bool> failed;
         in-out property <string> message;
@@ -23,6 +24,7 @@ slint::slint! {
         in-out property <int> selected;
         callback execute(string);
         callback recalculate();
+        callback choose(int);
         callback switch-scope();
         callback cancel();
         callback open-program();
@@ -67,11 +69,11 @@ slint::slint! {
                     }
                     ComboBox { model: root.variants; current-index <=> root.selected;
                         enabled: root.editable && root.variants.length > 0;
-                        selected(_) => { root.recalculate(); } }
+                        selected(_) => { root.choose(self.current-index); } }
                     HorizontalLayout {
                         spacing: 28px;
                         CheckBox { text: root.en ? "MinerU · PDF adapter" : "MinerU · PDF 适配器";
-                            enabled: root.editable && root.can-mineru; checked <=> root.mineru;
+                            enabled: root.editable && (root.can-mineru || root.mineru); checked <=> root.mineru;
                             toggled => { root.recalculate(); } }
                         CheckBox { text: root.en ? "MCP integration" : "MCP 接口";
                             enabled: root.editable; checked <=> root.mcp; }
@@ -126,7 +128,7 @@ slint::slint! {
                     clicked => { root.removing = false; root.execute("uninstall"); } }
                 if !root.removing: Button {
                     text: root.installed ? (root.en ? "Apply / repair" : "应用选择或修复") : (root.en ? "Install" : "开始安装");
-                    primary: true; enabled: root.editable && root.variants.length > 0 && root.selected >= 0;
+                    primary: true; enabled: root.editable && root.can-apply;
                     clicked => { root.execute(root.installed ? "modify" : "install"); }
                 }
             }

@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
-import { openUpdates } from '../../src/shell-updates.mjs'
+import { unpack, openUpdates } from '../../src/shell-updates.mjs'
 import { buildManagedUpdate } from '../../scripts/build-managed-update.mjs'
 
 // A Windows process cannot remove its own loaded native addon. Keep cleanup
@@ -25,7 +25,10 @@ let host
 try {
   const { version, assets } = await buildManagedUpdate({ app: resolve(import.meta.dirname, '../..'),
     output, variants: ['web'], privateKey, expires: Date.now() + 3600000 })
-  await writeFile(join(parent, 'package.json'), JSON.stringify({ name: 'ivoraige', version: '0.0.0' }))
+  // A rollback destination must contain the actual application entry points.
+  await unpack(join(output, assets.web.file), parent, 'web', version)
+  const pkg = JSON.parse(await readFile(join(parent, 'package.json')))
+  await writeFile(join(parent, 'package.json'), JSON.stringify({ ...pkg, version: '0.0.0' }))
   await writeFile(join(parent, 'desktop-channel.json'), JSON.stringify({
     publicKey: publicKey.export({ type: 'spki', format: 'pem' }), manifest: 'https://fixture.invalid/current.json',
   }))
