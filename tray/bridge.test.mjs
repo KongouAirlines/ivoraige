@@ -64,6 +64,21 @@ test('explicit start requests an owner without a renderer and never retries an u
   assert.equal(slow.starts.length, 1)
 })
 
+test('recovery requires a generation and never launches over a known owner', async () => {
+  for (const reply of [absent, { status: 'temporary' }, state('starting', later), state('draining'), state()]) {
+    const observed = fixture(() => reply)
+    await trayAction(input('recover'), observed.adapters)
+    assert.equal(observed.starts.length, 0)
+  }
+  const invalid = fixture(() => assert.fail('Missing generation'))
+  assert.equal(await trayAction({ action: 'recover', dataDir }, invalid.adapters), 'unknown')
+  assert.equal(invalid.starts.length, 0)
+  const recovered = fixture((_, n) => n === 1 ? { status: 'unknown' } : state('ready', later))
+  assert.equal(await trayAction(input('recover'), recovered.adapters), 'ready ' + later)
+  assert.equal(recovered.starts.length, 1)
+  assert.deepEqual(recovered.starts[0][1].slice(1), ['--no-open', '--data-dir', dataDir])
+})
+
 test('explicit start allows the real owner lock to arbitrate a stale temporary marker', async () => {
   const temporary = { status: 'temporary' }
   const stale = fixture((_, n) => n <= 2 ? temporary : state())

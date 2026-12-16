@@ -13,6 +13,25 @@ int wmain(int argc, wchar_t** argv) {
   tray.bridge = argv[2];
   tray.dataDir = argv[3];
   const std::wstring action = argv[4], expected = argv[5];
+  if (action == L"watch") {
+    // Keep the same authenticated handle across refreshes. No HWND, menu,
+    // notification area, desktop or browser is created by this fixture.
+    for (std::string line; std::getline(std::cin, line);) {
+      if (line == "refresh") {
+        Completion current{ refresh, {}, {} };
+        current.output = ivoraige::observer::observe(tray.dataDir, nullptr, &current.owner, &tray.witnessed);
+        const auto state = applyObservation(tray, current);
+        std::cout << state << (tray.canStart ? " start" : "") << (tray.canOpen ? " open" : "")
+                  << (tray.canStop ? " stop" : "") << (tray.mcp >= 0 ? " mcp" : "")
+                  << (tray.absent ? " absent" : "") << std::endl;
+      } else if (line == "recover" && tray.canStart && !tray.retired.empty()) {
+        std::cout << explicitAction(tray, start, L"start") << std::endl;
+      } else if (line == "workbench" && tray.canOpen && !tray.retired.empty()) {
+        std::cout << explicitAction(tray, workbench, L"workbench") << std::endl;
+      } else return 3;
+    }
+    return 0;
+  }
   Completion sample{ refresh, {}, {} };
   sample.output = ivoraige::observer::observe(tray.dataDir, nullptr, &sample.owner);
   const auto state = applyObservation(tray, sample);

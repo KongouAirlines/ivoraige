@@ -18,8 +18,11 @@ const application = resolve(process.argv[2] ?? root)
 const runtime = resolve(process.argv[3] ?? process.execPath)
 const probe = join(root, 'dist/test/windows-tray-actions.exe')
 const execute = promisify(execFile)
-if (!process.argv[2]) execFileSync(process.execPath, ['scripts/build-windows-host.mjs', '--tray-actions-test'],
-  { cwd: root, windowsHide: true, stdio: 'inherit' })
+if (!process.argv[2]) {
+  execFileSync(process.execPath, ['scripts/build-windows-host.mjs', '--tray-actions-test'],
+    { cwd: root, windowsHide: true, stdio: 'inherit' })
+  await import('./tray-recovery-windows.mjs')
+}
 
 test('native tray applies the displayed MCP choice once and confirms the selected owner exits',
   { timeout: 120_000 }, async t => {

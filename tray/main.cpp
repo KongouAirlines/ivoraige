@@ -33,7 +33,7 @@ enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, m
 struct Completion {
   Menu action;
   std::string output;
-  ivoraige::observer::Process owner;
+  ivoraige::observer::Witness owner;
 };
 
 struct Mailbox {
@@ -68,6 +68,8 @@ struct Tray {
   ULONGLONG checkedAt = 0;
   HANDLE hideEvent = nullptr, minimizeEvent = nullptr;
   ivoraige::observer::Process owner;
+  ivoraige::observer::Witness witnessed;
+  std::string retired;
   HANDLE cancel = nullptr, changed = nullptr;
   bool dirty = false;
   bool refreshing = false, closePending = false;
@@ -125,8 +127,10 @@ std::string callBridge(const Tray& config, const wchar_t* action) {
   startup.StartupInfo.hStdInput = startup.StartupInfo.hStdError = nul.value;
   startup.StartupInfo.hStdOutput = writer.value;
   PROCESS_INFORMATION process{};
+  const auto target = config.retired.empty() ? config.generation :
+    std::wstring(config.retired.begin(), config.retired.end());
   std::wstring command = quote(config.node) + L" " + quote(config.bridge) + L" " + quote(action) +
-    L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(config.generation);
+    L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(target);
   if (!CreateProcessW(config.node.c_str(), command.data(), nullptr, nullptr, TRUE,
                       CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
                       nullptr, nullptr, &startup.StartupInfo, &process)) return {};
@@ -357,6 +361,15 @@ const wchar_t* mcpCommand(const Tray& tray, Menu action) {
   return nullptr;
 }
 
+std::string explicitAction(const Tray& config, Menu action, const wchar_t* command) {
+  if (config.retired.empty()) return callBridge(config, command);
+  // A replacement may have appeared while the menu was open.
+  // The normal launcher still arbitrates ownership after this check.
+  const auto current = ivoraige::observer::observe(config.dataDir, config.cancel, nullptr, &config.witnessed);
+  if (current != "retired " + config.retired) return "changed";
+  return callBridge(config, action == start ? L"recover" : command);
+}
+
 void begin(HWND window, Tray& tray, Menu action) {
   if (tray.busy) return;
   const wchar_t* command = nullptr;
@@ -413,7 +426,8 @@ void begin(HWND window, Tray& tray, Menu action) {
   try {
     tray.mailbox->worker = std::thread([window, config = tray, command, action] {
       Completion result{action, {}, {}};
-      if (action == refresh) result.output = ivoraige::observer::observe(config.dataDir, config.cancel, &result.owner);
+      if (action == refresh)
+        result.output = ivoraige::observer::observe(config.dataDir, config.cancel, &result.owner, &config.witnessed);
       else try {
         if (action == exitAll || action == stop) {
           const auto release = releaseWindows(config);
@@ -422,7 +436,7 @@ void begin(HWND window, Tray& tray, Menu action) {
           else if (action == exitAll && config.quitDesktopOnly) result.output = "desktop-closed";
           else if (config.absent) result.output = ivoraige::observer::observe(config.dataDir, config.cancel, &result.owner);
           else result.output = callBridge(config, command);
-        } else result.output = callBridge(config, command);
+        } else result.output = explicitAction(config, action, command);
       } catch (...) {}
       {
         const std::lock_guard guard(config.mailbox->mutex);
@@ -459,7 +473,21 @@ std::string applyObservation(Tray& tray, const Completion& result) {
   tray.absent = state == "absent";
   tray.canStart = result.action == refresh && (tray.absent || state == "temporary");
   tray.canOpen = result.action == refresh && tray.absent;
-  if (result.action == refresh) tray.owner = result.owner;
+  if (result.action == refresh) {
+    tray.retired.clear();
+    if (result.owner.process || tray.absent || state == "temporary") {
+      tray.witnessed = result.owner;
+      tray.owner = result.owner.process;
+    }
+    // Keep watching the authenticated handle through transient read failures.
+    // Recovery grants no authority to stop, switch MCP or confirm shutdown.
+    if (state == "retired" && ivoraige::observer::uuid(gen)) {
+      tray.owner.reset();
+      tray.retired = gen;
+      tray.canStart = tray.canOpen = true;
+      return state;
+    }
+  }
   if (!ivoraige::observer::uuid(gen) || !tray.owner ||
       WaitForSingleObject(tray.owner.get(), 0) != WAIT_TIMEOUT)
     return state == "ready" ? "unknown" : state;
@@ -537,6 +565,7 @@ void complete(HWND window, Tray& tray, const Completion& result) {
   else if (state == "failed") tray.status = L"宿主报告故障";
   else if (state == "stopped") tray.status = L"原宿主已退出";
   else if (state == "stopped-unconfirmed") tray.status = L"原宿主已退出，清理结果未知";
+  else if (state == "retired") tray.status = L"原后台已退出，可重新启动";
   else if (state == "temporary") tray.status = L"检测到临时命令登记，可尝试启动";
   else if (state == "changed") tray.status = L"宿主已变更，请刷新状态";
   else if (state == "mcp-failed") tray.status = L"未确认 HTTP MCP 已切换，请刷新状态";
