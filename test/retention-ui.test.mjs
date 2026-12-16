@@ -13,7 +13,7 @@ function fixture() {
   const { window } = dom
   const calls = []
   const streams = []
-  const ready = { subscriptionId: 'q02-ui-session', generation: 'q02-host', scope: {}, barrierRevision: 0 }
+  const ready = { subscriptionId: 'q02-ui-session', generation: 'test-generation', scope: {}, barrierRevision: 0 }
   let stateRevision = 0
   const task = { id: 'export.synthetic', kind: 'export', docId: 'doc', state: 'failed',
     createdAt: '2026-10-23T00:00:00.000Z', progress: { stage: 'export', done: 0, total: 1 },
