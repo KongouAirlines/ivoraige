@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { shellDomain } from '../scripts/shell-domain.mjs'
+import { hostNativeFiles } from '../src/host-artifacts.mjs'
 import { shellKey, windowsShellPath } from '../src/host-notification.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
@@ -242,8 +243,12 @@ test('public Windows entries resolve a relocated application and forward Unicode
     const root = await fixture(t)
     const app = join(root, '安装 目录')
     const cwd = join(root, '调用 目录')
-    const files = ['package.json', 'scripts/desktop.mjs', 'scripts/shell-domain.mjs', 'scripts/tray.mjs', 'tray/bridge.mjs']
-    await Promise.all(['scripts', 'tray', 'dist/web', 'node_modules'].map(dir => mkdir(join(app, dir), { recursive: true })))
+    // A relocated Windows installation ships the addon. The separate icon-only
+    // launcher is exercised without it in native/tray-pairing-windows.mjs.
+    const files = ['package.json', 'scripts/desktop.mjs', 'scripts/shell-domain.mjs', 'scripts/tray.mjs',
+      'tray/bridge.mjs', ...hostNativeFiles()]
+    const directories = new Set(['dist/web', 'node_modules', ...files.map(file => dirname(file))])
+    await Promise.all([...directories].map(dir => mkdir(join(app, dir), { recursive: true })))
     await mkdir(cwd)
     await Promise.all([
       cp(join(repository, 'src'), join(app, 'src'), { recursive: true }),
