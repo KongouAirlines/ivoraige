@@ -327,6 +327,43 @@ class CreationSecurity {
 };
 
 inline bool missing(DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; }
+
+// One bit per name in a local shell path. A missing suffix ordinarily
+// inherits the last existing parent's policy. Never create a probe file.
+inline std::string shellCaseFlags(const std::wstring& directory) {
+  const Path path(directory, true);
+  if (path.rootLength != 7 || GetDriveTypeW(path.name.substr(0, 7).c_str()) == DRIVE_REMOTE)
+    fail(ERROR_INVALID_NAME, "Expected a local shell path");
+  std::string flags;
+  bool absent = false;
+  char policy = '0';
+  for (size_t part = path.rootLength; part < path.name.size();) {
+    if (!absent) {
+      const auto parent = path.name.substr(0, part == path.rootLength ? part : part - 1);
+      const auto raw = CreateFileW(parent.c_str(), FILE_READ_ATTRIBUTES, shareAll, nullptr,
+                                   OPEN_EXISTING, noFollow, nullptr);
+      if (raw == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        if (!missing(error)) fail(error, "Open shell parent directory");
+        absent = true;
+      } else {
+        const Handle handle(raw);
+        FILE_CASE_SENSITIVE_INFO info{};
+        if (!GetFileInformationByHandleEx(handle.get(), FileCaseSensitiveInfo, &info, sizeof(info))) {
+          const DWORD error = GetLastError();
+          if (error != ERROR_INVALID_PARAMETER && error != ERROR_NOT_SUPPORTED && error != ERROR_INVALID_FUNCTION)
+            fail(error, "Query shell directory case sensitivity");
+        }
+        policy = (info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR) ? '1' : '0';
+      }
+    }
+    flags += policy;
+    const auto end = path.name.find(L'\\', part);
+    if (end == std::wstring::npos) break;
+    part = end + 1;
+  }
+  return flags;
+}
 inline bool exists(DWORD error) { return error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS; }
 
 inline void checkExistingFileType(const std::wstring& path, bool allowMissing) {

@@ -1,39 +1,23 @@
 // SPDX-License-Identifier: MIT
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { basename, dirname, win32 } from 'node:path'
-import { hostNativeFiles } from './host-artifacts.mjs'
 import { windowsNative } from './windows-native.mjs'
 
-// Resolve existing aliases first. For a missing suffix, newly created
-// directories ordinarily inherit the nearest existing parent's case policy.
-export function windowsShellPath(dataDir, sensitivity) {
+// The addon and the standalone tray return the same per-parent case flags.
+// Never silently fall back to folding a case-sensitive component.
+export function windowsShellPath(dataDir, flags) {
   const { root } = win32.parse(dataDir)
-  let parent = root, identity = root.toLowerCase(), sensitive = false, missing = false
-  for (const part of dataDir.slice(root.length).split(win32.sep)) {
-    if (!part) continue
-    if (!missing) {
-      const actual = sensitivity(parent)
-      if (actual === undefined) missing = true
-      else sensitive = actual
-    }
-    parent = win32.join(parent, part)
-    identity = win32.join(identity, sensitive ? part : part.toLowerCase())
-  }
-  return identity
+  const parts = dataDir.slice(root.length).split(win32.sep).filter(Boolean)
+  if (typeof flags !== 'string' || flags.length !== parts.length || /[^01]/.test(flags))
+    throw new Error('Cannot verify directory case rules. Use a matching Windows tray and launcher.')
+  return win32.join(root.toLowerCase(), ...parts.map((part, i) => flags[i] === '1' ? part : part.toLowerCase()))
 }
 
-// A hint can wake an observer or select a window. It never authenticates a
-// request. A standalone icon build without a host retains the default Windows
-// spelling convention. An installed host must still pass all native checks.
-export function shellKey(dataDir) {
-  let identity = dataDir
-  if (process.platform === 'win32') {
-    const [addon] = hostNativeFiles()
-    identity = existsSync(new URL('../' + addon, import.meta.url))
-      ? windowsShellPath(dataDir, windowsNative().directoryCaseSensitive) : dataDir.toLowerCase()
-  }
+// A hint can wake an observer or select a window. It never authenticates a request.
+export function shellKey(dataDir, caseFlags) {
+  const identity = process.platform === 'win32'
+    ? windowsShellPath(dataDir, caseFlags ?? windowsNative().shellCaseFlags(dataDir)) : dataDir
   return createHash('sha256').update(userInfo().username).update('\0').update(identity).digest('hex')
 }
 

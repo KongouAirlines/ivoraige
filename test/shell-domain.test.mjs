@@ -64,15 +64,11 @@ test('shell-domain aliases share the canonical key and separate directories have
 })
 
 test('Windows session hints preserve case-sensitive siblings under otherwise insensitive parents', () => {
-  const path = name => windowsShellPath(name, parent => {
-    if (parent === 'C:\\') return false
-    if (parent === 'C:\\Users') return true
-    if (parent === 'C:\\Users\\First') return false
-    return undefined
-  })
-  assert.equal(path('C:\\Users\\First\\DATA'), 'c:\\users\\First\\data')
-  assert.equal(path('C:\\Users\\Second\\DATA'), 'c:\\users\\Second\\DATA')
-  assert.notEqual(path('C:\\Users\\Mixed'), path('C:\\Users\\mixed'))
+  assert.equal(windowsShellPath('C:\\Users\\First\\DATA', '010'), 'c:\\users\\First\\data')
+  assert.equal(windowsShellPath('C:\\Users\\Second\\DATA', '011'), 'c:\\users\\Second\\DATA')
+  assert.notEqual(windowsShellPath('C:\\Users\\Mixed', '01'), windowsShellPath('C:\\Users\\mixed', '01'))
+  for (const bad of [undefined, '', '0', '001', '02', '0\n'])
+    assert.throws(() => windowsShellPath('C:\\Users\\Mixed', bad), /case rules/)
 })
 
 test('a tray opened before creation keeps the owner wake-up key for the same directory',

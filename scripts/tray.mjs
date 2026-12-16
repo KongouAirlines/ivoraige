@@ -26,7 +26,7 @@ async function main(args) {
   }
   if (options['--smoke'] && !options['--data-dir']) throw new Error('--smoke requires an explicit isolated --data-dir.')
   const binary = await executable(resolve(options['--binary'] ?? join(root, 'dist/tray/ivoraige-tray.exe')), 'Tray')
-  const { dataDir, key } = await shellDomain(options['--data-dir'])
+  const { dataDir, key } = await shellDomain(options['--data-dir'], undefined, binary)
   const desktop = options['--desktop-binary'] ? await executable(resolve(options['--desktop-binary']), 'Desktop') : ''
   const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, key,
     options['--smoke'] ? 'smoke' : 'run']
