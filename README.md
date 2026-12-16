@@ -81,6 +81,8 @@ Before replacing an installation, save edits and stop the original owner with a 
 
 On Windows, open the shared welcome page in a Tauri 3/Wry window from a built source checkout with `npm run desktop`. Its first build requires Cargo, MSVC C++ build tools, a Windows SDK and WebView2. On Home, choose a file, select its destination, and confirm the import. Choose **后台导入** to run an independent import in the background. Home animation and theme are in **设置 → 外观**. Closing a window leaves the owner and accepted tasks running. Reopen the same data directory to check the task before submitting more work. Save your edits before closing the desktop preview. [Desktop launch and recovery](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
+In the macOS desktop source preview, **⌘Q** offers to stop the background host or quit only the desktop. If shutdown is blocked or cannot be confirmed, the workbench stays open and shows what you can do next. [macOS desktop quit](docs/plan/0.1.x/host-control-guide.md#macos-desktop-source-preview)
+
 If the desktop browser opener fails, the launcher reports a warning but keeps the local owner running for CLI/MCP. Re-run the launcher from a browser-enabled session to pair the workbench. Sandboxed Linux browsers may be unable to read the private pairing file; this desktop path remains unverified. See the [host control guide](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits).
 
 ### Optional PDF and source plugins

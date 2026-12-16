@@ -68,6 +68,10 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 3
         run: node test/native/host-build-windows.mjs
+      - name: Standalone tray pairing with a real owner and automatic status updates
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: node test/native/tray-pairing-windows.mjs
       - name: Resident tray refresh, process handoff and cancellation
         if: runner.os == 'Windows'
         timeout-minutes: 2

@@ -13,3 +13,17 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = "=3.0.0-alpha.6"
 tauri-runtime-wry = "=3.0.0-alpha.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow", "block2"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSEvent", "NSMenu", "NSMenuItem", "NSTextField"] }
+
+[[test]]
+name = "macos-quit-appkit"
+path = "tests/macos_quit_appkit.rs"
+harness = false

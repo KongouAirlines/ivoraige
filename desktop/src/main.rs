@@ -15,6 +15,10 @@ use tauri::{
 mod caption;
 #[cfg(windows)]
 mod instance;
+#[cfg(target_os = "macos")]
+mod mac_quit;
+#[cfg(any(target_os = "macos", test))]
+mod quit_flow;
 
 #[derive(Deserialize)]
 struct Pairing {
@@ -57,11 +61,16 @@ fn isolate_launcher_streams() -> std::io::Result<()> {
     Ok(())
 }
 
+fn app_root() -> PathBuf {
+    env::var_os("IVORAIGE_DESKTOP_APP_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+}
+
 fn owner_response(settings_only: bool, observe: bool) -> Result<String, Box<dyn Error>> {
     // Installed and source launchers supply the matching Node executable.
     // Only the private stdout pipe carries the one-use pairing credential.
-    let root = env::var_os("IVORAIGE_DESKTOP_APP_ROOT").map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    let root = app_root();
     let script = root.join("scripts").join("desktop-owner.mjs");
     let mut command = Command::new(env::var_os("IVORAIGE_DESKTOP_NODE").unwrap_or("node".into()));
     command
@@ -207,6 +216,10 @@ fn open_view<R: tauri::Runtime>(
     settings: bool,
     diagnostics: bool,
 ) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    if mac_quit::active() {
+        return Ok(());
+    }
     let label = if settings { "settings" } else { "workbench" };
     if let Some(existing) = app.get_webview_window(label) {
         reveal(&existing);
@@ -264,6 +277,10 @@ fn open_view<R: tauri::Runtime>(
         match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
+                #[cfg(target_os = "macos")]
+                if mac_quit::active() {
+                    return;
+                }
                 #[cfg(windows)]
                 if !settings && instance::enabled("hide") && window.hide().is_ok() {
                     return;
@@ -284,9 +301,6 @@ fn open_view<R: tauri::Runtime>(
     }
     Ok(())
 }
-
-#[cfg(target_os = "macos")]
-static QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() -> Result<(), Box<dyn Error>> {
     let diagnostics = env::var_os("IVORAIGE_DESKTOP_DIAGNOSTICS").is_some();
@@ -313,8 +327,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     if diagnostics {
         eprintln!("ivoraige desktop: owner handed off pairing");
     }
-    let application = tauri::Builder::default()
-        .runtime(tauri_runtime_wry::Wry::default())
+    let builder = tauri::Builder::default().runtime(tauri_runtime_wry::Wry::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac_quit::menu).on_menu_event(move |app, event| {
+        if event.id().as_ref() == mac_quit::MENU_ID {
+            mac_quit::start(app, &_generation, settings);
+        }
+    });
+    let application = builder
         .setup(move |app| {
             open_view(app.handle(), url.clone(), settings, diagnostics)?;
             #[cfg(windows)]
@@ -357,41 +377,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(())
         })
         .build(tauri::generate_context!())?;
-    application.run(move |_app, _event| {
-        #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::ExitRequested { api, .. } = _event {
-            use std::sync::atomic::Ordering;
-            let windows = _app.webview_windows();
-            if !windows.is_empty() {
-                api.prevent_exit();
-                if QUIT.swap(true, Ordering::AcqRel) { return; }
-                // Ask once before touching any editor or requesting host shutdown.
-                if env::var_os("IVORAIGE_QUIT_DESKTOP_ONLY").is_none() {
-                    if let Some(window) = windows.values().next() {
-                        reveal(window);
-                        if window.eval(r#"document.title = window.confirm(
-                          document.documentElement.lang.startsWith('zh')
-                          ? '退出 ivoraige 并停止后台？运行中的任务和其他入口将受影响。'
-                          : 'Quit ivoraige and stop its host? This affects running tasks and other clients.')
-                          ? 'ivoraige:quit-confirmed' : 'ivoraige:quit-cancelled'"#).is_err() {
-                            QUIT.store(false, Ordering::Release);
-                        }
-                    }
-                } else {
-                    for window in windows.values() { reveal(window); release(window); }
-                }
-            } else if QUIT.swap(false, Ordering::AcqRel)
-                && env::var_os("IVORAIGE_QUIT_DESKTOP_ONLY").is_none() {
-                let script = PathBuf::from(env::var_os("IVORAIGE_DESKTOP_APP_ROOT").unwrap_or_default())
-                    .join("scripts").join("desktop-stop.mjs");
-                let result = Command::new(env::var_os("IVORAIGE_DESKTOP_NODE").unwrap_or("node".into()))
-                    .arg(script).arg(&_generation)
-                    .args(env::args_os().skip(if settings { 2 } else { 1 })).status();
-                if !result.is_ok_and(|s| s.success()) {
-                    eprintln!("ivoraige desktop: shutdown not confirmed, check host state");
-                }
-            }
-        }
-    });
+    application.run(|_, _| {});
     Ok(())
 }

@@ -37,7 +37,7 @@ Build the source checkout with Node 26.13.0, `npm ci`, `npm run setup:dsh` and `
 
 Use `npm run desktop -- --data-dir "C:/path/to/data"` to select a data directory. Use `npm run desktop -- --settings --data-dir "C:/path/to/data"` for the settings window alone, or select Settings from the desktop sidebar. The two options may appear in either order. The desktop and tray resolve directory aliases before selecting a local session. The browser uses its own same-owner settings view. The settings-only command does not install a tray or open a workbench. The window attaches to the resident owner of that store and adopts its running configuration, or starts an owner with the launcher defaults. A single-use credential reaches the native process through its private child pipe. The window then pairs with the owner's loopback HTTP origin. It uses the same cookie, CSRF checks, API and event stream as the browser. Closing the window leaves the owner and its work running. To stop this preview’s owner, first run `ivoraige host observe --store FILE --json`. Check its generation, then use `ivoraige host exit --wait --expected-generation ID --store FILE --json`.
 
-Native close checks drafts and pending settings writes. By default it releases the view. Minimizing and optional hide-to-tray keep the renderer alive. Opening the same view again restores it. Exiting the tray reveals hidden views. Stopping the owner requests window release first and leaves the tray running. Full quit is the default Quit action. Choose desktop-only quit to keep the tray and owner. External browser tabs stay under user control. The macOS source preview handles ⌘Q separately from closing a window and uses the generation received at pairing. Set `IVORAIGE_QUIT_DESKTOP_ONLY=1` to quit only the desktop there.
+Native close checks drafts and pending settings writes. By default it releases the view. Minimizing and optional hide-to-tray keep the renderer alive. Opening the same view again restores it. Exiting the tray reveals hidden views. Stopping the owner requests window release first and leaves the tray running. Full quit is the default Quit action. Choose desktop-only quit to keep the tray and owner. External browser tabs stay under user control.
 
 A plain CLI exit targets the owner it finds at invocation. Supplying the generation you observed protects a replacement owner from a stale stop request. [Desktop session checks](evidence/shell-session-0.1.x.md)
 
@@ -48,6 +48,14 @@ The theme button cycles through light, dark and system preferences. Keyboard foc
 The Windows preview also opens model settings, accepts manual revisions in the shared workbench, and downloads frozen Markdown output. It keeps the main view on the paired origin. Use the browser entry for links that open a second window.
 
 Choose **后台导入** for an independent file, or use a project import to queue a file. On Home, first confirm the destination and upload. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The Windows tray preview is a separate executable; installers, menu interaction checks and native testing on additional platforms are later acceptance steps.
+
+## macOS desktop source preview
+
+Close an individual window to leave the background host running. Use **⌘Q** or the application’s Quit menu to choose **Stop Host and Quit** or **Quit Desktop Only**. A full quit checks shutdown for the host paired to this desktop. The workbench stays open while it waits for confirmation. If the host refuses or its exit remains uncertain, the dialog explains what happened. You can keep the windows open, retry when available or quit only the desktop. A host that accepted a pending stop may still complete it. If the host changed, reopen the desktop to connect to the new host. The desktop checks open editors again before closing. Set `IVORAIGE_QUIT_DESKTOP_ONLY=1` to skip the background stop option.
+
+关闭单个窗口会保留后台。按 **⌘Q** 或选择应用菜单中的退出，可选「停止后台并退出」或「仅退出桌面」。停止请求只针对桌面配对的后台代次，等待确认期间保留工作台。如果后台拒绝或退出仍待确认，对话框会显示原因，可以保留窗口、在可用时重试，或仅退出桌面。后台已受理的停止请求仍可能随后完成。如果后台已换代，请重新打开桌面以连接新后台。关窗前会再次检查编辑状态。设定 `IVORAIGE_QUIT_DESKTOP_ONLY=1` 可直接走仅退出桌面的流程。
+
+[Supported behavior and verification](evidence/macos-desktop-quit-0.1.x.md)
 
 ## Inspect and stop
 
