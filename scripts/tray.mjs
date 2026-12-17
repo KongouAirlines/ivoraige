@@ -1,25 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { lstat, realpath, stat } from 'node:fs/promises'
-import { shellKey } from '../src/host-notification.mjs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { defaultDataDirectory } from '../src/data-directory.mjs'
+import { realpath, stat } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { shellDomain } from './shell-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const usage = 'Usage: node scripts/tray.mjs [--binary <tray.exe>] [--data-dir <directory>] [--desktop-binary <desktop.exe>] [--smoke]'
-
-async function canonicalDirectory(path) {
-  try {
-    const canonical = await realpath(path)
-    if (!(await stat(canonical)).isDirectory()) throw new Error('--data-dir must be a directory.')
-    return canonical
-  }
-  catch (error) {
-    if (error.code !== 'ENOENT' || dirname(path) === path) throw error
-    try { await lstat(path); throw new Error('--data-dir cannot be a dangling link.') }
-    catch (cause) { if (cause.code !== 'ENOENT') throw cause }
-    return join(await canonicalDirectory(dirname(path)), basename(path))
-  }
-}
 
 async function executable(path, label) {
   if (!/\.exe$/i.test(path) || !(await stat(path).catch(() => null))?.isFile())
@@ -41,10 +26,9 @@ async function main(args) {
   }
   if (options['--smoke'] && !options['--data-dir']) throw new Error('--smoke requires an explicit isolated --data-dir.')
   const binary = await executable(resolve(options['--binary'] ?? join(root, 'dist/tray/ivoraige-tray.exe')), 'Tray')
-  const dataDir = await canonicalDirectory(resolve(options['--data-dir'] ?? defaultDataDirectory()))
+  const { dataDir, key } = await shellDomain(options['--data-dir'], undefined, binary)
   const desktop = options['--desktop-binary'] ? await executable(resolve(options['--desktop-binary']), 'Desktop') : ''
-  const domain = shellKey(dataDir)
-  const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, domain,
+  const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, key,
     options['--smoke'] ? 'smoke' : 'run']
   if (options['--smoke']) {
     const result = spawnSync(binary, nativeArgs, { cwd: root, stdio: 'inherit', windowsHide: true })

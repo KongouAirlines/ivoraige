@@ -75,7 +75,7 @@ Windows x64 源码构建需要 MSVC C++ x64 工具和 Windows SDK。构建产出
 
 替换安装版本前，请保存编辑并确认原宿主安全退出。一次状态查询无法为更新保留写锁。请将各版本放在独立目录下，等使用原版本的进程都退出后再清理。详见[宿主控制指南](docs/plan/0.1.x/host-control-guide.md)。
 
-Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。在首页选择文件后，先选已有项目再确认，导入由宿主在后台继续处理。主题和水纹在**设置 → 外观**。重新开窗可回到同一任务，完成后打开结果文档。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
+Windows 源码构建完成后，可运行 `npm run desktop`，在 Tauri 3/Wry 窗口中打开同一个欢迎页。首次编译窗口需有 Cargo、MSVC C++ 构建工具、Windows SDK 和 WebView2。在首页选择文件后，先选已有项目再确认，导入由宿主在后台继续处理。主题和水纹在**设置 → 外观**。关闭窗口后，后台和已受理的任务继续运行。重新打开同一数据目录即可查看原任务，无需再次提交。关闭桌面预览前请先保存编辑。[桌面启动与恢复](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
 
 桌面浏览器打开程序失败时，启动器会提示警告，但保留本地 owner 供 CLI/MCP 使用。请在有浏览器的会话中重新运行启动器进行配对。Linux 沙箱浏览器可能无法读取私有配对页，该桌面路径仍待实测，详见[主机控制指南](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits)。
 

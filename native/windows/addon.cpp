@@ -359,6 +359,10 @@ napi_value start(const Args& args) {
   return promise;
 }
 
+napi_value shellCaseFlags(const Args& args) {
+  return string(args.env, ivoraige::win::private_files::shellCaseFlags(args.wide(0)).c_str());
+}
+
 // An existing, local event is only an invalidation hint. No PID, capability,
 // task data, command or callback crosses this boundary.
 napi_value signalTray(const Args& args) {
@@ -379,6 +383,7 @@ napi_value init(napi_env env, napi_value exports) {
     {"read", nullptr, invoke<start<Action::read>>},
     {"write", nullptr, invoke<start<Action::write>>},
     {"close", nullptr, invoke<closePipe>},
+    {"shellCaseFlags", nullptr, invoke<shellCaseFlags>},
     {"signalTray", nullptr, invoke<signalTray>},
     {"watchProcess", nullptr, invoke<watchProcess>},
     {"processExited", nullptr, invoke<processExited>},

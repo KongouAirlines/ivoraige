@@ -6,11 +6,11 @@ const browserLanguages = () => [...(navigator.languages || []), navigator.langua
 export const LocaleContext = createContext(workbenchLocale(null))
 export const useLocale = () => useContext(LocaleContext)
 
-export function useInterfaceLocale({ available, generation, revision, settingsOnly }) {
+export function useInterfaceLocale({ available, generation, revision, settingsOnly, beginSettingsWrite }) {
   const [languages, setLanguages] = useState(browserLanguages)
   const [preference, setPreference] = useState(null)
   const [loaded, setLoaded] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [pendingWrites, setPendingWrites] = useState(0)
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
   const queue = useRef(Promise.resolve())
@@ -43,13 +43,17 @@ export function useInterfaceLocale({ available, generation, revision, settingsOn
     return () => { active = false }
   }, [available, generation, revision, attempt])
   async function choose(value) {
-    setSaving(true)
+    const finishWrite = beginSettingsWrite()
+    setPendingWrites(count => count + 1)
     setError('')
     const write = queue.current.then(() => api('/settings/locale', { method: 'PATCH', body: { preference: value } }))
     queue.current = write.catch(() => {})
     try { setPreference((await write).preference) }
     catch (cause) { setError(cause.message) }
-    finally { setSaving(false) }
+    finally {
+      setPendingWrites(count => count - 1)
+      finishWrite()
+    }
   }
-  return { ...locale, eventText, preference, loaded, saving, error, choose, retry: () => retry(value => value + 1) }
+  return { ...locale, eventText, preference, loaded, saving: pendingWrites > 0, error, choose, retry: () => retry(value => value + 1) }
 }

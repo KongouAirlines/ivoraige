@@ -2,8 +2,7 @@
 // a desktop or a running owner. Discovery never creates the selected store.
 import './runtime.mjs'
 import { createHash } from 'node:crypto'
-import { lstat, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { canonicalDirectory } from './data-directory.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { acquireStoreLock } from './store-lock.mjs'
 import { watchHostProcess } from './host-process.mjs'
@@ -12,29 +11,6 @@ import { readHostCandidate } from './host-domain.mjs'
 import { connectHostTransport, requestHostSummary } from './host-transport.mjs'
 
 const fail = (code, reason, details = {}) => new KernelError(code, reason, { reason, ...details })
-
-async function canonicalDirectory(path) {
-  if (path === undefined) return null
-  const absolute = resolve(path)
-  try {
-    const canonical = await realpath(absolute)
-    if (!(await stat(canonical)).isDirectory()) throw new KernelError('INVALID_ARGUMENT', 'Expected a directory path')
-    return canonical
-  }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    // A missing leaf must still bind to the real parent. macOS commonly
-    // resolves /var to /private/var after a settings directory is created;
-    // comparing the unresolved spelling before creation would reject the
-    // same composition on the next start. Do not treat dangling links as
-    // missing leaves, since their future target could change the binding.
-    try { await lstat(absolute); throw new KernelError('INVALID_ARGUMENT', 'Directory path is a dangling link') }
-    catch (cause) { if (cause.code !== 'ENOENT') throw cause }
-    const parent = dirname(absolute)
-    if (parent === absolute) throw error
-    return join(await canonicalDirectory(parent), basename(absolute))
-  }
-}
 
 function fingerprint(value) {
   const sorted = input => Array.isArray(input) ? input.map(sorted) : input && typeof input === 'object' ?

@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: MIT
 import { createHash } from 'node:crypto'
 import { userInfo } from 'node:os'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, win32 } from 'node:path'
 import { windowsNative } from './windows-native.mjs'
 
-// Existing desktop/tray session identity. This is only a wake-up key:
-// it never authenticates a request or names an owner generation.
-export function shellKey(dataDir) {
-  const identity = process.platform === 'win32' ? dataDir.toLowerCase() : dataDir
+// The addon and the standalone tray return the same per-parent case flags.
+// Never silently fall back to folding a case-sensitive component.
+export function windowsShellPath(dataDir, flags) {
+  const { root } = win32.parse(dataDir)
+  const parts = dataDir.slice(root.length).split(win32.sep).filter(Boolean)
+  if (typeof flags !== 'string' || flags.length !== parts.length || /[^01]/.test(flags))
+    throw new Error('Cannot verify directory case rules. Use a matching Windows tray and launcher.')
+  return win32.join(root.toLowerCase(), ...parts.map((part, i) => flags[i] === '1' ? part : part.toLowerCase()))
+}
+
+// A hint can wake an observer or select a window. It never authenticates a request.
+export function shellKey(dataDir, caseFlags) {
+  const identity = process.platform === 'win32'
+    ? windowsShellPath(dataDir, caseFlags ?? windowsNative().shellCaseFlags(dataDir)) : dataDir
   return createHash('sha256').update(userInfo().username).update('\0').update(identity).digest('hex')
 }
 

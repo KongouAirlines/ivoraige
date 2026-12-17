@@ -343,6 +343,12 @@ function App({ dataDomainRef, ownerGeneration }) {
   const [entryWrites, setEntryWrites] = useState(0)
   const [entryWriteError, setEntryWriteError] = useState('')
   const entryWriteQueue = useRef(Promise.resolve())
+  // Count queued writes before React commits the saving state to the controls.
+  const pendingSettingsWrites = useRef(0)
+  const beginSettingsWrite = useCallback(() => {
+    pendingSettingsWrites.current++
+    return () => { pendingSettingsWrites.current-- }
+  }, [])
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
   const [water, setWater] = useState(() => readPreference('ivoraige.bridge-water') || 'little')
@@ -357,6 +363,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     generation: snapshot?.generation,
     revision: snapshot?.state?.settings?.find(row => row.namespace === 'locale')?.revision,
     settingsOnly,
+    beginSettingsWrite,
   })
   const { t, eventText } = locale
   const features = capabilities.value?.features || []
@@ -411,6 +418,7 @@ function App({ dataDomainRef, ownerGeneration }) {
   function updateTranslationPreference(patch) {
     if (!supportsEntryPreference) return
     revokeEntryPreview(previewEntryGrant)
+    const finishWrite = beginSettingsWrite()
     setEntryWrites(count => count + 1)
     setEntryWriteError('')
     // Keep rapid editor selections ordered, including a read on re-entry.
@@ -419,7 +427,10 @@ function App({ dataDomainRef, ownerGeneration }) {
     void write.then(result => {
       if (latestEntryRequest.current === entryRequest)
         entryPreference.setValue({ request: entryRequest, preference: result.preference })
-    }, error => setEntryWriteError(error.message)).finally(() => setEntryWrites(count => count - 1))
+    }, error => setEntryWriteError(error.message)).finally(() => {
+      setEntryWrites(count => count - 1)
+      finishWrite()
+    })
   }
   const taskId = taskIdFromPath(path)
   const canJoinTaskDocument = Boolean(taskId && !projectLocation &&
@@ -496,8 +507,8 @@ function App({ dataDomainRef, ownerGeneration }) {
   }, [])
 
   const allowSettingsExit = useCallback(async () => {
-    if (confirmationRef.current || guardRef.current.busy) return false
-    return !guardRef.current.dirty || (await confirmDiscard())
+    if (confirmationRef.current || guardRef.current.busy || pendingSettingsWrites.current) return false
+    return (!guardRef.current.dirty || await confirmDiscard()) && !pendingSettingsWrites.current
   }, [confirmDiscard])
 
   const allowWorkspaceExit = useCallback((current, next) =>
@@ -700,9 +711,8 @@ function App({ dataDomainRef, ownerGeneration }) {
   }, [])
 
   useEffect(() => {
-    if (!settingsOnly) return
     const guardClose = event => {
-      if (!guardRef.current.dirty && !guardRef.current.busy) return
+      if (!guardRef.current.dirty && !guardRef.current.busy && !workspaceDirty.current && !pendingSettingsWrites.current) return
       event.preventDefault()
       event.returnValue = true
     }
@@ -761,7 +771,7 @@ function App({ dataDomainRef, ownerGeneration }) {
           runtime={settingsRuntime}
           path={locationState.path}
           appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
-          entries={<EntrySettings />}
+          entries={<EntrySettings beginSettingsWrite={beginSettingsWrite} />}
           translation={supportsEntryPreference || hasPreviewSettings ? {
             preview: hasPreviewSettings ? <DefaultPreviewSettings
               model={entryReadError ? null : initialTranslationModel(translationSettings.value, translationPreference, canChooseService)}

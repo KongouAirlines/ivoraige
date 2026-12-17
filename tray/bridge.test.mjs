@@ -119,6 +119,8 @@ test('stop guards generation and does not replay exit or equate a request with c
     [{ ...accepted, exitObservation: { ...proof, observation: 'unknown' } }, 'pending-stop'],
     [{ ...accepted, exitObservation: { ...proof, processExited: false } }, 'pending-stop'],
     [{ ...accepted, exitObservation: { ...proof, ownerReleased: false } }, 'pending-stop'],
+    [{ ...accepted, exitObservation: { ...proof, processExited: 'false' } }, 'pending-stop'],
+    [{ ...accepted, exitObservation: { ...proof, ownerReleased: 1 } }, 'pending-stop'],
     [{ ...accepted, exitObservation: { ...proof, generation: later } }, 'unknown'],
     [{ ...accepted, exitObservation: { ...proof, operationId: later } }, 'unknown'],
   ]) {

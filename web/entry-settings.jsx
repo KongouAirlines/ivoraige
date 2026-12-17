@@ -4,7 +4,7 @@ import { api } from './client.mjs'
 import { ErrorBox, useRemote } from './ui.jsx'
 import { SettingRow, SettingSwitch } from './settings-row.jsx'
 
-export function EntrySettings() {
+export function EntrySettings({ beginSettingsWrite }) {
   const { t } = useLocale()
   const [tick, setTick] = useState(0)
   const status = useRemote(() => api('/entries'), [tick])
@@ -20,13 +20,18 @@ export function EntrySettings() {
   }, [])
   async function toggle(enabled) {
     if (!row?.available || running.current) return
+    const finishWrite = beginSettingsWrite()
     running.current = true
     setPending(true); setError('')
     try {
       const state = await api('/entries/mcp', { method: 'POST', body: { enabled } })
       status.setValue(state)
     } catch (error) { setError(error.message); setTick(value => value + 1) }
-    finally { running.current = false; setPending(false) }
+    finally {
+      running.current = false
+      setPending(false)
+      finishWrite()
+    }
   }
   return <section aria-label={t('Local interfaces')}>
     {status.loading && !row && <p role="status">{t('Loading interface status…')}</p>}
