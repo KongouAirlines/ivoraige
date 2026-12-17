@@ -9,7 +9,7 @@ import { acquireStoreLock } from './store-lock.mjs'
 import { watchHostProcess } from './host-process.mjs'
 import { KernelError } from './errors.mjs'
 import { readHostCandidate } from './host-domain.mjs'
-import { connectHostTransport } from './host-transport.mjs'
+import { connectHostTransport, requestHostSummary } from './host-transport.mjs'
 
 const fail = (code, reason, details = {}) => new KernelError(code, reason, { reason, ...details })
 
@@ -155,12 +155,30 @@ export async function observeHost(options) {
     if (!['starting', 'ready', 'draining', 'stopping', 'failed'].includes(state.state) ||
         state.lifetime !== 'resident') throw fail('CONFLICT', 'owner-unreachable')
     return { status: state.state, generation: app.generation }
-  } catch (error) {
-    if (error.details?.reason === 'owner-absent') return { status: 'absent' }
-    if (error.details?.reason === 'temporary-owner') return { status: 'temporary' }
-    if (['request-cancelled', 'invalid-request', 'invalid-registry-root'].includes(error.details?.reason)) throw error
-    return { status: 'unknown' }
-  } finally { await app?.dispose() }
+  } catch (error) { return observationFailure(error) }
+  finally { await app?.dispose() }
+}
+
+function observationFailure(error) {
+  if (error.details?.reason === 'owner-absent') return { status: 'absent' }
+  if (error.details?.reason === 'temporary-owner') return { status: 'temporary' }
+  if (['request-cancelled', 'invalid-request', 'invalid-registry-root'].includes(error.details?.reason)) throw error
+  return { status: 'unknown' }
+}
+
+export async function observeHostSummary({ store, registryRoot, signal, timeoutMs } = {}) {
+  try {
+    return await withDiscoveryDeadline({ signal, timeoutMs }, async active => {
+      const candidate = await readHostCandidate({ store, registryRoot })
+      if (active.aborted) throw fail('CONFLICT', 'request-cancelled')
+      if (!candidate) return { status: 'absent' }
+      const { directory, record } = candidate
+      const summary = await requestHostSummary({ directory, dataDomainRef: record.domainId,
+        registrationId: record.registrationId, signal: active })
+      await candidate.confirm()
+      return summary
+    })
+  } catch (error) { return observationFailure(error) }
 }
 
 // A timeout can stop observation. It can never complete a write or a release.

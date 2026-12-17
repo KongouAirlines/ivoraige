@@ -409,8 +409,9 @@ export async function readHostCandidate({ store, registryRoot } = {}) {
   let path
   try { path = await canonicalStorePath(store) }
   catch (error) {
-    if (error.cause?.code === 'ENOENT') return null
-    throw error
+    if (error.cause?.code !== 'ENOENT') throw error
+    // The external registry can outlive the entire data directory.
+    path = resolve(store)
   }
   const directory = await secureDirectory(registryRoot, false)
   const before = await registeredStore(directory, path)

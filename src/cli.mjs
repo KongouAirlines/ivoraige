@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { defaultDataDirectory } from './data-directory.mjs'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
-import { attachHost, exitAndObserve, hostConfigBinding, observeHost, persistentHostBinding, residentHttp } from './host-client.mjs'
+import { attachHost, exitAndObserve, hostConfigBinding, observeHost, observeHostSummary, persistentHostBinding, residentHttp } from './host-client.mjs'
 import { inspectHostDomain, recoverHostDomain } from './host-domain.mjs'
 import { serialize, errorEnvelope } from './protocol-envelope.mjs'
 import { KernelError } from './errors.mjs'
@@ -15,7 +15,7 @@ Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
   settings, prompts, capabilities, components, call, serve, mcp, host, help
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
-Host: host observe|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
+Host: host observe|summary|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
 Components: status, catalog, install, local --path MANIFEST, task ID, cancel ID
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
 Fill a document draft: translate DOC --target-lang LANG --mode careful --fill-missing [--retry-failed-from TASK [--units ID,...]]
@@ -262,8 +262,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         stdout.write(`${serialize(result)}\n`)
         return 0
       }
-      if (positional[0] === 'observe') {
-        const observation = await observeHost({ store, registryRoot, signal: requestSignal })
+      if (['observe', 'summary'].includes(positional[0])) {
+        const query = positional[0] === 'summary' ? observeHostSummary : observeHost
+        const observation = await query({ store, registryRoot, signal: requestSignal })
         stdout.write(`${serialize({ apiVersion: '2.0', observation })}\n`)
         return observation.status === 'unknown' ? 3 : 0
       }

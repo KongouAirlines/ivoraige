@@ -86,11 +86,13 @@ async function compile(tray) {
     }
 
     const relativeSource = path.relative(stage, path.join(root, tray ? 'tray/main.cpp' : 'native/windows/addon.cpp'))
-    const flags = '/nologo /MT /utf-8 /std:c++17 /EHsc /W4 /O2 /DUNICODE /D_UNICODE'
+    // C++/WinRT in current Windows SDKs uses the standard coroutine headers.
+    const standard = tray ? 'c++20' : 'c++17'
+    const flags = `/nologo /MT /utf-8 /std:${standard} /EHsc /W4 /O2 /DUNICODE /D_UNICODE`
     const libraries = 'Advapi32.lib Bcrypt.lib'
     const targetFlags = tray ? '' : `/LD /I"node-v${nodeVersion}\\include\\node"`
     const link = tray
-      ? '/SUBSYSTEM:WINDOWS Shell32.lib User32.lib Ole32.lib RuntimeObject.lib'
+      ? '/SUBSYSTEM:WINDOWS Shell32.lib User32.lib Ole32.lib OleAut32.lib RuntimeObject.lib'
       : 'node.lib'
     // CMD receives only fixed arguments. The CALL expansion resolves the vcvars
     // variable on its second pass, so % and other metacharacters in it stay literal.

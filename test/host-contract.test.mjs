@@ -4,13 +4,18 @@ import { test } from 'node:test'
 import { Duplex } from 'node:stream'
 import Ajv2020 from 'ajv/dist/2020.js'
 import { createHostSession } from '../src/host-session.mjs'
-import { dispatchHostAction, formatHostFailure, validateHostAttach, validateHostRequest } from '../src/host-transport.mjs'
+import { dispatchHostAction, exchangeHostFrame, formatHostFailure, validateHostAttach, validateHostRequest } from '../src/host-transport.mjs'
 
 const base = new URL('../docs/requirements/0.1.x/', import.meta.url)
 const schema = JSON.parse(await readFile(new URL('schemas/host-control-v1.schema.json', base), 'utf8'))
 const { cases } = JSON.parse(await readFile(new URL('fixtures/host-control-v1.cases.json', base), 'utf8'))
 const ajv = new Ajv2020({ allErrors: true, strict: false })
 ajv.addSchema(schema)
+
+const summaryRequest = {
+  interfaceVersion: 'HostControl@1', minor: 0, requestId: 'summary-request',
+  action: 'summary', expectedGeneration: 'generation', params: { dataDomainRef: 'domain', registrationId: 'registration' }
+}
 
 test('HostControl design fixtures validate under the checked-in Draft 2020-12 schema', () => {
   const ids = new Set()
@@ -83,6 +88,79 @@ test('OwnerIPC attach and the request-bound exit replies describe both minor 0 p
   assert.equal(finalization({ ...receipt, requestId }), true, ajv.errorsText(finalization.errors))
   assert.equal(finalization({ ...receipt, requestId: '!' }), false)
   assert.equal(finalization({ ...receipt, requestId, extra: true }), false)
+})
+
+test('summary is an OwnerIPC-only request with exact generation and registration fields', () => {
+  const ownerRequest = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCRequest`)
+  const genericRequest = ajv.getSchema(`${schema.$id}#/$defs/Request`)
+  const { expectedGeneration, params, ...withoutGeneration } = summaryRequest
+  assert.equal(genericRequest(summaryRequest), false)
+  for (const request of [summaryRequest, { ...summaryRequest, capability: 'synthetic-local-capability' }]) {
+    assert.equal(ownerRequest(request), true, ajv.errorsText(ownerRequest.errors))
+    assert.equal(validateHostRequest(request).expectedGeneration, expectedGeneration)
+    assert.deepEqual(validateHostRequest(request).params, params)
+  }
+  for (const request of [
+    { ...withoutGeneration, params },
+    { ...summaryRequest, expectedGeneration: '' },
+    { ...summaryRequest, expectedProcess: 'process-1' },
+    { ...summaryRequest, acceptTransfer: 'base64-json' },
+    { ...summaryRequest, params: { dataDomainRef: params.dataDomainRef } },
+    { ...summaryRequest, params: { ...params, dataDomainRef: 'x'.repeat(129) } },
+    { ...summaryRequest, params: { ...params, registrationId: 'not an id' } },
+    { ...summaryRequest, params: { ...params, title: 'document title' } },
+    { ...summaryRequest, params: { ...params, capability: 'synthetic-local-capability' } },
+  ]) {
+    assert.equal(ownerRequest(request), false)
+    assert.throws(() => validateHostRequest(request), { code: 'INVALID_ARGUMENT' })
+  }
+})
+
+test('summary dispatch emits a strictly limited, request-bound OwnerIPC success frame', async () => {
+  const validate = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCSummaryFrame`)
+  const { expectedGeneration: generation, params: { dataDomainRef, registrationId }, requestId } = summaryRequest
+  const mcp = { available: true, enabled: true, busy: false }
+  const capability = 'synthetic-local-capability'
+  let reply = ''
+  const socket = new Duplex({ read() {}, write(chunk, _encoding, callback) { reply += chunk; callback() } })
+  try {
+    await dispatchHostAction(socket, { ...summaryRequest, capability }, {
+      dataDomainRef, registrationId, generation, capability,
+      getState: () => ({ dataDomainRef, generation, lifetime: 'resident', storeOwnership: 'held',
+        state: 'ready', acceptingBusiness: true, title: 'private document' }),
+      getSummary: () => ({ mcp: { ...mcp, capability }, running: 2, queued: 0, title: 'private document' }),
+      handleControl: () => assert.fail('summary must not invoke host control')
+    })
+  } finally { socket.destroy() }
+  const frame = JSON.parse(reply)
+  assert.equal(validate(frame), true, ajv.errorsText(validate.errors))
+  assert.deepEqual(frame, { ok: true, result: { dataDomainRef, registrationId, generation, requestId,
+    lifetime: 'resident', storeOwnership: 'held', ownerPid: process.pid, status: 'ready', mcp, running: 2, queued: 0 } })
+  assert.equal(validate({ ...frame, capability }), false)
+  assert.equal(validate({ ...frame, result: { ...frame.result, status: 'draining', mcp: null, running: null, queued: null } }), true)
+  for (const status of ['starting', 'draining', 'stopping', 'failed']) {
+    const hidden = { ...frame.result, status, mcp: null, running: null, queued: null }
+    for (const extra of [{ mcp }, { running: 0 }, { queued: 0 }]) {
+      const malformed = { ok: true, result: { ...hidden, ...extra } }
+      assert.equal(validate(malformed), false)
+      const createSocket = () => {
+        const socket = new Duplex({ read() {}, write(_data, _encoding, done) {
+          this.push(JSON.stringify(malformed) + '\n')
+          done()
+        } })
+        queueMicrotask(() => socket.emit('connect'))
+        return socket
+      }
+      await assert.rejects(exchangeHostFrame('fixture', summaryRequest, { timeoutMs: 1000, createSocket }),
+        { code: 'CONFLICT' })
+    }
+  }
+  for (const extra of [
+    { requestId: '' }, { registrationId: undefined }, { ownerPid: 0 }, { status: 'unknown' },
+    { lifetime: 'ephemeral' }, { storeOwnership: 'released' },
+    { running: -1 }, { queued: 2147483648 }, { running: 0.5 },
+    { capability }, { title: 'private document' }, { mcp: { ...mcp, capability } }, { mcp: { ...mcp, busy: 0 } }
+  ]) assert.equal(validate({ ...frame, result: { ...frame.result, ...extra } }), false)
 })
 
 test('actual unavailable session errors preserve the declared code/reason mapping', () => {

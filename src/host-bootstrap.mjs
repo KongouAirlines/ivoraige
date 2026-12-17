@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { attachHost, hostConfigBinding, persistentHostBinding } from './host-client.mjs'
 export { attachHost, hostConfigBinding, persistentHostBinding }
 import { KernelError } from './errors.mjs'
-import { createHostDomain, hostRegistryDirectory } from './host-domain.mjs'
+import { createHostDomain, hostRegistryDirectory, readHostCandidate } from './host-domain.mjs'
+import { trayNotifications } from './host-notification.mjs'
 import { HostControl } from './host-control.mjs'
 import { createHostTransport } from './host-transport.mjs'
 import { createHostSession } from './host-session.mjs'
@@ -81,9 +82,11 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     }
     if (!domain) throw fail('CONFLICT', 'owner-unreachable')
   }
-  let app, transport, session, httpInfo = null, control
+  let app, transport, session, entryControl, httpInfo = null, control
   const directory = hostRegistryDirectory(registryRoot)
   let shutdownEntries = false, closed = false
+  let notifications
+  const signalTray = () => notifications?.signal()
   let resolveClosed
   const whenClosed = new Promise(done => { resolveClosed = done })
   const closeEntries = async () => {
@@ -104,6 +107,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
           app.components?.stopAccepting()
           app.resources?.stopAccepting()
         }
+        if (lifetime === 'resident') signalTray()
         app.events?.publish('host.changed', { ownerOnly: true })
       },
       stages: {
@@ -120,12 +124,16 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
         },
         resources: deadline => app.resources?.close({ deadline }),
         async storage() {
+          notifications?.close()
           await closeEntries()
           await app.events?.close()
           await app.disposeStorage()
         },
         releaseStore: () => domain.storeLease.release(),
-        async cleanupDiscovery() { await transport?.cleanupDiscovery() },
+        async cleanupDiscovery() {
+          await transport?.cleanupDiscovery()
+          signalTray()
+        },
         async closeControl() {
           await transport?.finalize(control.finalizationReceipt())
           await transport?.close()
@@ -148,14 +156,16 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       get closed() { return closed },
       get session() { return session },
       get info() { return httpInfo },
-      handleControl,
-      bindHttp(origin) {
+      handleControl, signalTray,
+      bindHttp(origin, entry) {
         if (lifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
         if (!app.events) throw fail('PRECONDITION_FAILED', 'event-bridge-required')
         if (session) throw fail('CONFLICT', 'owner-http-already-bound')
         session = createHostSession({ dataDomainRef: domain.dataDomainRef, generation, lifetime, origin,
           isOwnerHeld: () => control.storeOwnership === 'held' })
+        entryControl = entry
         httpInfo = { url: origin }
+        signalTray()
         return session
       },
       browserBootstrap() {
@@ -184,6 +194,19 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       registrationId: domain.registrationId, generation, lifetime,
       getState: () => control.state(), getSession: () => session,
       getInfo: () => ({ ...httpInfo, ownerConfigBinding: binding }), handleControl,
+      async getSummary() {
+        // Confirm the resident identity and pending source/target intents in
+        // the owner, even when a native client already checked discovery.
+        const candidate = await readHostCandidate({ store: domain.canonicalStore, registryRoot })
+        if (!candidate || candidate.record.domainId !== domain.dataDomainRef ||
+            candidate.record.registrationId !== domain.registrationId ||
+            candidate.record.fileIdentity.dev !== domain.fileIdentity.dev ||
+            candidate.record.fileIdentity.ino !== domain.fileIdentity.ino)
+          throw fail('CONFLICT', 'domain-registration-mismatch')
+        const counts = control.accepting ? app.records?.activeTaskCounts() : null
+        return { mcp: entryControl?.entryStatus()?.mcp,
+          running: counts?.running ?? null, queued: counts?.queued ?? null }
+      },
       waitForAttempt: () => control.waitForAttempt(),
       handleBusiness: async (method, input, { signal } = {}) => {
         if (method === 'cli.invoke') {
@@ -196,11 +219,14 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       },
     })
     await transport.start()
+    notifications = trayNotifications(app, domain.canonicalStore, lifetime)
+    if (lifetime === 'ephemeral') signalTray()
     control.ready()
     return app
   } catch (error) {
     let cleanupFailure
     try {
+      notifications?.close()
       await closeEntries()
       await app?.operationCatalog?.close()
       await app?.resources?.close()

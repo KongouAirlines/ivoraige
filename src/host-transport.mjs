@@ -25,7 +25,18 @@ const CONNECT_TIMEOUT_MS = 5000
 const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/)
 const shape = fields => z.object(fields).strict()
 const empty = shape({})
+const count = z.number().int().min(0).max(0x7fffffff).nullable()
+const summaryShape = shape({
+  dataDomainRef: id, registrationId: id, generation: id, requestId: id,
+  lifetime: z.literal('resident'), storeOwnership: z.literal('held'),
+  ownerPid: z.number().int().min(1).max(0x7fffffff),
+  status: z.enum(['starting', 'ready', 'draining', 'stopping', 'failed']),
+  mcp: shape({ available: z.boolean(), enabled: z.boolean(), busy: z.boolean() }).nullable(),
+  running: count, queued: count,
+}).refine(value => value.status === 'ready' ||
+  value.mcp === null && value.running === null && value.queued === null)
 const actions = {
+  summary: shape({ dataDomainRef: id, registrationId: id }),
   state: empty,
   drain: shape({ budgetMs: z.number().int().min(1).max(120_000) }),
   exit: shape({ budgetMs: z.number().int().min(1).max(120_000) }),
@@ -317,7 +328,7 @@ export function validateHostAttach(value) {
 // Ephemeral owners publish only a protected marker, never a connectable IPC.
 export function createHostTransport({ directory, dataDomainRef, registrationId, generation, lifetime,
   getState, handleControl, handleBusiness, session, getSession = () => session,
-  getInfo = () => ({}), waitForAttempt } = {}) {
+  getInfo = () => ({}), getSummary, waitForAttempt } = {}) {
   if (!id.safeParse(dataDomainRef).success || (registrationId !== undefined && !id.safeParse(registrationId).success) || !id.safeParse(generation).success ||
     !['resident', 'ephemeral'].includes(lifetime) || typeof getState !== 'function' ||
     (lifetime === 'resident' && typeof handleControl !== 'function'))
@@ -346,7 +357,7 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
     try {
       const hello = await frameSocket(socket, undefined, { timeoutMs: 5000 })
       if (hello?.action !== 'attach') { await dispatchHostAction(socket, hello, { dataDomainRef, generation, capability,
-        getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess }); return }
+        getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess, registrationId, getSummary }); return }
       const parsed = validateHostAttach(hello)
       if (parsed.params.dataDomainRef !== dataDomainRef) throw fail('CONFLICT', 'stale-generation')
       if (parsed.params.requiredLifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
@@ -478,7 +489,7 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
 }
 
 export async function dispatchHostAction(socket, frame, { dataDomainRef, generation, capability,
-  getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess } = {}) {
+  getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess, registrationId, getSummary } = {}) {
   let businessController, cancelBusiness, releaseBusiness
   guardSocket(socket)
   try {
@@ -504,7 +515,24 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
     if (parsed.action === 'prepareForceExit' || parsed.action === 'forceExit')
       throw fail('PRECONDITION_FAILED', 'force-unavailable')
     let result
-    if (parsed.action === 'ownerBootstrap') {
+    if (parsed.action === 'summary') {
+      if (parsed.params.dataDomainRef !== dataDomainRef || parsed.params.registrationId !== registrationId)
+        throw fail('CONFLICT', 'stale-generation')
+      if (typeof getSummary !== 'function') throw fail('PRECONDITION_FAILED', 'owner-unavailable')
+      const { mcp, running, queued } = await getSummary()
+      const current = await getState()
+      if (current.dataDomainRef !== dataDomainRef || current.generation !== generation ||
+          current.storeOwnership !== 'held' || current.lifetime !== 'resident')
+        throw fail('CONFLICT', 'owner-unreachable')
+      const ready = current.state === 'ready' && current.acceptingBusiness
+      // Explicit projection on both sides. Never forward a state, entry,
+      // capability, path, application object or operation blocker here.
+      result = summaryShape.parse({ dataDomainRef, registrationId, generation,
+        requestId: parsed.requestId, lifetime: 'resident', storeOwnership: 'held',
+        status: current.state, ownerPid: process.pid,
+        mcp: ready && mcp ? { available: mcp.available, enabled: mcp.enabled, busy: mcp.busy } : null,
+        running: ready ? running : null, queued: ready ? queued : null })
+    } else if (parsed.action === 'ownerBootstrap') {
       const currentSession = getSession()
       if (!currentSession) throw fail('PRECONDITION_FAILED', 'owner-unavailable')
       result = currentSession.issueBootstrap()
@@ -572,7 +600,8 @@ export async function exchangeHostFrame(address, frame, { timeoutMs, signal, pee
       : response?.ok === false && response.apiVersion === '2.0' &&
         Object.hasOwn(ERROR_STATUSES, response.error?.code) && typeof response.error?.message === 'string' &&
         id.safeParse(response.error?.details?.reason).success
-    if (!validResponse)
+    if (!validResponse || frame.action === 'summary' && response.ok &&
+        (Object.keys(response).length !== 2 || !summaryShape.safeParse(response.result).success))
       throw fail('CONFLICT', frame.action === 'attach' ? 'owner-unreachable' : 'outcome-unknown')
     if (!response.ok) throw new KernelError(response.error?.code || 'CONFLICT',
       'Host control request failed', { reason: response.error?.details?.reason,
@@ -601,10 +630,7 @@ export async function exchangeExitFrame(address, frame, { dataDomainRef, serverP
   return { operationId: result.operationId, generation, dataDomainRef, cleanupOutcome: confirmed ? 'confirmed' : 'unknown' }
 }
 
-export async function connectHostTransport({ directory, dataDomainRef, expectedRegistrationId, signal, requiredLifetime = 'resident' } = {}) {
-  if (!id.safeParse(dataDomainRef).success || (expectedRegistrationId !== undefined && !id.safeParse(expectedRegistrationId).success) || requiredLifetime !== 'resident')
-    throw fail('INVALID_ARGUMENT', 'invalid-request')
-  directory = resolve(directory)
+async function readEndpoint(directory, dataDomainRef) {
   const record = await readRecord(directory, dataDomainRef)
   if (record.lifetime === 'ephemeral') throw fail('CONFLICT', 'temporary-owner')
   let capability
@@ -629,6 +655,48 @@ export async function connectHostTransport({ directory, dataDomainRef, expectedR
       info.uid !== process.getuid() || (info.mode & 0o777) !== 0o600)
       throw fail('CONFLICT', 'owner-unreachable')
   }
+  return { record, capability }
+}
+
+async function confirmEndpoint(directory, record) {
+  const current = await readRecord(directory, record.dataDomainRef).catch(() => {
+    throw fail('CONFLICT', 'owner-unreachable')
+  })
+  if (current.generation !== record.generation || current.address !== record.address ||
+      current.lifetime !== record.lifetime) throw fail('CONFLICT', 'owner-unreachable')
+}
+
+// One bounded exchange can verify this precise publication and read a
+// limited projection. It cannot issue a browser bootstrap or change state.
+export async function requestHostSummary({ directory, dataDomainRef, registrationId, signal }) {
+  const { record, capability } = await readEndpoint(directory, dataDomainRef)
+  const requestId = randomUUID()
+  let serverPid
+  try {
+    const summary = await exchangeHostFrame(record.address, {
+      interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId,
+      action: 'summary', expectedGeneration: record.generation,
+      params: { dataDomainRef, registrationId }, ...(capability ? { capability } : {}),
+    }, { timeoutMs: 5000, signal, peer: pid => { serverPid = pid } })
+    if (summary.requestId !== requestId || summary.generation !== record.generation ||
+        summary.dataDomainRef !== dataDomainRef || summary.registrationId !== registrationId ||
+        process.platform === 'win32' && summary.ownerPid !== serverPid)
+      throw fail('CONFLICT', 'owner-unreachable')
+    await confirmEndpoint(directory, record)
+    const { status, generation, mcp, running, queued, ownerPid } = summary
+    return { status, generation, mcp, running, queued, ownerPid }
+  } catch {
+    // Once a resident was discovered, neither a retired publication nor an
+    // old peer's invalid-request is evidence of absence or bad CLI input.
+    throw fail('CONFLICT', signal?.aborted ? 'request-cancelled' : 'owner-unreachable')
+  }
+}
+
+export async function connectHostTransport({ directory, dataDomainRef, expectedRegistrationId, signal, requiredLifetime = 'resident' } = {}) {
+  if (!id.safeParse(dataDomainRef).success || (expectedRegistrationId !== undefined && !id.safeParse(expectedRegistrationId).success) || requiredLifetime !== 'resident')
+    throw fail('INVALID_ARGUMENT', 'invalid-request')
+  directory = resolve(directory)
+  const { record, capability } = await readEndpoint(directory, dataDomainRef)
   let serverPid
   const attached = await exchangeHostFrame(record.address, { interfaceVersion: HOST_INTERFACE_VERSION,
     minor: HOST_INTERFACE_MINOR, requestId: randomUUID(), action: 'attach',
@@ -643,9 +711,7 @@ export async function connectHostTransport({ directory, dataDomainRef, expectedR
   if (expectedRegistrationId !== undefined) {
     // An owner can release and be replaced during a delayed attach. A stale
     // reply must not be published as the current generation.
-    const current = await readRecord(directory, dataDomainRef)
-    if (current.generation !== record.generation || current.address !== record.address ||
-        current.lifetime !== record.lifetime) throw fail('CONFLICT', 'owner-unreachable')
+    await confirmEndpoint(directory, record)
   }
   async function requestExit({ budgetMs, signal, timeoutMs }) {
     if (attached.exitObservation !== 1 || !id.safeParse(attached.ownerProcess?.nonce).success)

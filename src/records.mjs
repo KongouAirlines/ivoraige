@@ -217,6 +217,7 @@ export class Records {
     this.ownership = Object.fromEntries(['units', 'revisions', 'tasks', 'artifacts'].map(key => [key, new Map()]))
     this.indexedDocuments = new Map()
     this.indexedImports = new Map()
+    this.activeCounts = { running: 0, queued: 0 }
     this.imports = new Map()
     this.ready = ctx.get('storageDomain').open(spec(storageVersion)).then(domain => {
       this.domain = domain
@@ -370,12 +371,17 @@ export class Records {
   replaceOwnership(collection, previous, docId, items = []) {
     const index = this.ownership[collection === 'operationTasks' || collection === 'imports' ? 'tasks' : collection]
     for (const entry of previous ?? []) {
+      if (entry.activeState) this.activeCounts[entry.activeState]--
       const matches = index.get(entry.id)
       matches.delete(entry)
       if (!matches.size) index.delete(entry.id)
     }
     return items.map((item, position) => {
       const entry = { id: item.id, docId, collection, position }
+      if (index === this.ownership.tasks && (item.state === 'running' || item.state === 'queued')) {
+        entry.activeState = item.state
+        this.activeCounts[item.state]++
+      }
       if (!index.has(item.id)) index.set(item.id, new Set())
       index.get(item.id).add(entry)
       return entry
@@ -878,6 +884,11 @@ export class Records {
   }
   getTask(taskId) {
     return clone(this.locateTask(taskId).task)
+  }
+  // Updated alongside the committed ownership index, including imports and exports.
+  activeTaskCounts() {
+    this.requireReady()
+    return { ...this.activeCounts }
   }
   listTasks({ docId } = {}) {
     this.requireReady()
