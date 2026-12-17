@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { isHostUuid, stopHostGeneration } from '../src/host-shell.mjs'
+import { isHostUuid, setHostMcp, stopHostGeneration } from '../src/host-shell.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const phases = new Set(['starting', 'ready', 'draining', 'stopping', 'failed'])
@@ -25,7 +25,7 @@ async function localFile(path) {
 
 // The bridge is an action client. It never starts another CLI to poll state.
 export async function trayAction({ action, dataDir, desktop = '', generation = '' }, {
-  observe = observeLocal, stop, start = startProcess, isFile = localFile,
+  observe = observeLocal, stop, start = startProcess, isFile = localFile, attach, summary,
   pause = sleep, now = Date.now,
 } = {}) {
   const store = join(dataDir, 'store.sqlite')
@@ -62,6 +62,14 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
       ...(action === 'settings' ? ['--settings'] : []), '--data-dir', dataDir])
     // Spawn acknowledged by the launcher, not evidence of a visible window.
     return 'opening'
+  }
+  if (action === 'mcp-on' || action === 'mcp-off') {
+    const current = await setHostMcp({ store, expectedGeneration: generation, enabled: action === 'mcp-on' },
+      { attach, summary })
+    if (current.status !== 'ready') return current.status
+    const count = n => Number.isSafeInteger(n) && n >= 0 && n <= 0x7fffffff ? n : -1
+    return ['ready', generation, Number(current.mcp.enabled), count(current.running),
+      count(current.queued), count(current.ownerPid)].join(' ')
   }
   if (action !== 'stop') return 'unknown'
   return stopHostGeneration({ store, expectedGeneration: generation }, stop)

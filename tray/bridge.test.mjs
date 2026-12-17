@@ -134,3 +134,79 @@ test('stop guards generation and does not replay exit or equate a request with c
   const unbound = fixture(() => assert.fail('Never submit an unbound stop'))
   assert.equal(await trayAction({ ...input('stop'), generation: '' }, unbound.adapters), 'unknown')
 })
+
+function mcpFixture({ generation: selected = generation, reply, snapshot = {}, enabled = true, state: overrides = {} } = {}) {
+  const attempts = [], reads = [], disposed = []
+  const owner = {
+    generation: selected,
+    attached: {
+      state: { state: 'ready', acceptingBusiness: true, lifetime: 'resident', storeOwnership: 'held',
+        generation: selected, ...overrides },
+      ownerProcess: { pid: 123, nonce: operationId },
+    },
+    client: { async request(...args) { attempts.push(args); return reply?.() } },
+    async dispose() { disposed.push(true) },
+  }
+  return {
+    attempts, reads, disposed,
+    adapters: {
+      async attach(options) { assert.deepEqual(options, { store, timeoutMs: 5000 }); return owner },
+      async summary(options) {
+        reads.push(options)
+        return { status: 'ready', generation, ownerPid: 123, running: 2, queued: 3,
+          mcp: { available: true, enabled, busy: false }, ...snapshot }
+      },
+      async start() { assert.fail('Entry control must never launch a host or window') },
+    },
+  }
+}
+
+test('MCP commands request one explicit value and confirm it after a lost reply', async () => {
+  for (const enabled of [true, false]) {
+    const f = mcpFixture({ enabled, reply() { throw new Error('Reply lost') } })
+    assert.equal(await trayAction(input(enabled ? 'mcp-on' : 'mcp-off'), f.adapters),
+      `ready ${generation} ${Number(enabled)} 2 3 123`)
+    assert.deepEqual(f.attempts, [['shellMcp', { enabled }, { timeoutMs: 5000 }]])
+    assert.deepEqual(f.reads, [{ store, timeoutMs: 5000 }])
+    assert.deepEqual(f.disposed, [true])
+  }
+})
+
+test('MCP readback must match the generation, PID and idle entry without retrying a write', async () => {
+  for (const [snapshot, expected] of [
+    [{ generation: later }, 'changed'],
+    [{ ownerPid: 456 }, 'unknown'],
+    [{ status: 'draining' }, 'unknown'],
+    [{ generation: undefined }, 'unknown'],
+    [{ mcp: null }, 'mcp-failed'],
+    [{ mcp: { enabled: false, busy: false, available: true } }, 'mcp-failed'],
+    [{ mcp: { enabled: true, busy: true, available: true } }, 'mcp-failed'],
+    [{ mcp: { enabled: true, busy: false, available: false } }, 'mcp-failed'],
+  ]) {
+    const f = mcpFixture({ snapshot })
+    assert.equal(await trayAction(input('mcp-on'), f.adapters), expected)
+    assert.equal(f.attempts.length, 1)
+    assert.equal(f.reads.length, 1)
+    assert.deepEqual(f.disposed, [true])
+  }
+})
+
+test('MCP controls require an attached ready resident of the selected generation', async () => {
+  for (const [choice, expected] of [
+    [{ generation: later }, 'changed'],
+    [{ state: { state: 'stopping' } }, 'unknown'],
+    [{ state: { acceptingBusiness: false } }, 'unknown'],
+    [{ state: { lifetime: 'ephemeral' } }, 'unknown'],
+    [{ state: { storeOwnership: 'released' } }, 'unknown'],
+  ]) {
+    const f = mcpFixture(choice)
+    assert.equal(await trayAction(input('mcp-off'), f.adapters), expected)
+    assert.deepEqual([f.attempts.length, f.reads.length, f.disposed.length], [0, 0, 1])
+  }
+  const stale = mcpFixture({ reply() { throw Object.assign(new Error(), { details: { reason: 'stale-generation' } }) } })
+  assert.equal(await trayAction(input('mcp-on'), stale.adapters), 'changed')
+  assert.deepEqual([stale.attempts.length, stale.reads.length, stale.disposed.length], [1, 0, 1])
+  const unset = mcpFixture()
+  assert.equal(await trayAction({ ...input('mcp-on'), generation: '' }, unset.adapters), 'unknown')
+  assert.equal(unset.disposed.length, 0)
+})

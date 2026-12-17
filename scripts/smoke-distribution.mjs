@@ -4,10 +4,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
-import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { stopServer as terminateChild } from './smoke-package-process.mjs'
+import { pathToFileURL } from 'node:url'
+import { smokePublicShellLaunchers, stopServer as terminateChild } from './smoke-package-process.mjs'
 
 if (process.platform !== 'win32') throw new Error('Distribution smoke requires Windows')
 if (process.argv.length < 4 || process.argv.length > 6) {
@@ -28,7 +29,7 @@ if (await stat(workDirectory).catch(error => error.code === 'ENOENT' ? null : Pr
 }
 const runtime = join(packageDirectory, 'runtime', 'node.exe')
 for (const path of [runtime, join(packageDirectory, 'app', 'src', 'launch.mjs'),
-  join(packageDirectory, 'app', 'dist', 'web', 'index.html')]) {
+  join(packageDirectory, 'app', 'dist', 'web', 'index.html'), join(packageDirectory, 'ivoraige.cmd')]) {
   if (!(await stat(path).catch(() => null))?.isFile()) throw new Error(`Packaged file is missing: ${path}`)
 }
 if (componentManifest && !(await stat(componentManifest).catch(() => null))?.isFile()) {
@@ -102,6 +103,34 @@ function check(name, details = {}) {
   console.log(JSON.stringify({ event: 'check', name, ...details }))
 }
 function digest(bytes) { return createHash('sha256').update(bytes).digest('hex') }
+
+async function smokeShellLaunchers(installation) {
+  const app = join(installation, 'app')
+  const { shellLauncherFiles, isShellBuildArtifact } = await import(pathToFileURL(join(app, 'src/host-artifacts.mjs')).href)
+  const launchers = shellLauncherFiles()
+  const shipped = []
+  for (const directory of ['scripts', 'tray']) {
+    for (const entry of await readdir(join(app, directory), { withFileTypes: true })) {
+      assert.ok(entry.isFile(), `Unexpected packaged launcher directory: ${directory}/${entry.name}`)
+      shipped.push(`${directory}/${entry.name}`)
+    }
+  }
+  assert.deepEqual(shipped.sort(), [...launchers].sort())
+  const dist = (await readdir(join(app, 'dist'), { recursive: true })).map(path => 'dist/' + path.replaceAll('\\', '/'))
+  const src = (await readdir(join(app, 'src'), { recursive: true })).map(path => 'src/' + path.replaceAll('\\', '/'))
+  for (const path of [...await readdir(app), ...dist, ...src]) {
+    assert.equal(isShellBuildArtifact(path), false, `Unexpected portable shell build artifact: ${path}`)
+  }
+
+  const cwd = join(workDirectory, 'shell launcher 目录')
+  await mkdir(cwd)
+  await smokePublicShellLaunchers({ executable: join(installation, 'ivoraige.cmd'),
+    nodeEntry: join(app, 'src', 'launch.mjs'), cwd })
+  check('public-shell-launchers', { entry: 'ivoraige.cmd', commands: ['help', 'desktop', 'tray'],
+    exactArgumentPassthrough: true, nativeExecutableRequired: true,
+    missingAndInvalidBinaryRejected: true, dataAndRegistryUntouched: true })
+}
+
 function command(installation, dataDir, args) {
   const child = spawn(join(installation, 'runtime', 'node.exe'), args, {
     cwd: workDirectory, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
@@ -472,8 +501,9 @@ try {
   check('data-domains-isolated', { primary: first.dataDomainRef, secondary: secondary.dataDomainRef })
 
   await stopOwner(first)
-  const replacement = join(workDirectory, 'replacement-app')
+  const replacement = join(workDirectory, 'replacement app 目录')
   await cp(packageDirectory, replacement, { recursive: true, force: false, errorOnExist: true })
+  await smokeShellLaunchers(replacement)
   let server = await startServer(replacement, dataDirectory)
   await verifyReopened(first, server)
   check('same-version-program-directory-replacement', { replacement,

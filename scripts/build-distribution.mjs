@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { copyUserDocs, releaseInfo } from './release-docs.mjs'
-import { hostNativeFiles } from '../src/host-artifacts.mjs'
+import { stagePortablePlugins } from './portable-plugins.mjs'
+import { portableLauncher } from './portable-launcher.mjs'
+import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
@@ -64,7 +66,12 @@ try {
   delete installEnv.NPM_CONFIG_ALLOW_SCRIPTS
   run(process.execPath, [npmCli, 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: appDir, env: installEnv })
   await cp(join(root, 'src'), join(appDir, 'src'), { recursive: true })
-  await cp(join(root, 'plugins'), join(appDir, 'plugins'), { recursive: true })
+  for (const file of shellLauncherFiles()) {
+    const destination = join(appDir, file)
+    await mkdir(dirname(destination), { recursive: true })
+    await copyFile(join(root, file), destination)
+  }
+  await stagePortablePlugins(root, appDir)
   const distDir = join(appDir, 'dist')
   await mkdir(distDir, { recursive: true })
   for (const name of ['dsh.mjs', 'DSH-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt']) {
@@ -81,16 +88,7 @@ try {
   await copyFile(process.execPath, runtime)
   await copyFile(join(root, 'scripts', `NODE-LICENSE-v${nodeVersionRequired}.txt`), join(runtimeDir, 'NODE-LICENSE.txt'))
   const launcher = join(stage, 'ivoraige.cmd')
-  await writeFile(launcher, [
-    '@echo off',
-    'setlocal',
-    'if not defined NODE_USE_ENV_PROXY set "NODE_USE_ENV_PROXY=1"',
-    'set "NO_PROXY=localhost,127.0.0.1,::1,%NO_PROXY%"',
-    'set "IVORAIGE_APP_ROOT=%~dp0app"',
-    '"%~dp0runtime\\node.exe" "%~dp0app\\src\\launch.mjs" %*',
-    'exit /b %errorlevel%',
-    '',
-  ].join('\r\n'))
+  await writeFile(launcher, portableLauncher)
 
   const smokeDir = join(probe, 'data')
   await mkdir(smokeDir, { recursive: true })
@@ -152,7 +150,7 @@ try {
     bytes: archiveStatAfter.size,
     sha256: await digest(archive),
     checks: ['bundled runtime starts with System32-only PATH', 'cmd wrapper help with isolated user profile', 'DSH settings and SQLite boot/dispose with isolated user profile'],
-    contents: ['app/src', 'app/dist including web assets and licenses', 'app/node_modules (production only)', 'app/docs/plan/0.1.0 user guides', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt', 'ivoraige.cmd'],
+    contents: ['app/src', 'app/dist including web assets and licenses', 'app/node_modules (production only)', 'app/docs/plan user guides', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt', 'ivoraige.cmd'],
   }
   await writeFile(join(distribution, 'build-evidence.json'), JSON.stringify(evidence, null, 2) + '\n')
   console.log(JSON.stringify(evidence, null, 2))

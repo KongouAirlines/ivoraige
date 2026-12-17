@@ -1,12 +1,15 @@
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, join, posix, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
-import { guideDir, guideNames, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
+import { guideFiles, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
-import { hostNativeFiles } from '../src/host-artifacts.mjs'
+import { readPortablePluginFiles } from './portable-plugins.mjs'
+import { portableLauncher } from './portable-launcher.mjs'
+import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 // Verification follows the archive target even on macOS.
 const [nativeHost] = hostNativeFiles({ platform: 'win32', arch: 'x64' })
@@ -41,6 +44,9 @@ async function verifyNpmArchive(root, info, archive) {
     entry.on('end', () => files.set(normalized.slice('package/'.length), Buffer.concat(chunks)))
   } })
   if (invalid) throw invalid
+  for (const name of files.keys()) {
+    if (isShellBuildArtifact(name)) throw new Error('Npm tarball contains a shell build artifact: ' + name)
+  }
   for (const required of ['package.json', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs',
     'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
     'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css', 'dist/web/release-info.json']) {
@@ -70,9 +76,8 @@ async function verifyNpmArchive(root, info, archive) {
     await compare(work)
     if (files.size) throw new Error(`Npm tarball includes unexpected files: ${[...files.keys()].join(', ')}`)
     // Re-render from committed Markdown instead of trusting an ignored dist directory.
-    for (const name of guideNames) {
-      const html = name.replace(/\.md$/, '.html')
-      const expected = guideHtml(await readFile(join(root, guideDir, name), 'utf8'), info, name)
+    for (const { source, html } of guideFiles) {
+      const expected = guideHtml(await readFile(join(root, source), 'utf8'), info, source)
       if (await readFile(join(root, 'dist/web', html), 'utf8') !== expected)
         throw new Error(`Generated ${html} differs from source Markdown`)
     }
@@ -105,7 +110,7 @@ function archived(archive, names, path) {
   return archiveCommand(['-xOf', archive, member])
 }
 async function checkArchiveDocs(root, info, archive, names) {
-  const docs = [...rootNames, ...guideNames.map(name => `${guideDir}/${name}`)]
+  const docs = [...rootNames, ...guideFiles.map(file => file.source)]
   for (const name of docs) {
     const content = archived(archive, names, `app/${name}`).toString('utf8')
     const expected = portableLinks(await readFile(join(root, name), 'utf8'), name, info)
@@ -119,15 +124,85 @@ async function checkArchiveDocs(root, info, archive, names) {
   }
 }
 
-export async function verifyRelease(root, tag, evidencePath) {
-  if (!tag || !evidencePath) throw new Error('Usage: verifyRelease(root, v<package-version>, build-evidence.json)')
+async function checkArchivePlugins(root, archive, names) {
+  const expected = await readPortablePluginFiles(root)
+  const directories = new Set(['app/plugins', 'app/plugins/babeldoc', 'app/plugins/mineru'])
+  const members = []
+  for (const [name, original] of names) {
+    if (!/^(?:app\/)?plugins(?:\/|$)/i.test(name)) continue
+    const directory = directories.has(name)
+    if (!directory && (!name.startsWith('app/') || !expected.has(name.slice(4))))
+      throw new Error('Release ZIP contains an unexpected portable plugin member: ' + name)
+    const canonical = directory ? name + '/' : name
+    if (original !== canonical && original !== './' + canonical)
+      throw new Error('Unsafe portable plugin archive member: ' + original)
+    members.push({ original, directory })
+  }
+  const listings = members.length ? archiveCommand(['-tvf', archive, '--', ...members.map(member => member.original)])
+    .toString('utf8').trim().split(/\r?\n/) : []
+  for (const { original, directory } of members) {
+    if (!listings.some(line => line[0] === (directory ? 'd' : '-') && line.endsWith(' ' + original)))
+      throw new Error('Release ZIP portable plugin member has an invalid file type: ' + original)
+  }
+  for (const [file, bytes] of expected) {
+    if (!archived(archive, names, 'app/' + file).equals(bytes)) throw new Error('Release ZIP embeds stale ' + file)
+  }
+}
+
+async function checkArchiveWeb(root, archive, names) {
+  // Use the normal builder in a fresh root with no existing dist. The release
+  // checkout's ignored files must not be able to certify the archived app.
+  const work = await mkdtemp(join(tmpdir(), 'ivoraige-release-web-'))
+  try {
+    for (const file of ['package.json', 'scripts/build-web.mjs', 'scripts/web-client-build.mjs',
+      'scripts/release-docs.mjs', 'src', 'web', ...guideFiles.map(file => file.source), 'docs/assets/0.1.x/ui']) {
+      const source = join(root, file)
+      if (!existsSync(source)) continue
+      const target = join(work, file)
+      await mkdir(dirname(target), { recursive: true })
+      await cp(source, target, { recursive: true })
+    }
+    for (const directory of ['node_modules', 'experiments/vendor/deepseek-harness']) {
+      const source = join(root, directory)
+      if (!existsSync(source)) continue
+      const target = join(work, directory)
+      await mkdir(dirname(target), { recursive: true })
+      await symlink(source, target, process.platform === 'win32' ? 'junction' : 'dir')
+    }
+    execFileSync(process.execPath, [join(work, 'scripts/build-web.mjs')], { cwd: work, stdio: 'pipe' })
+    for (const file of ['dist/web/app.js', 'dist/web/app.css', 'dist/web/index.html']) {
+      if (!archived(archive, names, 'app/' + file).equals(await readFile(join(work, file))))
+        throw new Error('Release ZIP differs from rebuilt ' + file)
+    }
+  } finally { await rm(work, { recursive: true, force: true }) }
+}
+
+async function cleanSource(root) {
   const info = await releaseInfo(root)
   if (info.sourceTree !== 'clean') throw new Error(`Release source provenance must be a clean Git checkout; found ${info.sourceTree}`)
+  return info
+}
+
+export async function verifyCandidate(root, commit, evidencePath) {
+  if (!/^[0-9a-f]{40}$/.test(commit) || !evidencePath)
+    throw new Error('Candidate verification requires a full source commit and artifact build evidence')
+  const info = await cleanSource(root)
+  if (commit !== info.sourceCommit) throw new Error('Candidate commit differs from the source checkout')
+  return { scope: 'build-candidate', ...await verifyArtifact(root, info, evidencePath) }
+}
+
+export async function verifyRelease(root, tag, evidencePath) {
+  if (!tag || !evidencePath) throw new Error('Usage: verifyRelease(root, v<package-version>, build-evidence.json)')
+  const info = await cleanSource(root)
   if (tag !== `v${info.version}`) throw new Error(`Release tag ${tag} differs from package version ${info.version}`)
   const tagCommit = execFileSync('git', ['rev-list', '-n', '1', `refs/tags/${tag}`], { cwd: root, encoding: 'utf8' }).trim()
   if (tagCommit !== info.sourceCommit) throw new Error(`Tag ${tag} points to ${tagCommit}, but source is ${info.sourceCommit}`)
+  return { tag, ...await verifyArtifact(root, info, evidencePath) }
+}
+
+async function verifyArtifact(root, info, evidencePath) {
   const metadata = JSON.parse(await readFile(join(root, 'dist/web/release-info.json'), 'utf8'))
-  if (JSON.stringify(metadata) !== JSON.stringify(info)) throw new Error('Bundled guide metadata differs from release source; rebuild on tagged clean commit')
+  if (JSON.stringify(metadata) !== JSON.stringify(info)) throw new Error('Bundled guide metadata differs from release source; rebuild on the selected clean commit')
   const evidence = JSON.parse(await readFile(resolve(evidencePath), 'utf8'))
   if (evidence.version !== info.version || JSON.stringify(evidence.source) !== JSON.stringify(info))
     throw new Error('Artifact build evidence differs from release source/version')
@@ -135,7 +210,7 @@ export async function verifyRelease(root, tag, evidencePath) {
   const bytes = await readFile(archive)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   if ((await stat(archive)).size !== evidence.bytes || sha256 !== evidence.sha256) throw new Error('Artifact bytes differ from build evidence')
-  const result = { tag, version: info.version, sourceCommit: info.sourceCommit, sourceUrl: info.sourceUrl,
+  const result = { version: info.version, sourceCommit: info.sourceCommit, sourceUrl: info.sourceUrl,
     artifact: archive, bytes: evidence.bytes, sha256 }
   if (evidence.format === 'npm-tarball') {
     if (!bytes.subarray(0, 2).equals(Buffer.from([0x1f, 0x8b]))) throw new Error('Artifact is not a gzip npm tarball')
@@ -146,6 +221,20 @@ export async function verifyRelease(root, tag, evidencePath) {
   if (!['win32', 'darwin'].includes(process.platform)) throw new Error('ZIP release verification requires Windows or macOS bsdtar')
   if (!bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error('Artifact is not a ZIP archive')
   const names = archiveMembers(archive)
+  await checkArchivePlugins(root, archive, names)
+  const launchers = new Set(shellLauncherFiles())
+  // Include new protocol and platform modules without maintaining a second
+  // list. An old adapter next to a current binary is not a valid release.
+  const hostSources = new Set((await readdir(join(root, 'src')))
+    .filter(name => /^host-.*\.mjs$/i.test(name)).map(name => 'src/' + name))
+  for (const name of names.keys()) {
+    if (name === 'runtime/node.exe') continue
+    const file = name.replace(/^app\//i, '')
+    if (isShellBuildArtifact(file) ||
+        (/^src\/host-.*\.mjs$/i.test(file) && (name !== 'app/' + file || !hostSources.has(file))) ||
+        (/^(?:scripts|tray)\//i.test(file) && (name !== 'app/' + file || !launchers.has(file))))
+      throw new Error('Release ZIP contains an unexpected shell file: ' + name)
+  }
   const portableAddon = `app/${nativeHost}`
   for (const required of ['ivoraige.cmd', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt',
     portableAddon, 'app/package.json', 'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs',
@@ -153,7 +242,10 @@ export async function verifyRelease(root, tag, evidencePath) {
     const member = names.get(required)
     if (!member || member.endsWith('/')) throw new Error(`Release ZIP is missing ${required}`)
   }
-  for (const file of ['src/host-artifacts.mjs', 'src/windows-native.mjs', 'src/host-maintenance.mjs']) {
+  if (!archived(archive, names, 'ivoraige.cmd').equals(Buffer.from(portableLauncher)))
+    throw new Error('Release ZIP differs from the portable launcher: ivoraige.cmd')
+  for (const file of [...launchers, ...hostSources, 'src/windows-native.mjs', 'src/data-directory.mjs',
+    'src/store-lock.mjs', 'src/http.mjs', 'src/records.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs', 'src/mcp.mjs']) {
     const packaged = archived(archive, names, 'app/' + file)
     if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
   }
@@ -166,16 +258,16 @@ export async function verifyRelease(root, tag, evidencePath) {
   if (appManifest.version !== info.version) throw new Error('Release ZIP app package version differs from source')
   const embedded = JSON.parse(archived(archive, names, 'app/dist/web/release-info.json').toString('utf8'))
   if (JSON.stringify(embedded) !== JSON.stringify(info)) throw new Error('Release ZIP embeds stale or incorrect source metadata')
-  for (const name of guideNames) {
-    const html = name.replace(/\.md$/, '.html')
+  for (const { source, html } of guideFiles) {
     const packaged = archived(archive, names, `app/dist/web/${html}`)
-    const source = await readFile(join(root, guideDir, name), 'utf8')
-    const expected = Buffer.from(guideHtml(source, info, name))
+    const markdown = await readFile(join(root, source), 'utf8')
+    const expected = Buffer.from(guideHtml(markdown, info, source))
     const local = await readFile(join(root, 'dist/web', html))
     if (!local.equals(expected)) throw new Error(`Generated ${html} differs from source Markdown`)
     if (!packaged.equals(expected)) throw new Error(`Release ZIP embeds stale ${html}`)
   }
   await checkArchiveDocs(root, info, archive, names)
+  await checkArchiveWeb(root, archive, names)
   if (!archived(archive, names, 'app/docs/assets/0.1.0/workbench.jpg')
     .equals(await readFile(join(root, 'docs/assets/0.1.0/workbench.jpg'))))
     throw new Error('Release ZIP embeds stale workbench screenshot')

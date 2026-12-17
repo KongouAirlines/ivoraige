@@ -15,7 +15,6 @@ import { Workbench } from './project-document-review.jsx'
 import { readPreference, writePreference } from './preferences.mjs'
 import './document-translation.css'
 
-const termEditor = Symbol('termEditor')
 const enc = encodeURIComponent
 const languages = translationLanguages.map(([code]) => code)
 const pageSize = 50
@@ -157,7 +156,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
   const supportsCurrent = capabilities?.features?.includes('current-translation')
   const supportsBatch = capabilities?.features?.includes('draft-batch-retry')
   const targetKey = dataDomainRef && 'ivoraige.document.language.' + JSON.stringify([dataDomainRef, projectId, docId])
-  const [target, setTarget] = useState('')
+  const [chosenTarget, setTarget] = useState('')
   const [recentTarget] = useState(() => {
     if (!targetKey) return ''
     const saved = readPreference(targetKey)
@@ -172,6 +171,10 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
   const [termsOpen, setTermsOpen] = useState(false)
   const [withContext, setWithContext] = useState(true)
   const [editing, setEditing] = useState(null)
+  // A preference refresh in a different window must not unmount this draft.
+  // Keep its language for this edit only. An automatic choice stays automatic.
+  const termTarget = editing?.termTarget
+  const target = termTarget || chosenTarget
   const [review, setReview] = useState(null)
   const [notice, setNotice] = useState(null)
   const [exportTaskId, setExportTaskId] = useState('')
@@ -478,10 +481,10 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
       {job && !job.workflowAttempt && retryable.has(job.state) && has('resumeTask') && <Button variant="secondary" disabled={busy} onClick={() => control('resume')}>{t('Resume original task')}</Button>}
     </div>
     {includeTerms && <DocumentTerms key={targetLang} state={terms} projectId={projectId} docId={docId}
-      sourceLang={document.language} targetLang={targetLang} disabled={busy || waiting || !!editing && editing !== termEditor}
+      sourceLang={document.language} targetLang={targetLang} disabled={busy || waiting || !!editing && !termTarget}
       canConfirm={has('confirmDocumentTerm')} open={termsOpen} setOpen={open => { terms.reset(); setTermsOpen(open) }}
       canRefresh={refreshable && canRetry && has('translate') && (!has('getSettings') || !!chosenService)}
-      onRefresh={key => start(null, null, [], key)} onToggle={active => setEditing(active ? termEditor : null)}
+      onRefresh={key => start(null, null, [], key)} onToggle={active => setEditing(active ? { termTarget: targetLang } : null)}
       onDirtyChange={onWorkspaceDirtyChange} onChange={retry}
       onLocate={aroundUnitId => setPage({ taskId: resultId, aroundUnitId, cursors: [] })} />}
     <DocumentNotes warnings={document.warnings} />

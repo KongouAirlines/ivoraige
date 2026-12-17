@@ -1,6 +1,6 @@
 # Local owner and HostControl guide
 
-This page covers the local HostControl@1 owner, the browser launcher and the Windows desktop source preview.
+This page covers the local HostControl@1 owner, the browser launcher and optional Windows previews.
 
 ## Start and attach
 
@@ -13,6 +13,19 @@ Updated owner and client entries negotiate chunked business/MCP responses over t
 HTTP MCP is off by default. For a single `serve` run, use `--mcp-enabled` to expose `/mcp` behind the same owner session; `--no-mcp` overrides it. There is no persisted MCP enable switch yet. An anonymous or independently launched HTTP MCP client cannot use the owner-only endpoint.
 
 Interrupting an attached CLI request or cancelling an MCP request stops its owner IPC wait and asks the request handler to cancel. Closing the stdio bridge cancels its outstanding requests without stopping the resident owner. Cancellation does not prove that a submitted operation was rolled back, and it does not automatically cancel an already admitted background task. Query that task or use its explicit cancel operation instead of blindly resubmitting it.
+
+## Optional Windows entries
+
+The Windows x64 npm package and portable ZIP include launch scripts. You can use the CLI, stdio MCP and local server without installing a tray or a desktop. To add one, obtain a trusted executable from the same build. The launcher checks the file path and extension. It does not authenticate the publisher or find, download or build a program for you.
+
+```bat
+ivoraige tray --binary "C:\Apps\ivoraige-tray.exe" --data-dir "D:\My data"
+ivoraige desktop --binary "C:\Apps\ivoraige-desktop.exe" --settings --data-dir "D:\My data"
+```
+
+For a local npm install use `node_modules\.bin\ivoraige.cmd` from the installation folder. For the portable ZIP use its `ivoraige.cmd`. Put the entry name first. Omit `--settings` for the workbench. The desktop needs WebView2 and the matching Web assets. Add `--desktop-binary "C:\Apps\ivoraige-desktop.exe"` to the tray command only if you want its Workbench and Settings actions. A successful tray launch means the process started. Check its icon before relying on it.
+
+The tray starts without creating a store. To start a background owner without a view, use **启动宿主**. **开启 HTTP MCP** and **关闭 HTTP MCP** change only that entry for the selected owner. The menu is disabled when the owner, plugin or state cannot be verified or the entry is changing. Refresh to check an uncertain result. A change does not grant client credentials, enable remote access or persist a new startup preference.
 
 ## Windows desktop preview
 
@@ -76,6 +89,8 @@ CLI relative file paths are read relative to the caller's working directory. The
 
 托盘是单独的 Win32 可执行文件，不链接 Tauri，也不创建 WebView。匹配版本的托盘预览可执行文件放入源码项目的 `dist/tray` 后，运行 `node scripts/tray.mjs --data-dir <数据目录>`。只有需要由托盘开窗时，才额外传 `--desktop-binary dist/native/ivoraige-desktop.exe`。该可执行文件仍由同一源码项目的桌面启动器调用。未安装桌面时，托盘仍可查看状态、启停同一数据域的宿主和退出自身；不安静回退到未知安装位置的桌面进程。设置直接以独立窗启动。
 
-托盘的状态查询直接使用本机管道。登录后仅有托盘时，刷新不会创建数据目录、启动 Node、后台或工作台。启动器本身和明确的启动、停止、打开窗口操作仍可使用 Node。状态变化事件只提示重新鉴权，宿主进程消失也只触发重新核实。找到临时命令登记时，可明确选择启动，由写入锁裁决。状态未知时先检查访问权限、数据目录和版本，勿删除锁文件。托盘无权根据摘要判定更新安全。
+托盘的状态查询直接使用本机管道。登录后仅有托盘时，刷新不会创建数据目录、启动 Node、后台或工作台。启动器本身和明确的启动、停止、打开窗口或切换 HTTP MCP 操作仍可使用 Node。状态变化事件只提示重新鉴权，宿主进程消失也只触发重新核实。找到临时命令登记时，可明确选择启动，由写入锁裁决。状态未知时先检查访问权限、数据目录和版本，勿删除锁文件。托盘无权根据摘要判定更新安全。
+
+已安装 Windows x64 核心包时可按[选装入口](#optional-windows-entries)运行。选择「开启 HTTP MCP」或「关闭 HTTP MCP」只改变当前宿主的接口状态。未启动、未安装插件、正在切换或无法核实时菜单不可用。回执丢失后先刷新，不会自动重复执行。客户端仍须单独鉴权。
 
 托盘的「退出托盘」不停止宿主；「停止宿主」会先提示影响，核对当前 generation 并等待安全退出结果。Windows 的系统最小化仍按系统行为；此切片不把主窗隐藏到托盘，也不声称已实现跨进程聚焦或其他平台托盘。原生图标注册/注销与人工菜单、Explorer 重启及资源测量分别验收。

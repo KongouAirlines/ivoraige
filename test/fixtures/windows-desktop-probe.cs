@@ -1,31 +1,24 @@
-// Test-only launcher. Keep a handle to this fixture's own window process so
-// that a normal WM_CLOSE can be tested without screen input or PID searches.
+// Test-only controller. The public command launches the desktop directly.
+// Address only the reported process running this test's private executable.
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 
 class WindowsDesktopProbe {
     static int Main(string[] args) {
-        string binary = Environment.GetEnvironmentVariable("IVORAIGE_TEST_DESKTOP_EXECUTABLE");
-        if (String.IsNullOrEmpty(binary) || !Path.IsPathRooted(binary) ||
-            args.Length < 2 || args.Length > 3 ||
-            (args.Length == 3 && args[0] != "--settings") || args[args.Length - 2] != "--data-dir") return 2;
-        string directory = args.Last();
-        if (!Path.IsPathRooted(directory) || directory.Contains("\"") || directory.EndsWith("\\")) return 2;
-        var start = new ProcessStartInfo(binary, (args.Length == 3 ? "--settings " : "") +
-            "--data-dir \"" + directory + "\"") {
-            UseShellExecute = false, RedirectStandardInput = true
-        };
-        using (var desktop = Process.Start(start)) {
+        int pid;
+        if (args.Length != 2 || !Int32.TryParse(args[0], out pid) || pid <= 0 ||
+            !Path.IsPathRooted(args[1])) return 2;
+        using (var desktop = Process.GetProcessById(pid)) {
+            // Pin the process before checking its image and closing its window.
+            if (desktop.Handle == IntPtr.Zero || desktop.HasExited ||
+                !String.Equals(desktop.MainModule.FileName, Path.GetFullPath(args[1]),
+                    StringComparison.OrdinalIgnoreCase)) return 3;
             try {
-                desktop.StandardInput.Close();
-                if (Console.ReadLine() != "close" || desktop.HasExited) return 3;
-                desktop.Refresh();
                 if (!desktop.CloseMainWindow() || !desktop.WaitForExit(15000)) return 4;
                 return desktop.ExitCode;
             } finally {
-                // Failed-run cleanup is confined to the process we started.
+                // Failed-run cleanup is confined to the verified fixture.
                 if (!desktop.HasExited) { desktop.Kill(); desktop.WaitForExit(5000); }
             }
         }

@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Duplex } from 'node:stream'
 import Ajv2020 from 'ajv/dist/2020.js'
+import { KernelError } from '../src/errors.mjs'
+import { hostErrorDetails } from '../src/host-error-details.mjs'
 import { createHostSession } from '../src/host-session.mjs'
 import { dispatchHostAction, exchangeHostFrame, formatHostFailure, validateHostAttach, validateHostRequest } from '../src/host-transport.mjs'
 
@@ -33,7 +35,7 @@ test('HostControl design fixtures validate under the checked-in Draft 2020-12 sc
   assert.ok(cases.length >= 100, 'fixture coverage unexpectedly dropped')
 })
 
-test('only a minor 0 OwnerIPC exit may supply the optional expected process nonce', () => {
+test('only OwnerIPC exit and shell MCP settings use the attached process nonce', () => {
   const ownerRequest = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCRequest`)
   const httpRequest = ajv.getSchema(`${schema.$id}#/$defs/exitRequest`)
   const exit = cases.find(item => item.id === 'ipc-exit').instance
@@ -41,8 +43,9 @@ test('only a minor 0 OwnerIPC exit may supply the optional expected process nonc
   assert.equal(httpRequest(exit), true)
   for (const { instance } of cases.filter(item => item.definition === 'OwnerIPCRequest' && item.valid)) {
     const request = { ...instance, expectedProcess: 'process-1' }
-    assert.equal(ownerRequest(request), request.action === 'exit', ajv.errorsText(ownerRequest.errors))
-    if (request.action === 'exit') assert.equal(validateHostRequest(request).expectedProcess, 'process-1')
+    const bound = ['exit', 'shellMcp'].includes(request.action)
+    assert.equal(ownerRequest(request), bound, ajv.errorsText(ownerRequest.errors))
+    if (bound) assert.equal(validateHostRequest(request).expectedProcess, 'process-1')
     else {
       const parse = request.action === 'attach' ? validateHostAttach : validateHostRequest
       assert.throws(() => parse(request), { code: 'INVALID_ARGUMENT' })
@@ -54,6 +57,104 @@ test('only a minor 0 OwnerIPC exit may supply the optional expected process nonc
     assert.equal(ownerRequest(request), false)
     assert.throws(() => validateHostRequest(request), { code: 'INVALID_ARGUMENT' })
   }
+})
+
+test('shell MCP changes are strictly local, bound to the process and acknowledged for the same request', async () => {
+  const request = cases.find(item => item.id === 'ipc-shell-mcp').instance
+  const ack = cases.find(item => item.id === 'ipc-shell-mcp-ack').instance
+  const ownerRequest = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCRequest`)
+  const generic = ajv.getSchema(`${schema.$id}#/$defs/Request`)
+  const success = ajv.getSchema(`${schema.$id}#/$defs/OwnerIPCShellMcpFrame`)
+  assert.equal(generic(request), false)
+  assert.equal(success(ack), true)
+  const { expectedProcess, params, ...rest } = request
+  for (const invalid of [
+    { ...rest, params }, { ...request, expectedProcess: '' }, { ...request, acceptTransfer: 'base64-json' },
+    { ...request, params: { enabled: true } }, { ...request, params: { ...params, enabled: 0 } },
+    { ...request, params: { ...params, origin: 'http://localhost' } },
+  ]) {
+    assert.equal(ownerRequest(invalid), false)
+    assert.throws(() => validateHostRequest(invalid), { code: 'INVALID_ARGUMENT' })
+  }
+  for (const extra of [{ requestId: 'another-request' }, { generation: 'another-owner' }, { enabled: false },
+    { enabled: null }, { address: 'http://localhost' }, { requestId: undefined }]) {
+    const answer = { ok: true, result: { ...ack.result, ...extra } }
+    const createSocket = () => {
+      const socket = new Duplex({ read() {}, write(_data, _encoding, done) {
+        this.push(JSON.stringify(answer) + '\n')
+        done()
+      } })
+      queueMicrotask(() => socket.emit('connect'))
+      return socket
+    }
+    await assert.rejects(exchangeHostFrame('fixture', request, { timeoutMs: 1000, createSocket }),
+      { code: 'CONFLICT', details: { reason: 'outcome-unknown' } })
+  }
+})
+
+test('OwnerIPC carries only complete, document-bound draft retry choices in both directions', async () => {
+  const docId = 'c'.repeat(32)
+  const taskId = docId + '.' + 'd'.repeat(32)
+  const unitId = docId + '.1'
+  const other = 'a'.repeat(32)
+  const reason = 'blocked-retry-segments'
+  const input = { docId, mode: 'careful', fillMissing: true, retryFailedFrom: taskId }
+  const business = input => ({ ...summaryRequest, action: 'business', params: { method: 'translate', input } })
+  const request = business(input)
+  const group = { taskId, provider: 'local', model: '本机', configurationTag: '0123abcd',
+    segments: [{ unitId, number: 2 }] }
+  const details = { reason, blocked: [group], availableUnitIds: [docId + '.0'] }
+  const code = 'PRECONDITION_FAILED'
+  const format = (value, query = request) => formatHostFailure(new KernelError(code, 'secret', value), query)
+  const validate = ajv.getSchema(schema.$id + '#/$defs/OwnerIPCFrame')
+  const answer = format(details)
+  assert.equal(validate(answer), true, ajv.errorsText(validate.errors))
+  assert.deepEqual(answer.error.details, details)
+  assert.doesNotMatch(JSON.stringify(answer), /secret/)
+  const size = Buffer.byteLength(JSON.stringify(details))
+  assert.deepEqual(hostErrorDetails(code, details, request, size), details)
+  assert.deepEqual(hostErrorDetails(code, details, request, size - 1), { reason })
+  assert.deepEqual(format({ ...details, availableUnitIds: Array(33_000).fill(unitId) }).error.details, { reason })
+  const full = business({ ...input, unitIds: [unitId, docId + '.0'] })
+  assert.deepEqual(format(details, full), answer)
+  const checkReply = async (query, value, expected) => {
+    const createSocket = () => {
+      const socket = new Duplex({ read() {}, write(_data, _encoding, done) {
+        this.push(JSON.stringify({ ...answer, error: { ...answer.error, details: value } }) + '\n')
+        done()
+      } })
+      queueMicrotask(() => socket.emit('connect'))
+      return socket
+    }
+    await assert.rejects(exchangeHostFrame('fixture', query, { timeoutMs: 1000, createSocket }),
+      { code, message: 'Host control request failed', details: expected })
+  }
+  await checkReply(full, details, details)
+  await checkReply(full, { reason }, { reason })
+  for (const query of [summaryRequest, { ...request, params: { method: 'listTasks', input } },
+    business({ ...input, mode: 'direct' }), business({ ...input, fillMissing: false }),
+    business({ ...input, retryFailedFrom: undefined }), business({ ...input, unitIds: [unitId] }),
+    business({ ...input, docId: other, retryFailedFrom: other + '.' + 'd'.repeat(32) })]) {
+    assert.deepEqual(format(details, query).error.details, { reason })
+    await checkReply(query, details, { reason })
+  }
+  const withGroup = patch => ({ ...details, blocked: [{ ...group, ...patch }] })
+  for (const value of [{ ...details, credential: 'secret' }, withGroup({ configurationId: 'f'.repeat(64) }),
+    withGroup({ diagnostics: 'secret' }), withGroup({ model: 'invalid\nlabel' }),
+    withGroup({ segments: [{ unitId, number: -1 }] }), withGroup({ segments: [{ unitId, number: 1 }] }),
+    withGroup({ taskId: other + '.' + 'd'.repeat(32) }), { ...details, blocked: [group, group] },
+    { ...details, availableUnitIds: [other + '.0'] }, { ...details, availableUnitIds: [unitId] }]) {
+    assert.deepEqual(format(value).error.details, { reason })
+    await checkReply(request, value, { reason })
+  }
+  assert.equal(validate(format({ reason })), true)
+  assert.equal(validate({ ...answer, error: { ...answer.error, details: { ...details, credential: 'secret' } } }), false)
+  assert.equal(validate({ ...answer, error: { ...answer.error, details: { reason, blocked: [group] } } }), false)
+  const unrelated = formatHostFailure(new KernelError('CONFLICT', 'secret', details), request)
+  assert.deepEqual(unrelated.error.details, { reason: 'internal-error' })
+  assert.equal(validate(unrelated), true)
+  assert.deepEqual(formatHostFailure({ get details() { throw Error('secret') } }, request).error.details,
+    { reason: 'internal-error' })
 })
 
 test('OwnerIPC attach and the request-bound exit replies describe both minor 0 paths', () => {

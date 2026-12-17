@@ -72,7 +72,7 @@ async function stageNodeAsset(name, stage) {
   await writeFile(staged, bytes)
 }
 
-async function compile(source, target, { tray = false } = {}) {
+async function compile(source, target, { tray = false, consoleTest = false } = {}) {
   const vcvars = await findVcvars()
   const system = path.join(process.env.SystemRoot, 'System32')
   await mkdir(cache, { recursive: true })
@@ -93,7 +93,7 @@ async function compile(source, target, { tray = false } = {}) {
     const libraries = 'Advapi32.lib Bcrypt.lib'
     const targetFlags = tray ? '' : `/LD /I"node-v${nodeVersion}\\include\\node"`
     const link = tray
-      ? '/SUBSYSTEM:WINDOWS Shell32.lib User32.lib Ole32.lib OleAut32.lib RuntimeObject.lib'
+      ? `/SUBSYSTEM:${consoleTest ? 'CONSOLE' : 'WINDOWS'} Shell32.lib User32.lib Ole32.lib OleAut32.lib RuntimeObject.lib`
       : 'node.lib'
     // CMD receives only fixed arguments. The CALL expansion resolves the vcvars
     // variable on its second pass, so % and other metacharacters in it stay literal.
@@ -134,14 +134,16 @@ async function compile(source, target, { tray = false } = {}) {
 }
 
 async function main(args) {
-  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-tips-test'].includes(args[0]))) {
-    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-tips-test]')
+  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-tips-test', '--tray-actions-test'].includes(args[0]))) {
+    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-tips-test|--tray-actions-test]')
   }
   const [addon] = hostNativeFiles()
   if (!addon) {
     console.log('Skipping Windows native build on this platform')
     return
   }
+  if (args[0] === '--tray-actions-test')
+    return compile('test/fixtures/windows-tray-actions.cpp', 'dist/test/windows-tray-actions.exe', { tray: true, consoleTest: true })
   if (args[0] === '--tray-tips-test')
     return compile('test/fixtures/windows-tray-tips.cpp', 'dist/test/windows-tray-tips.exe', { tray: true })
   if (args[0] === '--tray') return compile('tray/main.cpp', 'dist/tray/ivoraige-tray.exe', { tray: true })

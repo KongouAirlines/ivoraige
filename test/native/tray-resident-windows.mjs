@@ -1,10 +1,11 @@
 // Run on a Windows desktop with Explorer. No login item or global input.
 // The monitor launches and closes its own tray, never an existing instance.
+// Pass --stress 300 for opt-in authenticated refresh measurements.
 import assert from 'node:assert/strict'
 import { fork, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -67,12 +68,21 @@ if (process.argv[2] === '--owner') {
   assert.equal((await once(process, 'message', { signal: AbortSignal.timeout(20_000) }))[0], 'exit')
   process.disconnect()
 } else {
+  const args = process.argv.slice(2)
+  let stress = 0
+  if (args.length) {
+    assert.ok(args.length === 2 && args[0] === '--stress' && /^\d+$/.test(args[1]),
+      'Usage: tray-resident-windows.mjs [--stress <300 or more refreshes>]')
+    stress = Number(args[1])
+    assert.ok(Number.isSafeInteger(stress) && stress >= 300, 'Expected at least 300 stress refreshes')
+  }
   const temporary = await mkdtemp(join(await realpath(tmpdir()), 'iv-resident-'))
   const data = join(temporary, 'data')
   const location = { store: join(data, 'store.sqlite'), registryRoot: join(temporary, 'registry') }
   const key = shellKey(data)
   const notify = () => windowsNative().signalTray(key)
   let child, exited, monitor, monitored, replacement, hold, closing = false
+  let stressReport
   try {
     await mkdir(data)
     const seed = await createApp(location)
@@ -86,7 +96,9 @@ if (process.argv[2] === '--owner') {
     await message('ready')
     console.log('Test owner published')
     const initial = message('read')
-    monitor = spawn(probe, ['--resident', tray, process.execPath, bridge, data, key], {
+    const probeArgs = ['--resident', tray, process.execPath, bridge, data, key]
+    if (stress) probeArgs.push('--sample')
+    monitor = spawn(probe, probeArgs, {
       windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
       env: { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: location.registryRoot },
     })
@@ -116,12 +128,14 @@ if (process.argv[2] === '--owner') {
     await retired
     console.log('Retired first publication')
     let reads = 0
+    let stressRead
     const observed = Promise.withResolvers()
     const pending = Promise.withResolvers()
     replacement = await publish(location, async () => {
       reads++
       observed.resolve()
       if (hold) { pending.resolve(); await hold.promise }
+      else stressRead?.resolve(reads)
       return { mcp: null, running: 1, queued: 0 }
     })
     await delay(500)
@@ -132,9 +146,52 @@ if (process.argv[2] === '--owner') {
     await delay(500)
     console.log('Observed replacement')
     assert.equal(reads, 1)
+    if (stress) {
+      const warmup = 5
+      const samples = []
+      const warmupStarted = performance.now()
+      const refresh = async () => {
+        const previous = reads
+        stressRead = Promise.withResolvers()
+        try {
+          assert.equal(notify(), true)
+          assert.equal(await bounded(stressRead.promise, 'Missing authenticated stress refresh'), previous + 1)
+        } finally { stressRead = undefined }
+      }
+      const sample = async (completed, segmentStarted) => {
+        // Take a late sample after the wire response can settle. The next
+        // authenticated request also requires the preceding worker to finish.
+        await delay(100)
+        assert.equal(reads, 1 + warmup + completed, 'Unexpected authenticated refresh count')
+        monitor.stdin.write('sample\n')
+        const snapshot = await read()
+        assert.equal(snapshot.processes, 1, 'A refresh started a child process')
+        assert.equal(snapshot.activeProcesses, 1, 'The owned tray was no longer resident')
+        assert.ok(snapshot.handles > 0 && snapshot.privateBytes > 0 && snapshot.elapsedMs > 0,
+          'Required live process measurements are missing')
+        const segmentElapsedMs = Math.round(performance.now() - segmentStarted)
+        const row = { completed, segmentElapsedMs, ...snapshot }
+        samples.push(row)
+        console.log(JSON.stringify({ sample: row }))
+      }
+      for (let i = 0; i < warmup; ++i) await refresh()
+      await sample(0, warmupStarted)
+      const stressStarted = performance.now()
+      let segmentStarted = stressStarted
+      for (let completed = 1; completed <= stress; ++completed) {
+        await refresh()
+        if (completed % 50 === 0 || completed === stress) {
+          await sample(completed, segmentStarted)
+          segmentStarted = performance.now()
+        }
+      }
+      stressReport = { warmup, authenticatedRefreshes: stress,
+        stressElapsedMs: Math.round(performance.now() - stressStarted), samples }
+    }
     hold = Promise.withResolvers()
     assert.equal(notify(), true)
     await bounded(pending.promise, 'No pending request')
+    if (stress) assert.equal(reads, 2 + stressReport.warmup + stress, 'Unexpected read before cancellation')
     console.log('Cancel pending read')
     closing = true
     monitor.stdin.end('close\n')
@@ -149,6 +206,11 @@ if (process.argv[2] === '--owner') {
     assert.equal(state.status, 'ready')
     assert.equal(state.generation, replacement.generation)
     assert.equal(notify(), false)
+    if (stress) {
+      assert.equal(result.activeProcesses, 0)
+      Object.assign(stressReport, { started, result, oldOwnerExited: true, monitorExited: true,
+        notificationRemoved: true, ownerSurvived: true })
+    }
     console.log(JSON.stringify({ started, initialAndBurst: requests, pidRefresh: true, result,
       ownerSurvived: true }))
   } finally {
@@ -165,5 +227,12 @@ if (process.argv[2] === '--owner') {
         await rm(temporary, { recursive: true, force: true, maxRetries: 5 })
       }
     }
+  }
+  if (stressReport) {
+    const directory = join(root, 'evaluation/runs/tray-resident-stress-0.1.x')
+    await mkdir(directory, { recursive: true })
+    const evidence = join(await mkdtemp(join(directory, 'run-')), 'report.json')
+    await writeFile(evidence, JSON.stringify({ ...stressReport, testResourcesRemoved: true }, null, 2) + '\n')
+    console.log(JSON.stringify({ stressEvidence: evidence, ...stressReport, testResourcesRemoved: true }))
   }
 }

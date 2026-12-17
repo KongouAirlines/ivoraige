@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// Test executable only. Exercise exactly the observer, menu decision and
+// child/pipe path without injecting desktop input or adding a control verb
+// to the shipped tray.
+#include "../../tray/main.cpp"
+#include <iostream>
+
+int wmain(int argc, wchar_t** argv) {
+  using namespace ivoraige::tray;
+  if (argc != 6) return 2;
+  Tray tray;
+  tray.node = argv[1];
+  tray.bridge = argv[2];
+  tray.dataDir = argv[3];
+  const std::wstring action = argv[4], expected = argv[5];
+  Completion sample{ refresh, {}, {} };
+  sample.output = ivoraige::observer::observe(tray.dataDir, nullptr, &sample.owner);
+  const auto state = applyObservation(tray, sample);
+  if (action == L"start" && state == "absent" && expected.empty()) {
+    if (tray.canStop || mcpCommand(tray, mcpOn) || mcpCommand(tray, mcpOff)) return 3;
+    std::cout << callBridge(tray, L"start") << '\n';
+    return 0;
+  }
+  if (state != "ready" || tray.generation != expected || !tray.canStop) {
+    std::cout << "unavailable\n";
+    return 0;
+  }
+  if (action == L"stop") {
+    std::cout << callBridge(tray, L"stop") << '\n';
+    return 0;
+  }
+  if (action != L"mcp-on" && action != L"mcp-off") return 2;
+  const auto item = action == L"mcp-on" ? mcpOn : mcpOff;
+  const auto command = mcpCommand(tray, item);
+  if (!command) {
+    std::cout << "disabled\n";
+    return 0;
+  }
+  if (mcpCommand(tray, item == mcpOn ? mcpOff : mcpOn)) return 4;
+  Completion changed{ item, callBridge(tray, command), {} };
+  const auto readback = applyObservation(tray, changed);
+  if (readback != "ready" || tray.canStop || mcpCommand(tray, mcpOn) || mcpCommand(tray, mcpOff)) return 5;
+  // Reject an extra field and a retired reply even when the pipe is valid.
+  if (applyObservation(tray, sample) != "ready") return 6;
+  const auto good = changed.output;
+  changed.output += " extra";
+  if (applyObservation(tray, changed) != "unknown") return 7;
+  if (applyObservation(tray, sample) != "ready") return 8;
+  changed.output = good;
+  tray.generation.front() = tray.generation.front() == L'a' ? L'b' : L'a';
+  if (applyObservation(tray, changed) != "changed") return 9;
+  std::cout << good << '\n';
+  return 0;
+}

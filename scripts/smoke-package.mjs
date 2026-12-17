@@ -5,18 +5,18 @@ import { x as extractTar } from 'tar'
 import { fileURLToPath } from 'node:url'
 import { spawnSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { startServer, stopLiveServers } from './smoke-package-process.mjs'
+import { smokePublicShellLaunchers, startServer, stopLiveServers } from './smoke-package-process.mjs'
 import assert from 'node:assert/strict'
-import { validatePackagedLinks } from './release-docs.mjs'
+import { guideFiles, validatePackagedLinks } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
-import { hostNativeFiles } from '../src/host-artifacts.mjs'
+import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const tempRoot = resolve(tmpdir())
 const npmCli = process.env.npm_execpath
 if (!npmCli) throw new Error('Run this check with npm run smoke:package')
-const work = await mkdtemp(join(tempRoot, 'ivoraige-package-smoke-'))
+const work = await mkdtemp(join(tempRoot, 'ivoraige-package-smoke- 中文 '))
 // Keep domain registration and owner discovery inside this isolated smoke.
 process.env.IVORAIGE_HOST_REGISTRY_ROOT = join(work, 'owner-registry')
 const HTTP_TIMEOUT_MS = 10_000
@@ -52,6 +52,14 @@ function run(command, args, cwd) {
     throw new Error(`${command} ${args.join(' ')} failed (${result.status})\n${result.stdout}\n${result.stderr}`)
   }
   return result.stdout
+}
+
+async function smokeShellLaunchers(cli) {
+  const cwd = join(work, 'shell launcher 中文')
+  await mkdir(cwd)
+  const executable = join(work, 'node_modules', '.bin', process.platform === 'win32' ? 'ivoraige.cmd' : 'ivoraige')
+  await smokePublicShellLaunchers({ executable, nodeEntry: cli, cwd, nodeDirectory: dirname(process.execPath) })
+  console.log('[package smoke] installed npm launcher help, argument forwarding and binary rejection passed')
 }
 
 async function pairOwner(cli, store, settingsDir, origin) {
@@ -128,18 +136,22 @@ try {
   const packed = Array.isArray(packResult) ? packResult : Object.values(packResult)
   if (packed.length !== 1) throw new Error(`Expected one package tarball; got ${packed.length}`)
   const files = new Set(packed[0].files.map(file => file.path.replaceAll('\\', '/')))
-  const required = ['src/mcp.mjs', 'src/mcp-registry.mjs', 'docs/plan/0.1.0/mcp-guide.md',
-    'docs/plan/0.1.x/host-control-guide.md', 'src/host-bootstrap.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/http.mjs', 'dist/dsh.mjs',
+  const launchers = shellLauncherFiles()
+  const required = ['src/mcp.mjs', 'src/mcp-registry.mjs',
+    ...guideFiles.flatMap(({ source, html }) => [source, 'dist/web/' + html]),
+    'src/host-bootstrap.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/http.mjs', 'dist/dsh.mjs',
     'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css', 'dist/web/assets/tokens.css',
     'dist/web/assets/controls.css', 'dist/web/assets/symbols.svg', 'dist/web/assets/ivoraige-lockup-night.svg',
-    'dist/web/pdf-guide.html', 'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',
-    'CONTRIBUTING.md', 'SECURITY.md', 'docs/plan/0.1.0/capabilities.md',
-    'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', ...hostNativeFiles()]
+    'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',
+    'CONTRIBUTING.md', 'SECURITY.md',
+    'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', ...hostNativeFiles(), ...launchers]
   for (const path of required) {
     if (!files.has(path)) throw new Error(`Package is missing required file: ${path}`)
   }
+  assert.deepEqual([...files].filter(path => /^(?:scripts|tray)\//.test(path)).sort(), [...launchers].sort())
   for (const path of files) {
     assert.doesNotMatch(path, /^(?:dist\/test|test|native)\/|\.(?:ps1|cs)$/i)
+    assert.equal(isShellBuildArtifact(path), false, `Unexpected shell build artifact: ${path}`)
     if (/^(?:experiments|vendor|evaluation\/private|evaluation\/runs)(?:\/|$)/.test(path)) {
       throw new Error(`Package unexpectedly includes excluded path: ${path}`)
     }
@@ -159,6 +171,8 @@ try {
   const tarball = join(work, packed[0].filename)
   await writeFile(join(work, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
   run(process.execPath, [npmCli, 'install', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=http', tarball], work)
+  const cli = join(work, 'node_modules', packed[0].name, 'src', 'cli.mjs')
+  await smokeShellLaunchers(cli)
   await validatePackagedLinks(join(work, 'node_modules', 'ivoraige'),
     JSON.parse(await readFile(join(work, 'node_modules', 'ivoraige', 'dist/web/release-info.json'), 'utf8')))
   const probe = join(work, 'installed-package-smoke.mjs')
@@ -204,7 +218,6 @@ try {
   assert.equal(JSON.parse(run(process.execPath, [pluginCli, 'list', pluginProfile], work)).plugins[0].enabled, true)
   run(process.execPath, [pluginCli, 'disable', pluginProfile, '@ivoraige/mineru-source'], work)
   run(process.execPath, [pluginCli, 'remove', pluginProfile, '@ivoraige/mineru-source'], work)
-  const cli = join(work, 'node_modules', packed[0].name, 'src', 'cli.mjs')
   assert.match(run(process.execPath, [cli, 'help'], work), /Commands: import, documents/)
   const dataDir = join(work, 'user-data')
   await mkdir(dataDir)
@@ -231,7 +244,7 @@ try {
       ['/assets/tokens.css', 'text/css'], ['/assets/controls.css', 'text/css'], ['/assets/symbols.svg', 'image/svg'],
       ['/assets/watercolor-brush.webp', 'image/webp'], ['/assets/watercolor-sweep.webp', 'image/webp'],
       ['/assets/watercolor-grain.webp', 'image/webp'],
-      ['/pdf-guide.html', 'text/html'], ['/release-info.json', 'application/json']]) {
+      ...guideFiles.map(({ html }) => ['/' + html, 'text/html']), ['/release-info.json', 'application/json']]) {
       const response = await request(new URL(path, server.url))
       assert.equal(response.status, 200, `Packaged UI ${path}`)
       assert.match(response.headers.get('content-type'), new RegExp(type))

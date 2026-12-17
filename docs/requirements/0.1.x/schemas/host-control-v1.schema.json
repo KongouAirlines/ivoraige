@@ -1441,9 +1441,28 @@
       ],
       "additionalProperties": true
     },
+    "OwnerIPCShellMcpFrame": {
+      "type": "object",
+      "description": "Local acknowledgement only. The client verifies requestId, generation and the requested enabled value, then reads the authenticated summary before displaying the current state.",
+      "properties": {
+        "ok": { "const": true },
+        "result": {
+          "type": "object",
+          "properties": {
+            "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "generation": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "enabled": { "type": "boolean" }
+          },
+          "required": ["requestId", "generation", "enabled"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ok", "result"],
+      "additionalProperties": false
+    },
     "OwnerIPCRequest": {
       "type": "object",
-      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime. The optional expectedProcess selects request-bound exit observation and must be the process nonce from authenticated attach. summary is read-only and binds to the requested data domain and registration.",
+      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime. expectedProcess is the authenticated attach nonce, optional on exit to select request-bound observation and required for shellMcp. summary is read-only and binds to the requested data domain and registration.",
       "properties": {
         "interfaceVersion": {
           "const": "HostControl@1"
@@ -1461,6 +1480,7 @@
           "enum": [
             "attach",
             "summary",
+            "shellMcp",
             "state",
             "drain",
             "exit",
@@ -1522,8 +1542,26 @@
           }
         },
         {
+          "if": { "properties": { "action": { "const": "shellMcp" } }, "required": ["action"] },
+          "then": {
+            "required": ["expectedProcess"],
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "dataDomainRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+                  "registrationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+                  "enabled": { "type": "boolean" }
+                },
+                "required": ["dataDomainRef", "registrationId", "enabled"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
           "if": { "required": ["expectedProcess"] },
-          "then": { "properties": { "action": { "const": "exit" } } }
+          "then": { "properties": { "action": { "enum": ["exit", "shellMcp"] } } }
         },
         {
           "if": { "required": ["acceptTransfer"] },
@@ -2005,7 +2043,14 @@
               "const": "2.0"
             },
             "error": {
-              "$ref": "#/$defs/HostError"
+              "$ref": "#/$defs/HostError",
+              "if": { "properties": {
+                "details": { "properties": { "reason": { "const": "blocked-retry-segments" } }, "required": ["reason"] }
+              }, "required": ["details"] },
+              "then": { "properties": {
+                "code": { "const": "PRECONDITION_FAILED" },
+                "details": { "$ref": "#/$defs/OwnerIPCRetryDetails" }
+              } }
             }
           },
           "required": [
@@ -2241,6 +2286,82 @@
               }
             }
           }
+        }
+      ]
+    },
+    "OwnerIPCRetryDetails": {
+      "description": "Only on an admitted draft retry. The receiver validates the document, segment numbering and selection against the request. A legacy, invalid or oversized selection carries the reason alone.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": { "const": "blocked-retry-segments" }
+          },
+          "required": ["reason"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": { "const": "blocked-retry-segments" },
+            "blocked": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}\\.[a-f0-9]{32}$"
+                  },
+                  "provider": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]+$"
+                  },
+                  "model": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]+$"
+                  },
+                  "configurationTag": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{8}$"
+                  },
+                  "segments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "unitId": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{32}\\.(?:0|[a-z1-9][a-z0-9]{0,10})$"
+                        },
+                        "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+                      },
+                      "required": ["unitId", "number"],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": ["taskId", "provider", "model", "segments"],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "availableUnitIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}\\.(?:0|[a-z1-9][a-z0-9]{0,10})$"
+              },
+              "minItems": 0
+            }
+          },
+          "required": ["reason", "blocked", "availableUnitIds"],
+          "additionalProperties": false
         }
       ]
     }
