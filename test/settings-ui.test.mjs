@@ -215,10 +215,25 @@ test('nested settings Back cancellation preserves history and Forward returns to
     const historyLength = window.history.length
     window.history.back()
     const cancel = await until(() => [...window.document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '继续编辑'), 'dirty navigation did not prompt')
+    const prompt = window.document.querySelector('#settings-confirm-message')
+    const discardButton = window.document.querySelector('.settings-confirm button:last-child')
+    await until(() => window.document.activeElement === cancel, 'confirmation did not receive focus')
+    discardButton.focus()
+    assert.ok(window.document.activeElement === discardButton, 'changing a translated prompt moved keyboard focus')
+    assert.equal(prompt.textContent, '设置修改尚未保存。放弃修改并离开吗？')
+    setBrowserLanguages(window, ['en-US'])
+    window.dispatchEvent(new window.Event('languagechange'))
+    await until(() => cancel.textContent === 'Keep editing', 'open prompt did not follow browser language')
+    assert.equal(prompt.textContent, 'Discard unsaved settings and leave?')
+    assert.equal(window.document.querySelector('#settings-confirm-title').textContent, 'Unsaved changes')
+    assert.ok(window.document.activeElement === discardButton, 'changing a translated prompt moved keyboard focus')
     click(window, cancel)
     await until(() => window.location.hash === detailHash && !window.document.querySelector('.settings-confirm'), 'canceled Back did not restore detail')
     assert.equal(window.history.length, historyLength)
     assert.equal(provider.value, 'pending-provider')
+    assert.deepEqual(writes(app.calls), [])
+    setBrowserLanguages(window, ['zh-CN'])
+    window.dispatchEvent(new window.Event('languagechange'))
     window.history.back()
     const discard = await until(() => [...window.document.querySelectorAll('.settings-confirm button')].find(button => button.textContent === '放弃修改'), 'second Back did not prompt')
     click(window, discard)
@@ -468,7 +483,11 @@ for (const identity of ['new', 'changed']) {
         setInput(window, window.document.querySelector('.credential-form input:not([type="password"])'), 'TEST_KEY_REF')
         setInput(window, secret, 'test-only-unsaved-secret')
         click(window, await until(() => button(action)?.disabled === false && button(action), 'save not enabled'))
-        await until(() => window.location.hash.includes('provider=target-provider') && window.document.querySelector('[role="status"]'), 'saved detail missing')
+        // The route can change while the old form still shows its pending
+        // state. A status elsewhere on the page says nothing about this save.
+        await until(() => window.location.hash.includes('provider=target-provider') &&
+          [...window.document.querySelectorAll('dialog .hint')].some(node => node.textContent.includes('API Key 尚未保存')),
+        'saved detail did not preserve the unsubmitted credential warning')
         assert.equal(window.document.querySelector('input[type="password"]').value, 'test-only-unsaved-secret')
         assert.equal(window.document.querySelector('.credential-form input:not([type="password"])').value, 'TEST_KEY_REF')
         assert.match(window.document.body.textContent, /API Key 尚未保存/)
