@@ -7,6 +7,8 @@
 #include <strsafe.h>
 #include "../native/windows/observer.h"
 #include <sstream>
+#include <windowsx.h>
+#include "icon.h"
 
 #include <memory>
 #include <mutex>
@@ -22,6 +24,7 @@ constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT actionDone = WM_APP + 2;
 constexpr UINT_PTR iconRetry = 1;
 constexpr UINT_PTR refreshHint = 2;
+constexpr UINT_PTR iconLayout = 3;
 constexpr UINT preferencesMessage = WM_APP + 7;
 enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, mcpOff, web, webSettings,
                    exitAll = 11, preferWeb, trayOnly, autoHost, login, hide, minimize, desktopOnly,
@@ -30,7 +33,7 @@ enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, m
 struct Completion {
   Menu action;
   std::string output;
-  ivoraige::observer::Process owner;
+  ivoraige::observer::Witness owner;
 };
 
 struct Mailbox {
@@ -58,8 +61,15 @@ struct Tray {
   bool webInstalled = false, preferBrowser = false, iconOnly = false, launchHost = true;
   bool closeToTray = false, minimizeToTray = false, quitDesktopOnly = false;
   bool absent = false, minimized = false;
+  bool canStart = false, canOpen = false, activeTasks = false;
+  notification::Icon* artwork = nullptr; // UI thread only
+  notification::Mark mark = notification::Mark::idle;
+  std::wstring checked;
+  ULONGLONG checkedAt = 0;
   HANDLE hideEvent = nullptr, minimizeEvent = nullptr;
   ivoraige::observer::Process owner;
+  ivoraige::observer::Witness witnessed;
+  std::string retired;
   HANDLE cancel = nullptr, changed = nullptr;
   bool dirty = false;
   bool refreshing = false, closePending = false;
@@ -117,8 +127,10 @@ std::string callBridge(const Tray& config, const wchar_t* action) {
   startup.StartupInfo.hStdInput = startup.StartupInfo.hStdError = nul.value;
   startup.StartupInfo.hStdOutput = writer.value;
   PROCESS_INFORMATION process{};
+  const auto target = config.retired.empty() ? config.generation :
+    std::wstring(config.retired.begin(), config.retired.end());
   std::wstring command = quote(config.node) + L" " + quote(config.bridge) + L" " + quote(action) +
-    L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(config.generation);
+    L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(target);
   if (!CreateProcessW(config.node.c_str(), command.data(), nullptr, nullptr, TRUE,
                       CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
                       nullptr, nullptr, &startup.StartupInfo, &process)) return {};
@@ -145,33 +157,46 @@ NOTIFYICONDATAW iconData(HWND window, const Tray& tray) {
   icon.uID = 1;
   icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   icon.uCallbackMessage = trayMessage;
-  icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-  StringCchPrintfW(icon.szTip, ARRAYSIZE(icon.szTip), L"ivoraige: %s%s%s", tray.busy && !tray.refreshing ? L"处理中" : tray.status,
-                   tray.summary.empty() ? L"" : L" · ", tray.summary.c_str());
+  icon.hIcon = tray.artwork->get(window, tray.busy && !tray.refreshing ? notification::Mark::active : tray.mark);
+  const auto service = tray.mcp == 1 ? L"HTTP MCP 已开启" : tray.mcp == 0 ? L"HTTP MCP 已关闭" :
+      tray.mcp == -2 ? L"HTTP MCP 不可用" : tray.mcp == -3 ? L"HTTP MCP 切换中" : L"";
+  std::wstring tip = L"ivoraige · ";
+  tip += tray.busy && !tray.refreshing ? L"正在处理…" : tray.status;
+  if (!tray.summary.empty()) tip += L"\n" + tray.summary;
+  if (*service) tip += std::wstring(L"\n") + service;
+  if (!tray.checked.empty()) tip += L"\n更新于 " + tray.checked;
+  StringCchCopyW(icon.szTip, ARRAYSIZE(icon.szTip), tip.c_str());
   return icon;
-}
-
-void updateIcon(HWND window, const Tray& tray) {
-  if (!tray.icon) return;
-  auto icon = iconData(window, tray);
-  Shell_NotifyIconW(NIM_MODIFY, &icon);
 }
 
 void installIcon(HWND window, Tray& tray) {
   auto icon = iconData(window, tray);
-  tray.icon = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
+  // TaskbarCreated may be repeated or arrive while the old entry is still live.
+  // Explorer can keep the registration tip as the accessible name even
+  // after an update. Don't leave stale counts or a previous state there.
+  auto registration = icon;
+  StringCchCopyW(registration.szTip, ARRAYSIZE(registration.szTip), L"ivoraige");
+  const bool added = registration.hIcon && Shell_NotifyIconW(NIM_ADD, &registration);
+  tray.icon = icon.hIcon && (Shell_NotifyIconW(NIM_MODIFY, &icon) || added);
   if (tray.icon) {
     icon.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &icon);
+    tray.retries = 0;
     KillTimer(window, iconRetry);
     if (tray.smoke) DestroyWindow(window);
+    else SetTimer(window, iconLayout, 500, nullptr);
+  } else if (tray.smoke) {
+    if (tray.retries++ >= 10 || !SetTimer(window, iconRetry, 1000, nullptr)) DestroyWindow(window);
   } else {
-    if (tray.retries++ < 10 && SetTimer(window, iconRetry, 1000, nullptr)) return;
-    KillTimer(window, iconRetry);
-    if (!tray.smoke)
-      MessageBoxW(window, L"Windows 通知区域不可用，未启动托盘。", L"ivoraige", MB_OK | MB_ICONERROR);
-    DestroyWindow(window);
+    // Explorer may take longer than ten seconds. Keep the recovery path alive.
+    SetTimer(window, iconRetry, tray.retries++ < 10 ? 1000 : 15000, nullptr);
   }
+}
+
+void updateIcon(HWND window, Tray& tray) {
+  if (!tray.icon) return;
+  auto icon = iconData(window, tray);
+  if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) installIcon(window, tray);
 }
 
 bool hasDesktop(const Tray& tray) {
@@ -336,6 +361,15 @@ const wchar_t* mcpCommand(const Tray& tray, Menu action) {
   return nullptr;
 }
 
+std::string explicitAction(const Tray& config, Menu action, const wchar_t* command) {
+  if (config.retired.empty()) return callBridge(config, command);
+  // A replacement may have appeared while the menu was open.
+  // The normal launcher still arbitrates ownership after this check.
+  const auto current = ivoraige::observer::observe(config.dataDir, config.cancel, nullptr, &config.witnessed);
+  if (current != "retired " + config.retired) return "changed";
+  return callBridge(config, action == start ? L"recover" : command);
+}
+
 void begin(HWND window, Tray& tray, Menu action) {
   if (tray.busy) return;
   const wchar_t* command = nullptr;
@@ -392,7 +426,8 @@ void begin(HWND window, Tray& tray, Menu action) {
   try {
     tray.mailbox->worker = std::thread([window, config = tray, command, action] {
       Completion result{action, {}, {}};
-      if (action == refresh) result.output = ivoraige::observer::observe(config.dataDir, config.cancel, &result.owner);
+      if (action == refresh)
+        result.output = ivoraige::observer::observe(config.dataDir, config.cancel, &result.owner, &config.witnessed);
       else try {
         if (action == exitAll || action == stop) {
           const auto release = releaseWindows(config);
@@ -401,7 +436,7 @@ void begin(HWND window, Tray& tray, Menu action) {
           else if (action == exitAll && config.quitDesktopOnly) result.output = "desktop-closed";
           else if (config.absent) result.output = ivoraige::observer::observe(config.dataDir, config.cancel, &result.owner);
           else result.output = callBridge(config, command);
-        } else result.output = callBridge(config, command);
+        } else result.output = explicitAction(config, action, command);
       } catch (...) {}
       {
         const std::lock_guard guard(config.mailbox->mutex);
@@ -412,6 +447,7 @@ void begin(HWND window, Tray& tray, Menu action) {
     });
   } catch (...) {
     tray.busy = tray.refreshing = false;
+    tray.mark = notification::Mark::warning;
     tray.status = L"无法提交操作";
     updateIcon(window, tray);
   }
@@ -429,12 +465,29 @@ std::string applyObservation(Tray& tray, const Completion& result) {
   tray.generation.clear();
   tray.summary.clear();
   tray.canStop = false;
+  tray.canStart = tray.canOpen = tray.activeTasks = false;
   tray.mcp = -1;
   std::istringstream fields(result.output);
   std::string state, gen;
   fields >> state >> gen;
   tray.absent = state == "absent";
-  if (result.action == refresh) tray.owner = result.owner;
+  tray.canStart = result.action == refresh && (tray.absent || state == "temporary");
+  tray.canOpen = result.action == refresh && tray.absent;
+  if (result.action == refresh) {
+    tray.retired.clear();
+    if (result.owner.process || tray.absent || state == "temporary") {
+      tray.witnessed = result.owner;
+      tray.owner = result.owner.process;
+    }
+    // Keep watching the authenticated handle through transient read failures.
+    // Recovery grants no authority to stop, switch MCP or confirm shutdown.
+    if (state == "retired" && ivoraige::observer::uuid(gen)) {
+      tray.owner.reset();
+      tray.retired = gen;
+      tray.canStart = tray.canOpen = true;
+      return state;
+    }
+  }
   if (!ivoraige::observer::uuid(gen) || !tray.owner ||
       WaitForSingleObject(tray.owner.get(), 0) != WAIT_TIMEOUT)
     return state == "ready" ? "unknown" : state;
@@ -447,12 +500,14 @@ std::string applyObservation(Tray& tray, const Completion& result) {
         mcp < -3 || mcp > 1 || running < -1 || queued < -1 || !pid || pid != GetProcessId(tray.owner.get()))
       return "unknown";
     if (mcpAction(result.action) && mcp != (result.action == mcpOn ? 1 : 0)) return "mcp-failed";
+    tray.activeTasks = running > 0 || queued > 0;
     if (running >= 0 && queued >= 0)
       tray.summary = L"运行中 " + std::to_wstring(running) + L" · 排队 " + std::to_wstring(queued);
     if (result.action == refresh) tray.mcp = mcp;
   }
   if (result.action == refresh) {
     tray.generation = generation;
+    tray.canOpen = state == "ready";
     tray.canStop = state == "ready" || state == "failed" || state == "draining" || state == "stopping";
   }
   return state;
@@ -471,13 +526,38 @@ void complete(HWND window, Tray& tray, const Completion& result) {
     DestroyWindow(window);
     return;
   }
-  if (state == "desktop-closed") tray.status = L"桌面已关闭";
+  using notification::Mark;
+  tray.mark = Mark::warning;
+  if (result.action == refresh) {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    wchar_t stamp[16]{};
+    StringCchPrintfW(stamp, ARRAYSIZE(stamp), L"%02u:%02u:%02u", now.wHour, now.wMinute, now.wSecond);
+    tray.checked = stamp;
+    tray.checkedAt = GetTickCount64();
+  }
+  if (state == "absent" || state == "stopped" || state == "desktop-closed") tray.mark = Mark::idle;
+  if (state == "starting" || state == "pending-start" || state == "draining" || state == "stopping" ||
+      state == "pending-stop" || state == "temporary" || state == "opening" || state == "opening-web")
+    tray.mark = Mark::active;
+  if (state == "desktop-closed") {
+    if (tray.activeTasks) tray.mark = Mark::active;
+    tray.status = L"桌面已关闭";
+  }
   else if (state == "window-cancelled") tray.status = L"已取消关闭";
   else if (state == "window-busy") tray.status = L"窗口未关闭，已保留后台";
   else if (state == "no-web") tray.status = L"Web 工作台不可用";
   else if (state == "opening-web") tray.status = L"已请求打开浏览器";
-  else if (state == "ready") tray.status = L"宿主可用";
-  else if (state == "absent") tray.status = L"没有已登记的宿主";
+  else if (state == "ready") {
+    if (result.action != refresh) {
+      tray.mark = Mark::active;
+      tray.status = L"正在核实后台状态";
+    } else if (tray.summary.empty()) tray.status = L"后台可用 · 任务状态未知";
+    else {
+      tray.mark = tray.activeTasks || tray.mcp == -3 ? Mark::active : Mark::idle;
+      tray.status = tray.activeTasks ? L"正在处理任务" : L"后台空闲";
+    }
+  } else if (state == "absent") tray.status = L"无常驻后台";
   else if (state == "starting" || state == "pending-start") tray.status = L"启动中或尚未确认";
   else if (state == "start-failed") tray.status = L"宿主启动失败；可从终端查看错误";
   else if (state == "draining" || state == "stopping" || state == "pending-stop") tray.status = L"停止中或尚未确认";
@@ -485,6 +565,7 @@ void complete(HWND window, Tray& tray, const Completion& result) {
   else if (state == "failed") tray.status = L"宿主报告故障";
   else if (state == "stopped") tray.status = L"原宿主已退出";
   else if (state == "stopped-unconfirmed") tray.status = L"原宿主已退出，清理结果未知";
+  else if (state == "retired") tray.status = L"原后台已退出，可重新启动";
   else if (state == "temporary") tray.status = L"检测到临时命令登记，可尝试启动";
   else if (state == "changed") tray.status = L"宿主已变更，请刷新状态";
   else if (state == "mcp-failed") tray.status = L"未确认 HTTP MCP 已切换，请刷新状态";
@@ -505,7 +586,7 @@ void quitTray(HWND window, Tray& tray) {
   } else if (!tray.busy) DestroyWindow(window);
 }
 
-void showMenu(HWND window, Tray& tray) {
+void showMenu(HWND window, Tray& tray, WPARAM position) {
   if (tray.inMenu) return;
   auto menu = CreatePopupMenu();
   if (!menu) return;
@@ -513,24 +594,29 @@ void showMenu(HWND window, Tray& tray) {
   const auto displayed = tray.generation;
   const UINT enabled = tray.busy ? MF_GRAYED : MF_ENABLED;
   const auto view = preferred(tray);
-  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.busy ? L"正在处理…" : tray.status);
+  std::wstring title = tray.busy ? (tray.refreshing ? L"正在刷新…" : L"正在处理…") : tray.status;
+  if (!tray.busy && !tray.checked.empty()) title += L"  " + tray.checked;
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.c_str());
   if (!tray.summary.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.summary.c_str());
-  AppendMenuW(menu, MF_STRING | enabled, refresh, L"刷新宿主状态");
-  AppendMenuW(menu, MF_STRING | enabled, start, L"启动宿主");
+  AppendMenuW(menu, MF_STRING | enabled, refresh, L"刷新状态");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   if (view != refresh) {
-    AppendMenuW(menu, MF_STRING | enabled, view, L"打开工作台");
-    AppendMenuW(menu, MF_STRING | enabled, preferred(tray, true), L"打开设置");
+    const UINT open = tray.canOpen ? enabled : MF_GRAYED;
+    AppendMenuW(menu, MF_STRING | open, view, L"打开工作台");
+    AppendMenuW(menu, MF_STRING | open, preferred(tray, true), L"打开设置");
     if (hasDesktop(tray) && tray.webInstalled)
-      AppendMenuW(menu, MF_STRING | enabled, view == web ? workbench : web,
+      AppendMenuW(menu, MF_STRING | open, view == web ? workbench : web,
                   view == web ? L"用桌面打开" : L"用浏览器打开");
-  } else AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"未找到可用的工作台");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  }
+  if (tray.canStart) AppendMenuW(menu, MF_STRING | enabled, start, L"启动后台");
   const auto action = tray.mcp == 1 ? mcpOff : mcpOn;
-  const wchar_t* label = tray.mcp == 1 ? L"关闭 HTTP MCP" : tray.mcp == 0 ? L"开启 HTTP MCP" :
-                         tray.mcp == -3 ? L"HTTP MCP 正在切换…" : L"HTTP MCP 不可用";
-  AppendMenuW(menu, MF_STRING | (mcpCommand(tray, action) ? enabled : MF_GRAYED), action, label);
-  AppendMenuW(menu, MF_STRING | (tray.canStop ? enabled : MF_GRAYED), stop, L"停止宿主…");
+  if (tray.canStop && tray.mcp != -2) {
+    const auto label = tray.mcp == 1 ? L"关闭 HTTP MCP" : tray.mcp == 0 ? L"开启 HTTP MCP" :
+                       tray.mcp == -3 ? L"HTTP MCP 正在切换…" : L"HTTP MCP 状态未知";
+    AppendMenuW(menu, MF_STRING | (mcpCommand(tray, action) ? enabled : MF_GRAYED), action, label);
+  }
+  if (tray.canStop) AppendMenuW(menu, MF_STRING | enabled, stop, L"停止后台…");
   const auto startup = CreatePopupMenu();
   auto option = [&](HMENU target, Menu id, const wchar_t* title, bool checked) {
     AppendMenuW(target, MF_STRING | (checked ? MF_CHECKED : MF_UNCHECKED), id, title);
@@ -557,11 +643,17 @@ void showMenu(HWND window, Tray& tray) {
     AppendMenuW(menu, MF_POPUP | enabled, reinterpret_cast<UINT_PTR>(windows), L"窗口与退出");
   }
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING | (tray.refreshing ? MF_ENABLED : enabled), quit, L"退出托盘（后台继续运行）");
+  AppendMenuW(menu, MF_STRING | (tray.refreshing ? MF_ENABLED : enabled), quit, tray.owner ? L"退出托盘（保留后台）" : L"退出托盘");
   AppendMenuW(menu, MF_STRING | (tray.canStop || tray.absent || tray.quitDesktopOnly ? enabled : MF_GRAYED),
               exitAll, tray.quitDesktopOnly ? L"仅退出桌面…" : L"退出 ivoraige…");
-  POINT cursor{};
-  GetCursorPos(&cursor);
+  POINT cursor{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+  if (!position || (cursor.x == -1 && cursor.y == -1)) {
+    RECT area{};
+    if (notification::bounds(window, area)) cursor = {(area.left + area.right) / 2, area.top};
+    else GetCursorPos(&cursor);
+  }
+  // Position the owner before the native menu computes its text metrics.
+  SetWindowPos(window, nullptr, cursor.x, cursor.y, 1, 1, SWP_NOACTIVATE | SWP_NOZORDER);
   SetForegroundWindow(window);
   const auto selected = static_cast<UINT>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                                                        cursor.x, cursor.y, 0, window, nullptr));
@@ -592,7 +684,16 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
   }
   if (message == preferencesMessage) return preferences(*tray, wp, lp);
   switch (message) {
+    case WM_DPICHANGED: case WM_SETTINGCHANGE: case WM_THEMECHANGED: case WM_DISPLAYCHANGE:
+      SetTimer(window, iconLayout, 200, nullptr);
+      return 0;
     case WM_TIMER:
+      if (wp == iconLayout) {
+        KillTimer(window, iconLayout);
+        updateIcon(window, *tray);
+        return 0;
+      }
+
       if (wp == iconRetry) { installIcon(window, *tray); return 0; }
       if (wp == refreshHint && tray->dirty) {
         if (!tray->busy && !tray->inMenu) begin(window, *tray, refresh);
@@ -600,8 +701,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
       }
       break;
     case trayMessage:
+      if (LOWORD(lp) == NIN_POPUPOPEN && !tray->busy && !tray->inMenu &&
+          GetTickCount64() - tray->checkedAt > 5000) begin(window, *tray, refresh);
       if (LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == NIN_SELECT || LOWORD(lp) == NIN_KEYSELECT ||
-          LOWORD(lp) == WM_RBUTTONUP) showMenu(window, *tray);
+          LOWORD(lp) == WM_RBUTTONUP) showMenu(window, *tray, wp);
       return 0;
     case actionDone: {
       std::optional<Completion> result;
@@ -618,6 +721,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     case WM_DESTROY: {
       signalWindow(*tray, L"reveal");
       KillTimer(window, iconRetry);
+      KillTimer(window, iconLayout);
       KillTimer(window, refreshHint);
       auto icon = iconData(window, *tray);
       if (tray->icon) Shell_NotifyIconW(NIM_DELETE, &icon);
@@ -631,6 +735,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   using namespace ivoraige::tray;
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   int count = 0;
   auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!argv) return 1;
@@ -718,6 +823,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const auto changedName = L"Local\\ivoraige-tray-changed-" + key;
   Handle changed(CreateEventW(nullptr, FALSE, FALSE, changedName.c_str()));
   tray.changed = changed.value;
+  notification::GraphicsRuntime graphics;
+  if (!graphics.token) return 1;
+  notification::Icon artwork;
+  tray.artwork = &artwork;
   tray.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
   const auto className = L"ivoraige.Tray";
   WNDCLASSW windowClass{};
@@ -754,7 +863,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         tray.owner.reset();
         tray.generation.clear();
         tray.summary.clear();
-        tray.canStop = false;
+        tray.canStop = tray.canOpen = tray.canStart = false;
+        tray.mark = notification::Mark::active;
         tray.mcp = -1;
         tray.status = L"原进程已结束，正在核实宿主状态";
         updateIcon(window, tray);

@@ -16,7 +16,7 @@ const hash = async file => createHash('sha256').update(await readFile(file)).dig
 if (process.platform === 'win32') {
   const other = await mkdtemp(join(tmpdir(), 'ivoraige build 0.1.x-'))
   try {
-    for (const name of ['scripts/build-windows-host.mjs', 'src/host-artifacts.mjs', 'native/windows', 'tray/main.cpp'])
+    for (const name of ['scripts/build-windows-host.mjs', 'src/host-artifacts.mjs', 'native/windows', 'tray/main.cpp', 'tray/icon.h'])
       await cp(join(root, name), join(other, name), { recursive: true })
     await mkdir(join(other, cache), { recursive: true })
     for (const name of await readdir(join(root, cache))) {

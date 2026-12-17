@@ -94,29 +94,48 @@ for the tested scope. Ship only the matching tray executable with an installatio
 that supports the direct summary. Existing owners without the extension can be
 controlled through their matching CLI.
 
-## Interactive Windows acceptance still needed
+## Reading the Windows tray
 
-1. In a fresh isolated data directory, start only the tray. Check there is no
-   WebView/desktop window, select Refresh, and check the Owner is reported absent.
-2. Select Start; check the status reaches ready and the matching Owner generation
-   from `node src/cli.mjs host state --store "<dir>\store.sqlite" --json`.
-   Confirm no window was opened. Restart Explorer and check the icon returns.
-3. Check Workbench and Settings are disabled without a desktop executable. With
-   one configured, click each and verify the actual desktop windows share the
-   selected Owner. Close them; the tray and Owner should still be available.
-4. Enable HTTP MCP and check Settings reflects the change. Disable the entry
-   and confirm the workbench and owner are still available.
-5. Select Stop, cancel once, and confirm no effect. Before a separate Stop request,
-   replace the Owner and verify a stale generation cannot stop the replacement.
-   Verify a valid stop separately; blocked and unconfirmed are not reported as
-   released. Select Quit tray and verify the Owner is unaffected.
+Hover or open the menu to check the most recent observation time. When Windows
+sends a popup notification and the observation is over five seconds old, the
+tray requests a new summary. **刷新状态** requests one explicitly. Counts refer
+to the selected data directory. A missing count stays unknown. The tray never
+asks for the task list or displays document names.
 
-### Same-window acceptance for the later minimize-to-tray integration
+| Observation | Icon and actions |
+| --- | --- |
+| No owner | Plain mark. **启动后台** starts without a view. Workbench and Settings appear only with a suitable installation. |
+| Temporary CLI registration | Clock. Explicit Start lets the writer lock decide. No owner counts, Stop or HTTP MCP switch. |
+| Previous owner confirmed dead, registration still present | Red diamond. Explicit Start or opening an installed view rechecks the registration and uses the normal launcher. Stop and HTTP MCP remain unavailable. |
+| Ready | Plain when idle, clock when queued, running or changing services. The HTTP MCP switch targets the observed generation. Unavailable entries are omitted. |
+| Starting or shutting down | Clock. Wait for the transition or refresh. |
+| Unverified or failed | Red diamond. Refresh to check. Owner controls require an authenticated generation. |
 
-- Settings-only cold start must not open a workbench. With a main window open, open Settings from its sidebar, leave an edited draft unsaved, then click the tray Settings entry twice. Check that it focuses the same native window and retains the draft, rather than opening another settings window.
-- On a workbench task detail route, opt into minimize to tray and use the tray Workbench entry twice. Check the same native window, route, task ID and Owner generation, with no second window. With no compatible tray, standard system minimize must still work.
-- Neither existing-window check is established by the first slice: its tray bridge acknowledges launching a process, not reusing or focusing an existing native window. Verify these cases interactively after implementing reuse; the current difference is source evidence, not a click-through result.
+Recovery requires a signalled process handle from this tray's authenticated
+observation, the same registration and publication, and a missing pipe.
+A timeout, a busy pipe or a cold `--probe-status` cannot establish death.
+Refresh never starts an owner. The source-tree action test also exercises
+these cases without creating a notification icon or activating a window.
 
-The preview does not ship an installer, auto-start, arbitrary service controls,
-or a desktop minimize/restore hook. The desktop uses standard system minimize
-unless a separate, explicit integration is added. The tray never kills a process.
+**退出托盘** leaves the owner running. **停止后台** asks for confirmation.
+The startup submenu and exit choices follow the same preferences as Settings.
+
+## Interactive status check
+
+Build the test driver as above. In a private interactive session run from the
+repository root, with the built Web assets for the view-enabled cases.
+
+```bat
+node scripts/build-windows-probe.mjs
+node test/native/tray-status-windows.mjs
+dist\tray\driver.exe samples dist\tray\samples.png
+```
+
+The test first checks a separate layout without UI assets, including a Job
+Object count across a refresh. It removes its own test icon and sends
+`TaskbarCreated` twice to the fixture window. It then checks task changes,
+HTTP MCP and a temporary registration. To capture the actual popup at selected
+screen coordinates, append space-separated `x,y` pairs to the Node command.
+The sample sheet uses the production renderer offscreen. See the
+[Windows evidence and remaining checks](../docs/plan/0.1.x/evidence/tray-status-0.1.x.md)
+for actual capture sizes, Explorer recovery scope and other platforms.

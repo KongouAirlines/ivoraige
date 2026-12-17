@@ -399,7 +399,15 @@ inline std::string project(const std::string& bytes, const Registration& selecte
 
 using Process = std::shared_ptr<void>;
 
-inline std::string query(const std::wstring& dataDir, const Deadline& deadline, Process* observed) {
+// Only the tray that authenticated this exact publication can witness its
+// owner's death. A missing pipe, timeout or PID alone proves nothing.
+struct Witness {
+  Process process;
+  std::string registration, publication;
+};
+
+inline std::string query(const std::wstring& dataDir, const Deadline& deadline, Witness& observed,
+                         const Witness* previous) {
   const auto dir = directory();
   const auto store = storeAt(dataDir);
   try { win::privateFileOperation("assertDirectory", dir); }
@@ -436,8 +444,30 @@ inline std::string query(const std::wstring& dataDir, const Deadline& deadline, 
   if (!secret.empty() && secret.back() == '\n') secret.pop_back();
   require(secret.size() == 43 && secret.find_first_not_of(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos);
+  const auto confirm = [&] {
+    // A delayed reply from a retired generation must not replace a newer one.
+    win::privateFileOperation("assertDirectory", dir);
+    require(readPrivate(prefix + L".json", 4096) == publication);
+    const auto next = storeAt(dataDir);
+    require(next.path == store.path && next.dev == store.dev && next.ino == store.ino &&
+            next.birthtimeNs == store.birthtimeNs);
+    const auto current = readPrivate(registryFile, registryLimit).value();
+    if (current != *registry) {
+      const auto binding = findStore(current, next);
+      require(binding.domain == selected.domain && binding.registration == selected.registration);
+    }
+  };
   DWORD pid{};
-  auto channel = connect(address, pid, deadline);
+  Handle channel;
+  try { channel = connect(address, pid, deadline); }
+  catch (const std::system_error& e) {
+    if (e.code().value() != ERROR_FILE_NOT_FOUND || !previous || !previous->process ||
+        previous->registration != selected.registration || previous->publication != *publication ||
+        WaitForSingleObject(previous->process.get(), 0) != WAIT_OBJECT_0) throw;
+    checkIntents(dir, store, deadline);
+    confirm();
+    return "retired " + generation;
+  }
   // Pin the same-user process before sending the challenge. A PID alone
   // could be reused after the response. This handle grants no control.
   Process process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid), pipe::Close{});
@@ -449,28 +479,18 @@ inline std::string query(const std::wstring& dataDir, const Deadline& deadline, 
     "\",\"registrationId\":\"" + selected.registration + "\"},\"capability\":\"" + secret + "\"}\n";
   const auto response = exchange(channel.get(), request, deadline);
   const auto output = project(response, selected, generation, nonce, pid);
-  // A delayed reply from a retired generation must not replace a newer one.
-  win::privateFileOperation("assertDirectory", dir);
-  require(readPrivate(prefix + L".json", 4096) == publication);
-  const auto next = storeAt(dataDir);
-  require(next.path == store.path && next.dev == store.dev && next.ino == store.ino &&
-          next.birthtimeNs == store.birthtimeNs);
-  const auto current = readPrivate(registryFile, registryLimit).value();
-  if (current != *registry) {
-    const auto binding = findStore(current, next);
-    require(binding.domain == selected.domain && binding.registration == selected.registration);
-  }
+  confirm();
   require(WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT);
-  if (observed) *observed = std::move(process);
+  observed = {std::move(process), selected.registration, *publication};
   return output;
 }
 
 inline std::string observe(const std::wstring& dataDir, HANDLE cancelled = nullptr,
-                           Process* observed = nullptr) noexcept {
+                           Witness* observed = nullptr, const Witness* previous = nullptr) noexcept {
   try {
     Deadline deadline{cancelled};
-    Process pin;
-    auto status = query(dataDir, deadline, &pin);
+    Witness pin;
+    auto status = query(dataDir, deadline, pin, previous);
     deadline.remaining();
     if (observed) *observed = std::move(pin);
     return status;

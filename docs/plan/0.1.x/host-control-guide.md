@@ -25,11 +25,11 @@ ivoraige desktop --binary "C:\Apps\ivoraige-desktop.exe" --settings --data-dir "
 
 For a local npm install use `node_modules\.bin\ivoraige.cmd` from the installation folder. For the portable ZIP use its `ivoraige.cmd`. Put the entry name first. Omit `--settings` for the workbench. The desktop needs WebView2 and the matching Web assets. Add `--desktop-binary "C:\Apps\ivoraige-desktop.exe"` to the tray command to use the desktop for Workbench and Settings. A successful tray launch means the process started. Check its icon before relying on it.
 
-The plain CLI tray command observes the owner without creating a store. Add `--launch` for graphical startup with the saved preferences. The source launcher `node scripts/tray.mjs` defaults to graphical startup. The default is desktop with a matching executable and Web assets, then Web alone, then the tray. Override the view once with `--desktop`, `--web` or `--tray-only`. Tray-only graphical startup starts or reuses the owner unless disabled. Use `--tray-only --no-host` to avoid starting it or `--tray-only --host` to request it. Both workbenches need an owner. With no UI, the menu reports the missing workbench and offers host actions without downloading anything.
+The plain CLI tray command observes the owner without creating a store. Add `--launch` for graphical startup with the saved preferences. The source launcher `node scripts/tray.mjs` defaults to graphical startup. The default is desktop with a matching executable and Web assets, then Web alone, then the tray. Override the view once with `--desktop`, `--web` or `--tray-only`. Tray-only graphical startup starts or reuses the owner unless disabled. Use `--tray-only --no-host` to avoid starting it or `--tray-only --host` to request it. Both workbenches need an owner. With no UI, the menu omits Workbench and Settings. You can still inspect status or explicitly start the owner.
 
 In **Settings → General** or the tray menu choose the startup view and, for desktop, whether to start minimized. The Windows sign-in shortcut is off by default. Windows can disable a registered shortcut. Remove it before moving the launchers. One-time flags never change the shortcut. The tray owns these preferences for the current user and data directory. Refocus Settings to read changes. Opening Settings uses a separate native view with the desktop, or the settings route in a paired browser tab with Web.
 
-To start a background owner without a view, use **启动宿主**. **开启 HTTP MCP** and **关闭 HTTP MCP** change only that entry for the selected owner. The menu is disabled when the owner, plugin or state cannot be verified or the entry is changing. Refresh to check an uncertain result. A change does not grant client credentials, enable remote access or persist a new startup preference.
+To start a background owner without a view, use **启动后台**. **开启 HTTP MCP** and **关闭 HTTP MCP** change only that entry for the selected owner. The tray omits unavailable entries and disables the switch while its state is unknown or changing. Refresh to check an uncertain result. A change does not grant client credentials, enable remote access or persist a new startup preference.
 
 ## Windows desktop preview
 
@@ -99,10 +99,16 @@ CLI relative file paths are read relative to the caller's working directory. The
 
 ### Windows 独立托盘预览
 
-托盘是单独的 Win32 可执行文件，不链接 Tauri，也不创建 WebView。匹配版本的托盘预览可执行文件放入源码项目的 `dist/tray` 后，运行 `node scripts/tray.mjs --data-dir <数据目录>`。只有需要由托盘开窗时，才额外传 `--desktop-binary dist/native/ivoraige-desktop.exe`。该可执行文件仍由同一源码项目的桌面启动器调用。未安装桌面时，托盘仍可查看状态、启停同一数据域的宿主和退出自身；不安静回退到未知安装位置的桌面进程。设置直接以独立窗启动。
+托盘是单独的 Win32 可执行文件，不链接 Tauri，也不创建 WebView。匹配版本的托盘预览可执行文件放入源码项目的 `dist/tray` 后，用 `node scripts/tray.mjs --tray-only --no-host --data-dir <数据目录>` 只显示图标。省略这两个选项会按启动偏好打开相应入口。传 `--desktop-binary dist/native/ivoraige-desktop.exe` 可指定匹配的桌面端。仅有 Web 资源时可使用浏览器。两者都没有时，菜单省略工作台和设置，仍可查看状态、启停同一数据域的后台和退出托盘。
 
-托盘的状态查询直接使用本机管道。登录后仅有托盘时，刷新不会创建数据目录、启动 Node、后台或工作台。启动器本身和明确的启动、停止、打开窗口或切换 HTTP MCP 操作仍可使用 Node。状态变化事件只提示重新鉴权，宿主进程消失也只触发重新核实。找到临时命令登记时，可明确选择启动，由写入锁裁决。状态未知时先检查访问权限、数据目录和版本，勿删除锁文件。托盘无权根据摘要判定更新安全。
+托盘的状态查询直接使用本机管道。登录后仅有托盘时，刷新不会创建数据目录、启动 Node、后台或工作台。启动器本身和明确的启动、停止、打开窗口或切换 HTTP MCP 操作仍可使用 Node。状态变化事件只提示重新鉴权，宿主进程消失也只触发重新核实。找到临时命令登记时，可明确选择启动，由写入锁裁决。托盘无权根据摘要判定更新安全。
+
+如果托盘显示「原后台已退出，可重新启动」，可点「启动后台」或打开已安装的工作台。托盘会再次核对旧登记，启动器仍须取得写锁或连接当前后台。旧登记不能用来停止后台、切换 HTTP MCP 或确认退出完成。仅刷新不会启动任何入口。
+
+如果托盘没有见过原后台，或后台仍存活但不响应，菜单会保留「无法确认宿主状态」。请先刷新，再检查访问权限、数据目录和版本。需要恢复时可用同一数据目录显式启动正常入口，勿删除锁文件。
 
 已安装 Windows x64 核心包时可按[选装入口](#optional-windows-entries)运行。选择「开启 HTTP MCP」或「关闭 HTTP MCP」只改变当前宿主的接口状态。未启动、未安装插件、正在切换或无法核实时菜单不可用。回执丢失后先刷新，不会自动重复执行。客户端仍须单独鉴权。
 
-托盘的「退出托盘」不停止宿主；「停止宿主」会先提示影响，核对当前 generation 并等待安全退出结果。Windows 的系统最小化仍按系统行为；此切片不把主窗隐藏到托盘，也不声称已实现跨进程聚焦或其他平台托盘。原生图标注册/注销与人工菜单、Explorer 重启及资源测量分别验收。
+无角标时，悬停可区分「无常驻后台」和「后台空闲」。蓝色时钟表示任务或操作进行中，红色菱形提示异常或状态无法确认。提示显示最近核对时间，有可信摘要时显示运行中与排队数量、HTTP MCP 状态，不显示文档名。需要立即核对时可点「刷新状态」。
+
+「退出托盘」保留后台。「停止后台」会先提示影响，核对当前 generation 并等待安全退出结果。最小化、关窗和退出按已选偏好执行。见[通知区、跨屏菜单和关窗续跑实测](evidence/tray-status-0.1.x.md)。
