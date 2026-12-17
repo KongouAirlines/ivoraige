@@ -9,6 +9,7 @@
 | 产品与契约 | [requirements 导航](../../requirements/README.md)：[UI](../../requirements/0.1.x/ui.md)、[工作流](../../requirements/0.1.x/workflows.md)、[组合契约](../../requirements/0.1.x/contracts.md) | 目标体验、领域模型和模块／适配器接口如何定义 |
 | 版本范围 | [releases](releases.md) | 各候选版本包含哪些工作包、哪些后置；版本范围仅在此处唯一维护 |
 | 执行与验证 | [work-packages](work-packages.md) → 目标包详情 → [验证 ID](validation.md)；[任务提示词](prompts.md) | 当前未完项、前置依赖、已合入实施证据与验收标准 |
+| 首次启动 | [从「你好」到第一次文本翻译](first-run.md) | 语言球面、启动偏好、交互式介绍、默认服务选择与首页清单的设计和验收场景 |
 | 即时翻译预览 | [预览方案](local-translation-preview.md) | 近期复用已配置模型的调用与保护边界；远期内置引擎候选另见独立研究，不构成当前实现承诺 |
 | 来源与专项 | [领域覆盖与重评](domains.md)、[输入决策](inputs-decisions.md)、[专项资料](#专项与历史参考) | 各领域由哪个工作包承接、何时触发重评，以及具体边界的决策依据 |
 
