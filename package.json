@@ -14,6 +14,7 @@
   "files": [
     "src/",
     "dist/dsh.mjs",
+    "dist/host/win32-x64/ivoraige.node",
     "dist/web/",
     "dist/DSH-LICENSE.txt",
     "dist/THIRD_PARTY_LICENSES.txt",
@@ -43,14 +44,14 @@
     "desktop": "node scripts/desktop.mjs",
     "build:distribution": "npm run build && node scripts/build-distribution.mjs",
     "setup:dsh": "node scripts/setup-dsh.mjs",
-    "build": "node scripts/build.mjs && node scripts/build-web.mjs",
-    "test": "npm run build && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/*.test.mjs",
+    "build": "node scripts/build-windows-host.mjs && node scripts/build.mjs && node scripts/build-web.mjs",
+    "test": "npm run build && node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/*.test.mjs",
     "pack:npm": "npm run build && node scripts/pack-npm.mjs",
     "smoke:package": "node scripts/smoke-package.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "followups": "node scripts/followups.mjs",
     "check:ui": "npm run build && node --import ./test/fixtures/host-test-env.mjs --test test/ui-style.test.mjs test/direct-project-navigation-ui.test.mjs test/workbench-efficiency-ui.test.mjs test/workbench-locale.test.mjs test/pdf-coverage-ui.test.mjs",
-    "test:ci": "node --test --test-timeout=120000 test/*.test.mjs"
+    "test:ci": "node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=120000 test/*.test.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.87.1",

@@ -25,6 +25,9 @@ concurrency:
 jobs:
   webview2-welcome:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: cmd
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

@@ -58,7 +58,7 @@
 
 按 Ctrl+C 停止服务后，用相同的 `--store` 路径再次启动，文档、修订、任务及模型设置会读回。服务运行时，其他 CLI 操作用相同的 `--store` 附加到 owner；可选的 `--url` 只核对该 owner 的 HTTP origin，例如：
 
-```powershell
+```sh
 node src/cli.mjs --store ./evaluation/runs/workbench-0.1.0/store.sqlite documents --json
 node src/cli.mjs --store ./evaluation/runs/workbench-0.1.0/store.sqlite tasks --json
 ```

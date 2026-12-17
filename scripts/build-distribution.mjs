@@ -37,7 +37,7 @@ const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
 const cleanHome = join(probe, 'profile')
 await mkdir(cleanHome, { recursive: true })
 const cleanPath = [join(systemRoot, 'System32')].join(';')
-const npmCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+const npmCli = process.env.npm_execpath || join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
 
 function run(command, args, { cwd = root, env = process.env } = {}) {
   const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', windowsHide: true })
@@ -69,6 +69,9 @@ try {
   for (const name of ['dsh.mjs', 'DSH-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt']) {
     await copyFile(join(root, 'dist', name), join(distDir, name))
   }
+  const addon = 'host/win32-x64/ivoraige.node'
+  await mkdir(dirname(join(distDir, addon)), { recursive: true })
+  await copyFile(join(root, 'dist', addon), join(distDir, addon))
   await cp(join(root, 'dist', 'web'), join(distDir, 'web'), { recursive: true })
   const source = await copyUserDocs(root, appDir)
 
@@ -136,6 +139,7 @@ try {
     platform: 'win32',
     arch: 'x64',
     format: 'portable-folder-zip',
+    nativeHostSha256: await digest(join(distDir, addon)),
     runtime: `Node.js ${process.versions.node} bundled as runtime/node.exe; official upstream license at runtime/NODE-LICENSE.txt`,
     nodeVersion,
     nodeSha256: await digest(runtime),

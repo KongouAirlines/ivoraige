@@ -61,7 +61,7 @@ W02 项目基础为 WebUI 增加持久项目和项目内后台导入。文档在
 
 默认使用 Node.js **26.13.0**（`.node-version`）和 npm。Node 24 仅保留兼容，支持范围仍为 `>=24.22.1 <25 || >=26.12.1 <27`。源码运行可使用这两个受支持主版本内更新的稳定补丁版；Node 25 和未来主版本暂不在支持范围内。CI 仅在 Linux、macOS 和 Windows 上验证 Node.js 26.13.0；Node 24 仍在支持范围内，但不再单独运行 CI。DSH bundle 的构建目标为 Node 26；Windows 便携包要求固定的官方 Node.js 26.13.0 可执行文件和对应许可。
 
-Windows owner IPC 还需要内置 Windows PowerShell 5.1 与 .NET Framework，并允许 FullLanguage 与 `Add-Type`。内置命令不改变执行策略，仍受组织应用控制约束。无法核验原生命名管道权限或连接方身份时拒绝连接；详见[owner 控制指南](docs/plan/0.1.x/host-control-guide.md)。
+Windows x64 源码构建需要 MSVC C++ x64 工具和 Windows SDK。构建产出 Node-API v8 宿主模块 `dist/host/win32-x64/ivoraige.node`。面向 Windows 的 npm 包和便携 ZIP 自带该模块，安装和宿主通信无需 PowerShell 5.1、PowerShell 7 或现场编译。详见[开发指南](docs/plan/0.1.0/development-guide.md)与[宿主控制指南](docs/plan/0.1.x/host-control-guide.md)。
 
 1. 创建项目，导入 TXT 或 Markdown 文件。
 2. 选择目标语言与翻译服务，点「翻译全文」。也可以自己填写译文。

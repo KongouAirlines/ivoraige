@@ -156,6 +156,32 @@ test('chunk sender waits for each slow write before queuing the next broker fram
   socket.destroy()
 })
 
+test('single-frame delivery does not return a business slot while the client has stopped reading', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let slots = 0, writes = 0, complete
+  const socket = new Duplex({ read() {}, write(chunk, encoding, callback) {
+    assert.ok(chunk.length > 65536 && chunk.length < 1024 * 1024)
+    writes++
+    complete = callback
+  } })
+  const pending = dispatchHostAction(socket, request, { ...context,
+    acquireBusiness() { slots++; return () => { slots-- } },
+    handleBusiness: () => ({ blob: 'x'.repeat(512 * 1024) }),
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(29_999)
+  assert.equal(slots, 1)
+  assert.equal(socket.destroyed, false)
+  t.mock.timers.tick(1)
+  await pending
+  assert.equal(slots, 0)
+  assert.equal(socket.destroyed, true)
+  complete()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(writes, 1)
+  assert.equal(slots, 0)
+})
+
 test('stalled chunk delivery expires once, frees its business slot, and never reruns the handler', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   for (const action of ['business', 'mcp.read']) {

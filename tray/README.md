@@ -8,12 +8,12 @@ selected local Owner. Starting that Owner is explicit and opens no UI.
 
 ## Source build and launch
 
-On Windows, use the x64 Native Tools Command Prompt for Visual Studio (C++ tools
-and Windows SDK). From the repository root:
+On Windows x64, install Visual Studio C++ tools and the Windows SDK. Run the
+following commands from the repository root after preparing dependencies and DSH.
 
 ```bat
-if not exist dist\tray mkdir dist\tray
-cl.exe /nologo /std:c++17 /utf-8 /EHsc /MT /W4 /DUNICODE /D_UNICODE tray\main.cpp /Fo:dist\tray\main.obj /link /SUBSYSTEM:WINDOWS /OUT:dist\tray\ivoraige-tray.exe Shell32.lib User32.lib
+npm run build
+node scripts/build-windows-host.mjs --tray
 node --test tray/bridge.test.mjs
 node scripts/tray.mjs --data-dir "%TEMP%\ivoraige-tray-owner"
 ```

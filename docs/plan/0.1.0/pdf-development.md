@@ -12,7 +12,7 @@
   - **下划线策略（`ascii-alnum-base-v1`）**：使用邻近同字体、字号、名义基线的 ASCII 字母或数字墨迹范围，仅调整临时分行范围，不移动字形。
   - **布局策略（`fit-box-v1`）**：保留预试排框和比例，复用前重新检查当前原框、比例及可用空间，再执行正常 fit 检查。旧 Python monkeypatch 不再用于此运行时。
 - **旧绑定兼容性**：旧 `0.6.4`、`0.7.1+ivoraige.1` 与 `.2` 绑定仍可读取，但不能由新 renderer 回放译文 PDF；需重新导入并人工核对接受修订，不能通过修改版本字段冒充兼容。Windows 组件必须重新构建，`--reuse-pyinstaller-build` 会拒绝复用旧可执行文件。构建和回归证据见[原生集成记录](../0.1.x/evidence/babeldoc-native-fit-0.1.x.md)（早期 Python 实验保留为历史证据，不算原生验收）。
-- **构建解释器一致性**：组件构建脚本的 `--python` 必须与启动该脚本的解释器路径一致，确保版本检查、依赖与许可收集、PyInstaller 执行使用同一环境（不一致时会在加载构建依赖或清理输出前拒绝）。PowerShell 构建入口已按此方式调用；手动运行时应使用目标环境的 Python 启动脚本并将同一路径传给 `--python`，切勿通过解析符号链接将虚拟环境解释器替换为底层系统 Python。
+- **构建解释器一致性**：组件构建脚本的 `--python` 必须与启动该脚本的解释器路径一致，确保版本检查、依赖与许可收集、PyInstaller 执行使用同一环境（不一致时会在加载构建依赖或清理输出前拒绝）。Node 构建入口会传入同一解释器路径。手动运行时使用目标环境的 Python 启动脚本，并将同一路径传给 `--python`。保留虚拟环境解释器路径。
 
 ### 语言与导出前置校验契约
 
@@ -23,22 +23,22 @@
 
 本节适用于 **Windows x64 开发环境**。当前仓库尚未提供并验证 Linux/macOS 对应的 PDF 准备脚本或发行流程；三平台 Node 内核支持不代表三平台 PDF 组件均已验证。
 
-需要 Node.js `>=24.22.1 <25 || >=26.12.1 <27`（源码运行可使用这两个受支持主版本内更新的稳定补丁版）、[uv](https://docs.astral.sh/uv/) 和 PowerShell。先按 [0.7.1 源码构建与迁移指南](../0.1.x/babeldoc-0.7.1.md)准备派生 wheel（官方原样 wheel 不支持本 sidecar 的位置桥；Windows/macOS 派生成包尚未验收），然后在仓库根目录执行：
+需要 Node.js `>=24.22.1 <25 || >=26.12.1 <27`（源码运行可使用这两个受支持主版本内更新的稳定补丁版）和 [uv](https://docs.astral.sh/uv/)。先按 [0.7.1 源码构建与迁移指南](../0.1.x/babeldoc-0.7.1.md)准备派生 wheel（官方原样 wheel 不支持本 sidecar 的位置桥；Windows/macOS 派生成包尚未验收），然后在仓库根目录执行。
 
-```powershell
+```cmd
 npm ci
 npm run setup:dsh
 npm run build
-./scripts/setup-pdf.ps1
+node scripts/setup-pdf.mjs
 ```
 
-- **环境初始化与缓存预热**：`setup-pdf.ps1` 使用 `uv` 建立已忽略的 `evaluation/runs/pdf-runtime/.venv`，安装 `sidecars/babeldoc/requirements.lock` 锁定的 Python 3.13、`BabelDOC 0.7.1+ivoraige.3` 和 `PyMuPDF 1.26.7` 依赖，并运行 BabelDOC `--warmup` 下载／校验所需字体、CMap、tiktoken 与布局模型到用户默认的 `~/.cache/babeldoc`。首次 warmup 需要联网且耗时较长；日常导入和导出不会自动安装或下载。再次运行脚本会复用环境和缓存；`./scripts/setup-pdf.ps1 -CheckOnly` 仅检查版本及必需资产。若组件缺失，PDF 任务报告 `COMPONENT_MISSING`，TXT／Markdown 仍可正常使用。
+- **环境初始化与缓存预热**：`setup-pdf.mjs` 使用 `uv` 建立已忽略的 Python 3.13 环境 `evaluation/runs/pdf-runtime/.venv`，安装 `sidecars/babeldoc/requirements.lock` 锁定的依赖，并用 BabelDOC `--warmup` 下载和校验字体、CMap、tiktoken 与布局模型，写入用户默认的 `~/.cache/babeldoc`。首次预热需要联网且耗时较长。再次运行会复用环境和缓存。`node scripts/setup-pdf.mjs --check-only` 可离线检查版本及必需资产。若组件缺失，PDF 任务报告 `COMPONENT_MISSING`，TXT／Markdown 仍可正常使用。
 - **Pillow 13.0.0 锁定要求**：当前完整 lock 固定 **Pillow 13.0.0**。既有环境需重新安装，源码预检和 setup 版本检查会拒绝旧版 Pillow；冻结组件需重新构建，构建脚本会核对实际可执行文件内的 Python 3.13、BabelDOC、PyMuPDF 和 Pillow，而非仅凭构建机环境或复制的 lock 文件（历史依赖快照保留原值，不作为安装输入；详见 [Pillow 13.0.0 证据](../0.1.x/evidence/pillow-13.0.0.md)）。
 - **配置文件说明**：[Windows 配置示例](../../../examples/pdf-windows.json)中的路径相对于配置文件自身解析：`command` 指向上述虚拟环境的 `python.exe`，`args` 指向仓库内的 `sidecars/babeldoc/server.py`。未配置 `modelDirs` 时使用 BabelDOC 默认缓存；若使用自定义目录，可在 JSON 中添加 `modelDirs.babeldoc`（缓存根目录）或 `modelDirs.doclayout-yolo`（模型文件），路径同样相对于配置文件。`options.workDir` 可指定可写的绝对目录。**切勿将翻译模型凭据写入 PDF 配置文件**。
 
 ## 启动与操作
 
-```powershell
+```cmd
 node src/cli.mjs serve --store ./evaluation/runs/workbench/store.sqlite --pdf-config ./examples/pdf-windows.json
 ```
 
@@ -50,7 +50,7 @@ node src/cli.mjs serve --store ./evaluation/runs/workbench/store.sqlite --pdf-co
 
 服务启动后的 CLI 操作示例：
 
-```powershell
+```cmd
 node src/cli.mjs --store ./evaluation/runs/workbench/store.sqlite import --path C:/path/to/native-text.pdf --source-lang en --format pdf --json
 node src/cli.mjs --store ./evaluation/runs/workbench/store.sqlite documents --json
 node src/cli.mjs --store ./evaluation/runs/workbench/store.sqlite export DOC_ID --target-lang zh-CN --format pdf,md,json --json
@@ -89,11 +89,11 @@ Windows 原生组件与原创样本的实测记录见 [PDF 实施计划](pdf.md)
 
 公式专项验收使用原创样本和人工修订，无需配置翻译模型。准备 PDF 组件后，为用于生成样本的开发 Python 安装 `reportlab`（仅样本生成需要，不属于 sidecar 运行时依赖），再依次执行：
 
-```powershell
+```cmd
 python -m pip install reportlab
 python scripts/pdf-formula-sample.py evaluation/runs/pdf-formula-0.1.0/original.pdf
 node scripts/pdf-formula-acceptance.mjs evaluation/runs/pdf-formula-0.1.0/original.pdf evaluation/runs/pdf-runtime/.venv/Scripts/python.exe evaluation/runs/pdf-formula-0.1.0/check-1
-& evaluation/runs/pdf-runtime/.venv/Scripts/python.exe scripts/pdf-formula-verify.py evaluation/runs/pdf-formula-0.1.0/check-1
+evaluation\runs\pdf-runtime\.venv\Scripts\python.exe scripts/pdf-formula-verify.py evaluation/runs/pdf-formula-0.1.0/check-1
 ```
 
 目标工作目录须为空；运行成功后会生成三格式产物、冻结重放、payload 与坐标核对报告（页面仍需人工渲染目检）。三平台原生组件分发、真实富文本排版和更广的源行覆盖边界见[实施记录](pdf.md)及[部分行覆盖事项](../follow-ups/pdf-partial-line-coverage.md)。

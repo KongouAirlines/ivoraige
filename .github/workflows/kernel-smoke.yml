@@ -23,6 +23,9 @@ jobs:
   package-smoke:
     name: ${{ matrix.os }} / Node 26.13.0
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'cmd' || 'bash' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false

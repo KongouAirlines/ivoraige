@@ -21,9 +21,7 @@ const TRANSFER_CHUNK = 512 * 1024
 const TRANSFER_TIMEOUT_MS = 30_000
 const MAX_CONNECTIONS = 64
 const MAX_BUSINESS_CONNECTIONS = 56
-// The native Windows broker may need its existing 20-second cold start before
-// the pipe can connect; its own connect deadline is 25 seconds.
-const CONNECT_TIMEOUT_MS = process.platform === 'win32' ? 25_000 : 5000
+const CONNECT_TIMEOUT_MS = 5000
 const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/)
 const shape = fields => z.object(fields).strict()
 const empty = shape({})
@@ -140,7 +138,7 @@ function frameSocket(socket, payload, { timeoutMs, timeoutReason = 'owner-unreac
     const timer = timeoutMs === undefined ? undefined : setTimeout(() => socket.destroy(fail('CONFLICT', timeoutReason)), timeoutMs)
     const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); socket.off('data', data); socket.off('error', error); socket.off('end', end); socket.off('close', end) }
     const rejectFrame = cause => { cleanup(); reject(cause) }
-    // Native broker failures are KernelErrors, not necessarily network errno.
+    // Native transport failures are KernelErrors, not necessarily network errno.
     // Once waiting for a reply, any local transport failure leaves delivery
     // uncertain. Keep received failure frames and local input errors separate.
     const error = cause => rejectFrame(socketErrorReason
@@ -220,49 +218,40 @@ async function sendFrame(socket, frame, { allowTransfer = false } = {}) {
     if (frame.ok === true && frame.result === undefined) throw new Error('Missing result')
     bytes = Buffer.from(`${JSON.stringify(frame)}\n`)
   } catch { throw fail('CONFLICT', 'outcome-unknown') }
-  if (bytes.length > MAX_FRAME) {
-    if (!allowTransfer) throw fail('CONFLICT', 'outcome-unknown')
-    if (bytes.length > MAX_RESPONSE) throw fail('CONFLICT', 'response-too-large')
-    let rejectPendingWrite
-    const timeout = setTimeout(() => {
-      // Reject directly as well as destroying: a broker may delay its close
-      // event. The dispatch finally block must still release the business slot.
-      rejectPendingWrite?.(fail('CONFLICT', 'outcome-unknown'))
-      socket.destroy()
-    }, TRANSFER_TIMEOUT_MS)
-    const writeChunk = wire => new Promise((resolveWrite, rejectWrite) => {
-      let settled = false
-      const closed = () => done(fail('CONFLICT', 'outcome-unknown'))
-      const done = error => {
-        if (settled) return
-        settled = true
-        socket.off('close', closed)
-        rejectPendingWrite = undefined
-        if (error) rejectWrite(error)
-        else resolveWrite()
-      }
-      if (socket.destroyed) { closed(); return }
-      rejectPendingWrite = done
-      socket.once('close', closed)
-      try { socket.write(wire, done) } catch (error) { done(error) }
-    })
-    try {
-      await writeChunk(Buffer.from(`${JSON.stringify({ ok: true, transfer: { encoding: 'base64-json', bytes: bytes.length,
+  if (bytes.length > MAX_FRAME && !allowTransfer) throw fail('CONFLICT', 'outcome-unknown')
+  if (bytes.length > MAX_RESPONSE) throw fail('CONFLICT', 'response-too-large')
+  // One frame can exceed the kernel pipe buffer. A stalled single-frame
+  // response must retain its business slot and expire just like a transfer.
+  const timeout = setTimeout(() => socket.destroy(), TRANSFER_TIMEOUT_MS)
+  const write = wire => new Promise((resolveWrite, rejectWrite) => {
+    let settled = false
+    const closed = () => done(fail('CONFLICT', 'outcome-unknown'))
+    const done = error => {
+      if (settled) return
+      settled = true
+      socket.off('close', closed)
+      if (error) rejectWrite(error)
+      else resolveWrite()
+    }
+    if (socket.destroyed) { closed(); return }
+    socket.once('close', closed)
+    try { socket.write(wire, done) } catch (error) { done(error) }
+  })
+  try {
+    if (bytes.length <= MAX_FRAME) await write(bytes)
+    else {
+      await write(Buffer.from(`${JSON.stringify({ ok: true, transfer: { encoding: 'base64-json', bytes: bytes.length,
         chunks: Math.ceil(bytes.length / TRANSFER_CHUNK) } })}\n`))
       for (let offset = 0, index = 0; offset < bytes.length; offset += TRANSFER_CHUNK, index++) {
         const part = bytes.subarray(offset, offset + TRANSFER_CHUNK)
         const wire = Buffer.from(`${JSON.stringify({ index, data: part.toString('base64') })}\n`)
         if (wire.length > MAX_FRAME) throw fail('CONFLICT', 'outcome-unknown')
-        await writeChunk(wire)
+        await write(wire)
       }
-      socket.end()
-    } catch { socket.destroy() }
-    finally { clearTimeout(timeout) }
-    return
-  }
-  // A disconnect can race the write even after destroyed was checked. The
-  // lifetime error observer contains asynchronous EPIPE/broker errors.
-  try { socket.end(bytes) } catch { socket.destroy() }
+    }
+    socket.end()
+  } catch { socket.destroy() }
+  finally { clearTimeout(timeout) }
 }
 
 function writeFrame(socket, frame) {

@@ -7,6 +7,16 @@ import { list as listTar } from 'tar'
 import { guideDir, guideNames, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
 
+const nativeHost = 'dist/host/win32-x64/ivoraige.node'
+async function rebuildHost(root) {
+  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+  if (!manifest.files.includes(nativeHost)) return
+  if (process.platform !== 'win32')
+    throw new Error('Build and verify the cross-platform release with the Windows x64 toolchain')
+  execFileSync(process.execPath, [join(root, 'scripts/build-windows-host.mjs')], { cwd: root, stdio: 'pipe' })
+  return readFile(join(root, nativeHost))
+}
+
 async function verifyNpmArchive(root, info, archive) {
   const files = new Map(), names = new Set()
   let invalid
@@ -38,6 +48,7 @@ async function verifyNpmArchive(root, info, archive) {
   try {
     // dist is ignored by Git. Rebuild it from the checked tag before comparing
     // package bytes, so a modified local bundle cannot certify itself.
+    await rebuildHost(root)
     for (const script of ['build.mjs', 'build-web.mjs']) {
       execFileSync(process.execPath, [join(root, 'scripts', script)], { cwd: root, stdio: 'pipe' })
     }
@@ -134,11 +145,16 @@ export async function verifyRelease(root, tag, evidencePath) {
   if (!bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error('Artifact is not a ZIP archive')
   const names = archiveMembers(archive)
   for (const required of ['ivoraige.cmd', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt',
-    'app/package.json', 'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs',
+    'app/dist/host/win32-x64/ivoraige.node', 'app/package.json', 'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs',
     'app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css']) {
     const member = names.get(required)
     if (!member || member.endsWith('/')) throw new Error(`Release ZIP is missing ${required}`)
   }
+  const nativeDigest = createHash('sha256').update(archived(archive, names, 'app/dist/host/win32-x64/ivoraige.node')).digest('hex')
+  if (nativeDigest !== evidence.nativeHostSha256) throw new Error('Release ZIP host binding differs from build evidence')
+  const rebuilt = await rebuildHost(root)
+  if (rebuilt && createHash('sha256').update(rebuilt).digest('hex') !== nativeDigest)
+    throw new Error('Release ZIP host binding differs from release source/build')
   const appManifest = JSON.parse(archived(archive, names, 'app/package.json').toString('utf8'))
   if (appManifest.version !== info.version) throw new Error('Release ZIP app package version differs from source')
   const embedded = JSON.parse(archived(archive, names, 'app/dist/web/release-info.json').toString('utf8'))

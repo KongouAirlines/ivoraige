@@ -3,12 +3,12 @@
 `server.py` implements the v2 protocol's NDJSON JSON-RPC 2.0 methods
 `handshake`, `configure`, `parse`, `rebuild`, and `shutdown`. It writes protocol
 messages only to stdout; engine logs and tracebacks go to stderr. Run it with
-the explicit Python command printed by `scripts/setup-pdf.ps1`. That setup
+the explicit Python command printed by `node scripts/setup-pdf.mjs`. That setup
 script installs the pinned package versions into an ignored project runtime after
 you build the **0.7.1+ivoraige.3** derived wheel using
 [`scripts/build-babeldoc-runtime.py`](../../scripts/build-babeldoc-runtime.py);
 it also runs BabelDOC `--warmup` to prepare the default asset cache. Use
-`scripts/setup-pdf.ps1 -CheckOnly` to verify versions and required assets
+`node scripts/setup-pdf.mjs --check-only` to verify versions and required assets
 without downloading. Ordinary PDF tasks never install packages or download
 assets. The main npm package excludes this Python plugin. Use the source checkout
 and setup script for development; the separate PDF component includes this

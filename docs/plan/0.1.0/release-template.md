@@ -6,7 +6,7 @@
 
 - 软件版本及 tag：`v<version>`
 - 精确源码提交：`<40-character commit SHA>`；源码链接：`https://github.com/KongouAirlines/ivoraige/tree/<commit SHA>`
-- 源码与 npm tarball：`<source/archive or tarball name>`；大小：`<bytes>`；SHA-256：`<digest>`；只列本次实际生成并检查的产物。`npm run pack:npm -- <输出目录>` 会生成 `ivoraige-<version>.tgz` 和对应的 `ivoraige-<version>.build-evidence.json`，版本取自 `package.json`。
+- 源码与 npm tarball：`<source/archive or tarball name>`；大小：`<bytes>`；SHA-256：`<digest>`；只列本次实际生成并检查的产物。在 Windows x64 上运行 `npm run pack:npm -- <输出目录>` 可生成含 Windows 宿主模块的正式候选 `ivoraige-<version>.tgz` 和对应的 `ivoraige-<version>.build-evidence.json`，版本取自 `package.json`。
 - Windows x64 便携包：`<asset name, bytes, digest>`；若本次没有构建和验收，明确写“未提供”，不引用旧预览附件冒充新版
 - PDF 组件清单及归档：`<asset names and SHA-256 digests>`；仅列出本次确实上传并验证的文件；旧组件 tag 不随应用版本自动改动
 - 指南：源码及 npm 包内的 `dist/web/pdf-guide.html` 可由工作台“设置 → PDF”打开，其他用户指南在 `docs/plan/0.1.0/`；Windows 包若实际提供，对应路径为 `app/dist/web/` 与 `app/docs/plan/0.1.0/`。在线源码链接若仍受访问控制，需相应仓库权限。

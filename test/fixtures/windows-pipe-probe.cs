@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 public static class WindowsPipeProbe {
@@ -34,21 +35,104 @@ public static class WindowsPipeProbe {
     }
     static string Name(string address) { return address.Substring(@"\\.\pipe\".Length); }
 
+    static int Main(string[] args) {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        try {
+            string result;
+            switch (args[0]) {
+                case "inspect-pipe": result = Inspect(args[1]); break;
+                case "anonymous-denied": result = AnonymousDenied(args[1]); break;
+                case "reject-server": result = RejectInsecureServer(args[1], args[2]); break;
+                case "without-impersonation-privilege": return WithoutImpersonationPrivilege(args[1], args[2]);
+                case "sid":
+                    using (var identity = WindowsIdentity.GetCurrent()) result = identity.User.Value;
+                    break;
+                case "assert-private-path": result = AssertPrivatePath(args[1]); break;
+                case "path-sddl": result = GetPathAcl(args[1]).GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access); break;
+                case "allow-path-rule": ChangePathRule(args[1], args[2], args[3], true); return 0;
+                case "remove-path-rule": ChangePathRule(args[1], args[2], args[3], false); return 0;
+                case "set-administrator-owner": result = SetAdministratorOwner(args[1]); break;
+                case "path-owner": result = GetPathAcl(args[1]).GetOwner(typeof(SecurityIdentifier)).Value; break;
+                default: throw new ArgumentException("Unknown probe operation");
+            }
+            Console.WriteLine(result);
+            return 0;
+        } catch (Exception error) {
+            Console.Error.WriteLine(error);
+            return 1;
+        }
+    }
+
+    static FileSystemSecurity GetPathAcl(string path) {
+        if (Directory.Exists(path)) return Directory.GetAccessControl(path);
+        return File.GetAccessControl(path);
+    }
+
+    static void SetPathAcl(string path, FileSystemSecurity acl) {
+        var directoryAcl = acl as DirectorySecurity;
+        if (directoryAcl != null) Directory.SetAccessControl(path, directoryAcl);
+        else File.SetAccessControl(path, (FileSecurity)acl);
+    }
+
+    static string AssertPrivatePath(string path) {
+        var acl = GetPathAcl(path);
+        var owner = acl.GetOwner(typeof(SecurityIdentifier)).Value;
+        using (var identity = WindowsIdentity.GetCurrent()) {
+            if (!acl.AreAccessRulesProtected || owner != identity.User.Value) throw new Exception("Bad private path owner or inheritance");
+        }
+        var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
+        if (rules.Count != 1) throw new Exception("Expected one private path ACE");
+        var rule = (FileSystemAccessRule)rules[0];
+        if (rule.IdentityReference.Value != owner || rule.AccessControlType != AccessControlType.Allow ||
+            rule.IsInherited || rule.FileSystemRights != FileSystemRights.FullControl) throw new Exception("Bad private path ACE");
+        return owner;
+    }
+
+    static void ChangePathRule(string path, string sid, string rights, bool add) {
+        var acl = GetPathAcl(path);
+        var rule = new FileSystemAccessRule(new SecurityIdentifier(sid),
+            (FileSystemRights)Enum.Parse(typeof(FileSystemRights), rights), AccessControlType.Allow);
+        if (add) acl.AddAccessRule(rule);
+        else acl.RemoveAccessRuleSpecific(rule);
+        SetPathAcl(path, acl);
+        bool installed = false;
+        foreach (FileSystemAccessRule applied in GetPathAcl(path).GetAccessRules(true, false, typeof(SecurityIdentifier))) {
+            if (applied.IdentityReference.Equals(rule.IdentityReference) && applied.AccessControlType == rule.AccessControlType &&
+                (applied.FileSystemRights & rule.FileSystemRights) == rule.FileSystemRights) installed = true;
+        }
+        if (installed != add) throw new Exception("Path ACL change was not applied");
+    }
+
+    static string SetAdministratorOwner(string path) {
+        using (var identity = WindowsIdentity.GetCurrent()) {
+            if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return "not-elevated";
+        }
+        var acl = GetPathAcl(path);
+        acl.SetOwner(new SecurityIdentifier("S-1-5-32-544"));
+        SetPathAcl(path, acl);
+        return "elevated";
+    }
+
     public static string Inspect(string address) {
         using (var pipe = new NamedPipeClientStream(".", Name(address), PipeDirection.InOut, PipeOptions.None, TokenImpersonationLevel.Identification)) {
             pipe.Connect(5000);
-            var acl = pipe.GetAccessControl();
-            var owner = acl.GetOwner(typeof(SecurityIdentifier)).Value;
-            var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
-            if (!acl.AreAccessRulesProtected || rules.Count != 1 || owner != WindowsIdentity.GetCurrent().User.Value) throw new Exception("Bad native pipe ACL");
-            var rule = (PipeAccessRule)rules[0];
-            if (rule.IdentityReference.Value != owner || rule.AccessControlType != AccessControlType.Allow) throw new Exception("Foreign native pipe ACE");
-            var bytes = System.Text.Encoding.UTF8.GetBytes("probe\n");
+            var descriptor = new RawSecurityDescriptor(pipe.GetAccessControl().GetSecurityDescriptorBinaryForm(), 0);
+            var owner = descriptor.Owner.Value;
+            var dacl = descriptor.DiscretionaryAcl;
+            using (var identity = WindowsIdentity.GetCurrent()) {
+                if ((descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0 ||
+                    dacl == null || dacl.Count != 1 || owner != identity.User.Value) throw new Exception("Bad native pipe ACL");
+            }
+            var rule = dacl[0] as CommonAce;
+            // Named pipes use a file security descriptor. The .NET pipe rights enum omits FILE_DELETE_CHILD.
+            if (rule == null || rule.AceType != AceType.AccessAllowed || rule.AceFlags != AceFlags.None ||
+                rule.SecurityIdentifier.Value != owner || rule.AccessMask != 0x1f01ff) throw new Exception("Bad native pipe ACE");
+            var bytes = Encoding.UTF8.GetBytes("probe\n");
             pipe.Write(bytes, 0, bytes.Length);
             using (var reader = new StreamReader(pipe)) {
                 if (reader.ReadLine() != "accepted") throw new Exception("Owner exchange failed");
             }
-            return owner;
+            return owner + ":" + Process.GetCurrentProcess().Id;
         }
     }
     public static string AnonymousDenied(string address) {
@@ -65,15 +149,26 @@ public static class WindowsPipeProbe {
         if (sid != "S-1-5-7" || error != 5) throw new Exception("Expected anonymous TokenUser and ERROR_ACCESS_DENIED");
         return sid + ":ERROR_ACCESS_DENIED";
     }
-    public static string RejectInsecureServer(string address) {
+    public static string RejectInsecureServer(string address, string descriptor) {
         var acl = new PipeSecurity();
-        acl.SetOwner(WindowsIdentity.GetCurrent().User);
-        acl.SetAccessRuleProtection(true, false);
-        acl.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
-        acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-1-0"), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        using (var identity = WindowsIdentity.GetCurrent()) {
+            acl.SetOwner(identity.User);
+            acl.AddAccessRule(new PipeAccessRule(identity.User, PipeAccessRights.FullControl, AccessControlType.Allow));
+        }
+        switch (descriptor) {
+            case "foreign-ace":
+                acl.SetAccessRuleProtection(true, false);
+                acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-1-0"), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                break;
+            case "unprotected":
+                acl.SetAccessRuleProtection(false, false);
+                break;
+            default: throw new ArgumentException("Unknown pipe descriptor");
+        }
         using (var pipe = new NamedPipeServerStream(Name(address), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, acl)) {
+            var connected = pipe.WaitForConnectionAsync();
             Console.WriteLine("ready"); Console.Out.Flush();
-            if (!pipe.WaitForConnectionAsync().Wait(10000)) throw new Exception("No client connected");
+            if (!connected.Wait(10000)) throw new Exception("No client connected");
             var bytes = new byte[1024];
             var read = pipe.ReadAsync(bytes, 0, bytes.Length);
             try {

@@ -8,19 +8,19 @@
 
 清单中每个组件／平台／架构只发布一个严格 SemVer 版本；普通安装拒绝降级，允许同版本修复，不提供回滚入口。不要把多个候选版本写入同一平台的清单。
 
-Windows x64 基础包固定使用官方 Node 26.13.0 构建，并包含 `scripts/NODE-LICENSE-v26.13.0.txt` 对应的上游许可文本。构建和隔离 smoke 均核对实际 `node.exe` 的官方 SHA-256，构建证据记录来源 URL 与摘要。默认开发版本同为 26.13.0（`.node-version`），DSH bundle 目标为 Node 26，Node 24 仅保留兼容。源码支持 Node.js `>=24.22.1 <25 || >=26.12.1 <27`，可使用这两个主版本内更新的稳定补丁版；Node 25 和未来主版本暂不在支持范围内：
+Windows x64 基础包固定使用官方 Node 26.13.0 构建，并包含 `scripts/NODE-LICENSE-v26.13.0.txt` 对应的上游许可文本。构建和隔离 smoke 均核对实际 `node.exe` 的官方 SHA-256，构建证据记录来源 URL 与摘要。构建机需要 MSVC C++ x64 工具和 Windows SDK，固定的 Node 头文件和导入库见[开发指南](development-guide.md#准备与启动)。包内包含 `app/dist/host/win32-x64/ivoraige.node`，安装和运行无需现场编译或 PowerShell 5.1/7。在 Windows x64 构建机运行以下命令。
 
-```powershell
+```cmd
 npm ci
 npm run setup:dsh
 npm run build:distribution
 ```
 
-PDF 构建使用 Python 3.13、锁定的 BabelDOC 0.6.4／PyMuPDF 1.26.7 和 PyInstaller 6.22.3。维护者先用开发准备脚本取得 BabelDOC 所需缓存，再构建独立组件：
+PDF 构建使用 Python 3.13、锁定的 BabelDOC 0.7.1+ivoraige.3／PyMuPDF 1.26.7 和 PyInstaller 6.22.3。维护者先按[派生运行时指南](../0.1.x/babeldoc-0.7.1.md)准备 wheel，再预热 BabelDOC 资产缓存并构建独立组件：
 
-```powershell
-.\scripts\setup-pdf.ps1
-.\scripts\build-pdf-component.ps1
+```cmd
+node scripts/setup-pdf.mjs
+node scripts/build-pdf-component.mjs
 ```
 
 基础包和 PDF 组件产物写入 `evaluation/runs/distribution-<package.json.version>/`（当前为 `distribution-0.1.0/`）。恢复分发时，`components/` 内的清单、运行时归档及资源归档须放在同一目标 Release；先完成[实际包许可与对应源码核验](pdf-license-audit.md#6-恢复二进制分发前的验收)，不能把本地构建成功当成分发许可闭环。基础包包含 Node 和前端许可，PDF 包含 Python 依赖许可，资源包包含 `assets/licenses/` 的来源映射及上游声明。构建后运行 `scripts/smoke-distribution.mjs` 检查实际发行内容，不用源码环境替代它。
@@ -29,11 +29,17 @@ PDF 构建使用 Python 3.13、锁定的 BabelDOC 0.6.4／PyMuPDF 1.26.7 和 PyI
 
 ### Windows Sandbox 验收
 
-准备专用输入目录，放入基础 ZIP、组件清单与两个组件归档，以及 `scripts/run-sandbox-acceptance.ps1` 和 `scripts/smoke-distribution.mjs`。可放入原创 `fixture.pdf`；缺省使用脚本生成的单页样本。只读映射该目录到沙盒 `C:\Input`，将独立结果目录可写映射到 `C:\Results`，关闭网络即可运行本地组件验收。不要映射账户配置或整个源码工作区。
+准备专用输入目录，放入基础 ZIP、组件清单与两个组件归档。将同一源码提交的 `scripts/run-sandbox-acceptance.mjs`、`scripts/smoke-distribution.mjs` 和 `scripts/smoke-package-process.mjs` 一起复制到输入目录根下。其中 `smoke-package-process.mjs` 是 smoke 脚本的本地导入依赖。另将 ZIP 中已核对官方 SHA-256 的 `runtime/node.exe` 复制为输入目录根下的 `node.exe`，用于在解包前启动验收脚本。可放入原创 `fixture.pdf`，缺省使用脚本生成的单页样本。只读映射输入目录到沙盒 `C:\Input`，将独立的空结果目录可写映射到 `C:\Results`，并在 Sandbox 配置中关闭网络。不要映射账户配置或整个源码工作区。
 
-沙盒 `LogonCommand` 使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\run-sandbox-acceptance.ps1`。脚本在沙盒本地解压到 `C:\Package`，使用内置 Node 执行验收，数据写入 `C:\Acceptance`。每轮使用新沙盒。
+使用以下沙盒 `LogonCommand`。脚本通过 Windows 自带的 `tar.exe` 解压到 `C:\Package`，核对解出的 Node 与输入目录中的副本一致后使用包内 Node 执行 smoke。数据写入 `C:\Acceptance`。每轮使用新沙盒。
 
-`C:\Results` 自动回传 `report.json`、`environment.json`、分离的 stdout／stderr、退出码、`evidence.json` 和已下载的产物；失败时也会回传已有证据。stdout 提供阶段进度。`report.json` 的 `passed` 为真且进程退出码为零才表示这轮通过；脚本进程被强制终止时可能仅有未完成的进度记录。基础 smoke 的 `cleanVmAcceptance: false` 是其默认环境标签，是否为真实沙盒需结合运行环境记录确认，不能单凭启动脚本名宣称干净系统验收。
+```cmd
+C:\Input\node.exe C:\Input\run-sandbox-acceptance.mjs
+```
+
+验收无 PowerShell 的发行环境时，使用确认未装 PowerShell 5.1 和 7 的 Windows 沙盒或虚拟机，以普通用户运行，并在命令后加 `--require-no-powershell`。用 `--input-dir` 和 `--results-dir` 指定挂载目录。普通用户可用 `--package-dir "%TEMP%\ivoraige-package" --work-dir "%TEMP%\ivoraige-acceptance"` 把解包和工作目录移到可写位置。两目录在本轮开始前均须不存在。脚本记录 PATH 和标准安装位置的检查结果，镜像配置另行留证。
+
+`C:\Results` 自动回传阶段进度 `report.json`、`environment.json`、分离的 stdout／stderr、退出码、`evidence.json` 和已下载的产物。失败时也会回传已有证据。`report.json` 的 `passed` 为真且进程退出码为零表示这轮通过。脚本进程被强制终止时可能仅有未完成的进度记录。基础 smoke 的 `cleanVmAcceptance: false` 是其默认环境标签，是否为真实沙盒须结合运行环境记录确认。
 
 ## 发布前的文档核对
 
@@ -51,7 +57,7 @@ Windows 目录包由 `scripts/build-distribution.mjs` 复制双语 README、用�
 
 正式发布时先确定新的软件版本并完成源码提交，在该提交上创建与 `package.json` 一致的 `v<version>` tag；不要移动旧 tag。此前 `0.1.0` 的源码／npm 发布已撤下，Windows 新包仍待构建和验收；恢复分发时重新确定发行版本与实际验收范围，不重新标记旧预发行附件。
 
-在干净的 tag 工作树构建 npm 包并验证：
+含 Windows 支持的正式 npm tarball 必须在 Windows x64 的干净 tag 工作树构建和验证。macOS 和 Linux 打出的本地 tarball 在清单中明确限定这两个平台。Windows x64 的构建和校验命令如下。
 
 ```sh
 npm run pack:npm -- evaluation/runs/release-0.1.0

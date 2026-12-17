@@ -7,6 +7,13 @@ import { copyUserDocs, licenseNames, releaseInfo, validatePackagedLinks } from '
 
 export async function stageNpmPackage(root, stage) {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+  // Windows builds carry the exact native binding. Unix builds deliberately
+  // produce a POSIX-only package, never a broken Windows installation.
+  const addon = 'dist/host/win32-x64/ivoraige.node'
+  if (process.platform !== 'win32' && manifest.files.includes(addon)) {
+    manifest.os = ['darwin', 'linux']
+    manifest.files = manifest.files.filter(file => file !== addon)
+  }
   await mkdir(stage, { recursive: true })
   await writeFile(join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
   const generatedDocs = new Set(['README.md', 'README.zh-CN.md', 'THIRD_PARTY.md', 'CONTRIBUTING.md', 'SECURITY.md', ...licenseNames])
