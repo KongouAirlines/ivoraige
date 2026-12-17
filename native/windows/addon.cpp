@@ -180,6 +180,43 @@ napi_value closePipe(const Args& args) {
   return nullptr;
 }
 
+// Pin the process object while the authenticated peer is alive. The handle
+// never grants termination rights and cannot silently follow a reused PID.
+constexpr napi_type_tag processTag = {0x2cb66e1a19f94128ULL, 0x9904750d2b614ddbULL};
+
+napi_value watchProcess(const Args& args) {
+  uint32_t pid;
+  check(napi_get_value_uint32(args.env, args.values[0], &pid));
+  require(pid != 0);
+  auto handle = std::make_unique<Handle>(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+  if (!*handle) fail();
+  require(processSid(handle->get()) == currentSid() && WaitForSingleObject(handle->get(), 0) == WAIT_TIMEOUT);
+  napi_value value;
+  check(napi_create_external(args.env, handle.get(), [](napi_env, void* data, void*) {
+    delete static_cast<Handle*>(data);
+  }, nullptr, &value));
+  handle.release();
+  check(napi_type_tag_object(args.env, value, &processTag));
+  return value;
+}
+
+napi_value processExited(const Args& args) {
+  bool tagged = false;
+  check(napi_check_object_type_tag(args.env, args.values[0], &processTag, &tagged));
+  require(tagged);
+  void* ptr = nullptr;
+  check(napi_get_value_external(args.env, args.values[0], &ptr));
+  auto& handle = *static_cast<Handle*>(ptr);
+  if (args.flag(1)) { handle.reset(); return nullptr; }
+  require(handle != nullptr);
+  const DWORD result = WaitForSingleObject(handle.get(), 0);
+  if (result == WAIT_FAILED) fail();
+  require(result == WAIT_OBJECT_0 || result == WAIT_TIMEOUT);
+  napi_value out;
+  check(napi_get_boolean(args.env, result == WAIT_OBJECT_0, &out));
+  return out;
+}
+
 enum class Action { accept, read, write };
 
 // A Win32 pool wait wakes JS once per completed I/O. Idle listeners do not
@@ -328,6 +365,8 @@ napi_value init(napi_env env, napi_value exports) {
     {"read", nullptr, invoke<start<Action::read>>},
     {"write", nullptr, invoke<start<Action::write>>},
     {"close", nullptr, invoke<closePipe>},
+    {"watchProcess", nullptr, invoke<watchProcess>},
+    {"processExited", nullptr, invoke<processExited>},
   };
   if (napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods) != napi_ok)
     napi_throw_error(env, nullptr, "Cannot initialize Windows host support");

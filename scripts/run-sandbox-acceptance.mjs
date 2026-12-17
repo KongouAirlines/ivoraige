@@ -16,6 +16,7 @@ const { values } = parseArgs({
     'results-dir': { type: 'string', default: 'C:\\Results' },
     'package-dir': { type: 'string', default: 'C:\\Package' },
     'work-dir': { type: 'string', default: 'C:\\Acceptance' },
+    'core-only': { type: 'boolean' },
     'require-no-powershell': { type: 'boolean' },
   },
 })
@@ -25,7 +26,9 @@ const packageDirectory = resolve(values['package-dir'])
 const workDirectory = resolve(values['work-dir'])
 const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
 const system32 = join(systemRoot, 'System32')
+const coreOnly = values['core-only']
 const report = {
+  scope: coreOnly ? 'core-only' : 'core-and-pdf',
   startedAt: new Date().toISOString(), finishedAt: null, passed: false, stage: 'starting',
   failedAtStage: null, packageArchive: null, smokeExitCode: null, evidencePassed: null,
   checks: [], error: null,
@@ -192,9 +195,10 @@ try {
   const archive = join(input, report.packageArchive)
   const smoke = join(input, 'smoke-distribution.mjs')
   const smokeProcess = join(input, 'smoke-package-process.mjs')
-  const manifest = join(input, 'components-manifest.json')
-  const fixture = join(input, 'fixture.pdf')
-  for (const path of [smoke, smokeProcess, manifest]) {
+  const manifest = coreOnly ? null : join(input, 'components-manifest.json')
+  const required = [smoke, smokeProcess]
+  if (manifest) required.push(manifest)
+  for (const path of required) {
     if (!(await statIfPresent(path))?.isFile()) throw new Error(`Missing ${path}`)
   }
   if (await statIfPresent(packageDirectory)) throw new Error(`Package directory must be fresh: ${packageDirectory}`)
@@ -218,8 +222,12 @@ try {
   }
 
   await stage('running-smoke')
-  const args = [smoke, packageDirectory, workDirectory, manifest]
-  if ((await statIfPresent(fixture))?.isFile()) args.push(fixture)
+  const args = [smoke, packageDirectory, workDirectory]
+  if (manifest) {
+    args.push(manifest)
+    const fixture = join(input, 'fixture.pdf')
+    if ((await statIfPresent(fixture))?.isFile()) args.push(fixture)
+  }
   ranSmoke = true
   report.smokeExitCode = await runSmoke(runtime, args)
   await stage('collecting-evidence')

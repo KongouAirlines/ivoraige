@@ -9,17 +9,13 @@ import { lstat, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { backup, DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Context, Storage, StorageDomain, StorageSqlite, z } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
 import { acquireStoreLock, canonicalStorePath } from './store-lock.mjs'
-import { assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
+import { assertPrivateDirectory, assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
 import { windowsFsOperation } from './host-windows-acl.mjs'
 
-const spec = StorageDomain.defineDomain({ name: 'ivoraige_host', version: 1, layout: 'per-record',
-  tables: { identity: StorageDomain.domainTable(z.object({ domainId: z.string().uuid(),
-    registrationId: z.string().uuid(), bindingVersion: z.literal(1) }).strict()) } })
+let spec
 const key = 'store'
 const REGISTRY = 'domains.json'
 const INTENT = 'domain-intent.json'
@@ -67,7 +63,7 @@ async function secureDirectory(registryRoot, create) {
       throw error
     }
     if (!entry.isDirectory() || entry.isSymbolicLink()) throw fail('PRECONDITION_FAILED', 'registry-unavailable')
-    await ensurePrivateDirectory(dir)
+    await assertPrivateDirectory(dir)
   }
   return dir
 }
@@ -247,6 +243,7 @@ async function durableRemove(dir, name) {
   }
 }
 async function acquireRegistryLock(dir) {
+  const { DatabaseSync } = await import('node:sqlite')
   const path = join(dir, LOCK)
   let created = false
   try {
@@ -323,6 +320,10 @@ function metadataError(error) {
 }
 // This is the sole metadata read/write path. DSH owns its schema, tables and serialization.
 async function withMetadata(path, work) {
+  const { Context, Storage, StorageDomain, StorageSqlite, z } = await import('../dist/dsh.mjs')
+  spec ??= StorageDomain.defineDomain({ name: 'ivoraige_host', version: 1, layout: 'per-record',
+    tables: { identity: StorageDomain.domainTable(z.object({ domainId: z.string().uuid(),
+      registrationId: z.string().uuid(), bindingVersion: z.literal(1) }).strict()) } })
   const ctx = new Context()
   let domain, facility, backend, result, failed, disposalFailed
   try {
@@ -349,6 +350,7 @@ async function withMetadata(path, work) {
   return result
 }
 async function readMetadataSnapshot(path) {
+  const { backup, DatabaseSync } = await import('node:sqlite')
   if (!await fileIdentity(path)) return null
   const tempDir = join(tmpdir(), `ivoraige-host-inspect-${uuid()}`)
   await ensurePrivateDirectory(tempDir)
@@ -377,17 +379,58 @@ function checkRecord(record, meta, identity, binding) {
   if (record.ownerConfigBinding !== binding) throw fail('CONFLICT', 'owner-config-mismatch')
 }
 
-// Protected read only: used before opening a busy store to locate its owner IPC.
+// Read each pending intent once, including migration sources. Do not inspect
+// document data or call an API that can create the registry or store.
+async function registeredStore(directory, path) {
+  if (!directory) return null
+  const registry = await readRegistry(directory)
+  const target = intentName(path)
+  for (const name of await readdir(directory)) {
+    if (name !== INTENT && !/^domain-intent-[a-f0-9]{64}\.json$/.test(name)) continue
+    const pending = await parseIntent(await privateRead(join(directory, name)), name === INTENT)
+    if (!pending) continue
+    if (name === target && pending.record.canonicalStore !== path)
+      throw fail('PRECONDITION_FAILED', 'registry-corrupt')
+    if (pending.record.canonicalStore === path || pending.mode === 'migrate' && pending.source?.canonicalStore === path)
+      throw fail('CONFLICT', 'registry-intent-pending')
+  }
+  const record = findByStore(registry, path)
+  if (!record) return null
+  const identity = await fileIdentity(path)
+  if (!sameIdentity(record.fileIdentity, identity)) throw fail('CONFLICT', 'domain-registration-mismatch')
+  return { record, identity }
+}
+
+// Observation never takes a SQLite lease or opens a DSH context. The caller
+// must verify the registration with the live generation before using it.
+export async function readHostCandidate({ store, registryRoot } = {}) {
+  if (typeof store !== 'string' || !store.trim()) throw fail('INVALID_ARGUMENT', 'invalid-request')
+  hostRegistryDirectory(registryRoot) // Validate the registry selection even on a first run.
+  let path
+  try { path = await canonicalStorePath(store) }
+  catch (error) {
+    if (error.cause?.code === 'ENOENT') return null
+    throw error
+  }
+  const directory = await secureDirectory(registryRoot, false)
+  const before = await registeredStore(directory, path)
+  if (!before) return null
+  return { directory, record: before.record, async confirm() {
+    if (await canonicalStorePath(store) !== path) throw fail('CONFLICT', 'domain-registration-mismatch')
+    await assertPrivateDirectory(directory)
+    const after = await registeredStore(directory, path)
+    if (!after || !sameRecord(before.record, after.record) || !sameIdentity(before.identity, after.identity))
+      throw fail('CONFLICT', 'domain-registration-mismatch')
+  } }
+}
+
 export async function findHostDomain({ store, registryRoot, verifyOwner } = {}) {
   const path = await canonicalStorePath(store)
   const dir = await secureDirectory(registryRoot, false)
-  const registry = await readRegistry(dir)
-  if (await readIntent(dir, path)) throw fail('CONFLICT', 'registry-intent-pending')
-  await assertSourceNotMigrating(dir, path)
-  const found = findByStore(registry, path) ?? null
+  const match = await registeredStore(dir, path)
+  const found = match?.record ?? null
   if (found) {
-    const observedIdentity = await fileIdentity(path)
-    if (!sameIdentity(found.fileIdentity, observedIdentity)) throw fail('CONFLICT', 'domain-registration-mismatch')
+    const observedIdentity = match.identity
     // Older registrations did not record creation time. Windows can also
     // retain a deleted path's creation time when that path is quickly
     // recreated. In either case, verify the DSH registration before attach.
@@ -431,7 +474,7 @@ export async function findHostDomain({ store, registryRoot, verifyOwner } = {}) 
 
 // Return an already-held StoreLock lease. The caller must retain it until all
 // writers are disposed; it is never acquired from an arbitrary caller object.
-export async function createHostDomain({ store, ownerConfigBinding, registryRoot, verifySourceRetired } = {}, { prepareStore } = {}) {
+export async function createHostDomain({ store, ownerConfigBinding, registryRoot, verifySourceRetired } = {}, { prepareStore, deferBusy = false } = {}) {
   if (!store || typeof store !== 'string') throw fail('INVALID_ARGUMENT', 'invalid-store')
   const path = await canonicalStorePath(store)
   const binding = bindingDigest(ownerConfigBinding)
@@ -444,7 +487,8 @@ export async function createHostDomain({ store, ownerConfigBinding, registryRoot
     await ensureIntentLayout(dir, registry)
     const intent = await readIntent(dir, path)
     await assertSourceNotMigrating(dir, path)
-    storeLease = await acquireStoreLock(path)
+    storeLease = await acquireStoreLock(path, { deferBusy })
+    if (!storeLease) return null
     // Existing store compatibility is checked under the lease before adding
     // host metadata. The application supplies its pinned Records gate here.
     await prepareStore?.(path)

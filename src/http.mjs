@@ -339,8 +339,10 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
       if (app.host && pathname === '/api/host-control' && req.method === 'POST') {
         const request = validateHostRequest(await readBody(req))
         if (!['state', 'drain', 'exit', 'operation'].includes(request.action) ||
-          Object.hasOwn(request, 'capability')) throw new KernelError('INVALID_ARGUMENT', 'Invalid host control action',
-          { reason: 'invalid-request' })
+          Object.hasOwn(request, 'capability') || Object.hasOwn(request, 'expectedProcess')) {
+          throw new KernelError('INVALID_ARGUMENT', 'Invalid host control action',
+            { reason: 'invalid-request' })
+        }
         if (request.expectedGeneration !== app.host.generation) throw new KernelError('CONFLICT',
           'Host generation changed', { reason: 'stale-generation' })
         const result = await app.host.handleControl(request.action, { ...request.params,

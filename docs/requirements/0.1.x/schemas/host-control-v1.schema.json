@@ -1118,6 +1118,7 @@
     },
     "Attached": {
       "type": "object",
+      "$ref": "#/$defs/OwnerIPCAttachResult",
       "properties": {
         "interfaceVersion": {
           "const": "HostControl@1"
@@ -1133,7 +1134,19 @@
         },
         "apiVersion": {
           "const": "2.0"
-        },
+        }
+      },
+      "required": [
+        "interfaceVersion",
+        "minor",
+        "requestId",
+        "apiVersion"
+      ]
+    },
+    "OwnerIPCAttachResult": {
+      "type": "object",
+      "description": "Result payload of an authenticated local attach response. exitObservation: 1 advertises support for the request-bound exit exchange.",
+      "properties": {
         "reused": {
           "type": "boolean"
         },
@@ -1159,19 +1172,28 @@
         },
         "state": {
           "$ref": "#/$defs/State"
+        },
+        "ownerProcess": {
+          "type": "object",
+          "properties": {
+            "pid": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+            "runtimeStartTimeMs": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+            "nonce": { "type": "string", "pattern": "^[0-9A-Fa-f-]{36}$" }
+          },
+          "required": ["pid", "runtimeStartTimeMs", "nonce"]
+        },
+        "exitObservation": {
+          "const": 1
         }
       },
       "required": [
-        "interfaceVersion",
-        "minor",
-        "requestId",
-        "apiVersion",
         "reused",
         "dataDomainRef",
         "generation",
         "supportedMinors",
         "state"
       ],
+      "dependentRequired": { "exitObservation": ["ownerProcess"] },
       "additionalProperties": true
     },
     "RecoveryRequest": {
@@ -1315,6 +1337,12 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9_.:-]+$"
         },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
         "storeOwnership": {
           "const": "released"
         }
@@ -1325,8 +1353,33 @@
         "generation",
         "operationId",
         "storeOwnership"
-      ],
-      "additionalProperties": true
+      ]
+    },
+    "OwnerIPCExitAcceptance": {
+      "type": "object",
+      "description": "Acceptance frame for an OwnerIPC exit with expectedProcess. The receiver checks requestId and generation against the submitted frame.",
+      "properties": {
+        "ok": { "const": true },
+        "result": {
+          "type": "object",
+          "properties": {
+            "accepted": { "const": true },
+            "generation": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$" }
+          },
+          "required": ["accepted", "generation", "operationId", "requestId"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["ok", "result"],
+      "additionalProperties": false
+    },
+    "OwnerIPCExitFinalization": {
+      "description": "Finalization frame on the same connection as the request-bound acceptance. The receiver checks requestId, operationId, generation and dataDomainRef before confirming cleanup.",
+      "$ref": "#/$defs/FinalizationReceipt",
+      "required": ["requestId"],
+      "unevaluatedProperties": false
     },
     "ErrorResponse": {
       "type": "object",
@@ -1347,7 +1400,7 @@
     },
     "OwnerIPCRequest": {
       "type": "object",
-      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime.",
+      "description": "Protected local owner request. attach has no expectedGeneration; other actions bind the generation. capability is permitted only on this local frame and required by the Windows runtime. The optional expectedProcess selects request-bound exit observation and must be the process nonce from authenticated attach.",
       "properties": {
         "interfaceVersion": {
           "const": "HostControl@1"
@@ -1384,6 +1437,12 @@
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9_.:-]+$"
         },
+        "expectedProcess": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
         "params": {},
         "capability": {
           "type": "string",
@@ -1402,6 +1461,10 @@
       ],
       "additionalProperties": false,
       "allOf": [
+        {
+          "if": { "required": ["expectedProcess"] },
+          "then": { "properties": { "action": { "const": "exit" } } }
+        },
         {
           "if": { "required": ["acceptTransfer"] },
           "then": { "properties": { "action": { "enum": ["business", "mcp.describe", "mcp.call", "mcp.read"] } } }
@@ -1836,6 +1899,10 @@
     },
     "OwnerIPCFrame": {
       "oneOf": [
+        {
+          "$ref": "#/$defs/FinalizationReceipt",
+          "unevaluatedProperties": false
+        },
         {
           "type": "object",
           "properties": {

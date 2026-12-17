@@ -3,8 +3,11 @@
 The Windows notification-area process is separate from the desktop application.
 It does not load Tauri, Wry, WebView2, or a hidden browser window. The process has
 one invisible Win32 message window for the notification area and Explorer restart;
-the Node launcher exits. It uses short-lived Node CLI calls on demand against the
-selected local Owner. Starting that Owner is explicit and opens no UI.
+the Node launcher exits. Its short-lived action bridge shares the local controller
+with the CLI. Read-only observation never boots an Owner. Explicit Start opens
+no UI. Stop targets the displayed generation once and separately checks its
+process, store release and final cleanup receipt. Quitting the tray leaves the
+Owner running.
 
 ## Source build and launch
 

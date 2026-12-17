@@ -1,10 +1,9 @@
-import { reportFailure } from './diagnostics.mjs'
 import { z } from '../dist/dsh.mjs'
 import { MAX_TRANSLATION_TIMEOUT_MS } from './request-timeout.mjs'
 import { translationLanguages } from './translation-languages.mjs'
-import { ERROR_STATUSES, KernelError } from './errors.mjs'
+import { KernelError } from './errors.mjs'
 
-export const API_VERSION = '2.0'
+export { API_VERSION, serialize, errorEnvelope } from './protocol-envelope.mjs'
 export const canonicalInputFormats = formats => [...new Set(formats.map(format => format === 'markdown' ? 'md' : format))]
 const id = z.string().min(1)
 const lang = z.string().regex(/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/).refine(value => value !== 'auto')
@@ -220,18 +219,6 @@ export function validate(name, value) {
   })
   return result.data
 }
-export const serialize = value => JSON.stringify(value)
-export function errorEnvelope(error) {
-  const code = error instanceof KernelError && Object.hasOwn(ERROR_STATUSES, error.code) ? error.code : 'INTERNAL'
-  const canceled = error?.details?.canceled === true
-  const traceId = code === 'INTERNAL' ? reportFailure(error) : undefined
-  const details = traceId ? { traceId, ...(canceled ? { canceled: true } : {}) } : error?.details ?? {}
-  const status = ERROR_STATUSES[code]
-  return { status, body: { apiVersion: API_VERSION, error: { code,
-    message: code === 'INTERNAL' ? 'Internal operation failed' : error.message, details } },
-    exitCode: details.canceled ? 5 : status < 404 ? 2 : status < 500 || status === 503 ? 3 : 4 }
-}
-
 export const pageCursor = offset => Buffer.from(JSON.stringify({ offset })).toString('base64url')
 
 export function paginate(items, { cursor, limit = 100 }) {
