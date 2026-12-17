@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
 import { useLocale } from './interface-locale.jsx'
-import { Button, ErrorBox, Select, useRemote } from './ui.jsx'
+import { Button, ErrorBox, Select, useRemote, useSavingGuard } from './ui.jsx'
 import './document-terms.css'
 
 const labels = { name: 'Possible name', place: 'Possible place', phrase: 'Repeated term', library: 'Project term' }
@@ -35,6 +35,7 @@ export function DocumentTerms({ state, projectId, docId, sourceLang, targetLang,
   const [feedback, setFeedback] = useState('')
   const [failure, setFailure] = useState(null)
   const [saving, setSaving] = useState(false)
+  useSavingGuard(saving)
   const pending = useRef(false)
   const locked = disabled || saving || loading
   const selected = edit?.term ?? report?.items.find(row => row.source === chosen) ?? report?.items[0]

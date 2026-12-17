@@ -48,6 +48,11 @@ test('browser removes owner fragment before exchange and keeps CSRF in memory', 
 
 test('HTTP private routes require paired owner cookie and CSRF', async t => {
   const app = ownerApp()
+  const commands = []
+  app.host.desktopPreferences = async command => {
+    commands.push(command)
+    return { startup: command?.[0] ?? 'desktop' }
+  }
   const handleControl = t.mock.method(app.host, 'handleControl')
   let server
   try {
@@ -80,6 +85,30 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     const { csrfToken } = await exchanged.json()
     assert.equal((await request('/api/host/session', { method: 'POST', headers: { Origin: origin,
       'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) })).status, 401)
+    const preferences = '/api/desktop-preferences'
+    // Even a valid shared cookie must not let an old page consume replacement
+    // data, rotate another window's CSRF token or dispatch to its tray.
+    const stale = { Cookie: cookie, Origin: origin, 'X-Ivoraige-Generation': 'previous',
+      'X-Ivoraige-CSRF': csrfToken, 'Content-Type': 'application/json' }
+    for (const [path, method] of [[preferences, 'GET'], [preferences, 'POST'], ['/api/host/session/refresh', 'POST']]) {
+      const response = await request(path, { method, headers: stale,
+        ...(method === 'POST' ? { body: JSON.stringify({ autoHost: true }) } : {}) })
+      assert.equal(response.status, 401)
+      assert.equal(response.headers.get('X-Ivoraige-CSRF-Refresh'), null)
+    }
+    assert.deepEqual(commands, [])
+    assert.equal((await request(preferences)).status, 401)
+    const save = (body, token = csrfToken) => request(preferences, { method: 'POST',
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', 'X-Ivoraige-CSRF': token },
+      body: JSON.stringify(body) })
+    assert.equal((await save({ login: true }, 'bad')).status, 403)
+    for (const body of [{ startup: 'other' }, { login: 'yes' }, { hide: true, login: false }, { binary: 'x' }])
+      assert.equal((await save(body)).status, 400)
+    assert.deepEqual(commands, [])
+    assert.equal((await (await request(preferences, { headers: { Cookie: cookie } })).json()).preferences.startup, 'desktop')
+    assert.equal((await (await save({ startup: 'tray' })).json()).preferences.startup, 'tray')
+    assert.equal((await save({ autoHost: false })).status, 200)
+    assert.deepEqual(commands, [undefined, ['tray', '1'], ['autoHost', '0']])
     const control = (action, params = {}, token = csrfToken, generation = 'generation-a', fields = {}) =>
       request('/api/host-control', { method: 'POST', headers: { Cookie: cookie, Origin: origin,
         ...(token ? { 'X-Ivoraige-CSRF': token } : {}), 'Content-Type': 'application/json' },
@@ -212,7 +241,7 @@ test('independent browser pages recover rotating CSRF and re-pairing without rep
 test('browser retries pre-dispatch CSRF failure at most once and preserves editor on a second race', async () => {
   const page = await import('../web/host-session.mjs?page=race')
   await page.bootstrapOwnerSession({ location: { hash: '', pathname: '/', search: '' }, history: {},
-    fetchImpl: async () => new Response(JSON.stringify({ csrfToken: 'a'.repeat(43) })) })
+    fetchImpl: async () => new Response(JSON.stringify({ csrfToken: 'a'.repeat(43), dataDomainRef: 'd', generation: 'g' })) })
   const original = { fetch: globalThis.fetch, location: globalThis.location, window: globalThis.window }
   let writes = 0, refreshes = 0, lost = 0
   globalThis.location = { origin: 'http://127.0.0.1:1234' }
@@ -220,7 +249,7 @@ test('browser retries pre-dispatch CSRF failure at most once and preserves edito
   globalThis.fetch = async path => {
     if (path.endsWith('/refresh')) {
       refreshes++
-      return new Response(JSON.stringify({ csrfToken: 'b'.repeat(43) }))
+      return new Response(JSON.stringify({ csrfToken: 'b'.repeat(43), dataDomainRef: 'd', generation: 'g' }))
     }
     writes++
     return new Response('{}', { status: 403, headers: { 'X-Ivoraige-CSRF-Refresh': 'required' } })
@@ -232,6 +261,49 @@ test('browser retries pre-dispatch CSRF failure at most once and preserves edito
     assert.equal(lost, 0)
   } finally { Object.assign(globalThis, original) }
 })
+
+for (const scenario of ['generation', 'dataDomainRef', 'late refresh', 'lost response']) {
+  test('old page cannot replay a write after ' + scenario, async t => {
+    const page = await import('../web/host-session.mjs?expired=' + encodeURIComponent(scenario))
+    const first = { generation: 'first', dataDomainRef: 'here', csrfToken: 'a'.repeat(43) }
+    const original = { fetch: globalThis.fetch, location: globalThis.location, window: globalThis.window }
+    t.after(() => Object.assign(globalThis, original))
+    globalThis.location = { origin: 'http://127.0.0.1:1234', hash: '' }
+    let requests = 0, lost = 0
+    globalThis.window = { dispatchEvent() { lost++ } }
+    const started = Promise.withResolvers()
+    const refresh = Promise.withResolvers()
+    globalThis.fetch = async (path, options) => {
+      assert.equal(new Headers(options.headers).get('X-Ivoraige-Generation'), 'first')
+      if (path.endsWith('/refresh')) {
+        started.resolve()
+        return refresh.promise
+      }
+      if (options.method === 'GET') return new Response('{}', { status: 401 })
+      requests++
+      if (scenario === 'lost response') throw new Error('Connection closed after dispatch')
+      return new Response('{}', { status: 403, headers: { 'X-Ivoraige-CSRF-Refresh': 'required' } })
+    }
+    await page.bootstrapOwnerSession({ fetchImpl: async () => Response.json(first) })
+    const write = () => page.ownerFetch('/api/example', { method: 'PATCH', body: '{}' })
+    if (scenario === 'lost response') {
+      await assert.rejects(write(), /after dispatch/)
+      assert.equal(requests, 1)
+      assert.equal(lost, 0)
+      return
+    }
+    const pending = write()
+    await Promise.race([started.promise, pending.then(() => assert.fail('Expected a refresh'))])
+    const next = { ...first, csrfToken: 'b'.repeat(43) }
+    if (scenario === 'late refresh') assert.equal((await page.ownerFetch('/api/tasks')).status, 401)
+    else next[scenario] = 'other'
+    refresh.resolve(Response.json(next))
+    await assert.rejects(pending, /authorization required/)
+    await assert.rejects(write(), /authorization required/)
+    assert.equal(requests, 1)
+    assert.equal(lost, 1)
+  })
+}
 
 test('binary upload stays on authenticated document import and preserves exact bytes and Unicode metadata', async t => {
   const calls = []

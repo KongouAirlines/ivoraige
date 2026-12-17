@@ -1,4 +1,4 @@
-import { ownerFetch } from './host-session.mjs'
+import { ownerFetch, checkStreamGeneration } from './host-session.mjs'
 import { createStateSync } from '../src/state-sync.mjs'
 
 export const api = async (path, { method = 'GET', body, file, timeout = 20000 } = {}) => {
@@ -59,7 +59,9 @@ export function observeOwnerState({ onState, onStatus }) {
           onDisconnect()
         }
       }
-      stream.addEventListener('state.ready', read(onReady))
+      stream.addEventListener('state.ready', read(value => {
+        if (checkStreamGeneration(value.generation)) onReady(value)
+      }))
       stream.addEventListener('state.invalidated', read(onNotice))
       stream.addEventListener('resync-required', read(onNotice))
       stream.onerror = onDisconnect

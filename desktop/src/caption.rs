@@ -26,6 +26,26 @@ pub fn configure<'a, R: Runtime, M: tauri::Manager<R>>(
         }
         let title: &str = signal.as_ref();
         if matches!(
+            title,
+            "ivoraige:release-confirmed" | "ivoraige:release-cancelled"
+        ) {
+            let Some(reason) = crate::closing(window.label()).lock().unwrap().take() else {
+                return;
+            };
+            if title == "ivoraige:release-confirmed" {
+                reason.answer(window.destroy().is_ok());
+                return;
+            }
+            reason.answer(false);
+            // Restoring the previous document title can replay the close intent.
+            #[cfg(windows)]
+            if let Ok(saved) = last_title.lock() {
+                let _ = window.set_title(&saved);
+            }
+            let _ = window.eval("document.title = 'ivoraige'");
+            return;
+        }
+        if matches!(
             (window.label(), title),
             ("settings", "ivoraige Settings" | "ivoraige 设置")
                 | (
@@ -53,6 +73,13 @@ pub fn configure<'a, R: Runtime, M: tauri::Manager<R>>(
             }
             let result = match action {
                 "drag" => window.start_dragging(),
+                // The native title bar can minimize without a Resized event.
+                // Hide directly when the session tray owns the restore path.
+                "minimize"
+                    if window.label() == "workbench" && crate::instance::enabled("minimize") =>
+                {
+                    window.hide().or_else(|_| window.minimize())
+                }
                 "minimize" => window.minimize(),
                 "maximize" => window.is_maximized().and_then(|maximized| {
                     if maximized {

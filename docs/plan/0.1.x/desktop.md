@@ -1,6 +1,6 @@
 # ivoraige 0.1.x 桌面端子方案
 
-核验日期：2026-10-19。D01–D05 的专项设计与测量协议；性能预算尚未实测。公共接口见[目标契约](../../requirements/0.1.x/contracts.md)，范围见[候选分期](releases.md)。
+本文保留 2026-10-19 的 D01–D05 设计和测量协议。当前启动、窗口恢复与退出策略见[工作台生命周期](desktop-lifecycle.md)，Windows 实测见[关窗与重开记录](evidence/tray-lifecycle-0.1.x.md)。公共接口见[目标契约](../../requirements/0.1.x/contracts.md)，范围见[候选分期](releases.md)。
 
 HostSession/TaskCapabilities/WorkerLifecycle 适配既有 ivoraige.tasks 和 DSH jobs。D04 当前宿主基线可并行开展；正式桌面实现依赖稳定的公共接口。
 

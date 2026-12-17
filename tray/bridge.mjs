@@ -56,10 +56,15 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     }
     return 'pending-start'
   }
-  if (action === 'workbench' || action === 'settings') {
+  if (action === 'web' || action === 'web-settings') {
+    if (!await isFile(join(root, 'dist/web/index.html')) || !await isFile(join(root, 'dist/web/app.js'))) return 'no-web'
+    await start(process.execPath, [join(root, 'src/launch.mjs'), '--' + action, '--data-dir', dataDir])
+    return 'opening-web'
+  }
+  if (action === 'workbench' || action === 'workbench-minimized' || action === 'settings') {
     if (!desktop || !await isFile(desktop)) return 'no-desktop'
     await start(process.execPath, [join(root, 'scripts/desktop.mjs'), '--binary', desktop,
-      ...(action === 'settings' ? ['--settings'] : []), '--data-dir', dataDir])
+      ...(action === 'settings' ? ['--settings'] : action === 'workbench-minimized' ? ['--minimized'] : []), '--data-dir', dataDir])
     // Spawn acknowledged by the launcher, not evidence of a visible window.
     return 'opening'
   }

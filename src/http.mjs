@@ -1,3 +1,4 @@
+import { preferenceCommand } from './desktop-preferences.mjs'
 import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
@@ -332,6 +333,11 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
               generation: exchanged.generation, csrfToken: exchanged.csrfToken }, { 'Set-Cookie': exchanged.setCookie })
             return
           }
+          // A replacement owner can reuse the same loopback port and cookie name.
+          // Reject stale pages before reading data, rotating CSRF or dispatching a write.
+          const expected = req.headers['x-ivoraige-generation']
+          if (expected !== undefined && expected !== app.host.generation)
+            throw new KernelError('UNAUTHORIZED', 'Local authorization required', { reason: 'owner-authentication-required' })
           if (pathname === '/api/host/session/refresh' && req.method === 'POST') {
             send(res, 200, { apiVersion: '2.0', ...ownerSession.refreshCsrf({ cookie: req.headers.cookie,
               requestOrigin: req.headers.origin, host: req.headers.host, method: req.method }) })
@@ -364,6 +370,13 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         const key = request.action === 'state' ? 'state' : request.action === 'operation' ? 'operation' : null
         send(res, 200, { apiVersion: '2.0', interfaceVersion: 'HostControl@1', minor: 0,
           requestId: request.requestId, ...(key ? { [key]: result } : result) })
+        return
+      }
+      if (app.host && pathname === '/api/desktop-preferences' && ['GET', 'POST'].includes(req.method)) {
+        const command = req.method === 'POST' ? preferenceCommand(await readBody(req)) : undefined
+        const preferences = await app.host.desktopPreferences?.(command)
+        if (command && !preferences) throw new KernelError('COMPONENT_MISSING', 'No active tray')
+        send(res, 200, { preferences: preferences ?? null })
         return
       }
       if (req.method === 'GET' && pathname === '/api/entries') {

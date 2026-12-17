@@ -75,9 +75,13 @@ Use `ivoraige host observe --store FILE --json` for a read-only status check. It
 
 On Windows x64, both the local npm package and portable ZIP can launch separately supplied desktop and tray programs. Use `ivoraige tray --binary FILE --data-dir DIR` for the tray alone or `ivoraige desktop --binary FILE --data-dir DIR` for a window. Use `ivoraige.cmd` in the ZIP. Supply only a matching executable you trust. The tray can enable or disable HTTP MCP for the selected running owner. See [optional Windows entries](docs/plan/0.1.x/host-control-guide.md#optional-windows-entries).
 
+Add `--launch` to the tray command to use graphical startup preferences. The workbench and tray share **Settings → General**. Use `--tray-only --no-host` for an icon without a new owner or window.
+
 Before replacing an installation, save edits and stop the original owner with a checked exit. A status reading cannot reserve the store for an update. Keep each version in a separate directory until all processes using it have exited. See the [host control guide](docs/plan/0.1.x/host-control-guide.md) for upgrade and recovery precautions.
 
 On Windows, open the shared welcome page in a Tauri 3/Wry window from a built source checkout with `npm run desktop`. Its first build requires Cargo, MSVC C++ build tools, a Windows SDK and WebView2. On Home, choose a file, select its destination, and confirm the import. Choose **后台导入** to run an independent import in the background. Home animation and theme are in **设置 → 外观**. Closing a window leaves the owner and accepted tasks running. Reopen the same data directory to check the task before submitting more work. Save your edits before closing the desktop preview. [Desktop launch and recovery](docs/plan/0.1.x/host-control-guide.md#windows-desktop-preview)
+
+In the macOS desktop source preview, **⌘Q** offers to stop the background host or quit only the desktop. If shutdown is blocked or cannot be confirmed, the workbench stays open and shows what you can do next. [macOS desktop quit](docs/plan/0.1.x/host-control-guide.md#macos-desktop-source-preview)
 
 If the desktop browser opener fails, the launcher reports a warning but keeps the local owner running for CLI/MCP. Re-run the launcher from a browser-enabled session to pair the workbench. Sandboxed Linux browsers may be unable to read the private pairing file; this desktop path remains unverified. See the [host control guide](docs/plan/0.1.x/host-control-guide.md#browser-opener-limits).
 

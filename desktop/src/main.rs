@@ -7,14 +7,24 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder, webview::{NewWindowResponse, PageLoadEvent}};
+use tauri::{
+    Manager, Url, WebviewUrl, WebviewWindowBuilder,
+    webview::{NewWindowResponse, PageLoadEvent},
+};
 
 mod caption;
+#[cfg(windows)]
+mod instance;
+#[cfg(target_os = "macos")]
+mod mac_quit;
+#[cfg(any(target_os = "macos", test))]
+mod quit_flow;
 
 #[derive(Deserialize)]
 struct Pairing {
     url: String,
     credential: String,
+    generation: String,
 }
 
 // On Windows, redirected standard handles received from the launcher may
@@ -51,16 +61,22 @@ fn isolate_launcher_streams() -> std::io::Result<()> {
     Ok(())
 }
 
-fn window_url(settings_only: bool) -> Result<Url, Box<dyn Error>> {
+fn app_root() -> PathBuf {
+    env::var_os("IVORAIGE_DESKTOP_APP_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+}
+
+fn owner_response(settings_only: bool, observe: bool) -> Result<String, Box<dyn Error>> {
     // Installed and source launchers supply the matching Node executable.
     // Only the private stdout pipe carries the one-use pairing credential.
-    let root = env::var_os("IVORAIGE_DESKTOP_APP_ROOT").map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    let root = app_root();
     let script = root.join("scripts").join("desktop-owner.mjs");
     let mut command = Command::new(env::var_os("IVORAIGE_DESKTOP_NODE").unwrap_or("node".into()));
     command
         .arg(script)
         .args(env::args_os().skip(if settings_only { 2 } else { 1 }))
+        .env("IVORAIGE_DESKTOP_OBSERVE", if observe { "1" } else { "0" })
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
@@ -73,6 +89,16 @@ fn window_url(settings_only: bool) -> Result<Url, Box<dyn Error>> {
     let mut child = command.spawn()?;
     let mut line = String::new();
     BufReader::new(child.stdout.take().ok_or("Missing owner channel")?).read_line(&mut line)?;
+    // If this helper started the resident owner, it outlives the window.
+    // Reap the short-lived helper on platforms where child exit needs a waiter.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(line)
+}
+
+fn window_url(settings_only: bool) -> Result<(Url, String), Box<dyn Error>> {
+    let line = owner_response(settings_only, false)?;
     let pair: Pairing = serde_json::from_str(&line)
         .map_err(|_| "No local owner pairing. Check the selected data directory and host status.")?;
     let mut url = Url::parse(&pair.url)?;
@@ -92,87 +118,265 @@ fn window_url(settings_only: bool) -> Result<Url, Box<dyn Error>> {
         return Err("Invalid local owner pairing".into());
     }
     // Presentation hint only; pairing and navigation permissions do not depend on it.
-    url.query_pairs_mut().append_pair("view", if settings_only { "desktop-settings" } else { "desktop" });
+    url.query_pairs_mut().append_pair(
+        "view",
+        if settings_only {
+            "desktop-settings"
+        } else {
+            "desktop"
+        },
+    );
     url.set_fragment(Some(&format!("owner={}", pair.credential)));
-    // If this helper started the resident owner, it outlives the window.
-    // Reap the short-lived helper on platforms where child exit needs a waiter.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(url)
+    Ok((url, pair.generation))
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-    // Optional diagnostic milestones contain neither the URL nor its pairing fragment.
-    let diagnostics = env::var_os("IVORAIGE_DESKTOP_DIAGNOSTICS").is_some();
-    if diagnostics { eprintln!("ivoraige desktop: requesting owner pairing (pid {})", std::process::id()); }
-    let settings_only = env::args_os().nth(1).is_some_and(|arg| arg == OsStr::new("--settings"));
-    let url = window_url(settings_only)?;
-    if diagnostics { eprintln!("ivoraige desktop: owner handed off pairing"); }
+fn reveal<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+// A title change alone must never release a window. Consume only a response
+// to a pending native request for that same view.
+enum Close {
+    Window,
+    #[cfg(windows)]
+    Group(instance::Batch),
+}
+
+impl Close {
+    fn answer(self, _ok: bool) {
+        #[cfg(windows)]
+        if let Close::Group(batch) = self {
+            batch.lock().unwrap().answer(_ok);
+        }
+    }
+}
+
+type Pending = std::sync::Mutex<Option<Close>>;
+static CLOSING: [Pending; 2] = [Pending::new(None), Pending::new(None)];
+fn closing(label: &str) -> &'static Pending {
+    &CLOSING[usize::from(label == "settings")]
+}
+
+fn release<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    request_close(window, Close::Window, false);
+}
+
+fn request_close<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    reason: Close,
+    reconnect: bool,
+) {
+    let pending = closing(window.label());
+    {
+        let mut current = pending.lock().unwrap();
+        if current.is_some() {
+            reason.answer(false);
+            return;
+        }
+        *current = Some(reason);
+    }
+    if window
+        .eval(
+            &r#"(() => {
+        const leave = new CustomEvent('beforeunload', { cancelable: true, detail: {} });
+        const clean = window.dispatchEvent(leave);
+        const zh = document.documentElement.lang.startsWith('zh');
+        if (leave.detail.busy) {
+          window.alert(zh ? '正在保存，请稍后再关闭。' : 'Saving changes. Try closing again when saving finishes.');
+        }
+        const prompt = RECONNECT ? (zh
+          ? '后台已切换。放弃此窗口未保存的更改并重新连接吗？取消可保留原窗口。'
+          : 'The host changed. Discard unsaved changes and reconnect? Cancel to keep this window.')
+          : (zh
+          ? '放弃未保存的更改并关闭此窗口吗？'
+          : 'Discard unsaved changes and close this window?');
+        const ok = !leave.detail.busy && (clean || window.confirm(prompt));
+        document.title = ok ? 'ivoraige:release-confirmed' : 'ivoraige:release-cancelled';
+    })()"#.replace("RECONNECT", if reconnect { "true" } else { "false" }),
+        )
+        .is_err()
+    {
+        if let Some(reason) = pending.lock().unwrap().take() {
+            reason.answer(false);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn env_minimize_once<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| { let _ = window.minimize(); });
+}
+
+fn open_view<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    url: Url,
+    settings: bool,
+    diagnostics: bool,
+) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    if mac_quit::active() {
+        return Ok(());
+    }
+    let label = if settings { "settings" } else { "workbench" };
+    if let Some(existing) = app.get_webview_window(label) {
+        reveal(&existing);
+        return Ok(());
+    }
+    if let Some(previous) = closing(label).lock().unwrap().take() {
+        previous.answer(false);
+    }
     let origin = url.origin();
     let load_origin = origin.clone();
     let caption_origin = origin.ascii_serialization();
-    tauri::Builder::default()
-        .runtime(tauri_runtime_wry::Wry::default())
+    let mut target = url.clone();
+    target.set_query(Some("view=desktop-settings"));
+    target.set_fragment(None);
+    let handle = app.clone();
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .title("ivoraige")
+        .inner_size(
+            if settings { 860.0 } else { 1180.0 },
+            if settings { 700.0 } else { 800.0 },
+        )
+        .min_inner_size(360.0, 420.0)
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| url.origin() == origin)
+        .on_new_window(move |url, _| {
+            if !settings && url == target {
+                let handle = handle.clone();
+                std::thread::spawn(move || {
+                    if let Err(err) = open_view(&handle, url, true, diagnostics) {
+                        eprintln!("ivoraige desktop: cannot open settings: {err}");
+                    }
+                });
+            }
+            NewWindowResponse::Deny
+        });
+    let window = caption::configure(builder, &caption_origin, diagnostics)
+        .on_page_load(move |_, payload| {
+            if diagnostics
+                && matches!(payload.event(), PageLoadEvent::Finished)
+                && payload.url().origin() == load_origin
+            {
+                eprintln!("ivoraige desktop: {label} page finished loading");
+            }
+        })
+        .build()?;
+    #[cfg(windows)]
+    if !settings && env::var_os("IVORAIGE_DESKTOP_MINIMIZED").is_some() {
+        env_minimize_once(&window);
+    }
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        let Some(window) = handle.get_webview_window(label) else {
+            return;
+        };
+        match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                #[cfg(target_os = "macos")]
+                if mac_quit::active() {
+                    return;
+                }
+                #[cfg(windows)]
+                if !settings && instance::enabled("hide") && window.hide().is_ok() {
+                    return;
+                }
+                release(&window);
+            }
+            #[cfg(windows)]
+            tauri::WindowEvent::Resized(_) if !settings && instance::enabled("minimize") => {
+                if window.is_minimized().unwrap_or(false) {
+                    let _ = window.hide();
+                }
+            }
+            _ => {}
+        }
+    });
+    if diagnostics {
+        eprintln!("ivoraige desktop: native window created");
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let diagnostics = env::var_os("IVORAIGE_DESKTOP_DIAGNOSTICS").is_some();
+    let settings = env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == OsStr::new("--settings"));
+    #[cfg(windows)]
+    let instance = match env::var("IVORAIGE_DESKTOP_KEY") {
+        Ok(key) => match instance::Instance::claim(&key, settings)? {
+            Some(leader) => Some(leader),
+            None => {
+                if diagnostics {
+                    eprintln!("ivoraige desktop: forwarded window request");
+                }
+                return Ok(());
+            }
+        },
+        Err(_) => None,
+    };
+    if diagnostics {
+        eprintln!("ivoraige desktop: requesting owner pairing (pid {})", std::process::id());
+    }
+    let (url, _generation) = window_url(settings)?;
+    if diagnostics {
+        eprintln!("ivoraige desktop: owner handed off pairing");
+    }
+    let builder = tauri::Builder::default().runtime(tauri_runtime_wry::Wry::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac_quit::menu).on_menu_event(move |app, event| {
+        if event.id().as_ref() == mac_quit::MENU_ID {
+            mac_quit::start(app, &_generation, settings);
+        }
+    });
+    let application = builder
         .setup(move |app| {
-            let expected_settings = {
-                let mut settings_url = url.clone();
-                settings_url.set_query(Some("view=desktop-settings"));
-                settings_url.set_fragment(None);
-                settings_url
-            };
-            let app_handle = app.handle().clone();
-            let builder = WebviewWindowBuilder::new(app,
-                if settings_only { "settings" } else { "workbench" }, WebviewUrl::External(url))
-                .title("ivoraige")
-                .inner_size(if settings_only { 860.0 } else { 1180.0 }, if settings_only { 700.0 } else { 800.0 })
-                .min_inner_size(360.0, 420.0)
-                .disable_drag_drop_handler()
-                .on_navigation(move |target| target.origin() == origin);
-            let builder = caption::configure(builder, &caption_origin, diagnostics);
-            let builder = if settings_only {
-                builder.on_new_window(|_, _| NewWindowResponse::Deny)
-            } else {
-                builder.on_new_window(move |target, features| {
-                    // This is one exact same-owner view, not generic popup/IPC access.
-                    if target != expected_settings {
-                        return NewWindowResponse::Deny;
-                    }
-                    if let Some(window) = app_handle.get_webview_window("settings") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                        return NewWindowResponse::Deny;
-                    }
-                    let settings_origin = target.origin();
-                    let settings_caption_origin = settings_origin.ascii_serialization();
-                    let settings = WebviewWindowBuilder::new(&app_handle, "settings", WebviewUrl::External(target))
-                        .window_features(features)
-                        .title("ivoraige")
-                        .inner_size(860.0, 700.0)
-                        .min_inner_size(360.0, 420.0)
-                        .on_navigation(move |url| url.origin() == settings_origin)
-                        .on_new_window(|_, _| NewWindowResponse::Deny);
-                    let settings = caption::configure(settings, &settings_caption_origin, diagnostics);
-                    match settings.build() {
-                            Ok(window) => NewWindowResponse::Create { window },
-                            Err(error) => {
-                                eprintln!("ivoraige desktop: unable to open settings: {error}");
-                                NewWindowResponse::Deny
+            open_view(app.handle(), url.clone(), settings, diagnostics)?;
+            #[cfg(windows)]
+            if let Some(instance) = instance {
+                let handle = app.handle().clone();
+                let mut sibling = url;
+                sibling.set_fragment(None);
+                instance.listen(&_generation, move |intent| {
+                    if intent < 2 {
+                        let mut target = sibling.clone();
+                        target.set_query(Some(if intent == 1 {
+                            "view=desktop-settings"
+                        } else {
+                            "view=desktop"
+                        }));
+                        if let Err(err) = open_view(&handle, target, intent == 1, diagnostics) {
+                            eprintln!("ivoraige desktop: cannot open view: {err}");
+                        }
+                    } else {
+                        let windows = handle.webview_windows();
+                        let batch = if intent >= 3 {
+                            instance::Reply::begin(windows.len())
+                        } else {
+                            None
+                        };
+                        for window in windows.values() {
+                            if intent == 2 && window.is_visible().unwrap_or(true) {
+                                continue;
+                            }
+                            reveal(window);
+                            if let Some(batch) = &batch {
+                                request_close(window, Close::Group(batch.clone()), intent == 4);
+                            } else if intent == 3 {
+                                release(window);
                             }
                         }
-                })
-            };
-            builder
-                .on_page_load(move |_, payload| {
-                    if diagnostics && matches!(payload.event(), PageLoadEvent::Finished)
-                        && payload.url().origin() == load_origin {
-                        eprintln!("ivoraige desktop: {} page finished loading", if settings_only { "settings" } else { "workbench" });
                     }
-                })
-                .build()?;
-            if diagnostics { eprintln!("ivoraige desktop: native window created"); }
+                })?;
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())?;
+        .build(tauri::generate_context!())?;
+    application.run(|_, _| {});
     Ok(())
 }

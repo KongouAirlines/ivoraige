@@ -26,7 +26,7 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
   window.structuredClone = structuredClone
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   const listeners = new Map()
-  const subscription = { subscriptionId: 'same-host', generation: 'fixture', scope: {} }
+  const subscription = { subscriptionId: 'same-host', generation: 'test-generation', scope: {} }
   const send = (event, value) => listeners.get(event)?.({ data: JSON.stringify(value) })
   window.EventSource = class {
     constructor() {

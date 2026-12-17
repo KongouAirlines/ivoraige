@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, open, readdir, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { shellDomain } from '../scripts/shell-domain.mjs'
+import { startHost } from '../src/app.mjs'
 import { observeHostSummary } from '../src/host-client.mjs'
 import { acquireStoreLock } from '../src/store-lock.mjs'
 
@@ -45,10 +46,12 @@ async function fixture(t) {
     if (failed.length) throw new AggregateError(failed.map(result => result.reason), 'Could not reap owned children')
     await rm(dir, { recursive: true, force: true, maxRetries: 3 })
   })
-  function run(entry, args, { key, linger = false, stream = false, output = 'pipe' } = {}) {
+  function run(entry, args, { key, observe = false, linger = false, stream = false, output = 'pipe', stopResult = false } = {}) {
     const child = spawn(process.execPath,
       [...(linger ? ['--import=' + keepStdin] : []), join(root, 'scripts', entry + '.mjs'), ...args], {
-        cwd: dir, env: { ...env, ...(key === undefined ? {} : { IVORAIGE_DESKTOP_KEY: key }) },
+        cwd: dir, env: { ...env, IVORAIGE_DESKTOP_OBSERVE: observe ? '1' : '0',
+          IVORAIGE_DESKTOP_STOP_RESULT: stopResult ? '1' : '0',
+          ...(key === undefined ? {} : { IVORAIGE_DESKTOP_KEY: key }) },
         windowsHide: true, stdio: [linger ? 'pipe' : 'ignore', output, 'pipe'],
       })
     let stdout = '', stderr = '', error
@@ -147,7 +150,7 @@ async function assertReleased(target) {
 }
 
 async function stopAndVerify(f, target, owner, grant, key) {
-  const stopped = await done(f.stop(target, grant.generation, { key }), 'Observed shell stop')
+  const stopped = await done(f.stop(target, grant.generation, { key, stopResult: true }), 'Observed shell stop')
   assert.equal(stopped.code, 0)
   assert.ok(stopped.stdout === '' && stopped.stderr === '', 'Successful shell stop must remain silent')
   const exited = await done(owner, 'Original desktop owner exit')
@@ -165,8 +168,18 @@ test('desktop pairing reuses the resident and shell stop is bound to its generat
     const { key } = await shellDomain(firstTarget.dataDir)
     const { key: otherKey } = await shellDomain(otherTarget.dataDir)
 
+    async function expectGeneration(expected) {
+      const probe = f.run('desktop-owner', ['--data-dir', firstTarget.dataDir], { key, observe: true })
+      const answer = await done(probe, 'Desktop generation check')
+      assert.equal(answer.code, 0)
+      assert.equal(answer.stderr, '')
+      assert.ok(answer.stdout.trim() === JSON.stringify(expected), 'Check must reveal only a generation or absence')
+    }
+    await expectGeneration(null)
+    assert.deepEqual(await observeHostSummary(firstTarget), { status: 'absent' })
     const initialOwner = f.launch(firstTarget, { key })
     const initial = await readGrant(initialOwner)
+    await expectGeneration(initial.generation)
     const domainRef = await exchange(initial, 200)
     assert.equal(typeof domainRef, 'string')
     await assertReady(firstTarget, initialOwner, initial)
@@ -192,12 +205,14 @@ test('desktop pairing reuses the resident and shell stop is bound to its generat
     await assertReady(firstTarget, initialOwner, initial)
     await stopAndVerify(f, firstTarget, initialOwner, initial, key)
 
+    await expectGeneration(null)
     const replacement = f.launch(firstTarget)
     const next = await readGrant(replacement)
     assert.notEqual(next.generation, initial.generation)
+    await expectGeneration(next.generation)
     assert.equal(await exchange(next, 200), domainRef)
     await exchange({ ...initial, url: next.url }, 401)
-    await refuse(f.stop(firstTarget, initial.generation), [3], [initial.credential, next.credential])
+    await refuse(f.stop(firstTarget, initial.generation, { stopResult: true }), [5], [initial.credential, next.credential])
     await assertReady(firstTarget, replacement, next)
 
     const independent = f.launch(otherTarget)
@@ -245,7 +260,7 @@ test('shell stop does not report success while a released owner process remains 
   await assertReady(target, owner, grant)
   // A controlled stdin keeps the real launcher process alive after it finishes
   // releasing its store and control endpoint. No native window is involved.
-  await refuse(f.stop(target, grant.generation), [3], [grant.credential])
+  await refuse(f.stop(target, grant.generation, { stopResult: true }), [6], [grant.credential])
   assert.ok(alive(owner), 'The fixture must still keep the original process alive')
   await assertReleased(target)
   owner.child.stdin.end()
@@ -253,3 +268,24 @@ test('shell stop does not report success while a released owner process remains 
   assert.equal(exited.code, 0)
   assertNoSecrets(exited.stderr, [grant.credential])
 })
+
+test('native desktop stop reports a blocked shutdown and leaves the same real owner holding its lock',
+  { timeout: 45_000 }, async t => {
+    const f = await fixture(t)
+    const target = f.domain('blocked')
+    await mkdir(target.dataDir)
+    const app = await startHost({ store: target.store, registryRoot: target.registryRoot })
+    const close = t.mock.method(app.tasks, 'close', async () => {
+      throw new Error('test shutdown blocker')
+    })
+    try {
+      await refuse(f.stop(target, app.generation, { stopResult: true }), [4])
+      assert.equal((await observeHostSummary(target)).generation, app.generation)
+      await assert.rejects(acquireStoreLock(target.store), { code: 'CONFLICT' })
+      assert.equal(close.mock.callCount(), 1)
+    } finally {
+      close.mock.restore()
+      await app.dispose()
+    }
+    await assertReleased(target)
+  })

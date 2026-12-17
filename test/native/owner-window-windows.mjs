@@ -34,7 +34,7 @@ assert.ok(existsSync(controller), 'Missing test window controller')
 const { createApp } = await import(pathToFileURL(join(application, 'src/app.mjs')))
 const { attachHost, observeHostSummary, residentHttp } = await import(pathToFileURL(join(application, 'src/host-client.mjs')))
 
-async function open(data, command, view, cleanup) {
+async function open(data, command, view, cleanup, primary) {
   const binary = join(data, imageName)
   const child = spawn(...command(['desktop', '--binary', binary,
     '--data-dir', data, ...(view === 'settings' ? ['--settings'] : [])], {
@@ -43,6 +43,7 @@ async function open(data, command, view, cleanup) {
     stdio: ['pipe', 'pipe', 'pipe'],
   }))
   let log = ''
+  const initial = primary?.log().length
   let failure
   child.on('error', err => { failure = err })
   child.stdin.on('error', err => { failure = err })
@@ -67,12 +68,27 @@ async function open(data, command, view, cleanup) {
     assert.ok(child.stdout.readableEnded && child.stderr.readableEnded, 'Desktop output pipes must reach EOF')
     assert.ifError(failure)
   })()
+  close.log = () => log
+  close.pid = () => windowPid
+  if (primary) {
+    child.stdin.end()
+    assert.deepEqual(await bounded(exited, 'Forwarded entry', 15_000), { code: 0, signal: null })
+    assert.equal(await bounded(closed, 'Forwarded stream closure', 5000), 0)
+    assert.match(log, /forwarded window request/)
+    assert.equal(windowPid, undefined)
+    assert.ifError(failure)
+  }
   cleanup(() => closing || child.exitCode !== null ? undefined : close())
   for (let i = 0; i < 120; i++) {
     if (failure) throw failure
-    if (log.includes(`ivoraige desktop: ${view} page finished loading`) &&
-        log.includes(`ivoraige desktop: ${view} integrated window controls ready`)) return close
-    if (child.exitCode !== null) break
+    const events = primary ? primary.log().slice(initial) : log
+    if (events.includes(`ivoraige desktop: ${view} page finished loading`) &&
+        events.includes(`ivoraige desktop: ${view} integrated window controls ready`)) {
+      if (!primary) return close
+      return () => controlWindow(controller, [primary.pid(), binary, 'settings'],
+        { timeout: 22_000, windowsHide: true })
+    }
+    if (!primary && child.exitCode !== null) break
     await delay(250)
   }
   const milestones = log.split(/\r?\n/).filter(line => line.startsWith('ivoraige desktop:'))
@@ -151,7 +167,7 @@ test('Windows closes and reopens the native workbench during one detached transl
     origin = (await residentHttp(owner.client)).url
     dataDomainRef = owner.dataDomainRef
   } finally { await owner.dispose() }
-  const closeSettings = await open(data, command, 'settings', cleanup)
+  const closeSettings = await open(data, command, 'settings', cleanup, closeFirst)
   assert.deepEqual(await observeHostSummary(location), first)
   await closeSettings()
   const { taskId, pending } = await submitTranslation(location, settingsDir, document, model, { command })

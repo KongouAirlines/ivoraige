@@ -55,6 +55,8 @@ function openWindow(app, path, languages) {
       const operation = scoped[2] === 'documents' ? 'listProjectDocuments' :
         scoped[2] === 'tasks' ? 'listProjectTasks' : 'getProject'
       result = await app.operations.invoke(operation, { ...input, projectId: decodeURIComponent(scoped[1]) })
+    } else if (path === '/desktop-preferences' && method === 'GET') {
+      result = { preferences: null }
     } else if (path === '/state') {
       const session = app.events.getSession(input.subscriptionId)
       result = session.snapshot()
@@ -66,7 +68,7 @@ function openWindow(app, path, languages) {
     }
     return { ok: true, status: 200, json: async () => result }
   }
-  mockOwnerSession(window, { languages })
+  mockOwnerSession(window, { languages, generation: app.events.generation })
   window.eval(bundle)
   return { window, document: window.document, calls }
 }

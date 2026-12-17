@@ -27,6 +27,8 @@ for (const withDirect of [false, true]) test(`manual text saves and restores wit
   const writes = [], document = { id: 'doc.1', title: 'Manual source', format: 'txt' },
     unit = { id: 'unit.1', sourceText: 'Manual source', translatable: true }, revision = { id: 'rev.1', text: '手写译文。', origin: 'human' }
   let draft = null, accepted = null
+  const saveGate = Promise.withResolvers()
+  t.after(() => saveGate.resolve())
   window.fetch = async (value, options = {}) => {
     const path = value.split('?')[0], method = options.method ?? 'GET'
     const data = options.body ? JSON.parse(options.body) : undefined
@@ -39,7 +41,7 @@ for (const withDirect of [false, true]) test(`manual text saves and restores wit
     else if (path === '/api/documents/doc.1') payload = { document }
     else if (path === '/api/documents/doc.1/units') payload.items = [unit]
     else if (path === '/api/units/unit.1') {
-      if (method === 'PATCH') { draft = revision; payload = { revision } }
+      if (method === 'PATCH') { await saveGate.promise; draft = revision; payload = { revision } }
       else payload = { unit, draft, accepted }
     }
     else if (path === '/api/revisions/rev.1/accept') {
@@ -62,6 +64,11 @@ for (const withDirect of [false, true]) test(`manual text saves and restores wit
   assert.deepEqual(writes, [])
   const save = await until(() => [...page.querySelectorAll('button')].find(el => el.textContent === '保存文本' && !el.disabled))
   save.click()
+  await until(() => writes.some(([method]) => method === 'PATCH'))
+  const leave = new window.CustomEvent('beforeunload', { cancelable: true, detail: {} })
+  assert.equal(window.dispatchEvent(leave), false)
+  assert.equal(leave.detail.busy, true, 'Native close must not offer discard while saving')
+  saveGate.resolve()
   await until(() => draft)
   assert.equal(accepted, null)
   assert.deepEqual(writes.map(([method, path]) => [method, path]), [
@@ -69,6 +76,8 @@ for (const withDirect of [false, true]) test(`manual text saves and restores wit
   ])
   assert.equal(writes[1][2].text, '手写译文。')
   await until(() => window.document.querySelector('#ordinary-result:not(:disabled)')?.value === revision.text)
+  const afterSave = new window.CustomEvent('beforeunload', { cancelable: true, detail: {} })
+  assert.equal(window.dispatchEvent(afterSave), true)
   window.document.querySelector('nav a[href="#/"]').click()
   await until(() => !window.document.querySelector('#ordinary-result'))
   window.document.querySelector('nav a[href="#/translate"]').click()

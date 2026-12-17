@@ -23,9 +23,13 @@ ivoraige tray --binary "C:\Apps\ivoraige-tray.exe" --data-dir "D:\My data"
 ivoraige desktop --binary "C:\Apps\ivoraige-desktop.exe" --settings --data-dir "D:\My data"
 ```
 
-For a local npm install use `node_modules\.bin\ivoraige.cmd` from the installation folder. For the portable ZIP use its `ivoraige.cmd`. Put the entry name first. Omit `--settings` for the workbench. The desktop needs WebView2 and the matching Web assets. Add `--desktop-binary "C:\Apps\ivoraige-desktop.exe"` to the tray command only if you want its Workbench and Settings actions. A successful tray launch means the process started. Check its icon before relying on it.
+For a local npm install use `node_modules\.bin\ivoraige.cmd` from the installation folder. For the portable ZIP use its `ivoraige.cmd`. Put the entry name first. Omit `--settings` for the workbench. The desktop needs WebView2 and the matching Web assets. Add `--desktop-binary "C:\Apps\ivoraige-desktop.exe"` to the tray command to use the desktop for Workbench and Settings. A successful tray launch means the process started. Check its icon before relying on it.
 
-The tray starts without creating a store. To start a background owner without a view, use **启动宿主**. **开启 HTTP MCP** and **关闭 HTTP MCP** change only that entry for the selected owner. The menu is disabled when the owner, plugin or state cannot be verified or the entry is changing. Refresh to check an uncertain result. A change does not grant client credentials, enable remote access or persist a new startup preference.
+The plain CLI tray command observes the owner without creating a store. Add `--launch` for graphical startup with the saved preferences. The source launcher `node scripts/tray.mjs` defaults to graphical startup. The default is desktop with a matching executable and Web assets, then Web alone, then the tray. Override the view once with `--desktop`, `--web` or `--tray-only`. Tray-only graphical startup starts or reuses the owner unless disabled. Use `--tray-only --no-host` to avoid starting it or `--tray-only --host` to request it. Both workbenches need an owner. With no UI, the menu reports the missing workbench and offers host actions without downloading anything.
+
+In **Settings → General** or the tray menu choose the startup view and, for desktop, whether to start minimized. The Windows sign-in shortcut is off by default. Windows can disable a registered shortcut. Remove it before moving the launchers. One-time flags never change the shortcut. The tray owns these preferences for the current user and data directory. Refocus Settings to read changes. Opening Settings uses a separate native view with the desktop, or the settings route in a paired browser tab with Web.
+
+To start a background owner without a view, use **启动宿主**. **开启 HTTP MCP** and **关闭 HTTP MCP** change only that entry for the selected owner. The menu is disabled when the owner, plugin or state cannot be verified or the entry is changing. Refresh to check an uncertain result. A change does not grant client credentials, enable remote access or persist a new startup preference.
 
 ## Windows desktop preview
 
@@ -33,9 +37,9 @@ Build the source checkout with Node 26.13.0, `npm ci`, `npm run setup:dsh` and `
 
 Use `npm run desktop -- --data-dir "C:/path/to/data"` to select a data directory. Use `npm run desktop -- --settings --data-dir "C:/path/to/data"` for the settings window alone, or select Settings from the desktop sidebar. The two options may appear in either order. The desktop and tray resolve directory aliases before selecting a local session. The browser uses its own same-owner settings view. The settings-only command does not install a tray or open a workbench. The window attaches to the resident owner of that store and adopts its running configuration, or starts an owner with the launcher defaults. A single-use credential reaches the native process through its private child pipe. The window then pairs with the owner's loopback HTTP origin. It uses the same cookie, CSRF checks, API and event stream as the browser. Closing the window leaves the owner and its work running. To stop this preview’s owner, first run `ivoraige host observe --store FILE --json`. Check its generation, then use `ivoraige host exit --wait --expected-generation ID --store FILE --json`.
 
-Save editor and settings changes before closing the desktop preview. A browser may ask before discarding a draft or interrupting a settings save. Cancel to stay on the current page. A native shell must ask the page before destroying its WebView. The source preview does not yet intercept every native close. Minimizing keeps the window alive. Closing the window releases that view, and quitting the separate tray removes its icon. To check a running translation, reopen the same data directory and find the original task. Do not resubmit it to resume the view.
+Native close checks drafts and pending settings writes. By default it releases the view. Minimizing and optional hide-to-tray keep the renderer alive. Opening the same view again restores it. Exiting the tray reveals hidden views. Stopping the owner requests window release first and leaves the tray running. Full quit is the default Quit action. Choose desktop-only quit to keep the tray and owner. External browser tabs stay under user control.
 
-The private desktop stop helper requires the generation received at pairing. This preview has no native Quit menu connected to it. A plain CLI exit targets the owner it finds at invocation. Supplying the generation you observed protects a replacement owner from a stale stop request. [Desktop session checks](evidence/shell-session-0.1.x.md)
+A plain CLI exit targets the owner it finds at invocation. Supplying the generation you observed protects a replacement owner from a stale stop request. [Desktop session checks](evidence/shell-session-0.1.x.md)
 
 The resident owner serves the shared pages. After updating a source checkout, rebuild the web assets and restart an older owner to pick up the new import API.
 
@@ -44,6 +48,14 @@ The theme button cycles through light, dark and system preferences. Keyboard foc
 The Windows preview also opens model settings, accepts manual revisions in the shared workbench, and downloads frozen Markdown output. It keeps the main view on the paired origin. Use the browser entry for links that open a second window.
 
 Choose **后台导入** for an independent file, or use a project import to queue a file. On Home, first confirm the destination and upload. A queued import opens its task detail immediately. Refresh the view or reopen a window that was closed on the task to see its current progress. A successful import links to its stored document. The task list also provides a recovery path if a browser profile, port or storage preference changes. This preview has been exercised on Windows with WebView2. The Windows tray preview is a separate executable; installers, menu interaction checks and native testing on additional platforms are later acceptance steps.
+
+## macOS desktop source preview
+
+Close an individual window to leave the background host running. Use **⌘Q** or the application’s Quit menu to choose **Stop Host and Quit** or **Quit Desktop Only**. A full quit checks shutdown for the host paired to this desktop. The workbench stays open while it waits for confirmation. If the host refuses or its exit remains uncertain, the dialog explains what happened. You can keep the windows open, retry when available or quit only the desktop. A host that accepted a pending stop may still complete it. If the host changed, reopen the desktop to connect to the new host. The desktop checks open editors again before closing. Set `IVORAIGE_QUIT_DESKTOP_ONLY=1` to skip the background stop option.
+
+关闭单个窗口会保留后台。按 **⌘Q** 或选择应用菜单中的退出，可选「停止后台并退出」或「仅退出桌面」。停止请求只针对桌面配对的后台代次，等待确认期间保留工作台。如果后台拒绝或退出仍待确认，对话框会显示原因，可以保留窗口、在可用时重试，或仅退出桌面。后台已受理的停止请求仍可能随后完成。如果后台已换代，请重新打开桌面以连接新后台。关窗前会再次检查编辑状态。设定 `IVORAIGE_QUIT_DESKTOP_ONLY=1` 可直接走仅退出桌面的流程。
+
+[Supported behavior and verification](evidence/macos-desktop-quit-0.1.x.md)
 
 ## Inspect and stop
 
