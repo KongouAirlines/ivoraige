@@ -64,6 +64,10 @@ jobs:
       - name: Kernel and cross-platform regression tests
         timeout-minutes: 10
         run: npm run test:ci
+      - name: Check native Windows builds from a second source path
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: node test/native/host-build-windows.mjs
       - name: Resident tray refresh, process handoff and cancellation
         if: runner.os == 'Windows'
         timeout-minutes: 2

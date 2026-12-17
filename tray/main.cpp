@@ -13,7 +13,8 @@
 #include <thread>
 #include <utility>
 
-namespace {
+// A stable name keeps MSVC template symbols independent of the checkout path.
+namespace ivoraige::tray {
 constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT actionDone = WM_APP + 2;
 constexpr UINT_PTR iconRetry = 1;
@@ -321,9 +322,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
   }
   return DefWindowProcW(window, message, wp, lp);
 }
-} // namespace
+} // namespace ivoraige::tray
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+  using namespace ivoraige::tray;
   int count = 0;
   auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!argv) return 1;

@@ -98,6 +98,17 @@ async function readRecord(directory, dataDomainRef) {
   }
 }
 
+// An activation must stop for any publication, including a stale, malformed
+// or temporary one. Only a missing entry in the verified registry qualifies.
+export async function assertHostUnpublished(directory, dataDomainRef) {
+  try { await lstat(recordPath(directory, dataDomainRef)) }
+  catch (error) {
+    if (error.code === 'ENOENT') return
+    throw fail('CONFLICT', 'owner-unreachable')
+  }
+  throw fail('CONFLICT', 'maintenance-owner-published')
+}
+
 async function writeRecord(directory, record) {
   await assertPrivateDirectory(directory)
   const lease = await acquireRegistryLockBounded(directory)

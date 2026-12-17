@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hostNativeFiles } from '../src/host-artifacts.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const cache = path.join(root, 'evaluation', 'runs', 'tooling-0.1.x')
@@ -71,13 +72,13 @@ async function stageNodeAsset(name, stage) {
   await writeFile(staged, bytes)
 }
 
-async function compile(tray) {
+async function compile(tray, target) {
   const vcvars = await findVcvars()
   const system = path.join(process.env.SystemRoot, 'System32')
   await mkdir(cache, { recursive: true })
   const stage = await mkdtemp(path.join(cache, 'build-'))
-  const binary = tray ? 'ivoraige-tray.exe' : 'ivoraige.node'
-  const destination = path.join(root, 'dist', tray ? 'tray' : 'host/win32-x64', binary)
+  const destination = path.join(root, target)
+  const binary = path.basename(destination)
   try {
     if (!tray) {
       await stageNodeAsset(headers, stage)
@@ -136,14 +137,13 @@ async function main(args) {
   if (args.length > 1 || (args.length === 1 && args[0] !== '--tray')) {
     throw new Error('Usage: node scripts/build-windows-host.mjs [--tray]')
   }
-  if (process.platform !== 'win32') {
+  const [addon] = hostNativeFiles()
+  if (!addon) {
     console.log('Skipping Windows native build on this platform')
     return
   }
-  if (process.arch !== 'x64') {
-    throw new Error(`Windows native build supports x64 only (got ${process.arch})`)
-  }
-  await compile(args[0] === '--tray')
+  const tray = args[0] === '--tray'
+  await compile(tray, tray ? 'dist/tray/ivoraige-tray.exe' : addon)
 }
 
 try {

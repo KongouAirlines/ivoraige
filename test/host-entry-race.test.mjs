@@ -7,7 +7,9 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { attachHost } from '../src/host-client.mjs'
+import { attachHost, observeHost } from '../src/host-client.mjs'
+import { prepareHostMaintenance, withHostMaintenance } from '../src/host-maintenance.mjs'
+import { trayAction } from '../tray/bridge.mjs'
 import { acquireStoreLock } from '../src/store-lock.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -71,7 +73,7 @@ async function fixture(t) {
     ['serve', '--store', target.store, '--port', '0'], options)
   const cli = (target, ...args) => entry('src/cli.mjs', [...args, '--store', target.store, '--json'])
   const mcp = target => entry('src/cli.mjs', ['mcp', '--stdio', '--store', target.store], { interactive: true })
-  return { dir, domain, launch, serve, cli, mcp }
+  return { dir, domain, launch, serve, cli, mcp, entry }
 }
 
 async function done(run, label) {
@@ -245,3 +247,71 @@ for (const second of ['launch', 'serve']) {
       await stop(f, target, owner, state)
     })
 }
+
+test('a staged update yields to one owner across desktop, tray, web, CLI and MCP starts',
+  { timeout: 120_000 }, async t => {
+    const f = await fixture(t)
+    const target = f.domain('shared')
+    await mkdir(target.dir)
+    const attempted = await prepareHostMaintenance(target)
+
+    // Keep the production arguments, discovery and handshakes. Only the
+    // detached spawn is replaced so the test can account for every process.
+    const trayStarted = Promise.withResolvers()
+    const tray = trayAction({ action: 'start', dataDir: target.dir }, {
+      observe: options => observeHost({ ...options, registryRoot: target.registryRoot }),
+      async start(file, [module, ...args]) {
+        assert.equal(file, process.execPath)
+        const run = f.entry(module, args, { gate: true })
+        await gate(run)
+        trayStarted.resolve(run)
+        return () => run.child.exitCode !== null && run.child.exitCode !== 0
+      },
+    })
+    const web = f.launch(target, { gate: true })
+    const server = f.serve(target, { gate: true })
+    const desktop = f.entry('scripts/desktop-owner.mjs', ['--data-dir', target.dir], { gate: true })
+    const [trayRun] = await Promise.all([
+      Promise.race([trayStarted.promise, tray.then(() => null)]),
+      gate(web), gate(server), gate(desktop),
+    ])
+    assert.ok(trayRun, 'Tray did not request a launch')
+    const starters = [web, server, desktop, trayRun]
+    const mcp = f.mcp(target)
+    for (const starter of starters) starter.child.send('run')
+    const [origin, serverOrigin, trayOrigin, pairing, status, connected] = await Promise.all([
+      firstOrigin(web, 'Web'), firstOrigin(server, 'CLI serve'), firstOrigin(trayRun, 'Tray'),
+      bounded(desktop.lines.next(), 'Desktop pairing'), tray, openMcp(mcp, { racing: true }),
+    ])
+    assert.equal(serverOrigin, origin)
+    assert.equal(trayOrigin, origin)
+    assert.equal(pairing.done, false, desktop.stderr)
+    const { url, credential } = JSON.parse(pairing.value)
+    assert.equal(url, origin)
+    const session = await fetch(origin + '/api/host/session', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }), signal: AbortSignal.timeout(5000),
+    })
+    assert.equal(session.status, 200)
+    await session.body.cancel()
+
+    const app = await attachHost(target)
+    const { state, ownerProcess } = app.attached
+    await app.dispose()
+    assert.equal(state.storeOwnership, 'held')
+    assert.equal(status, 'ready ' + state.generation)
+    const owner = starters.find(run => run.child.pid === ownerProcess.pid)
+    assert.ok(owner)
+    for (const run of starters.filter(item => item !== owner))
+      assert.equal((await done(run, 'Reused entry')).code, 0)
+    const reader = connected ? mcp : f.mcp(target)
+    if (!connected) await openMcp(reader)
+    await assertMcpDocuments(reader, [])
+
+    const deny = () => assert.fail('An active generation must block the update')
+    await assert.rejects(attempted(deny), { code: 'CONFLICT' })
+    await assert.rejects(withHostMaintenance(target, deny), { details: { reason: 'maintenance-owner-published' } })
+    assert.deepEqual(await observeHost(target), { status: 'ready', generation: state.generation })
+    await stop(f, target, owner, state)
+    assert.equal(await withHostMaintenance(target, () => 'released'), 'released')
+  })

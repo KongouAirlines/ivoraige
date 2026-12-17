@@ -9,6 +9,7 @@ import { startServer, stopLiveServers } from './smoke-package-process.mjs'
 import assert from 'node:assert/strict'
 import { validatePackagedLinks } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
+import { hostNativeFiles } from '../src/host-artifacts.mjs'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -133,8 +134,7 @@ try {
     'dist/web/assets/controls.css', 'dist/web/assets/symbols.svg', 'dist/web/assets/ivoraige-lockup-night.svg',
     'dist/web/pdf-guide.html', 'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',
     'CONTRIBUTING.md', 'SECURITY.md', 'docs/plan/0.1.0/capabilities.md',
-    'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt']
-  if (process.platform === 'win32') required.push('dist/host/win32-x64/ivoraige.node')
+    'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', ...hostNativeFiles()]
   for (const path of required) {
     if (!files.has(path)) throw new Error(`Package is missing required file: ${path}`)
   }

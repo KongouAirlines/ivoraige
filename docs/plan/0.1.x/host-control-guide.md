@@ -48,6 +48,14 @@ On Windows x64, the Node-API v8 module at `dist/host/win32-x64/ivoraige.node` im
 
 An updated Windows client refuses an older owner whose pipe does not meet these native security checks. Stop that owner through its existing entry before starting the updated build; do not remove its lock or discovery files to force a second owner.
 
+### Changing or restoring an installation
+
+Save edits first. For each affected data directory, check the original generation and use the checked stop above. If a temporary command is still using the store, let it finish. If the result is unknown, check the original installation and registry. Never remove an ownership file to force an upgrade.
+
+Stage a verified package in a separate directory. On Windows, a process can keep its native module mapped even after it closes its database. Retain the old directory until all processes using it have exited. Start the selected version in a fresh process and check the same data directory. A compatible previous version can be restored using the same precautions. Back up the store and managed files before any schema change. Restoring just the program cannot undo a data migration.
+
+The local installer integration in `src/host-maintenance.mjs` lets a launcher reserve a specific store while committing or reverting its version selection. The launcher must still check package integrity, compatibility and process lifetime. The standalone CLI exposes no installer or rollback command.
+
 ### HTTP 接口设置
 
 在浏览器或桌面设置的「接口」里，可以查看并独立启停当前 owner 的本机 HTTP MCP。地址只在接口启用后显示；开关需要同一 owner 的授权会话和写入保护。停止这一路接口不停止 WebUI、stdio、宿主或其他已受理任务。这里的运行状态不承诺跨重启保存，也不把本地授权接口广播给其他网络客户端。

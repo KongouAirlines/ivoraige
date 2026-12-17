@@ -24,7 +24,8 @@ async function fixture(root) {
       ...rootNames, ...licenseNames, ...guideNames.map(name => `${guideDir}/${name}`), 'docs/assets/0.1.0/workbench.jpg'] }))
   await writeFile(join(root, '.gitignore'), 'dist/\nstage/\narchive.zip\narchive.tgz\nbuild-evidence.json\n')
   await mkdir(join(root, 'src'))
-  for (const name of ['app.mjs', 'cli.mjs', 'launch.mjs']) await writeFile(join(root, 'src', name), '// test fixture\n')
+  for (const name of ['app.mjs', 'cli.mjs', 'launch.mjs', 'host-artifacts.mjs',
+    'windows-native.mjs', 'host-maintenance.mjs']) await writeFile(join(root, 'src', name), '// test fixture\n')
   await mkdir(join(root, 'scripts'))
   await writeFile(join(root, 'scripts/build.mjs'), `import { mkdir, writeFile } from 'node:fs/promises'
 await mkdir('dist', { recursive: true })
@@ -55,11 +56,12 @@ async function archiveFixture(root) {
   await cp(join(root, 'dist/web'), join(stage, 'app/dist/web'), { recursive: true })
   // Placeholder files test archive validation only; they are not executable Windows evidence.
   for (const name of ['ivoraige.cmd', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt',
-    'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs', 'app/dist/host/win32-x64/ivoraige.node',
+    'app/dist/dsh.mjs', 'app/dist/host/win32-x64/ivoraige.node',
     'app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css']) {
     await mkdir(join(stage, name, '..'), { recursive: true })
     await writeFile(join(stage, name), 'fixture')
   }
+  await cp(join(root, 'src'), join(stage, 'app/src'), { recursive: true })
   await cp(join(root, 'package.json'), join(stage, 'app/package.json'))
   const archive = join(root, 'archive.zip')
   run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', stage, '.'], root)
@@ -227,6 +229,21 @@ test('release validation checks tag, generated metadata and actual ZIP bytes',
       bytes: changed.length, sha256: createHash('sha256').update(changed).digest('hex') }))
     await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /Release ZIP embeds stale README.md/)
     await cp(join(root, 'README.md'), join(root, 'stage/app/README.md'))
+    // The archive digest can be accurate while the package lacks a mandatory
+    // dependency. Compare its bytes with the checked source as well.
+    const selection = join(root, 'stage/app/src/host-artifacts.mjs')
+    for (const missing of [true, false]) {
+      if (missing) await rm(selection)
+      else await writeFile(selection, '// outdated host assets\n')
+      await rm(archive)
+      run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', join(root, 'stage'), '.'], root)
+      changed = await readFile(archive)
+      await writeFile(evidencePath, JSON.stringify({ ...originalEvidence,
+        bytes: changed.length, sha256: createHash('sha256').update(changed).digest('hex') }))
+      await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), missing
+        ? /missing app\/src\/host-artifacts\.mjs/ : /embeds stale src\/host-artifacts\.mjs/)
+    }
+    await cp(join(root, 'src/host-artifacts.mjs'), selection)
     await rm(join(root, 'stage/runtime/node.exe'))
     await rm(archive)
     run(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-a', '-c', '-f', archive, '-C', join(root, 'stage'), '.'], root)

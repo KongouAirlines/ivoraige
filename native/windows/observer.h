@@ -119,7 +119,17 @@ struct Store {
   Handle handle;
   std::wstring path;
   std::string dev, ino, birthtimeNs;
+  bool caseSensitive = false;
 };
+
+// A missing target may still be protected by an earlier spelling. Only an
+// exact canonical spelling can authenticate a live registration.
+inline bool selectsPath(const Store& store, const std::wstring& recorded) {
+  if (store.path == recorded) return true;
+  if (store.handle || store.caseSensitive || store.path.size() != recorded.size()) return false;
+  const auto length = static_cast<int>(recorded.size());
+  return CompareStringOrdinal(store.path.data(), length, recorded.data(), length, TRUE) == CSTR_EQUAL;
+}
 
 // No data read permission. Resolve links through the handle and pin that
 // identity until the authenticated response and publication recheck finish.
@@ -145,6 +155,9 @@ inline Store storeAt(const std::wstring& dataDir) {
     require(size > 4 && size < canonical.size());
     canonical.resize(size);
     Store missing;
+    FILE_CASE_SENSITIVE_INFO sensitivity{};
+    if (GetFileInformationByHandleEx(parent.get(), FileCaseSensitiveInfo, &sensitivity, sizeof(sensitivity)))
+      missing.caseSensitive = (sensitivity.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR) != 0;
     missing.path = canonical.substr(4) + (canonical.back() == L'\\' ? L"" : L"\\") + L"store.sqlite";
     return missing;
   }
@@ -204,7 +217,7 @@ inline Registration findStore(const std::string& bytes, const Store& store) {
     const auto path = checkedPath(record);
     const auto domain = winrt::to_string(record.GetNamedString(L"domainId"));
     require(paths.insert(path).second && domains.insert(domain).second);
-    if (store.path != path) continue;
+    if (!selectsPath(store, path)) continue;
     const auto registration = winrt::to_string(record.GetNamedString(L"registrationId"));
     const auto identity = record.GetNamedObject(L"fileIdentity");
     require(store.handle != nullptr);
@@ -231,7 +244,7 @@ struct Deadline {
 // No endpoint can authenticate an absent or temporary result. Check only
 // published journals here, including a migration whose *source* is this
 // store. Never infer safety from a missing publication or repair any files.
-inline void checkIntent(const JsonObject& value, const std::wstring& store, bool global) {
+inline void checkIntent(const JsonObject& value, const Store& store, bool global) {
   const auto version = value.GetNamedNumber(L"version");
   if (global && version == 3 && value.Size() == 2 && value.GetNamedString(L"layout") == L"per-store") return;
   require(version == 1 || version == 2 || version == 3);
@@ -239,11 +252,11 @@ inline void checkIntent(const JsonObject& value, const std::wstring& store, bool
   const auto mode = value.GetNamedString(L"mode");
   require(mode == L"initialize" || mode == L"migrate" || mode == L"copy" || mode == L"adopt-copy" ||
           mode == L"refresh-identity" || mode == L"repair-registration");
-  require(checkedPath(value.GetNamedObject(L"record"), version < 3) != store);
+  require(!selectsPath(store, checkedPath(value.GetNamedObject(L"record"), version < 3)));
   const auto source = value.GetNamedValue(L"source");
   if (source.ValueType() != JsonValueType::Null) {
     const auto origin = checkedPath(source.GetObject());
-    require(mode != L"migrate" || origin != store);
+    require(mode != L"migrate" || !selectsPath(store, origin));
   }
   if (version == 1) require(sha256(value.GetNamedString(L"beforeRevision")));
   else {
@@ -286,7 +299,7 @@ inline void checkIntents(const std::wstring& dir, const Store& store, const Dead
     const auto raw = readPrivate(dir + L"\\" + name, 64 * 1024);
     if (!raw) continue;
     require(name != target);
-    checkIntent(JsonObject::Parse(winrt::to_hstring(*raw)), store.path, global);
+    checkIntent(JsonObject::Parse(winrt::to_hstring(*raw)), store, global);
   } while (FindNextFileW(handle, &entry));
   require(GetLastError() == ERROR_NO_MORE_FILES);
 }

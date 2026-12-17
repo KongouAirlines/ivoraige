@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { createRequire } from 'node:module'
 import { KernelError } from './errors.mjs'
+import { hostNativeFiles } from './host-artifacts.mjs'
 
 const require = createRequire(import.meta.url)
 let binding
@@ -8,8 +9,9 @@ let binding
 export function windowsNative() {
   if (binding) return binding
   try {
-    if (process.platform === 'win32' && process.arch === 'x64') {
-      binding = require('../dist/host/win32-x64/ivoraige.node')
+    const [addon] = hostNativeFiles()
+    if (addon) {
+      binding = require('../' + addon)
       return binding
     }
   } catch { /* Do not expose installation paths or loader diagnostics to peers. */ }
