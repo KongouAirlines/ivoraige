@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -5,7 +6,9 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isHostUuid, setHostMcp, stopHostGeneration } from '../src/host-shell.mjs'
 
-const root = resolve(import.meta.dirname, '..')
+const bootstrap = resolve(import.meta.dirname, '..')
+let root = bootstrap
+let runtime = process.execPath
 const phases = new Set(['starting', 'ready', 'draining', 'stopping', 'failed'])
 const observeLocal = async options => (await import('../src/host-client.mjs')).observeHost(options)
 
@@ -44,7 +47,7 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     if (recovering && !isHostUuid(generation)) return 'unknown'
     const initial = await readState(5000)
     if (recovering ? initial !== 'unknown' : initial !== 'absent' && initial !== 'temporary') return initial
-    const launchFailed = await start(process.execPath, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
+    const launchFailed = await start(runtime, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
     const until = now() + 12_000
     while (now() < until) {
       await pause(Math.min(400, until - now()))
@@ -60,12 +63,12 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   }
   if (action === 'web' || action === 'web-settings') {
     if (!await isFile(join(root, 'dist/web/index.html')) || !await isFile(join(root, 'dist/web/app.js'))) return 'no-web'
-    await start(process.execPath, [join(root, 'src/launch.mjs'), '--' + action, '--data-dir', dataDir])
+    await start(runtime, [join(root, 'src/launch.mjs'), '--' + action, '--data-dir', dataDir])
     return 'opening-web'
   }
   if (action === 'workbench' || action === 'workbench-minimized' || action === 'settings') {
     if (!desktop || !await isFile(desktop)) return 'no-desktop'
-    await start(process.execPath, [join(root, 'scripts/desktop.mjs'), '--binary', desktop,
+    await start(runtime, [join(root, 'scripts/desktop.mjs'), '--binary', desktop,
       ...(action === 'settings' ? ['--settings'] : action === 'workbench-minimized' ? ['--minimized'] : []), '--data-dir', dataDir])
     // Spawn acknowledged by the launcher, not evidence of a visible window.
     return 'opening'
@@ -82,11 +85,49 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   return stopHostGeneration({ store, expectedGeneration: generation }, stop)
 }
 
+// Each helper handles a single native request, then exits. A missing channel
+// must not load npm modules or create update storage in the icon-only path.
+async function managedAction(action, dataDir, desktop, generation) {
+  // Host-generation commands stay independent of channel health.
+  if (['stop', 'mcp-on', 'mcp-off'].includes(action)) return trayAction({ action, dataDir, desktop, generation })
+  const configured = existsSync(join(bootstrap, 'desktop-channel.json'))
+  const update = action.startsWith('update-')
+  if (!configured && (update || action === 'boot')) return 'unavailable'
+  if (configured) {
+    const { openUpdates, updateCommands } = await import('../src/shell-updates.mjs')
+    const variant = desktop && await localFile(desktop) ? 'desktop'
+      : await localFile(join(bootstrap, 'dist/web/index.html')) ? 'web' : 'core'
+    const channel = await openUpdates({ base: bootstrap, dataDir, variant })
+    root = channel.location()
+    if (action === 'active') return root === bootstrap ? 'base' : (await channel.run('status')).variant
+    if (action === 'boot') {
+      const status = await channel.run('boot', { signal: AbortSignal.timeout(155000) })
+      return channel.location() === bootstrap ? 'base' : status.variant
+    }
+    if (update) {
+      const command = action.slice(7)
+      if (!['status', 'tick', ...updateCommands].includes(command)) return 'unavailable'
+      const status = await channel.run(command)
+      return [status.busy ? 'busy' : status.error ? 'failed' : status.phase,
+        status.version ?? '-', +status.download, +status.nextStart, +status.remind, +status.windows].join(' ')
+    }
+    process.env.IVORAIGE_CHANNEL_ROOT = bootstrap
+    process.env.IVORAIGE_CHANNEL_VARIANT = variant
+    if (root !== bootstrap) {
+      process.env.IVORAIGE_APP_ROOT = root
+      const selectedNode = join(root, '..', 'node.exe')
+      if (await localFile(selectedNode)) runtime = selectedNode
+      desktop = join(root, 'dist/native/ivoraige-desktop.exe')
+    }
+  }
+  return trayAction({ action, dataDir, desktop, generation })
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [action, dataDir, desktop, generation, ...extra] = process.argv.slice(2)
   let result = 'unknown'
   if (dataDir && !extra.length) {
-    try { result = await trayAction({ action, dataDir, desktop, generation }) } catch {}
+    try { result = await managedAction(action, dataDir, desktop, generation) } catch {}
   }
   process.stdout.write(`${result}\n`)
 }

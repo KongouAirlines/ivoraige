@@ -1,0 +1,75 @@
+// Generate a local, disposable Windows B kit. Signing keys exist only in memory.
+// Nothing here publishes a channel or edits the portable distribution.
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { copyFile, link, mkdir, writeFile, readFile, mkdtemp, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
+import { build } from 'esbuild'
+import { buildManagedUpdate } from './build-managed-update.mjs'
+
+const root = resolve(import.meta.dirname, '..')
+const runs = join(root, 'evaluation/runs')
+const { version } = JSON.parse(await readFile(join(root, 'package.json')))
+const stage = join(runs, 'distribution-' + version, 'windows-x64')
+const app = join(stage, 'app')
+const desktop = process.argv[2]
+const destination = await mkdtemp(join(runs, 'setup-kit-'))
+const bundle = join(destination, 'media')
+const tools = join(destination, 'tools')
+const bootstrap = await mkdtemp(join(runs, 'setup-runtime-'))
+const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+const copy = async (from, to) => {
+  await mkdir(dirname(to), { recursive: true })
+  await copyFile(from, to)
+}
+const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+try {
+  for (const name of ['node.exe', 'NODE-LICENSE.txt']) await copy(join(stage, 'runtime', name), join(bootstrap, name))
+  await copy(join(root, 'dist/tray/ivoraige-tray.exe'), join(bootstrap, 'ivoraige-tray.exe'))
+  const variants = desktop ? ['core', 'web', 'desktop'] : ['core', 'web']
+  const manifest = await buildManagedUpdate({ app, output: bundle, variants, privateKey, bootstrap,
+    desktop, mineru: true, expires: Date.now() + 3600000 })
+  // Optional test-only sibling media, signed with the same ephemeral key.
+  // Keep these separate from the actual kit and never persist the private key.
+  if (process.argv[3]) {
+    for (const [name, runtime] of [['alternate', await readFile(process.argv[3])], ['broken', Buffer.from('invalid runtime')]]) {
+      const media = join(destination, 'fixtures', name)
+      await mkdir(media, { recursive: true })
+      const assets = structuredClone(manifest.assets)
+      assets['node.exe'].bytes = runtime.length
+      assets['node.exe'].sha256 = hash(runtime)
+      for (const item of Object.values(assets)) {
+        if (item.file === 'node.exe') await writeFile(join(media, item.file), runtime)
+        else await copy(join(bundle, item.file), join(media, item.file))
+      }
+      const payload = Buffer.from(JSON.stringify({ ...manifest, offline: true, assets }))
+      await writeFile(join(media, 'offline.json'), JSON.stringify({
+        payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64'),
+      }))
+    }
+  }
+  await build({ entryPoints: [join(root, 'scripts/setup-controller.mjs')], platform: 'node',
+    format: 'esm', bundle: true, target: 'node26', outfile: join(tools, 'src/controller.mjs'),
+    external: ['../dist/dsh.mjs', '../scripts/tray.mjs'],
+    banner: { js: 'import {createRequire as __req} from "node:module"; const require = __req(import.meta.url);' } })
+  const files = {}
+  for (const name of ['src/controller.mjs', 'dist/dsh.mjs', 'dist/host/win32-x64/ivoraige.node',
+    'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', 'LICENSE', 'COPYING', 'COPYING.LESSER']) {
+    const file = join(tools, name)
+    if (name !== 'src/controller.mjs') await copy(join(app, name), file)
+    files['tools/' + name] = hash(await readFile(file))
+  }
+  for (const name of ['node.exe', 'NODE-LICENSE.txt']) {
+    await link(join(bundle, name), join(tools, name)).catch(() => copy(join(bootstrap, name), join(tools, name)))
+    files['tools/' + name] = manifest.assets[name].sha256
+  }
+  const config = JSON.stringify({ version, files, channel: { manifest: 'https://fixture.invalid/current.json',
+    publicKey: publicKey.export({ type: 'spki', format: 'pem' }) } })
+  await writeFile(join(destination, 'setup.json'), config)
+  console.log('Kit:', destination)
+  const target = process.env.CARGO_TARGET_DIR ?? join(root, 'installer/target')
+  execFileSync('cargo', ['build', '--locked', '--release', '--manifest-path', join(root, 'installer/Cargo.toml')],
+    { stdio: 'inherit', env: { ...process.env, IVORAIGE_SETUP_SHA: hash(config) } })
+  await copy(join(target, 'release/ivoraige-setup.exe'), join(destination, 'ivoraige-setup.exe'))
+  console.log('Ready:', destination)
+} finally { await rm(bootstrap, { recursive: true, force: true }) }

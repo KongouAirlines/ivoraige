@@ -1,3 +1,4 @@
+import { UpdateNotice } from './update-notice.jsx'
 import { GeneralSettings } from './general-settings.jsx'
 import { LocaleContext, useInterfaceLocale, useLocale } from './interface-locale.jsx'
 import { workbenchLocale } from './locale.mjs'
@@ -827,6 +828,7 @@ function App({ dataDomainRef, ownerGeneration }) {
           <Brand />
           <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
           <div className="sidebar-bottom">
+            <UpdateNotice />
             <button
               data-ui="quiet" className="collapse-button" aria-label={collapsed ? t('Expand sidebar') : t('Collapse sidebar')}
               onClick={() => setCollapsed(!collapsed)}

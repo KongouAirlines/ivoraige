@@ -161,8 +161,9 @@ try {
   }
 
   assert.ok(![...files].some(path => path.startsWith('plugins/mineru/')), 'Core must not embed MinerU source package')
-  const pluginPack = JSON.parse(run(process.execPath, [npmCli, 'pack', '--json', '--ignore-scripts',
-    '--pack-destination', work], join(root, 'plugins/mineru')))[0]
+  const pluginResult = JSON.parse(run(process.execPath, [npmCli, 'pack', '--json', '--ignore-scripts',
+    '--pack-destination', work], join(root, 'plugins/mineru')))
+  const [pluginPack] = Object.values(pluginResult)
   assert.deepEqual(pluginPack.files.map(file => file.path).sort(),
     ['LICENSE', 'cordis.patch.yml', 'index.mjs', 'package.json', 'pdf_content.py', 'pdf_pages.py', 'pdf_recovery.py', 'pdf_render.py', 'pdf_tagged.py', 'runner.py'])
   const pluginSource = join(work, 'independent-plugin')
@@ -216,6 +217,12 @@ try {
   assert.equal(JSON.parse(run(process.execPath, [pluginCli, 'install', pluginProfile, pluginSource, pluginOptions], work)).application,
     'restart-required')
   assert.equal(JSON.parse(run(process.execPath, [pluginCli, 'list', pluginProfile], work)).plugins[0].enabled, true)
+  // A good tar listing alone does not prove the profile installer kept the Python helpers.
+  for (const { path } of pluginPack.files) {
+    const installed = join(pluginProfile, 'node_modules', '@ivoraige/mineru-source', path)
+    assert.deepEqual(await readFile(installed), await readFile(join(pluginSource, path)), path)
+  }
+  console.log('Independent MinerU installation verified:', pluginPack.files.length, 'files including pdf_recovery.py')
   run(process.execPath, [pluginCli, 'disable', pluginProfile, '@ivoraige/mineru-source'], work)
   run(process.execPath, [pluginCli, 'remove', pluginProfile, '@ivoraige/mineru-source'], work)
   assert.match(run(process.execPath, [cli, 'help'], work), /Commands: import, documents/)

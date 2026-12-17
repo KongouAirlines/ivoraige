@@ -139,3 +139,41 @@ screen coordinates, append space-separated `x,y` pairs to the Node command.
 The sample sheet uses the production renderer offscreen. See the
 [Windows evidence and remaining checks](../docs/plan/0.1.x/evidence/tray-status-0.1.x.md)
 for actual capture sizes, Explorer recovery scope and other platforms.
+
+## Managed application updates
+
+The Windows preview uses a trusted `desktop-channel.json` beside the base
+`package.json`. It supplies a fixed HTTPS manifest URL and an Ed25519 SPKI
+public key in PEM format. Supply the trust anchor separately from the media.
+No default channel is configured. Ordinary refresh continues to use the native
+observer, including when there is no channel.
+
+For the current [Slint setup and maintenance kit](../installer/README.md),
+the installed launcher starts the selected native tray directly. New managed
+login shortcuts reference the stable executable with `--launch`. A local
+hint allows the first timer (three seconds) and hourly checks to skip
+Node when reminders and automatic downloads are both disabled. A pending
+activation runs on a separate worker after icon registration. The hint
+never replaces manifest verification, revision checks or the store lease.
+The managed launcher passes the active receipt revision and does not pass
+its standard streams to the tray. A scheduled bit from another revision
+cannot wake Node. The original CLI layout uses a view hint so a subsequent
+cold start can show the installed Web entry without an idle bridge call.
+To exercise both starts, build with `--tray-driver` as well and pass
+`--menu` to the legacy installation test below.
+
+For the original CLI-only layout, build the tray and portable application, then run
+`node test/native/managed-install.mjs` in a private Windows test directory.
+The test constructs a local kit using temporary keys and production dependencies.
+The source setup command takes `setup MEDIA TRUSTED_CONFIG DESTINATION user|machine core|web|desktop [DATA_DIR]`
+after `node src/managed-install.mjs`. Use a new destination. Machine scope
+requires an authorized Program Files parent and uses per-account data.
+No elevation helper is included.
+
+The installed `ivoraige.cmd` opens the tray. Use `status` to inspect the selection,
+`web MEDIA`, `desktop MEDIA` or `core MEDIA` to stage a signed offline selection,
+or `check`, `download`, `install` for the configured online channel.
+Activation waits for a safe graphical cold start. Exit all windows, the tray
+and host before using the local `rollback` command. It switches the program
+pointer only. Verify data compatibility before reverting. The runtime and
+tray remain fixed in this preview. See the [Windows evidence](../docs/plan/0.1.x/evidence/managed-update-0.1.x.md).

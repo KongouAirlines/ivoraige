@@ -1,4 +1,5 @@
 import './runtime.mjs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { Context, Storage, StorageDomain, StorageSqlite, LlmRuntime, LlmPiAi,
   LocalCredentialProvider, JobsLocal } from '../dist/dsh.mjs'
@@ -122,6 +123,17 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       if (components !== undefined) {
         const { Components } = await import('./components.mjs')
         await ctx.plugin(Components, components)
+        const channel = new URL('../desktop-channel.json', import.meta.url)
+        if (existsSync(channel)) {
+          const selection = JSON.parse(readFileSync(channel, 'utf8'))
+          if (selection.managed) {
+            mcp = mcp && selection.mcp
+            if (selection.mineru) {
+              const { MinerUSource } = await import('../plugins/mineru/index.mjs')
+              await ctx.plugin(MinerUSource, { directory: join(dirname(storeLock.path), 'mineru') })
+            }
+          }
+        }
         pdf ??= await ctx.get('ivoraige.components').getInstalledPdf() ?? undefined
       }
       if (pdf !== undefined) await ctx.plugin(Pdf, { ...pdf,

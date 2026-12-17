@@ -373,6 +373,10 @@ CLI 对应 `components status|catalog|credential --token-env NAME|credential-cle
 
 Records 域的 prompt 字段写入前先将 DSH unit 版本从 1／2 提升到 3，包含任务的单次模板 ID、固定选择及修订追溯；旧读者不能将新增字段剥除后写回。只读旧记录和普通旧字段写入仍按原版本运行。提示词库单独使用同一 SQLite 中的 DSH 域，不另建并行状态文件。
 
+### 受管工作台更新
+
+本机已配对工作台通过 `GET /api/desktop-updates` 读取受管更新状态。未配置时返回 `{available:false}`。已配置时返回当前版本、组合、候选版本、阶段、检查时间、回退记录、错误标记与下载、安装、提醒和 Windows 通知偏好。`POST /api/desktop-updates` 需要同源会话及 CSRF，只接受一个 `action` 字段。允许 `check`、`download`、`install`、`web`、`desktop`，以及 `download`、`nextStart`、`remind`、`windows` 各加 `-on` 或 `-off`。安装仅安排下次安全启动。浏览器不能传入密钥、路径、下载地址，也不能立即切换、移除工作台或回退。见[受管更新](../../plan/0.1.x/evidence/managed-update-0.1.x.md)。
+
 ## 4. SSE 事件类型
 
 `data:` 行为 JSON，`event:` 为类型名：

@@ -44,6 +44,6 @@ HostSession、TaskCapabilities、shutdown/drain、worker lease/idle-stop/final-d
 
 按[渐进路线](../desktop-ui-roadmap.md)验证桌面窗口与独立托盘，分别依赖它们实际需要的宿主接口。WebUI 继续独立交付，桌面按已提供的平台和能力递进集成、记录不足；不等待所有平台和页面齐备才开展单项交付。不把开窗作为托盘前置，具体包及进程边界实测。
 
-- 不做：不带文件管理器右键/自启/服务安装/自动升级；不默认预热业务引擎 GPU worker。框架图形 helper 不在此禁令内，其实际成本仍须计入进程树预算。
+- 托盘和工作台提供更新入口，安装与升级由[统一维护程序](../installation.md)负责。窗口切片不包含文件管理器右键集成或系统服务安装，不默认预热业务引擎 GPU worker。框架图形 helper 的实际成本仍须计入进程树预算。
 - 验收：[D05 专项](../validation/desktop.md#d05)。
 - 回退：桌面壳独立禁用/卸载，继续 CLI/MCP/browser；保留数据及草稿日志。

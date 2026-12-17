@@ -239,7 +239,7 @@ function stateEvents(req, res, app, scope, activeEvents) {
 }
 
 async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, allowedHosts = [],
-  mcp = false, authorizeOwner } = {}) {
+  mcp = false, authorizeOwner, updates } = {}) {
   if (!loopback(host)) throw new KernelError('INVALID_ARGUMENT',
     'Non-loopback listening requires DSH token authentication, which is not configured')
   if (!Number.isInteger(port) || port < 0 || port > 65535)
@@ -378,6 +378,21 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
         if (command && !preferences) throw new KernelError('COMPONENT_MISSING', 'No active tray')
         send(res, 200, { preferences: preferences ?? null })
         return
+      }
+      if (app.host && pathname === '/api/desktop-updates') {
+        if (req.method === 'GET') {
+          send(res, 200, updates ? await updates.run('status') : { available: false })
+          return
+        }
+        if (req.method === 'POST' && updates) {
+          const { updateCommands } = await import('./shell-updates.mjs')
+          const body = await readBody(req)
+          if (!body || Object.keys(body).length !== 1 || !updateCommands.includes(body.action))
+            throw new KernelError('INVALID_ARGUMENT', 'Invalid update command')
+          send(res, 200, await updates.run(body.action))
+          return
+        }
+        throw new KernelError('COMPONENT_MISSING', 'Managed updates unavailable')
       }
       if (req.method === 'GET' && pathname === '/api/entries') {
         send(res, 200, entryStatus()); return
