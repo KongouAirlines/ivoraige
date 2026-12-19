@@ -164,3 +164,7 @@
 .settings-category-navigation [data-ui="navigation"].settings-subcategory {
   padding-inline-start: 1.75rem;
 }
+
+.mcp-copy { display: grid; gap: 8px; justify-items: end; min-width: 0; width: 100%; }
+.mcp-copy > :is(input, textarea) { width: 100%; min-width: 0; }
+.mcp-copy small { color: var(--muted); overflow-wrap: anywhere; }

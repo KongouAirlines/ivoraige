@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+import { access, readFile, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { KernelError } from './errors.mjs'
+
+const root = resolve(import.meta.dirname, '..')
+async function file(path, mode) {
+  if (!isAbsolute(path) || !(await stat(path)).isFile()) throw new Error('Not a file')
+  await access(path, mode)
+}
+
+async function channel(folder) {
+  try { return JSON.parse(await readFile(join(folder, 'desktop-channel.json'), 'utf8')) }
+  catch (error) { if (error.code !== 'ENOENT') throw error }
+}
+
+// Shared by the installed setup client and the paired HTTP entry. Resolve
+// files afresh on every copy. Never create a store, pair or start a host.
+export async function mcpConfiguration(store, { folder = root, runtime = process.execPath, managedOnly = false } = {}) {
+  try {
+    if (!isAbsolute(store) || !isAbsolute(folder)) throw new Error('Invalid location')
+    const config = await channel(folder)
+    const slot = dirname(folder)
+    const cli = join(folder, 'src', 'cli.mjs')
+    await file(cli, constants.R_OK)
+    await file(join(folder, 'src', 'mcp.mjs'), constants.R_OK)
+    let command = runtime
+    const args = ['mcp', '--stdio', '--store', store]
+    if (managedOnly || config?.managed || /^release-[\da-f-]{36}$/.test(basename(slot))) {
+      if (!config?.managed || config.mcp !== true) throw new Error('MCP not selected')
+      const kit = dirname(slot)
+      const receipt = JSON.parse(await readFile(join(kit, 'installation.json'), 'utf8'))
+      if (receipt.product !== 'ivoraige' || receipt.format !== 1 || receipt.active?.mcp !== true ||
+          receipt.active.id !== basename(slot) || basename(folder) !== 'app') throw new Error('Installation changed')
+      await file(join(slot, 'node.exe'), constants.X_OK)
+      command = join(kit, 'ivoraige-cli.exe')
+    } else {
+      args.unshift(cli)
+    }
+    await file(command, constants.X_OK)
+    return { mcpServers: { ivoraige: { command, args } } }
+  } catch {
+    throw new KernelError('COMPONENT_MISSING', 'Check the active installation and MCP component before copying.')
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const config = await mcpConfiguration(process.argv[2], { managedOnly: true })
+    process.stdout.write(JSON.stringify(config))
+  } catch { process.exitCode = 1 }
+}

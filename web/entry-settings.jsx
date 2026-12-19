@@ -2,8 +2,59 @@ import { UpdateNotice } from './update-notice.jsx'
 import { useLocale } from './interface-locale.jsx'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
-import { ErrorBox } from './ui.jsx'
+import { Button, ErrorBox } from './ui.jsx'
 import { SettingRow, SettingSwitch } from './settings-row.jsx'
+
+function CopyConnection({ address, disabled, ...attributes }) {
+  const { t } = useLocale()
+  const [notice, setNotice] = useState('')
+  const [fallback, setFallback] = useState('')
+  const [pending, setPending] = useState(false)
+  const active = useRef(false)
+  useEffect(() => {
+    active.current = !disabled
+    return () => { active.current = false }
+  }, [disabled])
+  async function copy() {
+    if (pending || !active.current) return
+    setPending(true)
+    setFallback('')
+    setNotice('')
+    try {
+      let value
+      if (address) {
+        const { mcp } = await api('/entries')
+        if (!mcp.enabled || mcp.busy || mcp.address !== address) {
+          setNotice(t('The address changed. Check the host again.'))
+          return
+        }
+        value = address
+      } else {
+        const { configuration } = await api('/entries/mcp/configuration')
+        value = JSON.stringify(configuration, null, 2)
+        if (!value) throw new Error()
+      }
+      if (!active.current) return
+      try {
+        await navigator.clipboard.writeText(value)
+        setNotice(t('Copied.'))
+      } catch {
+        if (!address) setFallback(value)
+        setNotice(t('Clipboard unavailable. Select and copy the text manually.'))
+      }
+    } catch { setNotice(t('Check the installation and MCP component, then try again.')) }
+    finally { setPending(false) }
+  }
+  return <div className="mcp-copy">
+    {address && <input {...attributes} data-ui="input" readOnly value={address} />}
+    <Button {...(address ? {} : attributes)} variant="secondary" busy={pending} disabled={disabled} onClick={copy}>
+      {address ? t('Copy address') : t('Copy stdio configuration')}
+    </Button>
+    {notice && <small role="status">{notice}</small>}
+    {fallback && <textarea data-ui="editor" aria-label={t('Client configuration')} rows={7} readOnly value={fallback}
+      onFocus={event => event.target.select()} />}
+  </div>
+}
 
 export function EntrySettings({ beginSettingsWrite, version }) {
   const { t } = useLocale()
@@ -60,12 +111,17 @@ export function EntrySettings({ beginSettingsWrite, version }) {
     {!readError && !row && <p role="status">{t('Loading interface status…')}</p>}
     <ErrorBox message={error || readError} onRetry={() => { setError(''); void refresh() }} />
     {row && <>
-      <SettingRow label={t('MCP HTTP interface')} note={!row.available ? t('This host has no MCP component.') : undefined}>
+      {row.available && <SettingRow label={t('Connect an AI client')}
+        note={t('Paste the configuration into your client. Keep the host running while you use it.')}>
+        <CopyConnection disabled={!!readError} />
+      </SettingRow>}
+      <SettingRow label={t('MCP HTTP interface')} note={!row.available ? t('To connect an AI client, add MCP in installation maintenance.') : undefined}>
         <SettingSwitch checked={Boolean(row.enabled)} disabled={!row.available || pending || row.busy || !!readError}
           onChange={toggle} />
       </SettingRow>
-      {row.address && <SettingRow label={t('Local address')}>
-        <input data-ui="input" readOnly value={row.address} />
+      {row.enabled && row.address && !pending && !row.busy && !readError &&
+        <SettingRow label={t('Local address')} note={t('The address alone does not grant access.')}>
+        <CopyConnection key={row.address} address={row.address} />
       </SettingRow>}
     </>}
     <UpdateNotice settings />

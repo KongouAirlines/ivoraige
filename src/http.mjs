@@ -400,6 +400,12 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
       if (req.method === 'GET' && pathname === '/api/entries') {
         send(res, 200, entryStatus()); return
       }
+      if (req.method === 'GET' && pathname === '/api/entries/mcp/configuration') {
+        if (!app.host?.mcpConfiguration || !app.mcp)
+          throw new KernelError('COMPONENT_MISSING', 'MCP requires an installed component and a resident host.')
+        send(res, 200, { configuration: await app.host.mcpConfiguration() })
+        return
+      }
       if (req.method === 'POST' && pathname === '/api/entries/mcp') {
         const body = await readBody(req)
         if (Object.keys(body).length !== 1 || typeof body.enabled !== 'boolean')
