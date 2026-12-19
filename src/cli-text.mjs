@@ -65,11 +65,15 @@ export async function readText(args, options, stdin, signal) {
   return { text, source, target }
 }
 
-export async function printText(invoke, input, { stdout, stderr, signal, store }) {
+export async function printText(invoke, input, { stdout, stderr, signal, store, attached }) {
   let job
   try {
     const run = input.taskId ? readDirectText : directText
-    const result = await run(invoke, { ...input, signal, onTask: task => { job = task } })
+    const result = await run(invoke, { ...input, attached, signal, onTask: task => { job = task } })
+    if (input.sample && !result.translated) {
+      stderr.write('No translated sample. The result kept the original text.\n')
+      return 4
+    }
     stdout.write(result.text + '\n')
     return 0
   } catch (error) {
@@ -77,8 +81,9 @@ export async function printText(invoke, input, { stdout, stderr, signal, store }
       stderr.write('Stopped waiting. Check your tasks before submitting again.\n')
     else if (error.details?.reason === 'service-required')
       stderr.write('Configure a default service with ivoraige setup.\n')
-    else if (error.code === 'INVALID_ARGUMENT' && !job)
+    else if (error.details?.reason === 'same-language')
       stderr.write('Set both --from and --to to override the saved pair.\n')
+    if (job?.unconfirmed) stderr.write('Translation request unconfirmed. Check this task before trying again.\n')
     if (job?.taskId) {
       if (store) stderr.write('Use the same --store for the commands below.\n')
       stderr.write('Inspect with ivoraige task ' + job.taskId + '\n')

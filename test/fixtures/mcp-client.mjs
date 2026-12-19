@@ -3,14 +3,12 @@ import assert from 'node:assert/strict'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
-// Only the test registry selection comes from the harness. Exercise the
-// exact command and argument boundaries supplied to the user.
+// Launch with the copied configuration only. No harness registry override.
 export async function connectMcp(configuration, cwd) {
   const server = configuration.mcpServers.ivoraige
   assert.deepEqual(Object.keys(server).sort(), ['args', 'command'])
   const client = new Client({ name: 'ivoraige-setup-probe', version: '1' })
-  const transport = new StdioClientTransport({ ...server, cwd, stderr: 'pipe',
-    env: { IVORAIGE_HOST_REGISTRY_ROOT: process.env.IVORAIGE_HOST_REGISTRY_ROOT } })
+  const transport = new StdioClientTransport({ ...server, cwd, stderr: 'pipe' })
   const call = (name, input = {}) => client.callTool({ name: 'ivoraige_' + name, arguments: input })
   try {
     await client.connect(transport)
