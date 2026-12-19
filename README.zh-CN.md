@@ -69,6 +69,8 @@ Windows x64 源码构建需要 MSVC C++ x64 工具和 Windows SDK。构建产出
 
 配置、调试与贡献代码请看[开发指南](docs/plan/0.1.0/development-guide.md)。详细指南目前以中文为主。
 
+执行 `ivoraige web` 打开浏览器或重新配对，`ivoraige serve` 仅启动后台。两者可以使用同一 `--store FILE`。本地 npm 安装后用 `./node_modules/.bin/ivoraige web`。Windows 受管安装用 `ivoraige.cmd` 打开程序，命令行和 stdio 客户端使用固定的 `ivoraige-cli.exe`。
+
 启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。HTTP MCP 默认关闭，须显式使用 `serve --mcp-enabled`。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。单帧和分块回复都从业务处理完成起限时 30 秒。发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。
 
 用 `ivoraige host observe --store FILE --json` 只读查看状态，查询不会启动后台或创建数据库。`host summary` 还会列出任务数量和 HTTP MCP 状态，不含文档名。[Windows 可选托盘](tray/README.md)直接读取这份摘要，刷新时不启动 Node 或打开窗口。蓝色时钟表示忙碌，红色菱形提示异常。悬停可查看任务计数、HTTP MCP 状态和最近核对时间。托盘确认原后台已退出后，可点「启动后台」或打开工作台恢复。刷新不会自动重启后台。`ivoraige host exit --wait --store FILE --expected-generation ID --json` 核验原进程、写锁和清理回执。省略 `--wait` 时，收到受理确认即返回。

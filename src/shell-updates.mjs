@@ -67,7 +67,7 @@ async function checkApplication(directory, variant, expected) {
   const pkg = await json(join(directory, 'package.json'))
   requireValid(pkg.name === 'ivoraige' && pkg.version === expected && semver.satisfies(process.version, pkg.engines?.node ?? ''))
   requireValid(pkg.engines?.node && pkg.dependencies && typeof pkg.dependencies === 'object')
-  const files = [...hostNativeFiles(), ...shellLauncherFiles(), 'src/launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'src/managed-install.mjs', 'dist/dsh.mjs']
+  const files = [...hostNativeFiles(), ...shellLauncherFiles(), 'src/launch.mjs', 'src/web-launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'src/managed-install.mjs', 'dist/dsh.mjs']
   for (const dependency of Object.keys(pkg.dependencies)) {
     requireValid(/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(dependency))
     files.push('node_modules/' + dependency + '/package.json')

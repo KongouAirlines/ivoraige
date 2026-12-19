@@ -12,7 +12,9 @@ import { KernelError } from './errors.mjs'
 const usage = `ivoraige [--store FILE] [--url URL] [--pdf-config FILE] [--json] COMMAND [arguments] [options]
 Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
   translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
-  settings, prompts, capabilities, components, call, serve, mcp, host, desktop, tray, help
+  settings, prompts, capabilities, components, call, web, serve, mcp, host, desktop, tray, help
+Open a paired browser workbench: ivoraige web [--data-dir DIR | --store FILE]
+Run the host without opening a browser: ivoraige serve [--store FILE]
 Optional Windows x64 entries: desktop|tray --binary FILE [--data-dir DIR] (use --help for options)
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
@@ -40,6 +42,7 @@ function parse(argv) {
     'limit', 'origin', 'filter', 'view', 'text', 'base-revision', 'expected-accepted', 'mode',
     'units', 'retry-failed-from', 'retry-failed-tasks', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
     'prompt', 'file-action', 'content-mode', 'registry-root', 'budget-ms', 'expected-generation', 'expected-diagnostic'])
+  if (argv[0] === 'web') known.add('data-dir')
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
     if (!token.startsWith('--')) { positional.push(token); continue }
@@ -217,7 +220,7 @@ async function observeEvents(app, stdout) {
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr,
-  app: suppliedApp, signal } = {}) {
+  app: suppliedApp, signal, opener } = {}) {
   let app = suppliedApp, server, observer, mcpStdio = false, stop
   const controller = new AbortController()
   const onSignal = () => { controller.abort(); stop?.() }
@@ -247,6 +250,11 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       throw new KernelError('INVALID_ARGUMENT', '--wait is only supported by host exit')
     if (o.stdio && command !== 'mcp') throw new KernelError('INVALID_ARGUMENT', '--stdio is only supported by mcp')
     if (command === 'help' || o.help) { stdout.write(usage); return 0 }
+    if (o['data-dir'] && command !== 'web')
+      throw new KernelError('INVALID_ARGUMENT', 'Use --store FILE for this command')
+    if (command === 'web' && (suppliedApp || positional.length || o.store && o['data-dir'] ||
+        Object.keys(o).some(key => !['data-dir', 'store', 'registry-root'].includes(key))))
+      throw new KernelError('INVALID_ARGUMENT', 'Use ivoraige web [--data-dir DIR | --store FILE]')
     if (o.url && !o.store)
       throw new KernelError('INVALID_ARGUMENT', '--url requires an explicit --store to select the resident owner')
     if (suppliedApp && (['serve', 'mcp'].includes(command) ||
@@ -254,6 +262,27 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       throw new KernelError('INVALID_ARGUMENT', 'A supplied host owns its configuration; use business commands without host options')
     if (command !== 'mcp') {
       process.once('SIGINT', onSignal); process.once('SIGTERM', onSignal)
+    }
+    if (command === 'web') {
+      const store = resolve(o['data-dir'] ? join(o['data-dir'], 'store.sqlite') : storePath(o))
+      if (!await webDirectory()) throw new KernelError('COMPONENT_MISSING',
+        'Web workbench unavailable. Install the Web component or the full npm package, then run ivoraige web again.')
+      const { launch } = await import('./web-launch.mjs')
+      requestSignal.throwIfAborted()
+      const running = await launch({ store, dataDir: dirname(store), registryRoot: o['registry-root'],
+        shell: true, opener, stderr })
+      stdout.write(running.url + '\n')
+      // The browser still needs the short-lived page after an attaching
+      // process exits. It owns neither the resident host nor its lifecycle.
+      if (running.reused) return running.openFailed ? 4 : 0
+      try {
+        await Promise.race([running.whenClosed, new Promise(done => {
+          stop = done
+          requestSignal.addEventListener('abort', done, { once: true })
+          if (requestSignal.aborted) done()
+        })])
+      } finally { await running.close() }
+      return running.openFailed ? 4 : 0
     }
     if (command === 'mcp' && (!o.stdio || o.url))
       throw new KernelError('INVALID_ARGUMENT', 'Use mcp --stdio to attach a resident local owner; run launch or serve first')
@@ -321,6 +350,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       if (app.reused) {
         const info = await residentHttp(app.client, { signal: requestSignal })
         if (!info.url) throw new KernelError('CONFLICT', 'Resident owner has no HTTP view', { reason: 'owner-http-unavailable' })
+        stderr.write('Run ivoraige web with the same --store to open a paired workbench.\n')
         stdout.write(`${info.url}\n`)
         return 0
       }
@@ -328,7 +358,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       server = await serve(app, { host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,
         mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir: o['static-dir'] ?? await webDirectory() })
       stdout.write(`${server.url}\n`)
-      stderr.write('Owner access is required. Run ivoraige with the same data directory to open a paired workbench.\n')
+      stderr.write('Owner access is required. Run ivoraige web with the same --store to open a paired workbench.\n')
       await Promise.race([app.host.whenClosed, new Promise(resolveStop => {
         stop = resolveStop
         requestSignal.addEventListener('abort', stop, { once: true })
