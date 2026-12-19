@@ -11,7 +11,7 @@ import { mockOwnerSession, setBrowserLanguages } from './fixtures/browser-owner.
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 const operations = {
-  '/capabilities': 'capabilities', '/settings/modelconfig': 'getSettings',
+  '/capabilities': 'capabilities', '/settings/first-run': 'getFirstRun', '/settings/modelconfig': 'getSettings',
   '/settings/translation-entry': 'getTranslationEntry', '/tasks': 'listTasks', '/projects': 'listProjects', '/documents': 'listDocuments',
 }
 

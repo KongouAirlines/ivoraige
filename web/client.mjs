@@ -37,11 +37,12 @@ export const query = values => {
   return `?${q}`
 }
 
-export async function allPages(path, params = {}) {
+export async function allPages(path, params = {}, onPage) {
   const items = []
   let cursor
   do {
     const page = await api(path + query({ ...params, limit: 500, cursor }))
+    onPage?.(page)
     items.push(...page.items)
     cursor = page.nextCursor
   } while (cursor)

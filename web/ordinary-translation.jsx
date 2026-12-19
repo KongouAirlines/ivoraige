@@ -5,6 +5,7 @@ import { api, allPages, query } from './client.mjs'
 import { ownerFetch } from './host-session.mjs'
 import { projectDocumentPath, taskPath } from './navigation.mjs'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
+import { setupSamples } from '../src/setup-samples.mjs'
 import { resourcePolicy } from '../src/resource-policy.mjs'
 import { defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
 import { Button, ErrorBox, Select, status, useRemote, useSavingGuard } from './ui.jsx'
@@ -32,6 +33,15 @@ const paragraphs = text => text.split(/\r\n|\r|\n/).reduce((parts, line) => {
   return parts
 }, ['']).map(part => part.trim()).filter(Boolean)
 
+
+async function directResult(docId, id) {
+  let coverage
+  const rows = await allPages('/documents/' + enc(docId) + '/direct-translations/' + enc(id) + '/units',
+    {}, page => { coverage ??= page.coverage })
+  return { id, coverage, text: rows.map(row => row.readableText ?? row.text).join('\n\n'),
+    echo: coverage?.translated > 0 && rows.every(row =>
+      (row.readableText ?? row.text)?.trim() === (row.sourceText ?? row.unit?.sourceText)?.trim()) }
+}
 
 function readSession(domain) {
   if (!domain) return null
@@ -85,14 +95,17 @@ function errorText(error) {
   return error?.message ?? String(error)
 }
 
-export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersion, projectCandidateVersion,
+export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, settingsVersion, projectCandidateVersion,
   settings, servicePreference, servicePreferenceLoading, servicePreferenceError,
   updateServicePreference, previewSettingsTarget, interactive = true, entryPreviewGrant, revokeEntryPreview, onWorkspaceDirtyChange }) {
   const { t, languageName, number } = useLocale()
   const [saved] = useState(() => readSession(dataDomainRef))
   const [entryGrant, setEntryGrant] = useState(() => entryPreviewGrant)
   const [entryPreviewPaused, setEntryPreviewPaused] = useState(false)
-  const [freshText, setFreshText] = useState(!saved)
+  // Only a new, empty editor may receive a sample. Restoring a draft has
+  // priority and preview consent for free typing never covers a sample.
+  const [sample] = useState(() => !saved && !!trySample)
+  const [freshText, setFreshText] = useState(!saved && !sample)
   const [session, setSession] = useState(saved)
   const [source, setSource] = useState('')
   const [sourceLang, setSourceLang] = useState(saved?.sourceLang ?? defaultTranslationLanguages.source)
@@ -104,8 +117,9 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     const pair = servicePreference?.languages ?? defaultTranslationLanguages
     setSourceLang(pair.source)
     setTargetLang(pair.target)
+    if (sample) setSource(text => text || setupSamples[pair.source] || setupSamples.en)
     setLanguageReady(true)
-  }, [languageReady, servicePreferenceLoading, servicePreference])
+  }, [languageReady, servicePreferenceLoading, servicePreference, sample])
   const [task, setTask] = useState(null)
   const [document, setDocument] = useState(null)
   const [units, setUnits] = useState([])
@@ -153,11 +167,12 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   // Direct capability determines new runs; only an actual direct result changes the editor.
   const direct = Boolean(directId && !differs)
   const directData = useRemote(() => canDirect && directId
-    ? allPages('/documents/' + enc(session.docId) + '/direct-translations/' + enc(directId) + '/units')
-      .then(rows => ({ id: directId, text: rows.map(row => row.readableText ?? row.text).join('\n\n') }))
+    ? directResult(session.docId, directId)
     : Promise.resolve(null), [canDirect, directId, session?.docId, retry])
   const directText = directData.value?.id === directId ? directData.value.text : ''
   const taskId = session?.taskId
+  const result = direct && !taskId && !directData.error && directData.value?.id === directId ? directData.value : null
+  const failed = result?.coverage?.failed ?? 0
   const pending = !!taskId && (!task || active.has(task.state) || (task.state === 'succeeded' && !pollError))
   const running = pending && task?.state !== 'paused'
   const inProgress = !!busy || running
@@ -182,7 +197,11 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   // Latch the preference once per editor visit. Changes from Settings or from
   // other windows apply next time, never to this editor's pending request.
   useEffect(() => {
-    if (!permitsOverrides || modelChoice !== null || settings.loading || !settings.value || servicePreferenceLoading) return
+    if (!permitsOverrides || settings.loading || !settings.value || servicePreferenceLoading) return
+    // Allow a service added from an unconfigured editor. A real choice,
+    // including an unavailable reference, always remains latched.
+    if (modelChoice !== null && (modelChoice || !defaultModel || servicePreference.mode === 'fixed' ||
+        servicePreference.last || servicePreferenceError)) return
     if (servicePreferenceError) { setModelChoice(''); return }
     const preferred = servicePreference.mode === 'fixed' ? servicePreference.fixed : servicePreference.last ?? defaultModel
     setModelChoice(serviceKey(preferred))
@@ -265,7 +284,8 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     return () => { alive.current = false; rewriteRequest.current?.abort() }
   }, [])
 
-  const hasUnsavedText = Boolean(dirty || manual || (source.trim() && (!session || differs)))
+  const untouchedSample = sample && !session && source === setupSamples[sourceLang]
+  const hasUnsavedText = Boolean(dirty || manual || (!untouchedSample && source.trim() && (!session || differs)))
   useLayoutEffect(() => {
     onWorkspaceDirtyChange?.(hasUnsavedText)
     return () => onWorkspaceDirtyChange?.(false)
@@ -505,7 +525,8 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
       const { taskId } = await post('/documents/' + enc(current.docId) + '/translate', {
         targetLang: current.targetLang, mode: canDirect ? 'direct' : 'careful',
         ...(!canDirect && scope === 'unit' && unitId ? { unitIds: [unitId] } : {}),
-        ...(permitsOverrides && runModel ? { modelRef: { connectionId: runModel.connectionId, model: runModel.model } } : {}),
+        ...(scope === 'failed' ? { retryFailedFrom: directId } :
+          permitsOverrides && runModel ? { modelRef: modelReference(runModel) } : {}),
       })
       if (!taskId) throw new Error('No translation task ID was returned. Check the task history.')
       setTask(null); setPollError('')
@@ -607,8 +628,8 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
   const wholeText = wholeRows.map(wholeRowText).filter(text => text.trim()).join('\n\n')
   const missingTranslation = wholeRows.some(row => !wholeRowText(row).trim())
   return <main className="ordinary-translation" aria-label={t('Text translation')}>
-    <div className="ordinary-translation-bar" aria-label={t('Translation languages and actions')}>
-      <div className="ordinary-language-pair">
+    <div className="ordinary-translation-bar" data-tour-target="translation" aria-label={t('Translation languages and actions')}>
+      <div className="ordinary-language-pair" data-tour-compact="">
         <label><span>{t('Source language')}</span><Select disabled={inProgress || !loaded || !languageReady} value={sourceLang}
           onChange={event => changeLanguages(event.target.value, targetLang)}>
           {translationLanguages.map(([code]) => <option key={code} value={code}>{languageName(code)}</option>)}
@@ -644,12 +665,26 @@ export function OrdinaryTranslation({ capabilities, dataDomainRef, settingsVersi
     {permitsOverrides && servicePreferenceError && <p role="status">{t('Could not load or save the service preference: {error}', { error: servicePreferenceError })}</p>}
     {modelChoice && !runModel && !settings.loading && <p role="status">{t('The selected service is unavailable. Choose another.')}</p>}
     {sourceLang === targetLang && <p role="status">{t('Choose different source and target languages.')}</p>}
-    {task && <div className="ordinary-task" role="status">{status(task.state)} <a data-ui="text-link" href={'#' + taskPath(task.id)}>{t('View task')}</a>
+    {task && !failed && <div className="ordinary-task" role="status">{status(task.state)} <a data-ui="text-link" href={'#' + taskPath(task.id)}>{t('View task')}</a>
       {task.kind === 'translate' && ['failed', 'paused'].includes(task.state) &&
         <Button variant="secondary" disabled={inProgress} onClick={() => taskAction('resume')}>{t('Resume task')}</Button>}
       {task.error?.message && <span>{task.error.message}</span>}
       {task.state === 'canceled' && <span>{t('Canceled. Requests already sent may still complete and incur charges.')}</span>}
     </div>}
+    {failed > 0 ? <div className="ordinary-task" role="status" data-result="partial">
+      <span>{t('{count} segments kept the original after a translation problem. Review them before using the result.',
+        { count: number(failed) })}</span>
+      <a data-ui="text-link" href={'#' + taskPath(directId)}>{t('View task')}</a>
+      <Button variant="secondary" disabled={inProgress || !loaded || !has('translate') || !canDirect}
+        onClick={() => translate('failed')} title={t('Retry with the service used for this task.')}>
+        {t('Retry failed segments')}
+      </Button>
+    </div> : result?.coverage?.translated === 0 ? <p role="status" data-result="unchanged">{t('No translation needed')}</p>
+      : result?.echo && <p role="status" data-result="echo">{t('The service returned the original text.')}</p>}
+    {pollError && taskId && !task && <p role="status">
+      {t('Checking task status failed. Check the original task before starting again.')}{' '}
+      <a data-ui="text-link" data-original-task="" href={'#' + taskPath(taskId)}>{t('View task')}</a>
+    </p>}
     {pollError && <ErrorBox message={pollError} onRetry={() => setRetry(value => value + 1)} />}
     {error && <ErrorBox message={error} />}
     {direct && directData.error && <ErrorBox message={directData.error} onRetry={() => setRetry(value => value + 1)} />}
