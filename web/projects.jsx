@@ -35,7 +35,7 @@ export function Projects({ epoch, captureRouteVisit, startCreating = false }) {
     finally { submitting.current = false; setBusy(false) }
   }
   return <main className="project-space projects-page" aria-label={t('Projects')}>
-    <form className="project-create" aria-label={t('New project')} onSubmit={create}>
+    <form className="project-create" data-tour-target="projects" aria-label={t('New project')} onSubmit={create}>
       <label htmlFor="project-title">{t('New project name')}</label>
       <div className="row"><input ref={titleInput} id="project-title" data-ui="input" value={title} maxLength={160}
         required onChange={event => setTitle(event.target.value)} disabled={busy} />

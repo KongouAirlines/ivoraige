@@ -31,6 +31,9 @@ import { navigate, taskPath, projectPath, projectTaskPath, projectDocumentPath, 
 import { Button, Empty, ErrorBox, Icon, kindNames, status, useMediaQuery, useRemote } from './ui.jsx'
 import { Welcome } from './welcome.jsx'
 import { useFirstRun } from './use-first-run.mjs'
+import { editorService, FirstService } from './first-service.jsx'
+import { IntroductionSettings, useDesktopTour } from './getting-started.jsx'
+import { WorkbenchTour } from './workbench-tour.jsx'
 import { OrdinaryTranslation } from './ordinary-translation.jsx'
 import { DocumentTranslation } from './document-translation.jsx'
 import { ProjectDocument } from './project-document-review.jsx'
@@ -376,7 +379,7 @@ function App({ dataDomainRef, ownerGeneration }) {
   const features = capabilities.value?.features || []
   const hasTasks = !settingsOnly && features.includes('tasks')
   const ordinarySettingsVersion = JSON.stringify([settingsTick, snapshot?.generation,
-    snapshot?.state?.settings?.filter(({ namespace }) => ['llm-pi-ai', 'ivoraige-model'].includes(namespace))
+    snapshot?.state?.settings?.filter(({ namespace }) => ['llm-pi-ai', 'ivoraige-model', 'ivoraige-credentials'].includes(namespace))
       .map(({ namespace, revision }) => [namespace, revision]).sort() ?? []])
   const projectedTasks = snapshot?.state?.tasks
   const taskVersion = useMemo(() => projectedTasks
@@ -388,13 +391,24 @@ function App({ dataDomainRef, ownerGeneration }) {
   ).length
 
   const path = locationState.background
-  const first = useFirstRun({ disabled: settingsOnly || lost, path: locationState.path, capabilities,
+  const first = useFirstRun({ disabled: lost, settingsOnly, path: locationState.path, capabilities,
     subscriptionId: snapshot?.subscriptionId,
     taskData, hasTasks, beginSettingsWrite,
-    revision: snapshot?.state?.settings?.find(row => row.namespace === 'ivoraige-first-run')?.revision })
+    revision: JSON.stringify([taskVersion, snapshot?.state?.settings?.find(row => row.namespace === 'ivoraige-first-run')?.revision]) })
+  // The shell stays inert until the tour unmounts. A frame scheduled
+  // from the closing button can fire before React commits that change.
+  const focusAfterTour = useRef(null)
+  useLayoutEffect(() => {
+    if (first.tour || !focusAfterTour.current) return
+    const selector = focusAfterTour.current
+    focusAfterTour.current = null
+    document.querySelector(selector)?.focus({ preventScroll: true })
+  }, [first.tour])
   const projectLocation = projectLocationFromPath(path)
   const directDocument = !settingsOnly && Boolean(projectLocation?.documentId && !projectLocation.review)
   const ordinaryEditor = !settingsOnly && path === '/translate'
+  const sampleRequested = useRef(false)
+  useEffect(() => { sampleRequested.current = false }, [ordinaryEditor])
   const hasOrdinarySettings = capabilities.value?.operations?.some(op => op.id === 'getSettings' && op.available)
   const hasPreviewSettings = ['getOrdinaryPreview', 'ordinaryPreview']
     .every(id => capabilities.value?.operations?.some(op => op.id === id && op.available))
@@ -402,7 +416,9 @@ function App({ dataDomainRef, ownerGeneration }) {
   const supportsEntryPreference = ['getTranslationEntry', 'updateTranslationEntry']
     .every(id => capabilities.value?.operations?.some(op => op.id === id && op.available))
   const translationSettingsPage = isTranslationSettings(locationState.path)
-  const readOrdinarySettings = hasOrdinarySettings && (ordinaryEditor || directDocument || translationSettingsPage)
+  const readIntroduction = first.available && !settingsOnly && (isServicePath(locationState.path) ||
+    (locationState.path === '/' && first.progress?.checklist !== 'hidden' && !first.initial && !first.step))
+  const readOrdinarySettings = hasOrdinarySettings && (ordinaryEditor || directDocument || translationSettingsPage || readIntroduction)
   const translationModels = useRemote(() => readOrdinarySettings ?
     api('/settings/modelconfig').then(value => ({ settings: value.settings, version: ordinarySettingsVersion })) :
     Promise.resolve(null), [readOrdinarySettings, ordinarySettingsVersion])
@@ -411,7 +427,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     error: translationModels.error, loading: !!readOrdinarySettings &&
       (translationModels.loading || !modelReadCurrent && !translationModels.error) }
   const homeGlobe = !settingsOnly && path === '/' && (globe !== 'off' || !!first.step)
-  const readEntryPreference = supportsEntryPreference && (ordinaryEditor || directDocument || translationSettingsPage || homeGlobe)
+  const readEntryPreference = supportsEntryPreference && (ordinaryEditor || directDocument || translationSettingsPage || homeGlobe || readIntroduction)
   const entrySettingsVersion = JSON.stringify([snapshot?.generation,
     snapshot?.state?.settings?.find(({ namespace }) => namespace === 'ivoraige-translation-entry')?.revision])
   const entryRequest = useMemo(() => readEntryPreference ? {} : null,
@@ -427,6 +443,9 @@ function App({ dataDomainRef, ownerGeneration }) {
   const entryLoading = Boolean(entryRequest && !entryCurrent)
   const entryPending = entryLoading || (!capabilities.value && !capabilities.error)
   const entryReadError = entryCurrent?.error
+  const service = editorService({ settings: translationSettings.value, preference: translationPreference,
+    overrides: canChooseService, capabilities: capabilities.value, loading: entryPending || translationSettings.loading,
+    error: entryReadError || entryWriteError || translationSettings.error })
   function updateTranslationPreference(patch) {
     if (!supportsEntryPreference) return
     revokeEntryPreview(previewEntryGrant)
@@ -547,6 +566,7 @@ function App({ dataDomainRef, ownerGeneration }) {
       historyRef.current = meta
       locationRef.current = state
       setLocationState(state)
+      return true
     },
     [allowSettingsExit, allowWorkspaceExit]
   )
@@ -766,7 +786,7 @@ function App({ dataDomainRef, ownerGeneration }) {
 
   useEffect(() => {
     const key = e => {
-      if (first.initial || first.step || settingsOpen || document.querySelector('dialog[open]')) return
+      if (first.initial || first.step || first.tour || settingsOpen || document.querySelector('dialog[open]')) return
       if (!(e.ctrlKey || e.metaKey) || !/^\d$/.test(e.key)) return
       const item = pages[Number(e.key) - 1]
       if (item) {
@@ -776,7 +796,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [pages.map(p => p[0]).join(','), settingsOpen, first.initial, first.step])
+  }, [pages.map(p => p[0]).join(','), settingsOpen, first.initial, first.step, first.tour])
 
   // Keep the same editor and its unload guards mounted. Re-pairing is an
   // explicit launcher action, never a reason to copy drafts to another owner.
@@ -786,8 +806,25 @@ function App({ dataDomainRef, ownerGeneration }) {
   </span>
 
   const redirectingLegacyPlugin = catalogExists.current && canonicalPluginPath(locationState.path) !== locationState.path
+  const retryEntry = () => { setEntryWriteError(''); reloadEntry(n => n + 1) }
+  const firstService = { service, settings: translationSettings.value, beginSettingsWrite, refresh() {
+    if (entryReadError || entryWriteError) retryEntry()
+    refreshCapabilities()
+  } }
+  const replay = useDesktopTour(desktopView, dataDomainRef, ownerGeneration, async () => {
+    if (!first.available || first.busy || first.initial || first.step || first.tour) return false
+    if (locationState.path === '/' || await moveSettings('/')) return first.open(false, true)
+    return false
+  })
+  const trySample = async () => {
+    sampleRequested.current = true
+    if (!await moveSettings('/translate')) sampleRequested.current = false
+  }
   const settingsSurface = settingsOpen && !pluginPage && !redirectingLegacyPlugin ? (
         <SettingsWindow
+          introduction={<IntroductionSettings first={first} onTour={replay} standalone={settingsOnly} />}
+          touring={!!first.tour}
+          serviceOffer={!first.tour && first.available ? <FirstService {...firstService} /> : null}
           beginSettingsWrite={beginSettingsWrite}
           runtime={settingsRuntime}
           path={locationState.path}
@@ -880,7 +917,7 @@ function App({ dataDomainRef, ownerGeneration }) {
               confirmation={confirmation} answerConfirmation={answerConfirmation} />}
             <div className="workspace-view" hidden={hideWorkspace}>
             {path === '/translate' ? (
-              <OrdinaryTranslation capabilities={capabilities.value} dataDomainRef={dataDomainRef}
+              <OrdinaryTranslation trySample={sampleRequested.current} capabilities={capabilities.value} dataDomainRef={dataDomainRef}
                 settingsVersion={ordinarySettingsVersion} projectCandidateVersion={candidateVersion}
                 settings={translationSettings} servicePreference={translationPreference}
                 servicePreferenceLoading={entryPending} servicePreferenceError={entryWriteError || entryReadError}
@@ -926,11 +963,12 @@ function App({ dataDomainRef, ownerGeneration }) {
             ) : (
               <Welcome capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents}
                 first={first} beginSettingsWrite={beginSettingsWrite}
+                introduction={{ service, services: pages.some(([page]) => page === '/services'), onTry: trySample }}
                 entry={{ enabled: supportsEntryPreference, loading: entryLoading, saving: entryWrites > 0,
                   error: entryReadError || entryWriteError, change: updateTranslationPreference,
-                  retry: () => { setEntryWriteError(''); reloadEntry(n => n + 1) } }}
+                  retry: retryEntry }}
                 globe={globe} languages={entryPreference.value?.preference?.languages ?? translationPreference.languages}
-                paused={settingsOpen || hideWorkspace}
+                paused={settingsOpen || hideWorkspace || !!first.tour}
                 projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />
             )}
             </div>
@@ -939,6 +977,8 @@ function App({ dataDomainRef, ownerGeneration }) {
       </div>}
 
       {!servicePage && settingsSurface}
+      {first.tour && <WorkbenchTour first={first} pages={pages} path={locationState.path} focusOnExit={focusAfterTour}
+        move={moveSettings} serviceProps={firstService} />}
     </LocaleContext.Provider>
   )
 }

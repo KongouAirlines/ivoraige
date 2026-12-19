@@ -1,7 +1,8 @@
 import { useLocale } from './interface-locale.jsx'
 import React from 'react'
 import { defaultTranslationLanguages } from '../src/translation-languages.mjs'
-import { SetupScene, SetupLink } from './setup-scene.jsx'
+import { GettingStarted } from './getting-started.jsx'
+import { SetupScene } from './setup-scene.jsx'
 import { allPages } from './client.mjs'
 import { navigate, projectDocumentPath, projectPath, projectTaskPath, taskPath } from './navigation.mjs'
 import { Upload } from './document-upload.jsx'
@@ -16,7 +17,7 @@ function RecentList({ title, href, link, children }) {
 }
 
 export function Welcome({ capabilities, tasks, documents, globe, paused,
-  languages = defaultTranslationLanguages, first, entry, beginSettingsWrite, projects, captureRouteVisit }) {
+  languages = defaultTranslationLanguages, first, introduction, entry, beginSettingsWrite, projects, captureRouteVisit }) {
   const { t, date: fmt, number } = useLocale()
   const hasDocs = capabilities?.features?.includes('documents')
   const hasTasks = capabilities?.features?.includes('tasks')
@@ -39,7 +40,7 @@ export function Welcome({ capabilities, tasks, documents, globe, paused,
           <a data-ui="secondary" href="#/translate"><Icon name="doc" />{t('Text translation')}</a>
           {hasProjects && <a data-ui="secondary" href="#/projects?new=1"><Icon name="book" />{t('New project')}</a>}
         </nav>
-        <SetupLink first={first} />
+        <GettingStarted first={first} {...introduction} />
         {hasProjects && canImport && projectList.length > 0 && <section aria-label={t('Import document')}>
           <Upload inputFormats={capabilities.inputFormats} capabilities={capabilities} captureRouteVisit={captureRouteVisit}
             confirmUpload projectOptions={projectList}

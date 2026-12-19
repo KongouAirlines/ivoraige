@@ -278,8 +278,8 @@ test('PDF component detail uses the same overlay history and returns to projects
     assert.equal(window.document.querySelector('.workspace-nav a[href="#/plugins/pdf"]'), null)
     const pdf = await until(() => dialog.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF detail link did not register')
     click(window, pdf)
-    await until(() => window.location.hash === '#/plugins/pdf', 'PDF detail did not open')
-    assert.equal(window.document.querySelector('#settings-title').textContent, 'PDF 组件')
+    await until(() => window.location.hash === '#/plugins/pdf' &&
+      window.document.querySelector('#settings-title')?.textContent === 'PDF 组件', 'PDF detail did not open')
     assert.equal(window.document.querySelector('.settings-navigation'), null)
     click(window, window.document.querySelector('button[aria-label="关闭 PDF 组件"]'))
     await until(() => window.location.hash === '#/projects' && !window.document.querySelector('dialog[open]'), 'close did not return to project history entry')

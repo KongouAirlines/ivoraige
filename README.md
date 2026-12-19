@@ -26,6 +26,10 @@ Choose **Settings → General → Interface language** to follow your system or 
 
 On your first visit to Home, choose your interface language and usual translation direction. If the host offers tray preferences, you can also set startup and window behavior. Skip setup at any time and resume from Home. Opening a project, a task or a separate settings window goes directly there.
 
+Choose **Start tour** to try the real sidebar and visit Text translation, Projects, Services and Plugins. You can skip, resume or replay the tour. **Settings → General** restores a hidden Home checklist. The separate desktop settings window sends replay requests to the already open desktop workbench.
+
+On the checklist, choose **Try it**. An empty editor gets a sample in the source language. A saved text stays in place. Saving a service and inserting the sample make no generation requests, even with live preview enabled for new text. Select **Translate** for editable output you can copy directly. If a request is interrupted, check its task first. **Retry failed segments** preserves successful work.
+
 The home globe highlights your translation direction. Drag it or use the arrow keys to rotate, then click a greeting or press Enter to bring it forward. Exploring the globe leaves your preferences unchanged. Choose **Settings → Appearance → Home language globe** for animated, static or off. Reduced motion turns off automatic rotation.
 
 When adding an OpenAI model under **Services**, the catalog offers GPT-6.2 Sol and Astra and GPT-6.1 Sol and Terra. New OpenAI presets suggest GPT-6.2 Sol. Select a model to see its inherited capacity and available reasoning levels.

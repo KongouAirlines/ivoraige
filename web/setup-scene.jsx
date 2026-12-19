@@ -10,19 +10,6 @@ import './setup-scene.css'
 
 const codes = translationLanguages.map(([code]) => code)
 
-export function SetupLink({ first }) {
-  const { t } = useLocale()
-  if (!first.available || first.initial || first.step || (!first.needsSetup && !first.error)) return null
-  return <div className="setup-link">
-    {first.error && <small role="status">{first.error === 'read' ? t('Setup could not load.') :
-      first.error === 'occupied' ? t('Setup is open in another window.') :
-        t('Setup was interrupted. Your saved choices are still available.')}</small>}
-    <Button variant="text-link" onClick={() => first.open()} disabled={first.busy}>
-      {first.progress?.setup === 'welcome' ? t('Set up ivoraige') : t('Resume setup')}
-    </Button>
-  </div>
-}
-
 // Use the actual old and new layout boxes. Both the invite and the home
 // screen use the ordinary home grid, including the collapsed sidebar.
 function usePlacement(frame, step, reduced, visible) {
@@ -83,7 +70,8 @@ function Direction({ languages, field, setField, onPick, disabled, globe }) {
 export function SetupScene({ first, entry, globe, languages, paused, beginSettingsWrite }) {
   const locale = useLocale()
   const { t } = locale
-  const { step, leaving, busy, error, save, close } = first
+  const { step, leaving, busy, error, save, reveal, close } = first
+  const startingTour = step === 'invite' && first.progress?.tour === 'sidebar'
   const [field, setField] = useState('target')
   const scene = useRef(null)
   const frame = useRef(null)
@@ -100,10 +88,10 @@ export function SetupScene({ first, entry, globe, languages, paused, beginSettin
     (step === 'direction' && (entry.loading || entry.error)) ||
     (step !== 'welcome' && step !== 'invite' && startup.loading)
   const next = () => {
-    if (step === 'invite') return save({ setup: 'complete' }, true)
+    if (step === 'invite') return save({ setup: 'complete', tour: 'sidebar' }, true)
     return save({ setup: steps[index + 1] })
   }
-  const skip = () => save({ setup: 'skipped' }, true)
+  const skip = () => save(step === 'invite' ? { setup: 'complete', tour: 'skipped' } : { setup: 'skipped' }, true)
   const setLanguage = code => {
     if (!locked && !waiting) void locale.choose(code === 'zh-CN' ? 'zh' : code)
   }
@@ -119,13 +107,14 @@ export function SetupScene({ first, entry, globe, languages, paused, beginSettin
     if (step) scene.current.querySelector('h1')?.focus({ preventScroll: true })
   }, [step])
   useEffect(() => {
-    if (!leaving) return
+    if (!leaving || !step) return
     const timer = setTimeout(() => {
+      if (startingTour) return reveal()
       close()
       window.requestAnimationFrame?.(() => document.querySelector('.welcome-shortcuts a')?.focus({ preventScroll: true }))
     }, reduced ? 0 : 400)
     return () => clearTimeout(timer)
-  }, [leaving, reduced, close])
+  }, [leaving, reduced, close, reveal, step, startingTour])
   useEffect(() => {
     if (step && !error && !leaving && !busy && !startup.loading && !steps.includes(step)) {
       void save({ setup: step === 'direction' && hasStartup ? 'startup' : 'invite' })
@@ -154,7 +143,7 @@ export function SetupScene({ first, entry, globe, languages, paused, beginSettin
 
   const heading = step === 'welcome' ? t('Hello.') : step === 'locale' ? t('Choose your interface language') :
     step === 'direction' ? t('Choose a translation direction') :
-      step === 'startup' ? t('Startup and closing') : t('Welcome to ivoraige.')
+      step === 'startup' ? t('Startup and closing') : t('Get to know ivoraige.')
   return <div ref={scene} className="setup-scene" data-step={step} data-leaving={leaving || undefined}
     role={step ? 'dialog' : undefined} aria-modal={step ? 'true' : undefined}
     aria-labelledby={step ? 'setup-heading' : undefined} onKeyDown={key}>
@@ -192,8 +181,10 @@ export function SetupScene({ first, entry, globe, languages, paused, beginSettin
             onRetry={() => close('save')} />}
           <div className="setup-actions">
             <Button data-setup-next="" onClick={next} disabled={locked || !!waiting || index < 0}>
-              {step === 'invite' ? t('Open workbench') : t('Continue')}<Icon name="next" />
+              {step === 'invite' ? t('Start tour') : t('Continue')}<Icon name="next" />
             </Button>
+            {step === 'invite' && <Button variant="quiet" data-tour-decline="" disabled={locked}
+              onClick={skip}>{t('Skip tour')}</Button>}
           </div>
         </div>
       </section>
