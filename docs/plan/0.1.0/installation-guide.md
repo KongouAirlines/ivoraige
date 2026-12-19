@@ -66,6 +66,20 @@ Windows x64 的两个包都带启动脚本。CLI 和后台可以单独使用。�
 
 便携 ZIP 解压后运行 `ivoraige.cmd` 会打开浏览器。使用 `ivoraige.cmd help` 查看帮助，`ivoraige.cmd serve` 只启动后台。安装包与便携包可独立使用，未选择的组件需主动添加。
 
+## 从命令行直接翻译
+
+先在工作台选择默认服务，或查看[设置指南](settings-guide.md)。以下示例使用已安装的命令，本地 npm 安装和 Windows 受管安装请替换为上文对应的入口。
+
+```sh
+ivoraige text "The afternoon train leaves at three."
+ivoraige text "下午三点发车。" --from zh-CN --to en
+ivoraige text < input.txt > translated.txt
+```
+
+给一段参数或从管道输入最多 7 MiB 的 UTF-8 文本。省略语言时使用已保存的方向，覆盖只对本次生效。原文和任务保存在当前数据目录。只在全部段落处理完成后输出译文。部分失败时按标准错误给出的命令补译，成功部分不会重复提交。
+
+中断等待后先用 `ivoraige task ID` 查看原任务，再用 `ivoraige text --task ID` 读取完整结果。这条命令可以等待运行中的直接翻译任务，不会发起新翻译。使用自定义存储时沿用同一 `--store FILE`。如果启动命令的终端仍在前台运行后台服务，另开终端执行上述命令。
+
 ## 数据与更新
 
 - **完整备份**：正常退出程序后备份完整数据目录，包括 SQLite 数据库、PDF 原件、修订、快照、设置、凭据和组件。

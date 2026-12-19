@@ -31,9 +31,12 @@ export const parameters = {
   componentLocal: shape({ path: id }),
   componentTask: shape({ taskId: id }), componentCancel: shape({ taskId: id }),
   importDocument: shape({ path: id.optional(), contentBase64: z.string().optional(), format: id.optional(),
-    adapterId: id.optional(), background: z.boolean().optional(),
+    adapterId: id.optional(), background: z.boolean().optional(), requestId: z.string().uuid().toLowerCase().optional(),
     title: z.string().optional(), language: lang, sourceId: id.optional(), externalRef: z.string().optional(), projectId: id.optional(),
-    origin: z.enum(['manual', 'cli', 'mcp', 'zotero']).default('manual') }),
+    origin: z.enum(['manual', 'cli', 'mcp', 'zotero']).default('manual') })
+    .refine(p => !p.requestId || (p.origin === 'manual' && p.format === 'txt' && !!p.contentBase64 &&
+      !p.projectId && !p.path && !p.sourceId && !p.externalRef && !p.adapterId && !p.background),
+    { message: 'Request IDs apply to ordinary inline text only' }),
   createProject: shape({ title: z.string().trim().min(1).max(160) }),
   listProjects: shape({ ...page }), getProject: shape({ projectId: id }),
   listProjectDocuments: shape({ projectId: id, ...page }),
@@ -60,8 +63,10 @@ export const parameters = {
     unitIds: z.array(id).optional(), promptTemplateId: id.optional(), retryFailedFrom: id.optional(),
     fillMissing: z.literal(true).optional(), retryFailedTaskIds: z.array(id).min(2).optional(),
     documentContext: z.literal(true).optional(), termPreviewKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-    modelRef: modelReference.optional(),
+    requestId: z.string().uuid().toLowerCase().optional(),
+    modelRef: modelReference.optional(), routesRevision: z.number().int().nonnegative().optional(),
     timeoutMs: z.number().int().positive().max(MAX_TRANSLATION_TIMEOUT_MS).optional() })
+    .refine(p => !p.requestId || p.mode === 'direct', { message: 'Request IDs require direct translation' })
     .refine(p => !p.fillMissing || p.mode === 'careful' && (p.unitIds === undefined ||
       (p.retryFailedFrom || p.retryFailedTaskIds) && p.unitIds.length > 0 && new Set(p.unitIds).size === p.unitIds.length),
       { message: 'Only a draft retry can select a nonempty set of failed segments' })
