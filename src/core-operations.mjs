@@ -220,6 +220,7 @@ export function apply(ctx) {
               documentOps.has(id) ? ['ivoraige.records'] : []
       ctx.effect(() => catalog.register({ id, inputSchema: parameters[id], resultSchema: results[id],
         requires, handler, longRunning: taskAdmissions.has(id),
+        ownerOnly: ['getFirstRun', 'updateFirstRun'].includes(id),
         ...(id === 'ordinaryCandidate' ? { isAvailable: () =>
           typeof ctx.get('ivoraige.translationModel')?.rewrite === 'function' } : {}),
         ...(id === 'exportDocument' ? { isAvailable: () =>

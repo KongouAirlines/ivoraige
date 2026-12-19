@@ -15,3 +15,5 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 ```
 
 两份配置按目录隔离。换端口重启后保留步骤，旧版本写入返回冲突。两个窗口同时申请时只有一个获得引导权，已过期的窗口不能续用或释放新窗口的占用。只读、跳过、保存服务、数值保留、全文回显和部分失败均不算首译。失败段补译成功后重开可识别成果。窗口操作由后续工作台交付覆盖，本层未启动原生窗口。
+
+首次 CI 在 Linux 和 macOS 发现 MCP 自动列出了窗口操作，参数形状不符合工具约定。将两项操作限于本机入口后，按同一命令运行 `test/first-run.test.mjs test/host-owner-integration.test.mjs test/mcp.test.mjs`，通过 27 项，覆盖真实桥接工具列表和窗口操作隔离。

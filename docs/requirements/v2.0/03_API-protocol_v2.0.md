@@ -330,7 +330,7 @@ interface RagChunk {
 | PUT | `/api/settings/credentials` | `{ ref, value }` | `{ configured, source?, writable }` 等 DSH 凭据状态字段；秘密仅写入 `dsh-credentials-local`，响应不回显 `value` |
 | GET | `/api/artifacts/{artifactId}/download` | — | 产物文件流；文件下载是 §1.1 JSON 规则的二进制例外 |
 
-首次使用进度按设置目录保存。可写字段和枚举见[步骤表](../../../src/first-run-choices.mjs)，各字段第一项为缺省值。`changes` 只接受非空的字段子集。`revision` 是宿主本次挂载内的版本令牌，冲突或重启后重新读取并核对变更。`busy` 表示已有窗口占用引导，`translated` 按持久直接翻译结果计算，缺少记录服务时为 `null`。两者均只读。
+首次使用进度的读写仅对本机 Owner 入口开放，不投影为 MCP 工具。首次使用进度按设置目录保存。可写字段和枚举见[步骤表](../../../src/first-run-choices.mjs)，各字段第一项为缺省值。`changes` 只接受非空的字段子集。`revision` 是宿主本次挂载内的版本令牌，冲突或重启后重新读取并核对变更。`busy` 表示已有窗口占用引导，`translated` 按持久直接翻译结果计算，缺少记录服务时为 `null`。两者均只读。
 
 更新 `setup`、`tour` 需要先以独立的窗口 UUID 发送 `claim`，保存时附同一个 `windowId`。活动窗口在 45 秒内用 `renew` 续期，退出用 `release` 主动释放。占用只在当前宿主中有效，不作为鉴权。读写遵守原配对和请求校验。进度变更沿用 `settings.changed` 通知，读取结果不含窗口标识、用户文本、连接或凭据。
 
