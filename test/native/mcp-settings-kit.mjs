@@ -15,7 +15,8 @@ const { stdout, stderr } = await promisify(execFile)(process.execPath,
 assert.equal(stderr, '')
 const configuration = JSON.parse(stdout)
 assert.deepEqual(configuration, { mcpServers: { ivoraige: {
-  command: resolve('../../ivoraige-cli.exe'), args: ['mcp', '--stdio', '--store', store],
+  command: resolve('../../ivoraige-cli.exe'),
+  args: ['mcp', '--stdio', '--store', store, '--registry-root', process.env.IVORAIGE_HOST_REGISTRY_ROOT],
 } } })
 const { launch } = await import(pathToFileURL(resolve('src/launch.mjs')))
 const { readSetup } = await import(pathToFileURL(resolve('src/setup-service.mjs')))

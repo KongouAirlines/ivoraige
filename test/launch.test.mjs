@@ -1,7 +1,7 @@
 import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile, stat } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -257,4 +257,30 @@ test('web starts a resident host until interrupted and reports absent resources 
     stdout: { write: () => ac.abort() }, signal: ac.signal })
   assert.equal(code, 0)
   assert.equal(opened, 1)
+})
+
+test('a running host with incomplete Web assets never directs a user into a blank workbench', async t => {
+  const defer = createCleanup(t)
+  const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-incomplete-web-'))
+  defer(() => rm(dataDir, { recursive: true, force: true }))
+  const store = join(dataDir, 'store.sqlite')
+  const folder = await mkdtemp(join(dataDir, 'web-'))
+  await writeFile(join(folder, 'index.html'), '<script src="/app.js"></script>')
+  const ac = new AbortController()
+  const started = Promise.withResolvers()
+  const host = runCli(['serve', '--store', store, '--port', '0', '--static-dir', folder], {
+    signal: ac.signal, stdout: { write: () => started.resolve() }, stderr: { write() {} },
+  })
+  defer(async () => { ac.abort(); await host })
+  await Promise.race([started.promise, host.then(code => assert.fail('serve exited ' + code))])
+  let opened = 0
+  const open = () => launch({ dataDir, opener: () => { opened++ } })
+  await assert.rejects(open, { code: 'COMPONENT_MISSING' })
+  await writeFile(join(folder, 'app.js'), 'void 0')
+  await assert.rejects(open, { code: 'COMPONENT_MISSING' })
+  assert.equal(opened, 0)
+  await writeFile(join(folder, 'app.css'), 'body {}')
+  const paired = await open()
+  try { assert.ok(paired.reused && opened === 1) }
+  finally { await paired.close() }
 })

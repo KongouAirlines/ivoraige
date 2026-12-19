@@ -178,7 +178,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     const host = {
       async mcpConfiguration() {
         const { mcpConfiguration } = await import('./mcp-configuration.mjs')
-        return mcpConfiguration(domain.canonicalStore)
+        return mcpConfiguration(domain.canonicalStore, { registryRoot: dirname(directory) })
       },
       desktopPreferences: basename(domain.canonicalStore) === 'store.sqlite'
         ? command => desktopPreferences(dirname(domain.canonicalStore), command) : undefined,

@@ -33,7 +33,8 @@ test('stdio configuration checks local files without creating a host and diagnos
   const f = await textFixture(t)
   const config = await mcpConfiguration(f.store)
   assert.deepEqual(config, { mcpServers: { ivoraige: { command: process.execPath,
-    args: [resolve('src/cli.mjs'), 'mcp', '--stdio', '--store', f.store] } } })
+    args: [resolve('src/cli.mjs'), 'mcp', '--stdio', '--store', f.store,
+      '--registry-root', process.env.IVORAIGE_HOST_REGISTRY_ROOT] } } })
   for (const options of [{ folder: f.directory }, { runtime: f.store }, { managedOnly: true }])
     await assert.rejects(mcpConfiguration(f.store, options), { code: 'COMPONENT_MISSING' })
   const attempt = async () => {
@@ -65,7 +66,8 @@ test('installed clients use the stable path and refuse stale or incomplete slots
   await receipt({ id, mcp: true })
   await unavailable()
   await writeFile(join(folder, 'desktop-channel.json'), JSON.stringify({ managed: true, mcp: true }))
-  assert.deepEqual((await copy()).mcpServers.ivoraige, { command, args: ['mcp', '--stdio', '--store', store] })
+  assert.deepEqual((await copy()).mcpServers.ivoraige, { command,
+    args: ['mcp', '--stdio', '--store', store, '--registry-root', process.env.IVORAIGE_HOST_REGISTRY_ROOT] })
   await receipt({ id: 'other', mcp: true })
   await unavailable()
   await receipt({ id, mcp: false })
@@ -140,4 +142,18 @@ test('the SDK observes denied settings, refusal and explicit preset selection wi
     assert.equal((await client.read('settings_get')).settings.selected.model, settings.publicPresets[0].model)
     assert.deepEqual(app.records.listTasks(), [])
   } finally { await client.close() }
+})
+
+test('copied MCP arguments select the actual custom registry from an independent client', async t => {
+  const f = await textFixture(t)
+  const registryRoot = join(f.directory, '登记 入口')
+  const app = await f.start({ registryRoot })
+  const get = await paired(t, app)
+  const { configuration } = await (await get(path)).json()
+  const args = configuration.mcpServers.ivoraige.args
+  assert.ok(args.includes('--registry-root'))
+  assert.equal(args[args.indexOf('--registry-root') + 1], registryRoot)
+  const client = await connectMcp(configuration, f.directory)
+  try { assert.equal((await client.read('settings_get')).settings.selected, null) }
+  finally { await client.close() }
 })

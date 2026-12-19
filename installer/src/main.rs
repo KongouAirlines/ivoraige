@@ -1168,7 +1168,18 @@ mod tests {
         assert_eq!(server["command"], json!(program.join("ivoraige-cli.exe")));
         assert_eq!(
             server["args"],
-            json!(["mcp", "--stdio", "--store", data.join("store.sqlite")])
+            json!([
+                "mcp",
+                "--stdio",
+                "--store",
+                data.join("store.sqlite"),
+                "--registry-root",
+                PathBuf::from(
+                    env::var_os("IVORAIGE_HOST_REGISTRY_ROOT")
+                        .or_else(|| env::var_os("LOCALAPPDATA"))
+                        .unwrap()
+                )
+            ])
         );
         Ok(())
     }

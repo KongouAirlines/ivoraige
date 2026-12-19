@@ -168,12 +168,12 @@ function decodePath(value) {
   try { return decodeURIComponent(value) }
   catch { throw new KernelError('INVALID_ARGUMENT', 'Invalid URL encoding') }
 }
-async function staticFile(res, staticDir, pathname) {
+async function staticFile(res, staticDir, pathname, headOnly) {
   if (!staticDir) throw new KernelError('NOT_FOUND', 'Route not found')
   const decoded = decodePath(pathname)
   if (decoded.includes('\0') || decoded.includes('\\') || decoded.split('/').includes('..'))
     throw new KernelError('NOT_FOUND', 'Route not found')
-  const root = await realpath(staticDir)
+  const root = await realpath(staticDir).catch(() => { throw new KernelError('NOT_FOUND', 'Route not found') })
   const file = resolve(root, `.${decoded === '/' ? '/index.html' : decoded}`)
   const rel = relative(root, file)
   if (rel.startsWith(`..${sep}`) || rel === '..' || rel.startsWith(sep))
@@ -183,8 +183,9 @@ async function staticFile(res, staticDir, pathname) {
   const realRel = relative(root, resolved)
   if (!info.isFile() || realRel.startsWith(`..${sep}`) || realRel === '..' || realRel.startsWith(sep))
     throw new KernelError('NOT_FOUND', 'Route not found')
-  res.writeHead(200, { 'Content-Type': mime[extname(resolved)] ?? 'application/octet-stream',
+  res.writeHead(200, { 'Content-Length': info.size, 'Content-Type': mime[extname(resolved)] ?? 'application/octet-stream',
     'X-Content-Type-Options': 'nosniff' })
+  if (headOnly) return res.end()
   createReadStream(resolved).once('error', () => res.destroy()).pipe(res)
 }
 
@@ -515,7 +516,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
       }
       if (pathname.startsWith('/api/')) throw new KernelError('NOT_FOUND', 'Route not found')
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new KernelError('NOT_FOUND', 'Route not found')
-      await staticFile(res, staticDir, pathname)
+      await staticFile(res, staticDir, pathname, req.method === 'HEAD')
     } catch (error) {
       if (res.headersSent) { res.destroy(); return }
       const result = errorEnvelope(error)
