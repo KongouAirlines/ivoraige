@@ -140,3 +140,22 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 按[安装器构建说明](../../../../installer/README.md)准备桌面、托盘和便携目录，再给 `scripts/build-setup.mjs` 传桌面可执行文件和另一个受支持的 Node 可执行文件。用生成的 kit 跑 `node test/native/setup-kit.mjs <kit> --headless`。设置 `IVORAIGE_TEST_KIT` 后按第 03 层的 Cargo 命令跑完 5 项含真实介质的测试。旧式安装用 `node test/native/managed-install.mjs --headless`。本地密钥每次重新生成，产物哈希只标识该次构建。
 
 未在用户会话操作 Explorer 托盘、系统剪贴板、开机登录、前台桌面窗口或默认浏览器。真实登录、自启偏好和完整安装后窗口切换、系统缩放、长时间功耗、在线下载更新及非 Windows 原生安装仍待对应环境验证。所有生成只到本机模拟服务，未实测公开服务的可用性、费用或额度。
+
+### 第一轮独立审阅
+
+三名审阅者分别检查共享状态和协议、安装及命令入口、工作台与真实首译。范围为 [设计基线至首轮候选](https://github.com/KongouAirlines/ivoraige/compare/2aa16e5d150d9d580d89ed7c2c246a3d51b37034...489f7a9450d18fcf9d88cdb614f40d6382b53670)。以下实测由维护这组改动的开发者在独立 Windows x64 目录中完成，审阅者只读核对实现与证据。
+
+| 发现 | 处理和验证 |
+| --- | --- |
+| 附加现有后台时，800 KiB 管道文本经 Base64 编码超出请求帧。界面与帮助允许 7 MiB。 | [376b088](https://github.com/KongouAirlines/ivoraige/commit/376b0884a5f82a4c21119b46b48e7fffe3818380) 为超出内联余量的输入创建私有临时文件。800 KiB 分别在临时内核和附加后台通过。7 MiB 边界用空白填充和短句验证排队导入与失败清理，未向模型提交 7 MiB 长提示。 |
+| 确认服务后，另一窗口在导入期间改写同一连接地址。修改前，回环替代地址能收到原文。添加服务也可能覆盖另一个入口新保存的语言。 | [376b088](https://github.com/KongouAirlines/ivoraige/commit/376b0884a5f82a4c21119b46b48e7fffe3818380) 与 [493f6ac](https://github.com/KongouAirlines/ivoraige/commit/493f6ac8211ce594db1ce25331540b66a4b05e6f) 将路由版本核对放在翻译受理时。复测两个地址均未收到误发。语言和方向提交时核对各自原值。只对明确冲突且本次编辑字段未变的进度重试一次。 |
+| 托盘中止等待丢失翻译号，CLI 和托盘可能把原文回显当成成功试译。 | [376b088](https://github.com/KongouAirlines/ivoraige/commit/376b0884a5f82a4c21119b46b48e7fffe3818380) 在私有管道上先返回阶段与任务号。停止短时客户端后，新客户端读回原结果，任务和请求各一。Slint 无头快照核对读取按钮和可复制命令。回显不完成首译。 |
+| 独立 MCP 客户端缺少自定义登记路径。Web 目录只有首页也可发起配对。 | [2736da1](https://github.com/KongouAirlines/ivoraige/commit/2736da1f21464fffa5d416b3f17648fef8fdbc4c) 让复制配置携带真实登记目录。移除 SDK 测试注入后，用新工作目录原样连接。启动器在发放授权前检查宿主的首页、脚本和样式，分别移除后均拒绝打开。 |
+| 从示例点「新文本」可能被即时预览再次发送。结束进度写入失败时操作被遮挡。只补凭据或重试入口偏好未刷新服务状态。 | [493f6ac](https://github.com/KongouAirlines/ivoraige/commit/493f6ac8211ce594db1ce25331540b66a4b05e6f) 清除一次性示例，防抖期后仍无请求。拦截最后一次写入后可退出。测过跨窗口保存、偏好重读、仅更新凭据和免密预设显示。普通连接保留凭据状态。不新增风险弹窗或服务分类。 |
+| 创建回包丢失时没有任务号可查。成功后读取文档或结果失败也可能再次提交。 | [376b088](https://github.com/KongouAirlines/ivoraige/commit/376b0884a5f82a4c21119b46b48e7fffe3818380) 和 [493f6ac](https://github.com/KongouAirlines/ivoraige/commit/493f6ac8211ce594db1ce25331540b66a4b05e6f) 在受理前分配请求号。同号请求直接报告冲突，关联的原任务可只读查询，无需保存正文指纹。受理期间、完成之后、换宿主后都不能重复入队。 |
+
+[工作台回归](../../../../test/workbench-tour.test.mjs)对导入和翻译分别执行两项对照。一次将真实 POST 送达回环宿主，确认成功响应里的任务已存在，丢弃回包并暂时阻止后续读取。模拟同标签页重载后，只读找回原任务。丢失导入回包不会自动发起翻译，丢失翻译回包只产生一次模型请求。另一次在发送前阻断 POST，确认没有相应任务，用户明确重试沿用原请求号。创建故障四项及直接结果读取故障一项在修复前均失败，修复后全部通过。[同号并发与重启](../../../../test/first-run.test.mjs)另测真实存储。
+
+首轮修复后，38 个测试文件共 335 项，334 项通过，1 项按平台跳过（非 Windows 默认打开器失败）。Rust 4 项通过，需实际介质的第 5 项另测。扩大范围时发现模拟服务未提供路由版本，以及凭据文案误覆盖普通连接，修复后重跑了相同范围。
+
+[Windows 常驻测量](https://github.com/KongouAirlines/ivoraige/actions/runs/50481529416/job/155764447282)对应首轮候选 `489f7a9`。工作台未打开，托盘进程树只有 1 个进程。空闲两次采样相隔 2006.937 ms，句柄均为 174，工作集 12,435,456 字节，私有提交 1,966,080 字节，累计 CPU 时间均为 62.5 ms，没有额外宿主读取。随后 64 条通知合并为 1 次读取。退出托盘后进程数为 0，后台仍运行。这个短时样本不能推断整套后台资源或长期唤醒次数。
