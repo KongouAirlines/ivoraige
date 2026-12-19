@@ -138,6 +138,8 @@ function settingsHandlers(ctx, ops) {
     // Translation admission and default edits share ordering, but editing a
     // default does not mutate the pinned settings of an active task.
     updateRuntimeSettings: async p => ({ settings: await ops.withModelAdmission(() => runtime().update(p)) }),
+    getFirstRun: async () => ({ progress: ctx.get('ivoraige.firstRun').get() }),
+    updateFirstRun: async p => ({ progress: await ctx.get('ivoraige.firstRun').update(p) }),
     getTranslationEntry: async () => ({ preference: translationEntry().get() }),
     updateTranslationEntry: async p => ({ preference: await translationEntry().update(p) }),
     getSettings: async () => ({ settings: await ops.settings().get() }),
@@ -206,6 +208,7 @@ export function apply(ctx) {
         ['getPromptLibrary', 'copyPrompt', 'updatePrompt', 'bindPrompt', 'restorePrompt', 'resolvePrompt'].includes(id) ? ['ivoraige.prompts'] :
         id.startsWith('component') ? ['ivoraige.components'] :
           ['getRuntimeSettings', 'updateRuntimeSettings'].includes(id) ? ['ivoraige.runtimeSettings'] :
+          ['getFirstRun', 'updateFirstRun'].includes(id) ? ['ivoraige.firstRun'] :
           ['getTranslationEntry', 'updateTranslationEntry'].includes(id) ? ['ivoraige.translationEntrySettings'] :
           ['getInterfaceLocale', 'updateInterfaceLocale'].includes(id) ? ['ivoraige.interfaceLocale'] :
           ['getSettings', 'updateSettings', 'updatePreviewSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
@@ -217,6 +220,7 @@ export function apply(ctx) {
               documentOps.has(id) ? ['ivoraige.records'] : []
       ctx.effect(() => catalog.register({ id, inputSchema: parameters[id], resultSchema: results[id],
         requires, handler, longRunning: taskAdmissions.has(id),
+        ownerOnly: ['getFirstRun', 'updateFirstRun'].includes(id),
         ...(id === 'ordinaryCandidate' ? { isAvailable: () =>
           typeof ctx.get('ivoraige.translationModel')?.rewrite === 'function' } : {}),
         ...(id === 'exportDocument' ? { isAvailable: () =>

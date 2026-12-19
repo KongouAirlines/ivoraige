@@ -78,6 +78,8 @@ const routes = [
   ['POST', new RegExp(`^/api/tasks/${id}/abandon$`), 'abandonTask', ['taskId']],
   ['GET', /^\/api\/settings\/runtime$/, 'getRuntimeSettings'],
   ['PATCH', /^\/api\/settings\/runtime$/, 'updateRuntimeSettings'],
+  ['GET', /^\/api\/settings\/first-run$/, 'getFirstRun'],
+  ['PATCH', /^\/api\/settings\/first-run$/, 'updateFirstRun'],
   ['GET', /^\/api\/settings\/translation-entry$/, 'getTranslationEntry'],
   ['PATCH', /^\/api\/settings\/translation-entry$/, 'updateTranslationEntry'],
   ['GET', /^\/api\/settings\/locale$/, 'getInterfaceLocale'],

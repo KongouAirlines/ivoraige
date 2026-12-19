@@ -890,6 +890,32 @@ export class Records {
     this.requireReady()
     return { ...this.activeCounts }
   }
+  hasDirectTranslation() {
+    this.requireReady()
+    // Consult immutable task indexes, including repaired retry chains. Do not
+    // clone every task or materialize source and translated text for a badge.
+    for (const entry of this.indexedDocuments.values()) {
+      // indexDocument replaces the entry on every durable edit.
+      entry.translated ??= (entry.record.tasks ?? []).some(task => {
+        if (task.mode !== 'direct' || task.state !== 'succeeded') return false
+        const { coverage, entries } = this.directIndex(entry.record, task)
+        if (!coverage.translated || coverage.failed) return false
+        return entry.record.units.some(unit => {
+          const item = entries.get(unit.id)
+          const id = item?.checkpoint.revisionId
+          if (!id) return false
+          const matches = this.ownership.revisions.get(id)
+          const ref = matches?.size === 1 ? matches.values().next().value : null
+          if (ref?.docId !== task.docId) return false
+          const revision = entry.record.revisions[ref.position]
+          return revision.directTaskId === item.taskId && revision.unitId === unit.id &&
+            revision.targetLang === task.targetLang && revision.text.trim() !== unit.sourceText.trim()
+        })
+      })
+      if (entry.translated) return true
+    }
+    return false
+  }
   listTasks({ docId } = {}) {
     this.requireReady()
     const records = docId === undefined ? [...this.table.entries()].map(([, record]) => record) : [this.record(docId)]
