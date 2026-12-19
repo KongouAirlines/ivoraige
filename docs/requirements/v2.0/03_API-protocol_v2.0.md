@@ -320,7 +320,7 @@ interface RagChunk {
 | GET | `/api/settings/locale` | — | `{preference}`，从 DSH 的 `locale.preference` 读取界面语言。原值为语言标签，缺省返回 `null` |
 | PATCH | `/api/settings/locale` | `{ preference, expected? }`，新值可取 `zh`、`en` 或 `null`。`expected` 为原语言标签或 `null` | 返回已保存的 `{preference}`。`null` 清除显式选择。所有窗口经既有 `settings.changed` 失效通知重读。成功写入按宿主提交顺序生效 |
 | GET | `/api/settings/first-run` | — | `getFirstRun` 返回 `{ progress }`，含步骤、版本和派生状态 |
-| PATCH | `/api/settings/first-run` | `{ action, windowId }` 或 `{ action: "save", revision, changes, windowId? }` | `updateFirstRun` 返回同一结构。版本或窗口占用冲突返回 409 |
+| PATCH | `/api/settings/first-run` | `{ action, windowId, subscriptionId? }` 或 `{ action: "save", revision, changes, windowId? }` | `updateFirstRun` 返回同一结构。版本或窗口占用冲突返回 409 |
 | GET | `/api/settings/translation-entry` | — | `{ preference: { mode, fixed, last, languages } }`；读取文本翻译进页偏好，`mode` 为 `remember` 或 `fixed`，`fixed`、`last` 是 `{ connectionId, model }` 或 `null` |
 | PATCH | `/api/settings/translation-entry` | `{ mode?, fixed?, last?, languages?, expectedLanguages? }` | `{ preference }`；仅更新提供的字段。偏好在现有宿主配置中持久化，不改变正式默认、凭据或预览授权；引用失效不会阻止移除服务 |
 | GET | `/api/ordinary/preview` | 查询参数 `connectionId`、`model` 一起提供或都不提供 | `{ preview }`；只读当前精确连接与模型的实际目的地、配置修订和上限等信息，或不可用原因；省略引用时仅解析正式翻译默认，不读旧预览引用 |
@@ -336,7 +336,7 @@ interface RagChunk {
 
 首次使用进度的读写仅对本机 Owner 入口开放，不投影为 MCP 工具。首次使用进度按设置目录保存。可写字段和枚举见[步骤表](../../../src/first-run-choices.mjs)，各字段第一项为缺省值。`changes` 只接受非空的字段子集。`revision` 是宿主本次挂载内的版本令牌，冲突或重启后重新读取并核对变更。`busy` 表示已有窗口占用引导，`translated` 按持久直接翻译结果计算，缺少记录服务时为 `null`。两者均只读。
 
-更新 `setup`、`tour` 需要先以独立的窗口 UUID 发送 `claim`，保存时附同一个 `windowId`。活动窗口在 45 秒内用 `renew` 续期，退出用 `release` 主动释放。占用只在当前宿主中有效，不作为鉴权。读写遵守原配对和请求校验。进度变更沿用 `settings.changed` 通知，读取结果不含窗口标识、用户文本、连接或凭据。
+更新 `setup`、`tour` 需要先以独立的窗口 UUID 发送 `claim`，保存时附同一个 `windowId`。活动窗口在 45 秒内用 `renew` 续期，退出用 `release` 主动释放。工作台还可在 `claim` 时带上当前已配对的状态流 `subscriptionId`。绑定的流结束即视为窗口不再占用。重连后同一窗口用新的订阅重新申请，已被其他窗口接手时让出引导。无状态流时沿用超时释放。占用只在当前宿主中有效，不作为鉴权。读写遵守原配对和请求校验。进度变更沿用 `settings.changed` 通知，读取结果不含窗口标识、用户文本、连接或凭据。
 
 首次设置在保存语言时可传 `expected`（包括明确的 `null`），保存翻译方向时可传 `expectedLanguages: { source, target }`。两者分别比对操作前读到的值，任一项不符时对应写入返回 `CONFLICT`，保留另一窗口的修改。省略校验字段时沿用原有的按字段更新。
 

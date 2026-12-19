@@ -116,7 +116,8 @@ export const parameters = {
   abandonTask: shape({ taskId: id }),
   getFirstRun: shape({}),
   updateFirstRun: z.union([
-    shape({ action: z.enum(['claim', 'renew', 'release']), windowId }),
+    shape({ action: z.literal('claim'), windowId, subscriptionId: z.string().uuid().optional() }),
+    shape({ action: z.enum(['renew', 'release']), windowId }),
     shape({ action: z.literal('save'), revision: progressVersion, windowId: windowId.optional(),
       changes: shape(progressFields).partial().refine(value => Object.keys(value).length > 0) }),
   ]),

@@ -20,6 +20,7 @@
   --workspace-gutter: clamp(16px, 3.5vw, 44px);
   /* The shared kit loads first. Keep paper roles consistent across all views. */
   --bg: #f5f1e5;
+  --intro-ground: #fff;
   --paper: #fffcf3;
   --soft: #eee9da;
   --line: #d4cebd;
@@ -58,6 +59,7 @@
   --lockup: url('/assets/ivoraige-lockup-night.svg');
   --rail-texture: url('/assets/paper-night.jpg');
   --bg: #242721;
+  --intro-ground: #191c18;
   --paper: #2e322a;
   --soft: #3a4035;
   --line: #505449;

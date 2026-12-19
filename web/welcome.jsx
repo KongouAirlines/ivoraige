@@ -1,7 +1,7 @@
 import { useLocale } from './interface-locale.jsx'
 import React from 'react'
 import { defaultTranslationLanguages } from '../src/translation-languages.mjs'
-import { LanguageGlobe } from './language-globe.jsx'
+import { SetupScene, SetupLink } from './setup-scene.jsx'
 import { allPages } from './client.mjs'
 import { navigate, projectDocumentPath, projectPath, projectTaskPath, taskPath } from './navigation.mjs'
 import { Upload } from './document-upload.jsx'
@@ -16,7 +16,7 @@ function RecentList({ title, href, link, children }) {
 }
 
 export function Welcome({ capabilities, tasks, documents, globe, paused,
-  languages = defaultTranslationLanguages, projects, captureRouteVisit }) {
+  languages = defaultTranslationLanguages, first, entry, beginSettingsWrite, projects, captureRouteVisit }) {
   const { t, date: fmt, number } = useLocale()
   const hasDocs = capabilities?.features?.includes('documents')
   const hasTasks = capabilities?.features?.includes('tasks')
@@ -32,15 +32,14 @@ export function Welcome({ capabilities, tasks, documents, globe, paused,
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 3)
   const canImport = capabilities?.operations?.find(op => op.id === 'importDocument')?.available ?? hasDocs
   return <main className="welcome-page" aria-label={t('Home')}>
-    {globe !== 'off' && <div className="welcome-globe">
-      <LanguageGlobe mode={globe} selected={[languages.source, languages.target]} paused={paused} />
-    </div>}
-    <div className="welcome-work">
+    <SetupScene {...{ globe, languages, paused, first, entry, beginSettingsWrite }} />
+    <div className="welcome-work" inert={first.initial || first.step ? '' : undefined}>
       {!capabilities ? <p role="status">{t('Loading workspace…')}</p> : <>
         <nav className="welcome-shortcuts" aria-label={t('Get started')}>
           <a data-ui="secondary" href="#/translate"><Icon name="doc" />{t('Text translation')}</a>
           {hasProjects && <a data-ui="secondary" href="#/projects?new=1"><Icon name="book" />{t('New project')}</a>}
         </nav>
+        <SetupLink first={first} />
         {hasProjects && canImport && projectList.length > 0 && <section aria-label={t('Import document')}>
           <Upload inputFormats={capabilities.inputFormats} capabilities={capabilities} captureRouteVisit={captureRouteVisit}
             confirmUpload projectOptions={projectList}

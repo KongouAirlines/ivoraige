@@ -81,6 +81,14 @@ try {
   await attach(mainWindow)
   await eventually(() => evaluate('Boolean(document.querySelector(".sidebar .workspace-nav") && document.querySelector(".welcome-page"))'),
     'Owner pairing did not render the shared home')
+  await eventually(() => evaluate(`Boolean(document.querySelector('.setup-scene[data-step="welcome"]'))`),
+    'Fresh desktop did not enter setup after pairing')
+  await evaluate(`document.querySelector('[data-setup-next]').click(); true`)
+  await eventually(() => evaluate(`Boolean(document.querySelector('.setup-scene[data-step="locale"] .language-globe'))`),
+    'Interface language did not open')
+  await evaluate(`document.querySelector('[data-setup-skip]').click(); true`)
+  await eventually(() => evaluate(`!document.querySelector('.setup-scene[data-step], .sidebar[inert]')`),
+    'Skipping setup did not release the home controls')
   const integratedFrame = `(() => {
     const chrome = document.querySelector('.desktop-window-controls')
     if (!chrome || document.documentElement.dataset.desktopChrome !== 'integrated') return false
