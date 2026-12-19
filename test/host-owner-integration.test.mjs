@@ -33,6 +33,7 @@ test('repeated start attaches same owner; MCP bridge and client close preserve o
   const registry = await joined.client.request('mcp.describe')
   assert.ok(registry.tools.length > 0)
   assert.ok(registry.tools.every(tool => tool.inputSchema.type === 'object'))
+  assert.ok(registry.tools.every(tool => !/first_?run/i.test(tool.name)), 'MCP does not control introduction windows')
   assert.ok(registry.tools.every(tool => !/host.*(exit|drain)/i.test(tool.name)))
   const documents = await joined.operations.invoke('listDocuments', {})
   assert.deepEqual(documents, await app.operations.invoke('listDocuments', {}))
