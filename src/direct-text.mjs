@@ -15,7 +15,7 @@ async function completed(call, taskId, kind) {
   }
 }
 
-export async function directText(invoke, { text, source, target, signal, onTask, modelRef }) {
+export async function directText(invoke, { text, source, target, signal, onTask, modelRef, origin = 'cli' }) {
   const call = async (operation, params = {}) => {
     signal?.throwIfAborted()
     return invoke(operation, params)
@@ -40,7 +40,7 @@ export async function directText(invoke, { text, source, target, signal, onTask,
   }
   const imported = await call('importDocument', {
     format: 'txt', contentBase64: Buffer.from(text).toString('base64'), language: source,
-    title: text.trim().split(/\r\n|\n|\r/, 1)[0].slice(0, 72), origin: 'cli',
+    title: text.trim().split(/\r\n|\n|\r/, 1)[0].slice(0, 72), origin,
   })
   onTask?.({ taskId: imported.taskId, kind: 'import' })
   const document = imported.document ?? (await completed(call, imported.taskId, 'Import')).result?.document

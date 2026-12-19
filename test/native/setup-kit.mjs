@@ -153,6 +153,7 @@ try {
     assert.equal((await status()).variant, 'web')
     assert.deepEqual((await invoke('rollback', {}, installed)).installed.active, base)
   }
+  console.log(run(join(dir(base), 'node.exe'), [join(import.meta.dirname, 'basic-settings-kit.mjs')], join(dir(base), 'app')))
   assert.deepEqual(host(base), { adapters: ['txt', 'markdown'], mcp: false })
   await exerciseCli(base)
   assert.throws(() => run(cli, ['web']), error => error.status !== 0 && /Web workbench unavailable/.test(error.stderr))

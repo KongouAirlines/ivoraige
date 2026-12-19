@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { attachHost } from './host-client.mjs'
+import { directText } from './direct-text.mjs'
+import { translationLanguages } from './translation-languages.mjs'
+import { activeService, markSetup, readSetup, saveSetup, setupSamples, setupServices } from './setup-service.mjs'
+
+// A short-lived settings client. The tray's idle observer neither starts
+// this process nor imports model settings. Only display data crosses back.
+const englishNames = new Intl.DisplayNames('en', { type: 'language' })
+const languageChoices = translationLanguages.map(([code, name]) => [code, name, englishNames.of(code)])
+
+function view(snapshot, generation) {
+  const { settings, locale, languages, progress } = snapshot
+  const active = activeService(settings)
+  const pair = [languages.source, languages.target]
+  return {
+    version: [generation, settings.revisions.routes, settings.revisions.selected, locale, ...pair],
+    locale, languages, languageChoices, progress: progress.tray,
+    selection: active?.label ?? '', missing: Boolean(settings.selected && !active?.available),
+    sample: active?.available ? setupSamples[languages.source] : '',
+    services: setupServices(settings).filter(s => s.available).map(({ key, kind, label, preset }) => ({
+      key, kind, label, model: preset?.defaults?.model ?? '', local: Boolean(preset?.placeholderCredential),
+    })),
+  }
+}
+
+export async function traySetup(dataDir, input, { signal } = {}) {
+  const app = await attachHost({ store: join(dataDir, 'store.sqlite'), signal })
+  const invoke = (id, params) => app.operations.invoke(id, params, { signal })
+  const render = snapshot => view(snapshot, app.generation)
+  try {
+    if (app.attached.state.lifetime !== 'resident' || app.attached.state.state !== 'ready') return { status: 'unknown' }
+    const snapshot = await readSetup(invoke)
+    const current = render(snapshot)
+    if (input.action === 'load') return { status: 'ready', view: current }
+    if (JSON.stringify(current.version) !== JSON.stringify(input.version)) return { status: 'changed', view: current }
+    if (input.action === 'skip') {
+      await markSetup(invoke, 'tray', 'skipped')
+      return { status: 'skipped' }
+    }
+    if (input.action === 'save' && input.confirmed === true) {
+      const { locale, languages, service } = input
+      if (![null, 'zh', 'en', snapshot.locale].includes(locale) || !languages ||
+          ![languages.source, languages.target].every(code => Object.hasOwn(setupSamples, code)) ||
+          languages.source === languages.target) return { status: 'invalid', view: current }
+      const writes = []
+      try {
+        const saved = await saveSetup(invoke, snapshot, { locale, languages, service }, 'tray', field => writes.push(field))
+        return { status: 'saved', view: render(saved) }
+      } catch (error) {
+        if (error.details?.partialSave) writes.push('connection')
+        const status = error.details?.reason === 'setup-stale' ? 'changed' : 'failed'
+        const view = await readSetup(invoke).then(render, () => null)
+        return { status, view, writes }
+      }
+    }
+    if (input.action === 'sample' && input.confirmed === true && current.sample) {
+      let task
+      try {
+        const result = await directText(invoke, { text: current.sample, ...current.languages, origin: 'manual',
+          modelRef: activeService(snapshot.settings).ref, signal, onTask: info => { task = info } })
+        return { status: 'translated', translation: result.text }
+      } catch {
+        return { status: 'translation-failed', taskId: task?.taskId }
+      }
+    }
+    return { status: 'invalid' }
+  } finally { await app.dispose() }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  let result = { status: 'unknown' }
+  try {
+    const chunks = []
+    let bytes = 0
+    for await (const chunk of process.stdin) {
+      bytes += chunk.length
+      if (bytes > 65536) throw new Error('Too large')
+      chunks.push(chunk)
+    }
+    result = await traySetup(process.argv[2], JSON.parse(Buffer.concat(chunks).toString()))
+  } catch { /* Never return upstream details, request bodies or credentials over the pipe. */ }
+  process.stdout.write(JSON.stringify(result))
+}

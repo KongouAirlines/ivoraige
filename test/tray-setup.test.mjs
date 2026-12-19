@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+import './fixtures/host-test-env.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { traySetup } from '../src/tray-setup.mjs'
+import { textFixture } from './fixtures/text-cli.mjs'
+
+async function pipe(directory, request) {
+  const child = spawn(process.execPath, ['src/tray-setup.mjs', directory], { windowsHide: true })
+  let output = '', error = ''
+  child.stdout.on('data', chunk => { output += chunk })
+  child.stderr.on('data', chunk => { error += chunk })
+  child.stdin.end(JSON.stringify(request))
+  const [code] = await once(child, 'close')
+  assert.equal(code, 0)
+  assert.equal(error, '')
+  return JSON.parse(output)
+}
+
+test('reading the basic settings client never starts a host or creates a profile', async t => {
+  const f = await textFixture(t)
+  assert.deepEqual(await pipe(f.directory, { action: 'load' }), { status: 'unknown' })
+  assert.equal(existsSync(f.store), false)
+})
+
+test('native settings saves a separate tray marker and requires a fresh confirmation to translate', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  const app = await f.start()
+  const { view } = await pipe(f.directory, { action: 'load' })
+  assert.match(view.selection, /local/)
+  assert.equal(view.progress, 'pending')
+  assert.ok(!JSON.stringify(view).includes('IVORAIGE_TEXT_TEST'))
+  const sample = { action: 'sample', version: view.version }
+  assert.equal((await traySetup(f.directory, sample)).status, 'invalid')
+  const save = { action: 'save', version: view.version, locale: 'zh', languages: { source: 'zh-CN', target: 'ja' } }
+  assert.equal((await traySetup(f.directory, save)).status, 'invalid')
+  const saved = await pipe(f.directory, { ...save, confirmed: true })
+  assert.equal(saved.status, 'saved')
+  assert.equal(saved.view.progress, 'complete')
+  assert.equal(saved.view.sample, '下午三点发车。')
+  const stale = await traySetup(f.directory, { ...sample, confirmed: true })
+  assert.equal(stale.status, 'changed')
+  assert.equal(f.requests.length, 0)
+  const result = await pipe(f.directory, { ...sample, version: saved.view.version, confirmed: true })
+  assert.deepEqual(result, { status: 'translated', translation: '译 下午三点发车。' })
+  assert.equal(f.requests.length, 1)
+  const { progress } = await app.operations.invoke('getFirstRun')
+  assert.equal(progress.translated, true)
+  assert.equal(progress.cli, 'pending')
+  assert.equal(progress.setup, 'welcome')
+  assert.equal((await traySetup(f.directory, { action: 'skip', version: saved.view.version })).status, 'skipped')
+  assert.equal((await app.operations.invoke('getFirstRun')).progress.tray, 'complete')
+})
+
+test('native service setup rechecks the owner, keeps secrets out of the reply and sends no text', async t => {
+  const f = await textFixture(t)
+  await f.start()
+  const run = request => traySetup(f.directory, request)
+  const { view } = await run({ action: 'load' })
+  assert.equal(view.sample, '')
+  const skip = await run({ action: 'skip', version: view.version })
+  assert.equal(skip.status, 'skipped')
+  assert.equal((await run({ action: 'load' })).view.progress, 'skipped')
+  const service = { key: 'provider/ollama', model: 'test-local', secret: 'dummy-value-only' }
+  const save = { action: 'save', confirmed: true, locale: null, languages: view.languages, service, version: view.version }
+  await f.close()
+  const app = await f.start()
+  const stale = await run(save)
+  assert.equal(stale.status, 'changed')
+  assert.equal((await app.settings.get()).savedModels.length, 0)
+  const local = await pipe(f.directory, { ...save, version: stale.view.version })
+  assert.equal(local.status, 'saved')
+  assert.ok(!JSON.stringify(local).includes(service.secret))
+  const preset = view.services.find(item => item.kind === 'public')
+  const result = await run({ ...save, service: { key: preset.key }, version: local.view.version })
+  assert.equal(result.status, 'saved')
+  assert.match(result.view.selection, /Index-Translate/)
+  assert.deepEqual(app.records.listTasks(), [])
+  assert.deepEqual(f.requests, [])
+})
