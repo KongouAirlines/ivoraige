@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 slint::slint! {
     #[edition = "1.19"]
+    import { ClientPanel } from "client-panel.slint";
     import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
 
     export component BasicSettings inherits Window {
@@ -33,6 +34,8 @@ slint::slint! {
         in-out property <int> suggested;
         in-out property <string> suggestion;
         callback request(string);
+        in-out property <bool> mcp;
+        callback client-config() -> string;
         callback update-service();
         callback update-language(int);
         callback switch-locale();
@@ -147,6 +150,14 @@ slint::slint! {
                             }
                             Button { text: root.en ? "Edit settings" : "修改设置"; enabled: !root.busy;
                                 clicked => { root.request("load"); } }
+                        }
+                        if root.mcp: ClientPanel {
+                            en: root.en; busy: root.busy; generate() => { return root.client-config(); }
+                        }
+                        if !root.mcp: Text {
+                            text: root.en ? "To connect an AI client, add MCP in installation maintenance." :
+                                "如需连接 AI 客户端，可在安装维护中添加 MCP。";
+                            color: root.muted; wrap: word-wrap;
                         }
                         Rectangle { vertical-stretch: 1; }
                     }

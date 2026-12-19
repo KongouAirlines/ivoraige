@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 slint::slint! {
     #[edition = "1.19"]
-    import { Button, CheckBox, ComboBox, LineEdit, Palette, ProgressIndicator } from "std-widgets.slint";
+    import { ClientPanel } from "client-panel.slint";
+    import { Button, CheckBox, ComboBox, LineEdit, Palette, ProgressIndicator, ScrollView } from "std-widgets.slint";
     export component Setup inherits Window {
         in-out property <bool> en;
         in-out property <bool> busy;
@@ -33,6 +34,7 @@ slint::slint! {
         callback execute(string);
         callback recalculate();
         callback choose(int);
+        callback client-config() -> string;
         callback switch-scope();
         callback cancel();
         callback open-program();
@@ -123,42 +125,47 @@ slint::slint! {
                         : (root.en ? "Uninstall keeps your data." : "卸载时保留项目、设置和用户数据。"); color: root.muted; }
                 }
             }
-            if root.finished: VerticalLayout {
-                padding: 20px; spacing: 16px;
-                Rectangle { vertical-stretch: 1; }
-                Text {
-                    text: root.variant == "core" ? (root.en ? "Your tray is ready" : "仅托盘版已安装")
-                        : root.variant == "web" ? (root.en ? "Your Web workbench is ready" : "Web 工作台已安装")
-                        : (root.en ? "Your desktop workbench is ready" : "桌面工作台已安装");
-                    font-size: 28px; font-weight: 600; color: root.ink;
+            if root.finished: ScrollView {
+                VerticalLayout {
+                    padding: 20px; spacing: 16px;
+                    Rectangle { vertical-stretch: 1; }
+                    Text {
+                        text: root.variant == "core" ? (root.en ? "Your tray is ready" : "仅托盘版已安装")
+                            : root.variant == "web" ? (root.en ? "Your Web workbench is ready" : "Web 工作台已安装")
+                            : (root.en ? "Your desktop workbench is ready" : "桌面工作台已安装");
+                        font-size: 28px; font-weight: 600; color: root.ink;
+                    }
+                    Text {
+                        text: root.variant == "core"
+                            ? (root.en ? "Open the tray for basic settings. Right-click its icon to return to settings or check the host."
+                                       : "首次打开托盘可进行基础设置。以后右键单击托盘图标，随时修改设置或查看后台状态。")
+                            : root.variant == "web"
+                                ? (root.en ? "If the browser does not open or the session expires, choose Open again."
+                                           : "浏览器没有打开或配对过期时，请再次点击打开。")
+                                : (root.en ? "If the desktop cannot open, check WebView2 or repair the installation."
+                                           : "若桌面无法打开，请检查 WebView2 运行环境或修复安装。");
+                        color: root.muted; wrap: word-wrap;
+                    }
+                    if root.variant == "core": CheckBox {
+                        text: root.en ? "Start the host with the tray" : "同时启动后台";
+                        checked <=> root.start-host; enabled: root.options-ready && !root.opening; min-height: 44px;
+                    }
+                    if root.variant == "core": CheckBox {
+                        text: root.en ? "Start at sign-in" : "登录时自动启动";
+                        checked <=> root.start-login; enabled: root.options-ready && !root.opening; min-height: 44px;
+                    }
+                    if root.variant == "core" && !root.options-ready: Text {
+                        text: root.en ? "Startup options are unavailable. Check them from the tray menu."
+                                      : "暂时无法读取启动选项，请从托盘菜单查看。";
+                        color: root.muted; wrap: word-wrap;
+                    }
+                    if root.mcp: ClientPanel {
+                        en: root.en; busy: root.busy; generate() => { return root.client-config(); }
+                    }
+                    Text { text: root.en ? "Open later using ivoraige.cmd in the install folder." : "稍后可从程序目录运行 ivoraige.cmd。";
+                        color: root.muted; wrap: word-wrap; }
+                    Rectangle { vertical-stretch: 1; }
                 }
-                Text {
-                    text: root.variant == "core"
-                        ? (root.en ? "Open the tray for basic settings. Right-click its icon to return to settings or check the host."
-                                   : "首次打开托盘可进行基础设置。以后右键单击托盘图标，随时修改设置或查看后台状态。")
-                        : root.variant == "web"
-                            ? (root.en ? "If the browser does not open or the session expires, choose Open again."
-                                       : "浏览器没有打开或配对过期时，请再次点击打开。")
-                            : (root.en ? "If the desktop cannot open, check WebView2 or repair the installation."
-                                       : "若桌面无法打开，请检查 WebView2 运行环境或修复安装。");
-                    color: root.muted; wrap: word-wrap;
-                }
-                if root.variant == "core": CheckBox {
-                    text: root.en ? "Start the host with the tray" : "同时启动后台";
-                    checked <=> root.start-host; enabled: root.options-ready && !root.opening; min-height: 44px;
-                }
-                if root.variant == "core": CheckBox {
-                    text: root.en ? "Start at sign-in" : "登录时自动启动";
-                    checked <=> root.start-login; enabled: root.options-ready && !root.opening; min-height: 44px;
-                }
-                if root.variant == "core" && !root.options-ready: Text {
-                    text: root.en ? "Startup options are unavailable. Check them from the tray menu."
-                                  : "暂时无法读取启动选项，请从托盘菜单查看。";
-                    color: root.muted; wrap: word-wrap;
-                }
-                Text { text: root.en ? "Open later using ivoraige.cmd in the install folder." : "稍后可从程序目录运行 ivoraige.cmd。";
-                    color: root.muted; wrap: word-wrap; }
-                Rectangle { vertical-stretch: 1; }
             }
             if root.busy: ProgressIndicator { indeterminate: true; }
             Text { text: root.opening && !root.failed ? (root.en ? "Opening… Check the tray for status." : "正在打开… 可从托盘查看状态。") :

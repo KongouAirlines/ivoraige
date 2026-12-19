@@ -3,6 +3,7 @@
 mod active;
 mod basic;
 mod basic_window;
+mod client_config;
 mod window;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -675,6 +676,14 @@ fn finish_setup(ui: &Setup, catalog: &Catalog, original: &mut Startup, open: boo
 }
 
 fn bind_finish(ui: &Setup, rows: &Rc<RefCell<Catalog>>, options: &Rc<RefCell<Startup>>) {
+    let weak = ui.as_weak();
+    let catalog = rows.clone();
+    ui.on_client_config(move || {
+        let Some(ui) = weak.upgrade() else { return SharedString::default() };
+        installed_kit(&ui, &catalog.borrow())
+            .and_then(|dir| client_config::configuration(&dir))
+            .unwrap_or_default()
+    });
     let bind = |open| {
         let weak = ui.as_weak();
         let rows = rows.clone();
@@ -1139,6 +1148,14 @@ mod tests {
             assert_eq!(ui.get_can_apply(), ready);
         }
         assert_eq!(digest(&receipt)?, before);
+        let config = client_config::configuration(&program)?;
+        let parsed: Value = serde_json::from_str(config.as_str())?;
+        let server = &parsed["mcpServers"]["ivoraige"];
+        assert_eq!(server["command"], json!(program.join("ivoraige-cli.exe")));
+        assert_eq!(
+            server["args"],
+            json!(["mcp", "--stdio", "--store", data.join("store.sqlite")])
+        );
         Ok(())
     }
 }

@@ -369,9 +369,18 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (command === 'serve' || command === 'mcp') {
       if (o.url) throw new KernelError('INVALID_ARGUMENT', 'serve requires a local store')
       if (command === 'mcp') {
-        app = await attachHost({ store: storePath(o), registryRoot: o['registry-root'], signal: requestSignal })
-        const { runMcpOwnerStdio } = await import('./mcp.mjs')
-        await runMcpOwnerStdio(app.client, { stdout })
+        try {
+          app = await attachHost({ store: storePath(o), registryRoot: o['registry-root'], signal: requestSignal })
+          const { runMcpOwnerStdio } = await import('./mcp.mjs')
+          await runMcpOwnerStdio(app.client, { stdin, stdout })
+        } catch (error) {
+          if (['owner-absent', 'owner-unreachable', 'temporary-owner'].includes(error.details?.reason) ||
+              ['ENOENT', 'ECONNREFUSED'].includes(error.code))
+            stderr.write('Start the resident host from the tray or run ivoraige serve with the same --store, then reconnect.\n')
+          if (error.code === 'COMPONENT_MISSING')
+            stderr.write('Check the MCP component in installation maintenance, then restart the host.\n')
+          throw error
+        }
         return 0
       }
       const { startHost } = await import('./app.mjs')
