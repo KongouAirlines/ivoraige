@@ -17,6 +17,7 @@ slint::slint! {
         in-out property <bool> saved;
         in-out property <bool> preview;
         in-out property <bool> provider;
+        in-out property <string> repair-label;
         in-out property <bool> local;
         in-out property <string> status;
         in-out property <string> message;
@@ -47,7 +48,9 @@ slint::slint! {
         private property <color> ink: night ? #F5F1E5 : #21342C;
         private property <color> muted: night ? #C4C2B2 : #53665A;
         private property <color> leaf: night ? #B3CFAF : #315B46;
-        private property <bool> valid: (!ready || (source != target && (!provider || (model-id != "" && (local || secret != "")))));
+        private property <bool> needs-key: provider || repair-label != "";
+        private property <bool> valid: !ready || (source != target && (!provider || model-id != "") &&
+            (!needs-key || local || secret != ""));
         title: en ? "ivoraige · Basic settings" : "ivoraige · 基础设置";
         preferred-width: 540px;
         preferred-height: 570px;
@@ -113,9 +116,12 @@ slint::slint! {
                                     text: root.suggestion; enabled: !root.busy;
                                     clicked => { root.service = root.suggested; root.update-service(); }
                                 }
-                                if root.provider: HorizontalLayout {
+                                if root.repair-label != "": Text {
+                                    text: root.repair-label; color: root.ink; wrap: word-wrap;
+                                }
+                                if root.needs-key: HorizontalLayout {
                                     spacing: 8px;
-                                    VerticalLayout {
+                                    if root.provider: VerticalLayout {
                                         spacing: 4px;
                                         Text { text: root.en ? "Model ID" : "模型 ID"; color: root.muted; }
                                         LineEdit { text <=> root.model-id; enabled: !root.busy; }

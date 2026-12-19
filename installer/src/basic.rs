@@ -257,6 +257,11 @@ fn service(view: &Value, selected: i32) -> &Value {
 fn pick(ui: &Ui, view: &Value) {
     let row = service(view, ui.get_service());
     ui.set_provider(row["kind"] == "provider");
+    ui.set_repair_label(if row["kind"] == "repair" {
+        text(&row["label"]).into()
+    } else {
+        "".into()
+    });
     ui.set_local(row["local"] == true);
     ui.set_model_id(text(&row["model"]).into());
     ui.set_secret("".into());
@@ -292,6 +297,8 @@ fn choices(ui: &Ui, view: &Value) {
     for row in view["services"].as_array().into_iter().flatten() {
         let prefix = if row["kind"] == "saved" {
             label(ui, "Use ", "使用 ")
+        } else if row["kind"] == "repair" {
+            label(ui, "Finish ", "继续设置 ")
         } else if row["kind"] == "public" {
             label(ui, "Set as default · ", "设为默认 · ")
         } else {
@@ -302,7 +309,12 @@ fn choices(ui: &Ui, view: &Value) {
             ui.set_suggested(names.len() as i32);
             ui.set_suggestion(format!("{}{}", prefix, text(&row["label"])).into());
         }
-        names.push(format!("{}{}", prefix, text(&row["label"])).into());
+        let name = if row["kind"] == "repair" {
+            text(&row["shortLabel"])
+        } else {
+            text(&row["label"])
+        };
+        names.push(format!("{prefix}{name}").into());
     }
     ui.set_services(slint::ModelRc::new(slint::VecModel::from(names)));
     ui.set_selected(
@@ -517,10 +529,18 @@ fn render(ui: &Ui, state: &mut Value, result: Value) {
             "Key saved. Choose the saved service.",
             "密钥已保存，请选择已保存的服务。",
         ),
+        "failed" if result["repairName"].is_string() => {
+            let name = text(&result["repairName"]);
+            label(
+                ui,
+                &format!("Choose “Finish {name}” in the service list."),
+                &format!("在服务列表选择“继续设置 {name}”。"),
+            )
+        }
         "failed" if wrote("connection") => label(
             ui,
-            "Connection saved. Check its credential.",
-            "连接已保存，请检查密钥。",
+            "Connection saved. Reopen settings and choose the saved service.",
+            "连接已保存，请重开设置并选择已保存的服务。",
         ),
         "invalid" | "failed" => label(
             ui,
@@ -564,6 +584,8 @@ fn request(ui: &Ui, state: &Value, action: &str) -> Value {
             input["service"] = json!({"key":row["key"]});
             if row["kind"] == "provider" {
                 input["service"]["model"] = ui.get_model_id().trim().into();
+            }
+            if row["kind"] == "provider" || row["kind"] == "repair" {
                 input["service"]["secret"] = ui.get_secret().trim().into();
             }
         }
@@ -590,6 +612,15 @@ fn bind(ui: &Ui, kit: PathBuf, state: Rc<RefCell<Value>>) {
     ui.on_update_service(move || {
         if let Some(ui) = weak.upgrade() {
             pick(&ui, &fields.borrow()["view"]);
+            ui.set_message(if ui.get_repair_label().is_empty() {
+                "".into()
+            } else {
+                label(
+                    &ui,
+                    "Check the model and address before saving.",
+                    "请在保存前核对模型与地址。",
+                )
+            });
         }
     });
     let weak = ui.as_weak();
@@ -811,6 +842,37 @@ mod tests {
                 .to_string()
                 .contains("test-only")
         );
+        view["services"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"repair","key":"recover",
+            "shortLabel":"ollama · 31cde042","local":true,
+            "label":"ollama · llama3.2 · http://127.0.0.1:11434/v1 · 31cde042"}));
+        ui.invoke_finish(
+            "save".into(),
+            json!({"status":"failed","writes":["connection"],"repairName":"ollama · 31cde042","view":view,"options":[true,false]})
+                .to_string()
+                .into(),
+        );
+        assert!(ui.get_message().contains("Finish ollama · 31cde042"));
+        assert!(ui.get_secret().is_empty());
+        assert_eq!(
+            ui.get_services().row_data(3).unwrap(),
+            "Finish ollama · 31cde042"
+        );
+        ui.set_service(3);
+        ui.invoke_update_service();
+        assert!(!ui.get_provider() && ui.get_local());
+        assert!(ui.get_repair_label().contains("127.0.0.1:11434"));
+        capture(&ui, "basic-repair")?;
+        ui.set_secret("replacement".into());
+        let repair = request(&ui, &state.borrow(), "save");
+        assert_eq!(repair["confirmed"], true);
+        assert_eq!(
+            repair["service"],
+            json!({"key":"recover","secret":"replacement"})
+        );
+        assert!(request(&ui, &state.borrow(), "skip")["service"].is_null());
         view["selection"] = "B".into();
         view["sample"] = "The train".into();
         ui.invoke_finish(

@@ -177,6 +177,8 @@ try {
     assert.equal((await status()).variant, 'web')
     assert.deepEqual((await invoke('rollback', {}, installed)).installed.active, base)
   }
+  console.log(run(join(dir(base), 'node.exe'), [join(import.meta.dirname, 'setup-recovery-kit.mjs'),
+    join(root, '连接 恢复')], join(dir(base), 'app')))
   console.log(run(join(dir(base), 'node.exe'), [join(import.meta.dirname, 'basic-settings-kit.mjs')], join(dir(base), 'app')))
   assert.deepEqual(host(base), { adapters: ['txt', 'markdown'], mcp: false })
   // The loopback service used by basic-settings-kit has already shut down.
@@ -214,6 +216,17 @@ try {
     assert.deepEqual(await readFile(join(plugin, name)), await readFile(join(source, name)), name)
   assert.deepEqual(host(web), { adapters: ['txt', 'markdown', 'mineru'], mcp: true })
   console.log('Changed runtime, Web, MCP and all MinerU source files', web.runtime)
+  const module = join(dir(base), 'app/src/web-assets.mjs')
+  const backup = join(root, 'core-module.mjs')
+  await rename(module, backup)
+  try {
+    await assert.rejects(invoke('rollback', {}, installed), /Invalid installation/)
+    assert.deepEqual(await status(), web)
+    checkTranslation()
+  } finally {
+    await rename(backup, module)
+  }
+  console.log('Missing core CLI module blocked rollback, active Web slot and task preserved')
   assert.deepEqual((await invoke('rollback', {}, installed)).installed.active, base)
   assert.deepEqual(host(base), { adapters: ['txt', 'markdown'], mcp: false })
   await checkData()

@@ -5,6 +5,11 @@ export function hostNativeFiles({ platform = process.platform, arch = process.ar
   return ['dist/host/win32-x64/ivoraige.node']
 }
 
+// All variants load these modules, including core without dist/web.
+export function applicationEntryFiles() {
+  return ['src/cli.mjs', 'src/launch.mjs', 'src/web-launch.mjs', 'src/web-assets.mjs']
+}
+
 export function shellLauncherFiles() {
   return [
     'scripts/desktop.mjs',

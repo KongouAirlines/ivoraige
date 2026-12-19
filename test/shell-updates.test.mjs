@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path'
 import * as tar from 'tar'
 import { acquireStoreLock } from '../src/store-lock.mjs'
 import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
-import { openUpdates } from '../src/shell-updates.mjs'
+import { openUpdates, unpack } from '../src/shell-updates.mjs'
+import { buildManagedUpdate } from '../scripts/build-managed-update.mjs'
 
 async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', badPath = false } = {}) {
   const parent = await mkdtemp(join(tmpdir(), 'ivoraige-update-'))
@@ -23,7 +24,7 @@ async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', ba
     manifest, publicKey: publicKey.export({ type: 'spki', format: 'pem' }),
   }))
   await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'ivoraige', version, dependencies: {}, engines: { node: '>=24' } }))
-  for (const path of ['src/launch.mjs', 'src/web-launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'src/managed-install.mjs', 'dist/dsh.mjs', 'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css'])
+  for (const path of ['src/launch.mjs', 'src/web-launch.mjs', 'src/web-assets.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'src/managed-install.mjs', 'dist/dsh.mjs', 'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css'])
     await writeFile(join(app, path), 'fixture ' + version)
   for (const name of [...hostNativeFiles(), ...shellLauncherFiles()]) {
     await mkdir(dirname(join(app, name)), { recursive: true })
@@ -33,6 +34,11 @@ async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', ba
   await writeFile(join(base, 'package.json'), JSON.stringify({
     name: 'ivoraige', version: '0.1.0', dependencies: {}, engines: { node: '>=24' },
   }))
+  if (variant === 'core' && corrupt.endsWith('-entry')) {
+    await rm(join(app, 'dist/web'), { recursive: true })
+    if (corrupt === 'missing-entry') await rm(join(app, 'src/web-assets.mjs'))
+    if (corrupt === 'empty-entry') await writeFile(join(app, 'src/web-assets.mjs'), '')
+  }
   const file = 'ivoraige-web.tgz'
   await tar.c({ file: join(parent, file), gzip: true, cwd: app, ...(badPath ? { prefix: '../outside' } : {}) },
     ['package.json', 'src', 'dist', 'scripts', 'tray'])
@@ -57,7 +63,7 @@ async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', ba
   }
   const open = () => openUpdates({ base, dataDir, variant, parent, fetcher, now: () => clock })
   const channel = await open()
-  return { ...channel, open, base, dataDir, parent, sha256, transfers: () => transfers,
+  return { ...channel, open, base, app, dataDir, parent, sha256, transfers: () => transfers,
     checks: () => checks, expire: () => { clock += 90000000 } }
 }
 
@@ -176,6 +182,45 @@ test('a core-only install can explicitly acquire Web at its current version', as
   assert.equal((await f.run('web')).phase, 'pending')
   assert.equal((await f.run('boot')).variant, 'web')
   assert.equal(f.transfers(), 1)
+})
+
+for (const corrupt of ['missing-entry', 'empty-entry']) {
+  test('rejects an incomplete core update before switching the active application: ' + corrupt, async t => {
+    const f = await fixture(t, { variant: 'core', corrupt })
+    await f.run('download-on')
+    await f.run('nextStart-on')
+    assert.equal((await f.run('check')).phase, 'ready')
+    const failed = await f.run('boot')
+    assert.equal(failed.error, true)
+    assert.equal(failed.current, '0.1.0')
+    assert.equal(failed.canRollback, false)
+    assert.equal(f.location(), f.base)
+    const reopened = await f.open()
+    assert.equal(reopened.location(), f.base)
+    assert.equal((await reopened.run('status')).current, '0.1.0')
+    assert.equal(f.transfers(), 1)
+    assert.deepEqual(await readdir(f.dataDir), [])
+  })
+}
+
+test('a managed core build requires the shared CLI module without requiring Web assets', async t => {
+  const { app, parent } = await fixture(t, { variant: 'core', corrupt: 'missing-entry' })
+  await mkdir(join(app, 'node_modules'))
+  for (const path of ['package-lock.json', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', 'LICENSE', 'COPYING', 'COPYING.LESSER'])
+    await writeFile(join(app, path), 'fixture')
+  const { privateKey } = generateKeyPairSync('ed25519')
+  const output = join(parent, 'managed')
+  const build = () => buildManagedUpdate({ app, output, variants: ['core'], privateKey, expires: Date.now() + 86400000 })
+  await assert.rejects(build(), /web-assets\.mjs/)
+  await writeFile(join(app, 'src/web-assets.mjs'), '')
+  await assert.rejects(build(), /web-assets\.mjs/)
+  await writeFile(join(app, 'src/web-assets.mjs'), 'export {}')
+  const manifest = await build()
+  const destination = join(parent, 'unpacked')
+  await mkdir(destination)
+  await unpack(join(output, manifest.assets.core.file), destination, 'core', manifest.version)
+  assert.equal(await readFile(join(destination, 'src/web-assets.mjs'), 'utf8'), 'export {}')
+  assert.ok(!(await readdir(join(destination, 'dist'))).includes('web'))
 })
 
 for (const corrupt of ['signature', 'download', 'older', 'expired', 'cache', 'path']) {

@@ -90,12 +90,16 @@ test('MCP not installed has no copyable configuration and does not implicitly st
   assert.equal((await (await get('/api/entries')).json()).mcp.enabled, false)
 })
 
-test('copy from a paired host, use SDK stdio, edit without a model and reconnect to the same export', async t => {
+for (const mode of ['environment', 'explicit']) test('copy from a paired host and reconnect to the same export, ' + mode + ' registry', async t => {
   const f = await textFixture(t)
-  const app = await f.start()
+  const registryRoot = mode === 'explicit' ? join(f.directory, '登记 入口') : process.env.IVORAIGE_HOST_REGISTRY_ROOT
+  const app = await f.start(mode === 'explicit' ? { registryRoot } : {})
   const get = await paired(t, app)
   const { configuration } = await (await get(path)).json()
-  assert.deepEqual(configuration, await mcpConfiguration(await realpath(f.store)))
+  assert.deepEqual(configuration, await mcpConfiguration(await realpath(f.store), { registryRoot }))
+  const args = configuration.mcpServers.ivoraige.args
+  assert.ok(args.includes('--registry-root'))
+  assert.equal(args[args.indexOf('--registry-root') + 1], registryRoot)
   assert.equal((await (await get('/api/entries')).json()).mcp.address, null)
   let client = await connectMcp(configuration, f.directory)
   try {
@@ -111,6 +115,7 @@ test('copy from a paired host, use SDK stdio, edit without a model and reconnect
     await client.close()
     client = await connectMcp(configuration, f.directory)
     const { task } = await client.read('task_status', { taskId, waitSeconds: 5 })
+    assert.equal(task.id, taskId)
     assert.equal(task.state, 'succeeded')
     assert.equal(task.stats.llmCalls, 0)
     const { progress } = await app.operations.invoke('getFirstRun')
@@ -142,18 +147,4 @@ test('the SDK observes denied settings, refusal and explicit preset selection wi
     assert.equal((await client.read('settings_get')).settings.selected.model, settings.publicPresets[0].model)
     assert.deepEqual(app.records.listTasks(), [])
   } finally { await client.close() }
-})
-
-test('copied MCP arguments select the actual custom registry from an independent client', async t => {
-  const f = await textFixture(t)
-  const registryRoot = join(f.directory, '登记 入口')
-  const app = await f.start({ registryRoot })
-  const get = await paired(t, app)
-  const { configuration } = await (await get(path)).json()
-  const args = configuration.mcpServers.ivoraige.args
-  assert.ok(args.includes('--registry-root'))
-  assert.equal(args[args.indexOf('--registry-root') + 1], registryRoot)
-  const client = await connectMcp(configuration, f.directory)
-  try { assert.equal((await client.read('settings_get')).settings.selected, null) }
-  finally { await client.close() }
 })

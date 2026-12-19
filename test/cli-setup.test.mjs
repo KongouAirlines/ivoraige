@@ -5,34 +5,9 @@ import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { existsSync } from 'node:fs'
 import { execute, textFixture } from './fixtures/text-cli.mjs'
+import { terminal } from './fixtures/setup-terminal.mjs'
 import { activeService, readSetup, saveSetup, setupSamples } from '../src/setup-service.mjs'
 import { translationLanguages } from '../src/translation-languages.mjs'
-
-async function terminal(f, answers) {
-  const input = new PassThrough()
-  input.isTTY = true
-  let count = 0, raw = false, log = ''
-  const toggles = []
-  input.setRawMode = on => { raw = on; toggles.push(on) }
-  const write = value => {
-    log += value
-    if (!value.endsWith(' > ')) return
-    assert.equal(raw, true)
-    const answer = answers[count++]
-    setImmediate(() => {
-      if (answer === undefined) input.write('\x03')
-      else if (answer === null) input.end()
-      else input.write(answer + '\r')
-    })
-  }
-  const result = await f.cli(['setup'], input, { stderr: { isTTY: true, write } })
-  assert.equal(raw, false)
-  assert.deepEqual(toggles, [true, false])
-  assert.equal(input.listenerCount('data'), 0)
-  assert.equal(input.listenerCount('keypress'), 0)
-  assert.equal(count, answers.length, log)
-  return { ...result, log }
-}
 
 test('short help and noninteractive setup never boot the host or wait for input', async t => {
   const f = await textFixture(t)
@@ -238,4 +213,102 @@ for (const field of ['locale', 'languages']) test('setup preserves a concurrent 
   assert.equal(saved.progress.cli, 'pending')
   assert.deepEqual(saved[field], field === 'locale' ? 'zh' : other)
   assert.equal(writes.filter(write => write === 'credential').length, 1)
+})
+
+for (const preset of ['ollama', 'index']) test('attached setup recovers a saved ' + preset + ' route after a second-write failure', async t => {
+  const f = await textFixture(t)
+  let host = await f.start()
+  const { settings } = host.ctx
+  const mutate = settings.mutate
+  const fail = t.mock.method(settings, 'mutate', function (ns, ...args) {
+    if (ns === 'ivoraige-model') throw new Error('cannot save the model list')
+    return mutate.call(this, ns, ...args)
+  })
+  const key = 'never-echo-this-recovery-key'
+  const privateRoute = preset === 'ollama'
+  const failed = await terminal(f, ['en', '', '', ...(privateRoute ? ['ollama', '', key] : ['1']), 'y'])
+  fail.mock.restore()
+  assert.equal(failed.code, 4)
+  assert.equal(failed.stdout, '')
+  const interrupted = await host.settings.get()
+  const [id] = Object.keys(interrupted.routes)
+  assert.ok(id)
+  assert.equal(interrupted.selected, null)
+  assert.equal((await host.operations.invoke('getFirstRun')).progress.cli, 'pending')
+  assert.match(failed.log, /Connection saved/)
+  assert.ok(failed.log.includes(id.slice('ivoraige-connection-'.length, 'ivoraige-connection-'.length + 8)))
+  assert.ok(!failed.log.includes(key))
+  if (privateRoute) assert.equal(interrupted.credentials[id].configured, false)
+  await f.close()
+  host = await f.start()
+  if (privateRoute) {
+    const decline = await terminal(f, ['en', '', '', '1', key, 'n'])
+    assert.equal(decline.code, 0)
+    assert.match(decline.log, /127\.0\.0\.1:11434/)
+    assert.ok(!decline.log.includes(key))
+    assert.equal((await host.settings.get()).credentials[id].configured, false)
+    const duplicate = await terminal(f, ['en', '', '', 'ollama', '', key, 'y'])
+    assert.equal(duplicate.code, 4)
+    assert.match(duplicate.log, /finish|repair/i)
+    assert.equal((await host.settings.get()).credentials[id].configured, false)
+  }
+  const done = await terminal(f, ['en', '', '', '1', ...(privateRoute ? [''] : []), 'y', 'n'])
+  assert.equal(done.code, 0, done.log)
+  const recovered = await host.settings.get()
+  assert.deepEqual(Object.keys(recovered.routes), [id])
+  assert.equal(recovered.selected.provider, id)
+  if (privateRoute) assert.equal(recovered.credentials[id].configured, true)
+  assert.equal(host.records.listTasks().length, 0)
+  assert.equal(f.requests.length, 0)
+})
+
+test('a route edit after confirmation blocks credential repair under the model lock', async t => {
+  const f = await textFixture(t)
+  const host = await f.start()
+  const invoke = (id, params) => host.operations.invoke(id, params)
+  const initial = await readSetup(invoke)
+  const failed = (id, p) => id === 'setCredential' ? Promise.reject(new Error('offline')) : invoke(id, p)
+  await assert.rejects(saveSetup(failed, initial, { ...initial,
+    service: { key: 'provider/ollama', model: 'llama3.2' } }, 'cli'), /offline/)
+  const before = await readSetup(invoke)
+  const [connectionId] = Object.keys(before.settings.routes)
+  const { routes, selected } = before.settings.revisions
+  let attempted = 0
+  const race = async (id, input) => {
+    if (id === 'setCredential') {
+      attempted++
+      await invoke('updateModelConnection', { connectionId, baseURL: f.config.baseURL,
+        routesRevision: routes, selectedRevision: selected, allowCredentialDestinationChange: true })
+    }
+    return invoke(id, input)
+  }
+  await assert.rejects(saveSetup(race, before, { ...before, service: {
+    key: JSON.stringify([connectionId, 'llama3.2']), secret: 'not-for-a-replaced-route' } }, 'cli'), { code: 'CONFLICT' })
+  assert.equal(attempted, 1)
+  const after = await host.settings.get()
+  assert.equal(after.credentials[connectionId].configured, false)
+  assert.equal(after.selected, null)
+  assert.equal(f.requests.length, 0)
+})
+
+test('credential repair never overwrites a key already completed by another entry', async t => {
+  const f = await textFixture(t)
+  const app = await f.start()
+  const invoke = (id, input) => app.operations.invoke(id, input)
+  const initial = await readSetup(invoke)
+  const fail = (id, input) => id === 'setCredential' ? Promise.reject(new Error('offline')) : invoke(id, input)
+  await assert.rejects(saveSetup(fail, initial, { ...initial,
+    service: { key: 'provider/ollama', model: 'llama3.2' } }, 'cli'), /offline/)
+  const before = await readSetup(invoke)
+  const [connectionId] = Object.keys(before.settings.routes)
+  const set = t.mock.method(app.ctx.credentials, 'set')
+  const race = async (id, input) => {
+    if (id === 'setCredential') await invoke(id, { ref: input.ref, value: 'other-window' })
+    return invoke(id, input)
+  }
+  await assert.rejects(saveSetup(race, before, { ...before, service: {
+    key: JSON.stringify([connectionId, 'llama3.2']), secret: 'must-not-replace' } }, 'cli'), { code: 'CONFLICT' })
+  assert.equal(set.mock.callCount(), 1)
+  assert.equal((await app.settings.get()).selected, null)
+  assert.equal(f.requests.length, 0)
 })

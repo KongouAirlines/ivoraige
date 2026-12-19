@@ -74,7 +74,8 @@ async function configure(invoke, io, before) {
   let services = setupServices(before.settings)
   let current = activeService(before.settings)
   const missing = t('unavailable', '不可用')
-  const label = service => service ? plain(service.label) + (service.available ? '' : ' (' + missing + ')')
+  const label = service => service ? plain(service.label) + (service.available ? '' :
+    service.kind === 'repair' ? t(' (key missing)', '（缺少密钥）') : ' (' + missing + ')')
     : before.settings.selected ? missing : t('none', '未选择')
   const codes = translationLanguages.map(([code]) => code)
   const history = []
@@ -98,7 +99,8 @@ async function configure(invoke, io, before) {
         }
         case 'service':
           services.forEach((row, i) => line('  ' + (i + 1) + '  ' +
-            (row.kind === 'saved' ? t('Use ', '使用 ') : t('Add ', '添加 ')) + label(row)))
+            (row.kind === 'repair' ? t('Finish ', '继续设置 ') :
+              row.kind === 'saved' ? t('Use ', '使用 ') : t('Add ', '添加 ')) + label(row)))
           prompt = t('Default service', '默认服务') + ' [' + label(choice ?? current) + ']'
           break
         case 'model': {
@@ -135,12 +137,12 @@ async function configure(invoke, io, before) {
         draft.languages = changeDefaultLanguage(draft.languages, step, code)
         next(step === 'source' ? 'target' : 'service')
       } else if (step === 'service') {
-        if (!value) { next(choice?.kind === 'provider' ? 'model' : 'confirm'); continue }
-        const row = services.find((item, i) => value === String(i + 1) || same(value, item.preset?.id ?? item.key))
-        if (!row?.available) { invalid(); continue }
+        if (!value) { next(choice?.kind === 'provider' ? 'model' : choice?.kind === 'repair' ? 'secret' : 'confirm'); continue }
+        const row = services.find((item, i) => value === String(i + 1) || same(value, item.kind === 'repair' ? item.key : item.preset?.id ?? item.key))
+        if (!row || (!row.available && row.kind !== 'repair')) { invalid(); continue }
         choice = row
         draft.service = { key: row.key }
-        next(row.kind === 'provider' ? 'model' : 'confirm')
+        next(row.kind === 'provider' ? 'model' : row.kind === 'repair' ? 'secret' : 'confirm')
       } else if (step === 'model') {
         const model = value || draft.service.model || choice.preset.defaults.model
         if (!setupModel(choice.preset, model)) { invalid(); continue }
@@ -153,8 +155,13 @@ async function configure(invoke, io, before) {
       } else {
         if (!yes(value)) { line(t('No changes saved.', '未保存更改。')); return 0 }
         const writes = []
-        try { saved = await saveSetup(invoke, before, draft, 'cli', field => writes.push(field)) }
-        catch (error) {
+        let connectionId
+        try {
+          saved = await saveSetup(invoke, before, draft, 'cli', (field, id) => {
+            writes.push(field)
+            if (field === 'connection') connectionId = id
+          })
+        } catch (error) {
           if (io.signal.aborted) return 5
           if (error.details?.partialSave || writes.includes('connection'))
             line(t('Connection saved.', '连接已保存。'))
@@ -163,6 +170,13 @@ async function configure(invoke, io, before) {
           if (latest) {
             current = activeService(latest.settings)
             services = setupServices(latest.settings)
+            const written = connectionId && services.find(row => row.ref?.connectionId === connectionId)
+            if (written) line(t('Saved service  ', '已保存的服务  ') + label(written))
+            if (written?.kind === 'repair' || choice?.kind === 'repair' || error.details?.reason === 'setup-repair-required')
+              line(t('Run ivoraige setup and choose Finish for the saved service. Confirm the destination before entering a key.',
+                '重新运行 ivoraige setup，选择「继续设置」中的原连接，核对地址后再输入密钥。'))
+            else if (written) line(t('Choose the saved service in ivoraige setup. No need to add it again.',
+              '重新运行 ivoraige setup，选择已保存的服务，无需再次添加。'))
             line(t('Currently saved  ', '当前已保存  ') + plain(latest.locale ?? 'auto') + ' · ' +
               latest.languages.source + ' → ' + latest.languages.target + ' · ' + label(current))
             if (error.details?.reason === 'setup-stale') {
@@ -170,7 +184,7 @@ async function configure(invoke, io, before) {
               // is unchanged. Let the user review the new values before retrying.
               const sameRoute = latest.settings.revisions.routes === before.settings.revisions.routes
               const updated = services.find(row => row.key === choice?.key)
-              if (choice && (!updated?.available || choice.kind === 'saved' && !sameRoute ||
+              if (choice && (choice.kind === 'repair' || !updated?.available || choice.kind === 'saved' && !sameRoute ||
                   JSON.stringify(choice.preset) !== JSON.stringify(updated.preset))) {
                 choice = undefined
                 draft.service = undefined

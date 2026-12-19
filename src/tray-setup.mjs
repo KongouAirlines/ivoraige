@@ -20,8 +20,9 @@ function view(snapshot, generation) {
     locale, languages, languageChoices, progress: progress.tray,
     selection: active?.label ?? '', missing: Boolean(settings.selected && !active?.available),
     sample: active?.available ? setupSamples[languages.source] : '',
-    services: setupServices(settings).filter(s => s.available).map(({ key, kind, label, preset }) => ({
-      key, kind, label, model: preset?.defaults?.model ?? '', local: Boolean(preset?.placeholderCredential),
+    services: setupServices(settings).filter(s => s.available || s.kind === 'repair').map(({ key, kind, label, preset, ref }) => ({
+      key, kind, label, model: ref?.model ?? preset?.defaults?.model ?? '', local: Boolean(preset?.placeholderCredential),
+      ...(kind === 'repair' ? { shortLabel: preset.label + ' · ' + ref.connectionId.replace(/^ivoraige-connection-/, '').slice(0, 8) } : {}),
     })),
   }
 }
@@ -70,14 +71,24 @@ export async function traySetup(dataDir, input, { signal, notify } = {}) {
           ![languages.source, languages.target].every(code => Object.hasOwn(setupSamples, code)) ||
           languages.source === languages.target) return { status: 'invalid', view: current }
       const writes = []
+      let connectionId
       try {
-        const saved = await saveSetup(invoke, snapshot, { locale, languages, service }, 'tray', field => writes.push(field))
+        const saved = await saveSetup(invoke, snapshot, { locale, languages, service }, 'tray', (field, id) => {
+          writes.push(field)
+          if (field === 'connection') connectionId = id
+        })
         return { status: 'saved', view: render(saved) }
       } catch (error) {
-        if (error.details?.partialSave) writes.push('connection')
+        if (error.details?.partialSave && !writes.includes('connection')) writes.push('connection')
         const status = error.details?.reason === 'setup-stale' ? 'changed' : 'failed'
-        const view = await readSetup(invoke).then(render, () => null)
-        return { status, view, writes }
+        const latest = await readSetup(invoke).catch(() => null)
+        const view = latest && render(latest)
+        const repair = latest && setupServices(latest.settings).find(row => row.kind === 'repair' &&
+          (row.ref.connectionId === connectionId || row.key === service?.key ||
+            (error.details?.reason === 'setup-repair-required' && service.key === 'provider/' + row.preset.id &&
+              service.model === row.ref.model)))
+        const repairName = repair && view.services.find(row => row.key === repair.key)?.shortLabel
+        return { status, view, writes, ...(repairName ? { repairName } : {}) }
       }
     }
     if (input.action === 'sample' && input.confirmed === true && current.sample) {

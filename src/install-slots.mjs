@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import * as tar from 'tar'
 import semver from 'semver'
+import { applicationEntryFiles } from './host-artifacts.mjs'
 import { stageApplication } from './managed-install.mjs'
 import { verified, fetchManifest, response, transfer, reconcileUpdates } from './shell-updates.mjs'
 import { choices, essentials, planInstallation, workbenches } from './install-plan.mjs'
@@ -70,7 +71,11 @@ async function releaseDigest(folder, spec) {
     (await read(join(app, 'package.json'))).version === spec.version)
   const files = await inventory(folder, { filesOnly: true })
   const required = [...essentials, 'ivoraige.cmd', 'app/tray/bridge.mjs', 'app/src/managed-install.mjs',
-    'app/src/launch.mjs', 'app/src/web-launch.mjs', 'app/src/cli.mjs', 'app/dist/host/win32-x64/ivoraige.node']
+    'app/dist/host/win32-x64/ivoraige.node']
+  for (const name of applicationEntryFiles()) {
+    const file = await lstat(join(app, name)).catch(() => null)
+    check(file?.isFile() && file.size > 0)
+  }
   if (spec.variant !== 'core') required.push('app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css')
   if (spec.variant === 'desktop') required.push('app/dist/native/ivoraige-desktop.exe')
   if (spec.mineru) required.push('app/plugins/mineru/index.mjs', 'app/plugins/mineru/pdf_recovery.py')

@@ -6,7 +6,7 @@ import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as tar from 'tar'
-import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
+import { applicationEntryFiles, hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import semver from 'semver'
 
 export async function buildManagedUpdate({ app, output, variants, privateKey, expires, bootstrap, desktop, mineru = false }) {
@@ -15,6 +15,10 @@ export async function buildManagedUpdate({ app, output, variants, privateKey, ex
   if (pkg.name !== 'ivoraige' || !semver.valid(version) || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version) ||
       !Number.isSafeInteger(expires) || expires <= Date.now() || !variants.length ||
       variants.some(v => !['core', 'web', 'desktop'].includes(v))) throw new Error('Invalid release inputs')
+  for (const name of applicationEntryFiles()) {
+    const file = await lstat(join(app, name))
+    if (!file.isFile() || !file.size) throw new Error('Invalid application entry: ' + name)
+  }
   const manifest = { product: 'ivoraige', format: 1, version, platform: process.platform, arch: process.arch, expires, assets: {} }
   await mkdir(output, { recursive: false })
   for (const variant of new Set(variants)) {
