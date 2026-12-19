@@ -6,3 +6,16 @@ export const firstRunChoices = {
   tray: ['pending', 'complete', 'skipped'],
   cli: ['pending', 'complete', 'skipped'],
 }
+
+// The host serializes progress as a single document. A different entry
+// may have saved an unrelated field during a tour. Retry the same edit
+// once only on an explicit conflict, never on a lost acknowledgement.
+export async function saveProgress(previous, changes, read, save) {
+  try { return await save(previous.revision) }
+  catch (error) {
+    if (error.details?.reason !== 'progress') throw error
+    const { progress } = await read()
+    if (Object.keys(changes).some(key => progress[key] !== previous[key])) throw error
+    return save(progress.revision)
+  }
+}

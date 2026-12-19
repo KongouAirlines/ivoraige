@@ -16,12 +16,16 @@ slint::slint! {
         in-out property <bool> saved;
         in-out property <bool> preview;
         in-out property <bool> provider;
+        in-out property <string> repair-label;
         in-out property <bool> local;
         in-out property <string> status;
         in-out property <string> message;
         in-out property <string> selected;
         in-out property <string> sample;
         in-out property <string> translation;
+        in-out property <string> recovery;
+        in-out property <string> task-id;
+        in-out property <bool> unchanged;
         in-out property <[string]> languages;
         in-out property <[string]> services;
         in-out property <int> locale;
@@ -41,7 +45,9 @@ slint::slint! {
         private property <color> ink: night ? #F5F1E5 : #21342C;
         private property <color> muted: night ? #C4C2B2 : #53665A;
         private property <color> leaf: night ? #B3CFAF : #315B46;
-        private property <bool> valid: (!ready || (source != target && (!provider || (model-id != "" && (local || secret != "")))));
+        private property <bool> needs-key: provider || repair-label != "";
+        private property <bool> valid: !ready || (source != target && (!provider || model-id != "") &&
+            (!needs-key || local || secret != ""));
         title: en ? "ivoraige · Basic settings" : "ivoraige · 基础设置";
         preferred-width: 540px;
         preferred-height: 570px;
@@ -107,9 +113,12 @@ slint::slint! {
                                     text: root.suggestion; enabled: !root.busy;
                                     clicked => { root.service = root.suggested; root.update-service(); }
                                 }
-                                if root.provider: HorizontalLayout {
+                                if root.repair-label != "": Text {
+                                    text: root.repair-label; color: root.ink; wrap: word-wrap;
+                                }
+                                if root.needs-key: HorizontalLayout {
                                     spacing: 8px;
-                                    VerticalLayout {
+                                    if root.provider: VerticalLayout {
                                         spacing: 4px;
                                         Text { text: root.en ? "Model ID" : "模型 ID"; color: root.muted; }
                                         LineEdit { text <=> root.model-id; enabled: !root.busy; }
@@ -136,9 +145,19 @@ slint::slint! {
                             spacing: 12px;
                             Text { text: root.selected; color: root.ink; wrap: word-wrap; }
                             if root.preview: Text { text: root.sample; font-size: 18px; color: root.ink; wrap: word-wrap; }
-                            if root.preview && root.translation == "": Button {
+                            if root.preview && root.translation == "" && !root.unchanged && root.recovery == "": Button {
                                 enabled: !root.busy; text: root.en ? "Translate" : "翻译";
                                 clicked => { root.request("sample"); }
+                            }
+                            if root.task-id != "": Button {
+                                enabled: !root.busy; text: root.en ? "Read original result" : "读取原任务结果";
+                                clicked => { root.request("result"); }
+                            }
+                            if root.recovery != "": VerticalLayout {
+                                spacing: 4px;
+                                Text { color: root.muted; wrap: word-wrap;
+                                    text: root.en ? "In the installation folder, run" : "也可在安装目录执行"; }
+                                TextEdit { text: root.recovery; read-only: true; wrap: char-wrap; min-height: 90px; }
                             }
                             if root.translation != "": TextEdit { text: root.translation; read-only: true; wrap: word-wrap; min-height: 120px; }
                             if !root.preview && root.sample != "": Button {

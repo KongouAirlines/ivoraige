@@ -1,4 +1,5 @@
 import { DshLocale, Service } from '../dist/dsh.mjs'
+import { mutatePreference } from './mutate-preference.mjs'
 
 export const LOCALE_NS = DshLocale.LOCALE_SETTINGS_NAMESPACE
 
@@ -19,10 +20,10 @@ export class InterfaceLocale extends Service {
     return { preference: this.preference.get() ?? null }
   }
 
-  async update({ preference }) {
+  async update({ preference, expected }) {
     const path = [DshLocale.LOCALE_PREFERENCE_FIELD]
-    await this.ctx.settings.mutate(LOCALE_NS, [preference === null
-      ? { op: 'unset', path } : { op: 'set', path, value: preference }])
+    await mutatePreference(this.ctx.settings, LOCALE_NS, [preference === null
+      ? { op: 'unset', path } : { op: 'set', path, value: preference }], expected, this.get().preference)
     return this.get()
   }
 }

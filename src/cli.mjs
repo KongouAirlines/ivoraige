@@ -442,7 +442,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       return await runSetup(invoke, { stdin, stdout, stderr, signal: requestSignal, store: o.store,
         directory: dirname(resolve(storePath(o))), settingsDir: o['settings-dir'] && resolve(o['settings-dir']) })
     }
-    if (textCommand) return await textCommand.printText(invoke, input, { stdout, stderr, signal: requestSignal, store: o.store })
+    if (textCommand) return await textCommand.printText(invoke, input, { stdout, stderr, signal: requestSignal, store: o.store, attached: remote })
     if (o['json-events'] && startsTask) {
       if (remote) throw new KernelError('PRECONDITION_FAILED', 'Attached CLI task events are unavailable; use task polling')
       observer = await observeEvents(app, stdout)

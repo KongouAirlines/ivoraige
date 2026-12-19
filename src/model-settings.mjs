@@ -257,7 +257,8 @@ export class ModelSettings extends Service {
     }
     return {
       selected,
-      savedModels,
+      savedModels: savedModels.map(item => this.publicRequest(item.provider, item.model)
+        ? { ...item, credentialRequired: false } : item),
       runtimeTimeout: this.runtimeTimeout(),
       previewDefault: reference ? { ...reference, unavailableReason: previewReason } : null,
       previewOptions,
@@ -636,9 +637,21 @@ export class ModelSettings extends Service {
     return newConnection ? { ...result, createdConnectionId: provider } : result
   }
 
-  async setCredential({ ref, value } = {}) {
+  async setCredential({ ref, value, expectedConnection } = {}) {
     ref = nonempty(ref, 'ref')
     value = nonempty(value, 'value')
+    // Guided setup fills an empty credential only for the connection the
+    // user reviewed. changeModel holds the same lock as route edits.
+    if (expectedConnection) {
+      const { connectionId, model, routesRevision } = expectedConnection
+      const { routeForm, providers } = this.referenceForms()
+      const route = providers[connectionId]
+      if (routeForm.revision !== routesRevision || route?.apiKeyEnv !== ref ||
+          !route.models?.some(entry => entry.id === model) ||
+          Object.values(providers).some(other => other !== route && other?.apiKeyEnv === ref) ||
+          (await this.ctx.credentials.describe(ref)).configured !== false)
+        throw new KernelError('CONFLICT', 'Connection changed. Check the saved service before entering a key.')
+    }
     try { await this.ctx.credentials.set(ref, value) }
     catch (error) { throw settingsError(error) }
     this.ctx.emit('ivoraige/settings-changed', { namespace: 'credentials' })
