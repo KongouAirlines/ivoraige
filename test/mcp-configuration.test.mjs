@@ -3,7 +3,7 @@ import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createApp } from '../src/app.mjs'
 import { serve } from '../src/http.mjs'
@@ -93,7 +93,7 @@ test('copy from a paired host, use SDK stdio, edit without a model and reconnect
   const app = await f.start()
   const get = await paired(t, app)
   const { configuration } = await (await get(path)).json()
-  assert.deepEqual(configuration, await mcpConfiguration(f.store))
+  assert.deepEqual(configuration, await mcpConfiguration(await realpath(f.store)))
   assert.equal((await (await get('/api/entries')).json()).mcp.address, null)
   let client = await connectMcp(configuration, f.directory)
   try {

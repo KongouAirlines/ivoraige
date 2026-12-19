@@ -1,7 +1,7 @@
 import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -243,7 +243,7 @@ test('copying a client configuration uses the actual store, keeps HTTP off and s
   const config = JSON.parse(await until(() => clipboard))
   const { args, command } = config.mcpServers.ivoraige
   assert.equal(command, process.execPath)
-  assert.deepEqual(args.slice(-4), ['mcp', '--stdio', '--store', f.target.store])
+  assert.deepEqual(args.slice(-4), ['mcp', '--stdio', '--store', await realpath(f.target.store)])
   assert.equal(toggle.getAttribute('aria-checked'), 'false')
   assert.equal(f.writes.includes('/api/entries/mcp'), false)
   page.window.navigator.clipboard.writeText = async () => { throw new Error('denied') }
