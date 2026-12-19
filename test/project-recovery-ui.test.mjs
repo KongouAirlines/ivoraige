@@ -243,7 +243,8 @@ test('copying a client configuration uses the actual store, keeps HTTP off and s
   const config = JSON.parse(await until(() => clipboard))
   const { args, command } = config.mcpServers.ivoraige
   assert.equal(command, process.execPath)
-  assert.deepEqual(args.slice(-4), ['mcp', '--stdio', '--store', await realpath(f.target.store)])
+  assert.deepEqual(args.slice(-6), ['mcp', '--stdio', '--store', await realpath(f.target.store),
+    '--registry-root', f.target.registryRoot])
   assert.equal(toggle.getAttribute('aria-checked'), 'false')
   assert.equal(f.writes.includes('/api/entries/mcp'), false)
   page.window.navigator.clipboard.writeText = async () => { throw new Error('denied') }

@@ -152,6 +152,9 @@ For the current [Slint setup and maintenance kit](../installer/README.md),
 the installed launcher starts the selected native tray directly. New managed
 login shortcuts reference the stable executable with `--login`. A manual
 `--launch` with no overrides can offer basic settings on a tray-only install.
+A saved preset with a missing key can be completed from **Finish** in the
+service list after checking its destination. Stopping a sample detaches
+the waiting client. Use the task reference to read the result once ready.
 The native icon remembers that the window was shown per Windows user and
 data directory. Only the opened settings client reads or changes shared
 preferences through the resident owner. Login, explicit view overrides,

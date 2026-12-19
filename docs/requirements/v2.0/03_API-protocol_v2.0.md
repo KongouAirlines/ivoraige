@@ -165,7 +165,7 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/import` | `{ path?: string, contentBase64?: string, format?: string, adapterId?: string, projectId?: Id, background?: boolean, language: string, sourceId?: string, externalRef?: string, title?: string, origin?: string }`（JSON 中 path 与 contentBase64 二选一。二进制传输见下文。`language` 必填且不得为 `auto`） | 同步来源：`{ document: Document, taskId: Id, deduplicated: boolean, warnings: string[] }`；排队来源：立即返回 `{ taskId: Id }`，完成后从 Task.result 读取同一导入结果 |
+| POST | `/api/documents/import` | `{ path?: string, contentBase64?: string, format?: string, adapterId?: string, projectId?: Id, background?: boolean, language: string, sourceId?: string, externalRef?: string, title?: string, origin?: string, requestId?: UUID }`（JSON 中 path 与 contentBase64 二选一。二进制传输见下文。`language` 必填且不得为 `auto`） | 同步来源：`{ document: Document, taskId: Id, deduplicated: boolean, warnings: string[] }`；排队来源：立即返回 `{ taskId: Id }`，完成后从 Task.result 读取同一导入结果 |
 | GET | `/api/documents` | `?origin=&format=&cursor=&limit=` | 分页 Document[] |
 | GET | `/api/documents/{docId}` | — | `{ document: Document }`，项目文档详情可包含 `document.savedTargetLanguages`，按普通修订从新到旧列出已保存的目标语言。列表及状态事件不展开这些语言。 |
 | GET | `/api/documents/{docId}/units` | `?targetLang=<必填>&filter=all\|untranslated\|draft\|accepted&cursor=&limit=` | 分页 Unit[]（含该语言 accepted/draft 修订 id，不内嵌全文） |
@@ -207,7 +207,7 @@ interface RagChunk {
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", fillMissing?: true, retryFailedFrom?: Id, retryFailedTaskIds?: Id[], documentContext?: true, termPreviewKey?: string }`，默认快速模式 | `{ taskId: Id }` |
+| POST | `/api/documents/{docId}/translate` | `{ targetLang: string, unitIds?: Id[], mode?: "fast" \| "careful" \| "direct", fillMissing?: true, retryFailedFrom?: Id, retryFailedTaskIds?: Id[], documentContext?: true, termPreviewKey?: string, modelRef?: ModelRef, routesRevision?: number, requestId?: UUID }`，默认快速模式 | `{ taskId: Id }` |
 | GET | `/api/documents/{docId}/direct-translations/{taskId}/units` | `?cursor=&limit=`，默认 100，最多 500 | `{ items, targetLang, outputFormats, coverage, nextCursor?, firstFailureCursor?, nextFailureCursor? }` |
 | POST | `/api/operations/inspectDocumentTerms` | `{ projectId, docId, targetLang, cursor?, limit?, scanId? }`，仅宿主所有者 | `{ items, total, flagged, partial, chapters, canSetContext, reviewKey, refresh, scanId, nextCursor? }` |
 | POST | `/api/operations/confirmDocumentTerm` | `{ projectId, docId, targetLang, reviewKey, source, target, scope: "source" \| "project" }`，仅宿主所有者 | `{ libraryId, revisionId, entryId }` |
@@ -229,6 +229,9 @@ interface RagChunk {
 - `confirmDocumentTerm` 要求同一次检查的 `reviewKey`，选择已列出的可编辑词形和 1–240 字符的译法。默认界面传 `source`，同时限制项目与来源。`project` 在当前项目内使用。修订或词库变化、规则不可编辑或试图改变已有条目范围均返回 `CONFLICT`。保存不提交翻译。
 - `refresh` 带 `key,count,orders,protectedCount,protectedOrders,firstProtectedUnitId?,conflictCount`。数量按全文计算，两个序号列表各最多 12 个，均从零开始。宿主声明 `document-term-refresh` 后，向原翻译操作传 `mode: "careful"` 和 `termPreviewKey: refresh.key`，可传本次模型引用与超时。不能混用 `unitIds`、补空白、补译、`documentContext` 或显式提示词模板。范围为空或过期返回 `CONFLICT`，字段组合非法返回 `INVALID_ARGUMENT`。共用原任务状态，任务视图返回 `termRefresh: true`，不返回内部逐段校验数据。
 - `retryGroups` 按已完成的补空白任务返回 `{taskId,count}`。补译时将 `retryFailedFrom` 设为该编号，传相同模式、标记和语言，沿用原模型、提示词及术语，跳过已经手改或成功补译的段落。没有可处理的段落返回 `PRECONDITION_FAILED`。
+- `capabilities.features` 中的 `ordinary-text-requests` 表示宿主支持普通文本的可查询请求号。工作台可据此启用恢复。导入和直接翻译各自在发送前生成独立的 `requestId`（UUID，按小写处理）。导入限 `origin=manual`、`format=txt`、内联非空 `contentBase64`，不能同时指定 `projectId`、`path`、`sourceId`、`externalRef`、`adapterId` 或 `background=true`。翻译仅限 `mode=direct`。未带请求号时沿用原有任务编号。
+- 同一数据目录内，导入任务号是 `import.text-{requestId}`，翻译任务号是 `{docId}.text-{requestId}`。同一作用域的请求正在受理或任务已入库时，重号返回 `CONFLICT`，不会改写任务或重复入队。回包丢失后按原号只读查询，未确认送达时不自动重发。
+- `routesRevision` 取自确认目的地时 `getSettings` 返回的 `settings.revisions.routes`。指定时在同一次模型受理锁内核对，版本改变则返回 `CONFLICT`，重新确认前不向任何地址发送原文。
 - 宿主声明 `draft-segment-retry` 时，补空白任务的补译请求可再传 `unitIds`（非空、无重复）。受理时每一项必须仍是该文档、目标语言和原任务的未修复失败段。任一不符即整体拒绝，返回 `PRECONDITION_FAILED`，不发模型请求。省略时处理该组全部剩余失败段。CLI 可用 `translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-from TASK --units ID`，MCP 使用相同的 `unitIds`。直接翻译继续拒绝选段。
 - 宿主声明 `draft-batch-retry` 时，`careful + fillMissing` 可传 `retryFailedTaskIds`，列出至少两个不同的同文档、同目标语言的已完成补空白任务。可附 `unitIds` 精确选择非空且仍失败的段集合；与 `retryFailedFrom`、模型、超时及提示词覆盖互斥。参数冲突报 `INVALID_ARGUMENT`，未知或非本文件的草稿任务报 `NOT_FOUND`，来源未成功、语言不符或已无失败段报 `PRECONDITION_FAILED`。只收下指定任务仍持有的未解决失败段。如果任何冻结服务不可用，返回 PRECONDITION_FAILED（details.reason 为 blocked-retry-segments），列明每组不可用来源及段号，并提供 availableUnitIds。这次请求不创建任务；用户确认后可用 unitIds 只补译可用段。经本机 IPC 附加到旧宿主，或完整选择超出 1 MiB 单帧预算、未通过校验时，可能只收到错误原因。此时不要自动重试或推断可用段。CLI 使用 `translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-tasks A,B`，MCP 使用同名数组字段。
 - 后台返回一个 `taskId`，任务视图用 `batchRetry: true` 表示逐段使用原配置的补译。按文档顺序推进同一个游标，暂停、恢复、取消及进度事件沿用原协议。失败段归入新的已完成任务，可用其编号单独或分组再补，仍沿用各段的原始设置。宿主重启后须显式恢复，关闭页面不影响宿主内已受理的工作。
@@ -315,11 +318,11 @@ interface RagChunk {
 | GET | /api/desktop-preferences | — | 已配对的本机常驻宿主返回 {preferences}。同一用户会话与数据目录无可用托盘时值为 null。可用时包含 desktop、web 能力，startup 选择与下列布尔开关。login 表示 Windows 用户启动文件夹中存在该域的快捷方式 |
 | POST | /api/desktop-preferences | 同源、会话与 CSRF 校验后仅接受一个字段。startup 取 desktop、web 或 tray，其余 login、autoHost、startMinimized、hide、minimize、desktopOnly 只接受布尔值 | 设置绝对值并返回托盘读回的 {preferences}。无托盘时返回 COMPONENT_MISSING，参数错误为 INVALID_ARGUMENT，保存失败或超时为 CONFLICT。拒绝自定义路径和宿主操作。超时后重新读取，不自动重放写操作 |
 | GET | `/api/settings/locale` | — | `{preference}`，从 DSH 的 `locale.preference` 读取界面语言。原值为语言标签，缺省返回 `null` |
-| PATCH | `/api/settings/locale` | `{"preference":"en"}`，可取 `zh`、`en` 或 `null` | 返回已保存的 `{preference}`。`null` 清除显式选择。所有窗口经既有 `settings.changed` 失效通知重读。成功写入按宿主提交顺序生效 |
+| PATCH | `/api/settings/locale` | `{ preference, expected? }`，新值可取 `zh`、`en` 或 `null`。`expected` 为原语言标签或 `null` | 返回已保存的 `{preference}`。`null` 清除显式选择。所有窗口经既有 `settings.changed` 失效通知重读。成功写入按宿主提交顺序生效 |
 | GET | `/api/settings/first-run` | — | `getFirstRun` 返回 `{ progress }`，含步骤、版本和派生状态 |
 | PATCH | `/api/settings/first-run` | `{ action, windowId }` 或 `{ action: "save", revision, changes, windowId? }` | `updateFirstRun` 返回同一结构。版本或窗口占用冲突返回 409 |
-| GET | `/api/settings/translation-entry` | — | `{ preference: { mode, fixed, last } }`；读取文本翻译进页偏好，`mode` 为 `remember` 或 `fixed`，`fixed`、`last` 是 `{ connectionId, model }` 或 `null` |
-| PATCH | `/api/settings/translation-entry` | `{ mode?, fixed?, last? }` | `{ preference }`；仅更新提供的字段。偏好在现有宿主配置中持久化，不改变正式默认、凭据或预览授权；引用失效不会阻止移除服务 |
+| GET | `/api/settings/translation-entry` | — | `{ preference: { mode, fixed, last, languages } }`；读取文本翻译进页偏好，`mode` 为 `remember` 或 `fixed`，`fixed`、`last` 是 `{ connectionId, model }` 或 `null` |
+| PATCH | `/api/settings/translation-entry` | `{ mode?, fixed?, last?, languages?, expectedLanguages? }` | `{ preference }`；仅更新提供的字段。偏好在现有宿主配置中持久化，不改变正式默认、凭据或预览授权；引用失效不会阻止移除服务 |
 | GET | `/api/ordinary/preview` | 查询参数 `connectionId`、`model` 一起提供或都不提供 | `{ preview }`；只读当前精确连接与模型的实际目的地、配置修订和上限等信息，或不可用原因；省略引用时仅解析正式翻译默认，不读旧预览引用 |
 | POST | `/api/ordinary/preview` | `{ modelRef?: { connectionId, model }, revision, confirmed: true, sourceText, sourceLang, targetLang }` | `{ text }`；使用同一目标重新核验修订，过期返回 409，显式引用失效不回退。预览只发送允许的输入，不跟随重定向 |
 | GET | `/api/settings/runtime` | — | `{ settings: { revision, translationTimeout: { overrideMs, effectiveMs, source, builtInMs, maximumMs } } }`；读取正式翻译全局请求超时；`revision` 是不透明字符串 |
@@ -328,12 +331,16 @@ interface RagChunk {
 | PATCH | `/api/settings/modelconfig/connection` | `{ connectionId, api?, baseURL?, credentialRef?, reasoning?, compat?, allowCredentialDestinationChange?, routesRevision, selectedRevision }` | `{ settings }`；只写共享连接，省略项不改，`null` 恢复继承或清除，校验 DSH 路由；可能将凭据改送到另一来源时需显式提供 `allowCredentialDestinationChange: true` |
 | POST | `/api/settings/modelconfig/remove` | `{ connectionId, model?, routesRevision, selectedRevision }` | `{ settings }`；未传模型时是移除整个连接，已用默认与宿主继承阻止移除，不改凭据或历史；第二步路由移除失败时报告 `details.partialSave: { persisted: "selected", failed: "routes" }`，重新读取后核对 |
 | POST | `/api/settings/modelconfig/clear-selection` | `{ selectedRevision }` | `{ settings }`；仅清除当前翻译模型，不改预览引用或连接 |
-| PUT | `/api/settings/credentials` | `{ ref, value }` | `{ configured, source?, writable }` 等 DSH 凭据状态字段；秘密仅写入 `dsh-credentials-local`，响应不回显 `value` |
+| PUT | `/api/settings/credentials` | `{ ref, value, expectedConnection?: { connectionId, model, routesRevision } }` | `{ configured, source?, writable }` 等 DSH 凭据状态字段；秘密仅写入 `dsh-credentials-local`，响应不回显 `value` |
 | GET | `/api/artifacts/{artifactId}/download` | — | 产物文件流；文件下载是 §1.1 JSON 规则的二进制例外 |
 
 首次使用进度的读写仅对本机 Owner 入口开放，不投影为 MCP 工具。首次使用进度按设置目录保存。可写字段和枚举见[步骤表](../../../src/first-run-choices.mjs)，各字段第一项为缺省值。`changes` 只接受非空的字段子集。`revision` 是宿主本次挂载内的版本令牌，冲突或重启后重新读取并核对变更。`busy` 表示已有窗口占用引导，`translated` 按持久直接翻译结果计算，缺少记录服务时为 `null`。两者均只读。
 
 更新 `setup`、`tour` 需要先以独立的窗口 UUID 发送 `claim`，保存时附同一个 `windowId`。活动窗口在 45 秒内用 `renew` 续期，退出用 `release` 主动释放。占用只在当前宿主中有效，不作为鉴权。读写遵守原配对和请求校验。进度变更沿用 `settings.changed` 通知，读取结果不含窗口标识、用户文本、连接或凭据。
+
+首次设置在保存语言时可传 `expected`（包括明确的 `null`），保存翻译方向时可传 `expectedLanguages: { source, target }`。两者分别比对操作前读到的值，任一项不符时对应写入返回 `CONFLICT`，保留另一窗口的修改。省略校验字段时沿用原有的按字段更新。
+
+首次设置新建连接或补录缺失密钥时，`setCredential` 携带 `expectedConnection`。宿主在模型设置锁内检查路由版本、连接与模型、凭据引用的唯一归属和未配置状态。冲突时拒绝写入。路由保存成功但后续步骤失败时，入口重新读取设置以识别已保存的连接，不自动重发密钥。未携带该字段的常规凭据管理仍可更新已有密钥。
 
 界面语言操作名为 `getInterfaceLocale`、`updateInterfaceLocale`。宿主装配设置时提供操作和通用设置页。旧宿主或无设置的内核组合使用浏览器语言显示已覆盖页面。设置页描述可增加可选字段 `labels`（语言键到文案的映射），原来的 `id`、`label`、`order` 保持有效。界面读取未知偏好时按系统语言回退，原值保留至用户主动修改。翻译参数、项目记录、导出快照和 API 版本沿用原协议。
 
@@ -402,6 +409,8 @@ Records 域的 prompt 字段写入前先将 DSH unit 版本从 1／2 提升到 3
 断线重连协议：客户端先 `GET /api/tasks/{id}` 拉快照，再续订 SSE；服务端不重放历史事件（快照即真相），只在响应头给 `X-Event-Id` 供日志对齐。
 
 ## 5. CLI 输出协议
+
+附加本机后台时，`text` 对超过 700 KiB 的输入使用仅当前用户可访问的临时 TXT 文件，导入完成或失败后清理。原始输入上限仍为 7 MiB。命令行在提交直接翻译前生成请求号，等待中断时可检查该任务。
 
 `ivoraige text [TEXT] [--from LANG] [--to LANG]` 接受一个参数或 UTF-8 标准输入，按 TXT JSON 上传限额校验。省略的方向取自 `getTranslationEntry`，服务使用 `getSettings` 返回的正式选择。按 `importDocument`、`translate(mode=direct)` 的受理结果等待 `getTask`，通过 `listDirectTranslationUnits` 逐页读取。沿用既有任务和存储协议。`ivoraige text --task ID` 只等待和读取原任务，不接受文本或语言覆盖，无需默认服务。
 
