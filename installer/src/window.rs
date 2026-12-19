@@ -5,7 +5,15 @@ slint::slint! {
     export component Setup inherits Window {
         in-out property <bool> en;
         in-out property <bool> busy;
+        in-out property <bool> listing;
         in-out property <bool> installed;
+        in-out property <bool> finished;
+        in-out property <bool> opening;
+        in-out property <bool> tray-selected;
+        in-out property <bool> options-ready;
+        in-out property <bool> start-host: true;
+        in-out property <bool> start-login;
+        in-out property <string> variant;
         in-out property <bool> machine;
         in-out property <bool> mineru;
         in-out property <bool> mcp;
@@ -28,6 +36,7 @@ slint::slint! {
         callback switch-scope();
         callback cancel();
         callback open-program();
+        callback later();
         private property <bool> night: Palette.color-scheme == ColorScheme.dark;
         private property <color> ink: night ? #F5F1E5 : #21342C;
         private property <color> muted: night ? #C4C2B2 : #53665A;
@@ -56,9 +65,9 @@ slint::slint! {
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: root.en ? "中文" : "English"; enabled: root.editable;
-                    clicked => { root.en = !root.en; root.execute("list"); } }
+                    clicked => { root.en = !root.en; if (!root.finished) { root.execute("list"); } } }
             }
-            Rectangle {
+            if !root.finished: Rectangle {
                 background: root.night ? #2E322A : #FFFCF3;
                 border-radius: 14px;
                 VerticalLayout {
@@ -68,7 +77,7 @@ slint::slint! {
                         Text { text: root.estimate; color: root.leaf; horizontal-alignment: right; }
                     }
                     ComboBox { model: root.variants; current-index <=> root.selected;
-                        enabled: root.editable && root.variants.length > 0;
+                        enabled: (root.editable || root.listing) && root.variants.length > 0;
                         selected(_) => { root.choose(self.current-index); } }
                     HorizontalLayout {
                         spacing: 28px;
@@ -79,8 +88,12 @@ slint::slint! {
                             enabled: root.editable; checked <=> root.mcp; }
                         Rectangle { horizontal-stretch: 1; }
                     }
-                    Text { text: root.en ? "Includes runtime, CLI and tray. MinerU models and Python are separate."
-                        : "包含运行环境、内核、命令行和托盘。MinerU 模型与 Python 需另行配置。"; color: root.muted; wrap: word-wrap; }
+                    Text { text: root.tray-selected ?
+                        (root.en ? "Opens a tray icon. You can choose whether to start the host after installation."
+                                 : "打开后显示系统托盘图标，安装完成时可选择是否同时启动后台。")
+                        : (root.en ? "Includes runtime, CLI and tray. MinerU models and Python are separate."
+                            : "包含运行环境、内核、命令行和托盘。MinerU 模型与 Python 需另行配置。");
+                        color: root.muted; wrap: word-wrap; }
                     Rectangle { height: 1px; background: root.rule; }
                     HorizontalLayout {
                         Text { text: root.en ? "Locations" : "安装位置"; color: root.ink; font-size: 19px; font-weight: 600; }
@@ -110,11 +123,63 @@ slint::slint! {
                         : (root.en ? "Uninstall keeps your data." : "卸载时保留项目、设置和用户数据。"); color: root.muted; }
                 }
             }
+            if root.finished: VerticalLayout {
+                padding: 20px; spacing: 16px;
+                Rectangle { vertical-stretch: 1; }
+                Text {
+                    text: root.variant == "core" ? (root.en ? "Your tray is ready" : "仅托盘版已安装")
+                        : root.variant == "web" ? (root.en ? "Your Web workbench is ready" : "Web 工作台已安装")
+                        : (root.en ? "Your desktop workbench is ready" : "桌面工作台已安装");
+                    font-size: 28px; font-weight: 600; color: root.ink;
+                }
+                Text {
+                    text: root.variant == "core"
+                        ? (root.en ? "Right-click the ivoraige icon to check the host, start it again or change startup options."
+                                   : "右键单击 ivoraige 托盘图标，可以查看后台状态、重试启动或更改启动选项。")
+                        : root.variant == "web"
+                            ? (root.en ? "If the browser does not open or the session expires, choose Open again."
+                                       : "浏览器没有打开或配对过期时，请再次点击打开。")
+                            : (root.en ? "If the desktop cannot open, check WebView2 or repair the installation."
+                                       : "若桌面无法打开，请检查 WebView2 运行环境或修复安装。");
+                    color: root.muted; wrap: word-wrap;
+                }
+                if root.variant == "core": CheckBox {
+                    text: root.en ? "Start the host with the tray" : "同时启动后台";
+                    checked <=> root.start-host; enabled: root.options-ready && !root.opening; min-height: 44px;
+                }
+                if root.variant == "core": CheckBox {
+                    text: root.en ? "Start at sign-in" : "登录时自动启动";
+                    checked <=> root.start-login; enabled: root.options-ready && !root.opening; min-height: 44px;
+                }
+                if root.variant == "core" && !root.options-ready: Text {
+                    text: root.en ? "Startup options are unavailable. Check them from the tray menu."
+                                  : "暂时无法读取启动选项，请从托盘菜单查看。";
+                    color: root.muted; wrap: word-wrap;
+                }
+                Text { text: root.en ? "Open later using ivoraige.cmd in the install folder." : "稍后可从程序目录运行 ivoraige.cmd。";
+                    color: root.muted; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+            }
             if root.busy: ProgressIndicator { indeterminate: true; }
-            Text { text: root.removing ? (root.en ? "Remove program files and keep all user data?" : "确认卸载程序并保留全部用户数据？") : root.message;
+            Text { text: root.opening && !root.failed ? (root.en ? "Opening… Check the tray for status." : "正在打开… 可从托盘查看状态。") :
+                root.finished && !root.failed ? (root.en ? "You can open ivoraige now or later." : "可以立即打开，也可以稍后从安装目录启动。") :
+                root.removing ? (root.en ? "Remove program files and keep all user data?" : "确认卸载程序并保留全部用户数据？") : root.message;
                 color: root.failed || root.removing ? (root.night ? #ffbba5 : #943919) : root.ink;
                 wrap: word-wrap; min-height: 36px; }
-            HorizontalLayout {
+            if root.finished: HorizontalLayout {
+                spacing: 12px;
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: root.opening ? (root.en ? "Close" : "关闭") : (root.en ? "Open later" : "稍后打开");
+                    min-height: 44px; clicked => { root.later(); } }
+                Button {
+                    text: root.variant == "core" ? (root.start-host && root.options-ready ?
+                            (root.en ? "Start tray and host" : "启动托盘与后台") : (root.en ? "Start tray" : "启动托盘"))
+                        : root.variant == "web" ? (root.en ? "Open Web workbench" : "打开 Web 工作台")
+                        : (root.en ? "Open ivoraige" : "打开 ivoraige");
+                    min-height: 44px; primary: true; clicked => { root.open-program(); }
+                }
+            }
+            if !root.finished: HorizontalLayout {
                 spacing: 10px;
                 if root.installed && !root.removing: Button { text: root.en ? "Open" : "打开"; enabled: root.editable; clicked => { root.open-program(); } }
                 if root.installed && !root.removing: Button { text: root.en ? "Uninstall…" : "卸载…"; enabled: root.editable;

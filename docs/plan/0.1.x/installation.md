@@ -24,7 +24,7 @@
 
 ## 首次安装的工作台初选
 
-以下为[首次体验](first-run-entries.md#安装完成与首次打开)的目标行为。当前 Windows 预览在没有选择时[回落到 core](https://github.com/KongouAirlines/ivoraige/blob/eecd6164/installer/src/main.rs#L303-L329)，即使界面将桌面标为推荐，也可能让沿用初选的用户只看到托盘。
+[首次体验](first-run-entries.md#安装完成与首次打开)按下表初选。[原有逻辑](https://github.com/KongouAirlines/ivoraige/blob/eecd6164/installer/src/main.rs#L303-L329)曾在没有选择时回落到 core。Windows 安装器现以签名介质、实际安装记录和用户选择为准。
 
 | 场景 | 打开组件列表时的选择 |
 | --- | --- |

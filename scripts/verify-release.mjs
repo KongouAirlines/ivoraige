@@ -47,7 +47,7 @@ async function verifyNpmArchive(root, info, archive) {
   for (const name of files.keys()) {
     if (isShellBuildArtifact(name)) throw new Error('Npm tarball contains a shell build artifact: ' + name)
   }
-  for (const required of ['package.json', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs',
+  for (const required of ['package.json', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs', 'src/web-launch.mjs',
     'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
     'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css', 'dist/web/release-info.json']) {
     if (!files.has(required)) throw new Error(`Npm tarball is missing ${required}`)
@@ -245,7 +245,7 @@ async function verifyArtifact(root, info, evidencePath) {
   if (!archived(archive, names, 'ivoraige.cmd').equals(Buffer.from(portableLauncher)))
     throw new Error('Release ZIP differs from the portable launcher: ivoraige.cmd')
   for (const file of [...launchers, ...hostSources, 'src/windows-native.mjs', 'src/data-directory.mjs',
-    'src/store-lock.mjs', 'src/http.mjs', 'src/records.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs', 'src/mcp.mjs']) {
+    'src/store-lock.mjs', 'src/http.mjs', 'src/records.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/launch.mjs', 'src/web-launch.mjs', 'src/mcp.mjs']) {
     const packaged = archived(archive, names, 'app/' + file)
     if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
   }

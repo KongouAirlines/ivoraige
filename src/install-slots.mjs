@@ -33,12 +33,13 @@ async function catalog(bundle, channel, online) {
   const key = createPublicKey(channel.publicKey)
   const url = new URL(channel.manifest)
   check(key.asymmetricKeyType === 'ed25519' && url.protocol === 'https:' && !url.username && !url.password)
-  const local = {}, remote = {}
+  const local = {}, remote = {}, declared = []
   const envelope = await optional(join(bundle, 'offline.json'))
   if (envelope) {
     for (const name of names) {
       let item
       try { item = verified(envelope, key, name, Date.now(), true) } catch { continue }
+      if (workbenches.includes(name)) declared.push(name)
       const stat = await lstat(join(bundle, item.file)).catch(() => null)
       if (stat?.isFile() && stat.size === item.bytes) local[name] = item
     }
@@ -54,7 +55,7 @@ async function catalog(bundle, channel, online) {
       }
     } catch { /* network unavailable, retain local choices */ }
   }
-  return { local, remote }
+  return { local, remote, declared }
 }
 
 // The candidate was just extracted from authenticated media. Seal the
@@ -69,7 +70,7 @@ async function releaseDigest(folder, spec) {
     (await read(join(app, 'package.json'))).version === spec.version)
   const files = await inventory(folder, { filesOnly: true })
   const required = [...essentials, 'ivoraige.cmd', 'app/tray/bridge.mjs', 'app/src/managed-install.mjs',
-    'app/src/launch.mjs', 'app/src/cli.mjs', 'app/dist/host/win32-x64/ivoraige.node']
+    'app/src/launch.mjs', 'app/src/web-launch.mjs', 'app/src/cli.mjs', 'app/dist/host/win32-x64/ivoraige.node']
   if (spec.variant !== 'core') required.push('app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css')
   if (spec.variant === 'desktop') required.push('app/dist/native/ivoraige-desktop.exe')
   if (spec.mineru) required.push('app/plugins/mineru/index.mjs', 'app/plugins/mineru/pdf_recovery.py')
@@ -167,7 +168,10 @@ export async function manageSetup(request, kit, cached) {
   if (action === 'status') return { installed }
   if (action === 'list') {
     const sources = await catalog(bundle, channel, request.online)
-    return { available: choices(sources), online: Boolean(Object.keys(sources.remote).length), installed }
+    // A damaged preloaded variant stays visible even if the online list
+    // happens to offer a smaller runnable combination.
+    const mediaVariant = ['desktop', 'web', 'core'].find(id => sources.declared.includes(id)) ?? null
+    return { available: choices(sources), mediaVariant, online: Boolean(Object.keys(sources.remote).length), installed }
   }
   check(['install', 'modify', 'rollback', 'uninstall'].includes(action))
   check(action === 'install' ? !installed && !existsSync(target) : installed)
@@ -248,6 +252,8 @@ export async function manageSetup(request, kit, cached) {
   const { variant, mineru: includeMineru, mcp } = request.selection
   const selected = planInstallation({ ...sources, variant, mineru: includeMineru, mcp })
   if (!selected) throw new Error('Selected components unavailable')
+  if (request.quote && (request.quote.version !== selected.version || request.quote.download !== selected.download))
+    throw new Error('Installation catalog changed. Refresh before applying.')
   if (installed && semver.lt(selected.version, installed.active.version)) throw new Error('Older release')
   const stage = await mkdtemp(join(parent, '.ivoraige-stage-'))
   const id = 'release-' + randomUUID()
