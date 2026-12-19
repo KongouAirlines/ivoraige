@@ -11,8 +11,9 @@ import { KernelError } from './errors.mjs'
 
 const usage = `ivoraige [--store FILE] [--url URL] [--pdf-config FILE] [--json] COMMAND [arguments] [options]
 Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
-  translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
+  text, translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
   settings, prompts, capabilities, components, call, web, serve, mcp, host, desktop, tray, help
+Translate text or UTF-8 stdin: ivoraige text "Hello" [--from en --to zh-CN] (saves text and tasks locally)
 Open a paired browser workbench: ivoraige web [--data-dir DIR | --store FILE]
 Run the host without opening a browser: ivoraige serve [--store FILE]
 Optional Windows x64 entries: desktop|tray --binary FILE [--data-dir DIR] (use --help for options)
@@ -41,10 +42,14 @@ function parse(argv) {
     'path', 'format', 'adapter', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
     'limit', 'origin', 'filter', 'view', 'text', 'base-revision', 'expected-accepted', 'mode',
     'units', 'retry-failed-from', 'retry-failed-tasks', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
-    'prompt', 'file-action', 'content-mode', 'registry-root', 'budget-ms', 'expected-generation', 'expected-diagnostic'])
+    'from', 'to', 'task', 'prompt', 'file-action', 'content-mode', 'registry-root', 'budget-ms', 'expected-generation', 'expected-diagnostic'])
   if (argv[0] === 'web') known.add('data-dir')
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
+    if (token === '--' && positional[0] === 'text') {
+      positional.push(...argv.slice(i + 1))
+      break
+    }
     if (!token.startsWith('--')) { positional.push(token); continue }
     const name = token.slice(2)
     if (!known.has(name)) throw new KernelError('INVALID_ARGUMENT', `Unknown option --${name}`)
@@ -220,7 +225,7 @@ async function observeEvents(app, stdout) {
 }
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr,
-  app: suppliedApp, signal, opener } = {}) {
+  app: suppliedApp, signal, opener, stdin = process.stdin } = {}) {
   let app = suppliedApp, server, observer, mcpStdio = false, stop
   const controller = new AbortController()
   const onSignal = () => { controller.abort(); stop?.() }
@@ -249,6 +254,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (o.wait && (command !== 'host' || positional[0] !== 'exit' || o['no-wait']))
       throw new KernelError('INVALID_ARGUMENT', '--wait is only supported by host exit')
     if (o.stdio && command !== 'mcp') throw new KernelError('INVALID_ARGUMENT', '--stdio is only supported by mcp')
+    if (command === 'text' && o.help) { stdout.write((await import('./cli-text.mjs')).textUsage); return 0 }
+    if (command !== 'text' && (o.from || o.to || o.task))
+      throw new KernelError('INVALID_ARGUMENT', '--from, --to and --task are only supported by text')
     if (command === 'help' || o.help) { stdout.write(usage); return 0 }
     if (o['data-dir'] && command !== 'web')
       throw new KernelError('INVALID_ARGUMENT', 'Use --store FILE for this command')
@@ -366,7 +374,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       })])
       return 0
     }
-    const [name, params, method, path] = route(command, positional, o)
+    const textCommand = command === 'text' ? await import('./cli-text.mjs') : null
+    const input = textCommand ? await textCommand.readText(positional, o, stdin, requestSignal) : null
+    const [name, params, method, path] = textCommand ? [] : route(command, positional, o)
     let remote = app?.reused === true
     if (o.url && o['pdf-config']) throw new KernelError('INVALID_ARGUMENT', '--pdf-config only applies to a local kernel')
     const startsComponent = command === 'components' && ['install', 'local'].includes(positional[0])
@@ -406,6 +416,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
           'Local call cannot own a background task; use its waiting CLI alias or a resident owner selected by --store')
     }
     const invoke = (operation, p) => app.cli.invoke(operation, clean(p), { signal: requestSignal })
+    if (textCommand) return await textCommand.printText(invoke, input, { stdout, stderr, signal: requestSignal, store: o.store })
     if (o['json-events'] && startsTask) {
       if (remote) throw new KernelError('PRECONDITION_FAILED', 'Attached CLI task events are unavailable; use task polling')
       observer = await observeEvents(app, stdout)
@@ -449,7 +460,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   } catch (error) {
     if (error.name === 'AbortError') error = new KernelError('UPSTREAM_FAILURE', 'Request canceled', { canceled: true })
     const mapped = errorEnvelope(error)
-    if (argv.includes('--json') && !mcpStdio) stdout.write(`${serialize(mapped.body)}\n`)
+    const flags = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv
+    if (flags.includes('--json') && !mcpStdio) stdout.write(`${serialize(mapped.body)}\n`)
     stderr.write(`${mapped.body.error.message}\n`)
     return error.details?.reason === 'request-cancelled' ? 5 : mapped.exitCode
   } finally {

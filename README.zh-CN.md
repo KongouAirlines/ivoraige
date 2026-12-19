@@ -69,6 +69,8 @@ Windows x64 源码构建需要 MSVC C++ x64 工具和 Windows SDK。构建产出
 
 配置、调试与贡献代码请看[开发指南](docs/plan/0.1.0/development-guide.md)。详细指南目前以中文为主。
 
+选好默认服务后，执行 `ivoraige text "The train is on time."` 或通过管道输入 UTF-8 文本。原文和任务保存在本机，标准输出只写完整译文。中断后用 `ivoraige text --task ID` 读取原任务结果，无需重新翻译。
+
 执行 `ivoraige web` 打开浏览器或重新配对，`ivoraige serve` 仅启动后台。两者可以使用同一 `--store FILE`。本地 npm 安装后用 `./node_modules/.bin/ivoraige web`。Windows 受管安装用 `ivoraige.cmd` 打开程序，命令行和 stdio 客户端使用固定的 `ivoraige-cli.exe`。
 
 启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。HTTP MCP 默认关闭，须显式使用 `serve --mcp-enabled`。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。单帧和分块回复都从业务处理完成起限时 30 秒。发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。

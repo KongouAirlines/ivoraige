@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+import { KernelError } from './errors.mjs'
+import { defaultServiceState, modelReference } from './translation-selection.mjs'
+
+// A thin client of the same operations used by the text editor. Import and
+// translation are separate admissions. A queued import is never resubmitted.
+async function completed(call, taskId, kind) {
+  for (;;) {
+    const { task } = await call('getTask', { taskId, waitSeconds: 5 })
+    if (task?.state === 'queued' || task?.state === 'running') continue
+    if (task?.state === 'succeeded') return task
+    const canceled = ['canceled', 'abandoned'].includes(task?.state)
+    throw new KernelError(task?.state === 'paused' ? 'CONFLICT' : 'UPSTREAM_FAILURE',
+      task?.error?.message || kind + ' ' + (task?.state ?? 'unavailable'), { taskId, canceled })
+  }
+}
+
+export async function directText(invoke, { text, source, target, signal, onTask, modelRef }) {
+  const call = async (operation, params = {}) => {
+    signal?.throwIfAborted()
+    return invoke(operation, params)
+  }
+  if (!source || !target) {
+    const { preference } = await call('getTranslationEntry')
+    source ??= preference.languages.source
+    target ??= preference.languages.target
+  }
+  if (source.toLowerCase() === target.toLowerCase())
+    throw new KernelError('INVALID_ARGUMENT', 'Choose different source and target languages.')
+  if (!modelRef) {
+    const { settings } = await call('getSettings')
+    const state = defaultServiceState(settings)
+    if (state !== 'selected') {
+      throw new KernelError('PRECONDITION_FAILED', state === 'unset'
+        ? 'No default translation service.' : 'The default translation service is unavailable.', { reason: 'service-required' })
+    }
+    modelRef = modelReference(settings.selected)
+    if (settings.credentials?.[modelRef.connectionId]?.configured === false)
+      throw new KernelError('PRECONDITION_FAILED', 'Missing service credential.', { reason: 'service-required' })
+  }
+  const imported = await call('importDocument', {
+    format: 'txt', contentBase64: Buffer.from(text).toString('base64'), language: source,
+    title: text.trim().split(/\r\n|\n|\r/, 1)[0].slice(0, 72), origin: 'cli',
+  })
+  onTask?.({ taskId: imported.taskId, kind: 'import' })
+  const document = imported.document ?? (await completed(call, imported.taskId, 'Import')).result?.document
+  if (!document?.id) throw new KernelError('PRECONDITION_FAILED', 'The import returned no document.')
+  const docId = document.id
+  const { taskId } = await call('translate', { docId, mode: 'direct', targetLang: target, modelRef })
+  return readDirectText(invoke, { taskId, signal, onTask })
+}
+
+export async function readDirectText(invoke, { taskId, signal, onTask }) {
+  const call = async (operation, params) => {
+    signal?.throwIfAborted()
+    return invoke(operation, params)
+  }
+  onTask?.({ taskId, kind: 'translate' })
+  const task = await completed(call, taskId, 'Translation')
+  const { docId, targetLang: target } = task
+  if (task.kind !== 'translate' || task.mode !== 'direct' || !docId || !target)
+    throw new KernelError('PRECONDITION_FAILED', 'Expected a direct translation task.')
+  onTask?.({ taskId, docId, target, kind: 'translate' })
+  const chunks = []
+  const seen = new Set()
+  let cursor, total
+  do {
+    const page = await call('listDirectTranslationUnits',
+      { docId, translationTaskId: taskId, ...(cursor ? { cursor } : {}) })
+    if (page.coverage?.failed > 0)
+      throw new KernelError('UPSTREAM_FAILURE', 'Translation incomplete. Some segments were kept after an error.',
+        { reason: 'partial-translation', failed: page.coverage.failed, taskId })
+    total ??= page.coverage?.total
+    if (!Array.isArray(page.items) || total !== page.coverage?.total || page.targetLang !== target ||
+        seen.has(page.nextCursor)) throw new KernelError('PRECONDITION_FAILED', 'Inconsistent translation page.')
+    for (const item of page.items) {
+      const value = item.readableText ?? item.text
+      if (typeof value !== 'string') throw new KernelError('PRECONDITION_FAILED', 'Translation text unavailable.')
+      chunks.push(value)
+    }
+    cursor = page.nextCursor
+    if (cursor) seen.add(cursor)
+  } while (cursor)
+  signal?.throwIfAborted()
+  const result = chunks.join('\n\n')
+  if (chunks.length !== total || !result.trim())
+    throw new KernelError('PRECONDITION_FAILED', 'The translation is incomplete.')
+  return { text: result, docId, taskId, target }
+}
