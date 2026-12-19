@@ -18,7 +18,7 @@ async function fixture(t) {
     async translate({ basis }) {
       calls.push(basis.sourceText)
       if (beforeResult) await beforeResult()
-      return { text: label + '：' + basis.sourceText, modelId: 'fixture', promptVersion: 'direct-v1' }
+      return { text: label === null ? basis.sourceText : label + '：' + basis.sourceText, modelId: 'fixture', promptVersion: 'direct-v1' }
     }
   }
   async function start() {
@@ -34,6 +34,21 @@ async function fixture(t) {
 
 const translation = (app, docId, taskId, paging = {}) =>
   app.operations.invoke('listDirectTranslationUnits', { docId, translationTaskId: taskId, ...paging })
+
+test('a successful request echo does not complete first translation, an actual result survives restart', async t => {
+  const f = await fixture(t)
+  const { document } = await f.app.records.importDocument({ format: 'txt', content: 'Open the window.' },
+    { language: 'en' })
+  assert.equal(f.app.records.hasDirectTranslation(), false)
+  for (const label of [null, '译文']) {
+    f.setLabel(label)
+    const { taskId } = await f.app.tasks.submit(document.id, { mode: 'direct', targetLang: 'zh-CN' })
+    assert.equal((await f.app.tasks.wait(taskId)).state, 'succeeded')
+    assert.equal(f.app.records.hasDirectTranslation(), !!label)
+  }
+  await f.restart()
+  assert.equal(f.app.records.hasDirectTranslation(), true)
+})
 
 test('whole-document direct translation reopens and exports a pinned run without changing manual acceptance', async t => {
   const f = await fixture(t)

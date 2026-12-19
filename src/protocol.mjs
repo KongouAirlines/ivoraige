@@ -1,5 +1,6 @@
 import { z } from '../dist/dsh.mjs'
 import { MAX_TRANSLATION_TIMEOUT_MS } from './request-timeout.mjs'
+import { firstRunChoices } from './first-run-choices.mjs'
 import { translationLanguages } from './translation-languages.mjs'
 import { KernelError } from './errors.mjs'
 
@@ -18,6 +19,11 @@ const translationEntryReference = modelReference.nullable()
 const translationEntryLanguage = z.enum(translationLanguages.map(([code]) => code))
 const translationEntryLanguages = shape({ source: translationEntryLanguage, target: translationEntryLanguage })
   .refine(({ source, target }) => source !== target, { path: ['target'], message: 'Source and target must be different' })
+const progressFields = Object.fromEntries(Object.entries(firstRunChoices).map(([key, choices]) => [key, z.enum(choices)]))
+const progressVersion = id.max(80)
+const windowId = z.string().uuid()
+const firstRunResult = shape({ progress: shape({ ...progressFields, revision: progressVersion,
+  busy: z.boolean(), translated: z.boolean().nullable() }) })
 export const parameters = {
   capabilities: shape({}),
   componentStatus: shape({}), componentCatalog: shape({}),
@@ -103,6 +109,12 @@ export const parameters = {
   getTask: shape({ taskId: id, waitSeconds: z.coerce.number().min(0).max(60).optional() }),
   pauseTask: shape({ taskId: id }), resumeTask: shape({ taskId: id }), cancelTask: shape({ taskId: id }),
   abandonTask: shape({ taskId: id }),
+  getFirstRun: shape({}),
+  updateFirstRun: z.union([
+    shape({ action: z.enum(['claim', 'renew', 'release']), windowId }),
+    shape({ action: z.literal('save'), revision: progressVersion, windowId: windowId.optional(),
+      changes: shape(progressFields).partial().refine(value => Object.keys(value).length > 0) }),
+  ]),
   getTranslationEntry: shape({}),
   getInterfaceLocale: shape({}),
   updateInterfaceLocale: shape({ preference: z.enum(['en', 'zh']).nullable() }),
@@ -198,6 +210,7 @@ export const results = {
   resumeTask: taskResult, cancelTask: taskResult, abandonTask: taskResult,
   getSettings: result({ settings: anyObject }), updateSettings: result({ settings: anyObject }),
   updatePreviewSettings: result({ settings: anyObject }),
+  getFirstRun: firstRunResult, updateFirstRun: firstRunResult,
   getTranslationEntry: translationEntryResult,
   getInterfaceLocale: result({ preference: z.string().min(1).nullable() }),
   updateInterfaceLocale: result({ preference: z.string().min(1).nullable() }),

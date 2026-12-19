@@ -809,6 +809,7 @@ test('direct runs keep rejected segments, page to them and retry only failures a
   assert.equal(retry.progress.total, 2)
   assert.deepEqual(retry.promptSelection, task.promptSelection)
   assert.equal((await read(retry.id)).coverage.failed, 1)
+  assert.equal(app.records.hasDirectTranslation(), false)
   let stdout = '', stderr = ''
   const code = await runCli(['--json', 'translate', docId, '--target-lang', params.targetLang,
     '--mode', 'direct', '--retry-failed-from', retry.id], { app,
@@ -824,6 +825,7 @@ test('direct runs keep rejected segments, page to them and retry only failures a
   assert.deepEqual(repaired.json.units.map(item => item.text),
     ['第一段。', '3.14', '标签', '中间段。', '更正的译文。', '最后一段。'])
   assert.equal((await read(last.id)).coverage.failed, 0)
+  assert.equal(app.records.hasDirectTranslation(), true)
   assert.equal((await read(task.id)).coverage.failed, 2)
   assert.deepEqual(app.records.resolveSnapshot(docId, original.snapshotId).units.map(row => row.text),
     original.json.units.map(row => row.text))

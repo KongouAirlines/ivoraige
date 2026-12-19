@@ -1,32 +1,6 @@
-import { defaultTranslationLanguages } from '../src/translation-languages.mjs'
-
-export function modelReference(item) {
-  const connectionId = item?.connectionId ?? item?.provider
-  return typeof connectionId === 'string' && connectionId && typeof item.model === 'string' && item.model
-    ? { connectionId, model: item.model } : null
-}
-
-export const serviceKey = item => {
-  const ref = modelReference(item)
-  return ref ? JSON.stringify([ref.connectionId, ref.model]) : ''
-}
-
-export const defaultTranslationEntry = { mode: 'remember', fixed: null, last: null, languages: defaultTranslationLanguages }
-
-export function translationServiceChoices(settings) {
-  return (settings?.savedModels ?? []).flatMap(item => {
-    const ref = modelReference(item)
-    if (!ref || !settings.routes?.[ref.connectionId]) return []
-    return [{ ...item, ...ref, key: serviceKey(ref) }]
-  })
-}
-
-export function initialTranslationModel(settings, preference, allowOverride) {
-  if (!allowOverride) return modelReference(settings?.selected)
-  const preferred = preference.mode === 'fixed' ? preference.fixed : preference.last ?? settings?.selected
-  const key = serviceKey(preferred)
-  return modelReference(translationServiceChoices(settings).find(item => item.key === key))
-}
+import { modelReference } from '../src/translation-selection.mjs'
+export { modelReference, serviceKey, defaultTranslationEntry, translationServiceChoices,
+  initialTranslationModel } from '../src/translation-selection.mjs'
 
 export function translationServiceLabel(settings, item) {
   const ref = modelReference(item)

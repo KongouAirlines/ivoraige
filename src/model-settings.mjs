@@ -11,6 +11,7 @@ import { SettingsPages } from './settings-pages.mjs'
 import { InterfaceLocale, LOCALE_NS } from './interface-locale.mjs'
 import { ComponentsSettings } from './component-settings.mjs'
 import { RuntimeSettings, RUNTIME_SETTINGS_NS } from './runtime-settings.mjs'
+import { FIRST_RUN_NS, FirstRun } from './first-run.mjs'
 import { TranslationEntrySettings, TRANSLATION_ENTRY_SETTINGS_NS } from './translation-entry-settings.mjs'
 import { DEFAULT_TRANSLATION_TIMEOUT_MS as DEFAULT_TIMEOUT_MS, isTranslationTimeout } from './request-timeout.mjs'
 import { Outputs } from './outputs.mjs'
@@ -690,6 +691,10 @@ export async function ensureProfile(directory) {
     componentPatch.push({ insert: [{ id: LOCALE_NS, name: 'cordis:interfaceLocale' }] })
     await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
   }
+  if (!componentPatch.some(step => step.insert?.some(item => item.id === FIRST_RUN_NS))) {
+    componentPatch.push({ insert: [{ id: FIRST_RUN_NS, name: 'cordis:firstRun' }] })
+    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
+  }
   if (!existsSync(configPath)) await writeFile(configPath, '[]\n')
   return { profileDir, configPath, patchPath: join(profileDir, 'cordis.patch.yml') }
 }
@@ -726,7 +731,7 @@ export async function bootProfile({ directory, storePath, prepared = false } = {
       credentials: LocalCredentialProvider, llm: LlmRuntime, piAi: LlmPiAi,
       editor: ConfigEditor, settings: SettingsForms, settingsPages: SettingsPages, modelSettings: ModelSettings,
       componentsSettings: ComponentsSettings, runtimeSettings: RuntimeSettings, translationEntrySettings: TranslationEntrySettings,
-      interfaceLocale: InterfaceLocale,
+      interfaceLocale: InterfaceLocale, firstRun: FirstRun,
     })
     // User-selected source packages in the DSH profile may inject the source
     // catalog. Provide it before AppBoot audits the profile entry tree.

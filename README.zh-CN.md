@@ -126,6 +126,8 @@ macOS 桌面源码预览中，按 **⌘Q** 可选择停止后台并退出，或�
 
 扫描件 OCR、双语 PDF、EPUB、Zotero 集成和通用文件处理工具仍属未来工作。在线模型会接收待译文本，并可能向你的供应商账户计费；本地工作台并不意味着翻译完全离线或免费。详细范围见[能力与限制](docs/plan/0.1.0/capabilities.md)。
 
+启用设置的宿主按数据目录提供[首次使用进度](docs/plan/0.1.0/settings-guide.md#首次使用进度)。各入口分别记录步骤，直接翻译成功后，重启或切换入口都能识别首译成果。
+
 ### 适配器可用性与可读输出
 
 缺件来源仅根据声明格式和兼容输入类型分类，不执行 matcher。导出发现与受理共用来源视图相容性检查：所选输出的 `requiredViews` 需要文档绑定的来源适配器、兼容的实现/schema 版本及声明的投影方法。缺件返回 `COMPONENT_MISSING`，版本或投影不相容返回 `PRECONDITION_FAILED`，均在创建快照或任务之前拒绝。全局格式描述已安装能力，文档 `availableOutputs` 和状态摘要按该文档冻结来源筛选；当服务齐备且至少一种输出在支持的内容模式下可用时，`exportDocument` 才报告可用。`requiredViews: []` 的输出仍可在无 Parse 时使用。受理成功后才撤销组件仍可能导致执行失败，失败任务保留冻结快照供恢复后重试。公开输入格式列表统一将 `markdown` 规范化为 `md`。JSON/Markdown 可读导出要求来源显式提供 `readableText` 投影；TXT 和 Markdown 声明原样投影，不请求来源视图的二进制输出仍独立可用。输出枚举与选择共用可用性规则，并可传入内容模式：disabled/failed 输出不可用，unavailable 输出仅可通过 `canRunUnavailable` 明确允许特定模式。显式输出版本必须是非空字符串，省略版本仍兼容为 `unversioned`。
