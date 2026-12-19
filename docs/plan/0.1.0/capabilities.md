@@ -19,6 +19,10 @@
 | 逐单位翻译提示词 | 本地模板、按模型连接与功能绑定、文档及单次覆盖、修订追溯 | 仅 CLI／共享 operation 管理；无工作台编辑页、项目设置或其他模型功能；首次保存会将记录存储单元升至版本 3；见[提示词库](prompt-library-guide.md) |
 | 平台支持 | Node.js 26.13.0 内核在 Linux、macOS、Windows 运行三平台 CI（Node 24 保留运行时兼容）；旧 `v0.1.0-dev.0` Windows x64 便携包与 PDF 组件曾在 Windows Sandbox 实测 | 新版 `0.1.0` Windows 包尚未构建或验收；Linux/macOS 独立 PDF 包、完整桌面安装器仍未交付 |
 
+## 0.1.x 分支验证
+
+可通过设置接口显式选择 [Index-Translate 免密连接](settings-guide.md#index-translate)。[模拟验证](../0.1.x/evidence/first-run-0.1.x.md#02-index-translate)覆盖直接翻译、重试和导出。未实测在线服务、调用配额或翻译质量。
+
 ## 尚未交付的规划范围
 
 W02 项目基础已有[分支实现](../0.1.x/project-foundation-guide.md)：持久项目、项目内异步导入、任务归属及恢复，项目页和文本工作台可显式加入未归属的已有文档及译稿。Windows 真实 Host/HTTP、状态刷新及浏览器验证见[实施证据](../0.1.x/evidence/project-foundation-0.1.x.md)；不将该分支证据计为完整工作流交付。完整模板/实例模型与独立普通翻译页（U01）未交付。

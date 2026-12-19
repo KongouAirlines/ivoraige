@@ -1,8 +1,8 @@
 # Index-Translate 官方 API 接入
 
 - ID: index-translate-provider
-- 状态: 已安排
-- 实施分支／PR: [设计 PR #140](https://github.com/KongouAirlines/ivoraige/pull/140)（codex/0.1.x-first-run，跟踪 [#139](https://github.com/KongouAirlines/ivoraige/issues/139)）；代码接入待实施
+- 状态: 处理中
+- 实施分支／PR: [设计 PR #140](https://github.com/KongouAirlines/ivoraige/pull/140)（codex/0.1.x-first-run，跟踪 [#139](https://github.com/KongouAirlines/ivoraige/issues/139)）、[实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-02-index-translate)（codex/0.1.x-first-run-02-index-translate）
 - 类型: 后续功能
 - 发现依据: 2026-10-13 用户指定 bilibili/Index-Translate；已阅读官方 README 与 inference/llm/call_api.py，未调用模型
 - 目标分支: main
@@ -13,7 +13,7 @@
 
 ## 处理条件与范围
 
-本轮为文档整理，不加入业务代码。实施前重新核对官方接口、限流和使用条件，检查现有 DSH OpenAI-compatible 路由对免密、请求头、思考开关及返回 usage 的兼容性。优先提供商预设；存在实际契约缺口时用独立适配，不在翻译核心、CLI 或 WebUI 写模型特判。官方脚本是参考，不是引入额外 Python 运行环境的理由。
+实施时重新核对官方接口、限流和使用条件，检查现有 DSH OpenAI-compatible 路由对免密、请求头、思考开关及返回 usage 的兼容性。优先提供商预设；存在实际契约缺口时用独立适配，不在翻译核心、CLI 或 WebUI 写模型特判。官方脚本是参考，不是引入额外 Python 运行环境的理由。
 
 ## 验收条件
 
@@ -27,3 +27,5 @@
 
 - 2026-10-13：完成官方脚本静态核对，未发起翻译请求。后续以独立代码 PR 实施。
 - 2026-12-17：纳入 [0.1.x 首次启动](../0.1.x/first-run.md)的服务选择步骤。[工作台、原生基础设置、CLI 和 MCP](../0.1.x/first-run-entries.md)均可在用户明确同意后设为默认，也可跳过。现有选择不被覆盖，保存和填入示例均不发起翻译。接口兼容性与实际生成仍待验证。
+
+- 2026-12-19 在[实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-02-index-translate)通过设置操作和 DSH 流接入公开预设。已核对[官方示例](https://github.com/bilibili/Index-Translate/blob/6fcf0b8ade49d7e14e996160b6bd61ff99e1bf8a/inference/llm/call_api.py)，完成[模拟回归](../0.1.x/evidence/first-run-0.1.x.md#02-index-translate)。在线验证、各入口实际联验和合入 main 仍待完成。

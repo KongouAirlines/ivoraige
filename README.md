@@ -112,6 +112,8 @@ For PDF workflows, prepare the optional Windows development environment using th
 
 ## What works today
 
+The 0.1.x preview includes an optional [Index-Translate preset](docs/plan/0.1.0/settings-guide.md#index-translate). Selecting it saves a keyless connection locally. Translation sends text to bilibili. The integration was tested with simulated responses.
+
 **First formal source version: `0.1.0`.** Features and the interface are still evolving.
 
 | Area | Available scope |

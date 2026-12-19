@@ -24,6 +24,8 @@ const terminal = new Set(['succeeded', 'failed', 'canceled', 'abandoned'])
 const active = new Set(['queued', 'running'])
 function safeMessage(error, kind = 'translate') {
   if (kind === 'translate' && error instanceof KernelError && error.code === 'UPSTREAM_FAILURE' &&
+      error.details?.reason === 'rate-limited') return 'Translation service rate limit reached. Retry later.'
+  if (kind === 'translate' && error instanceof KernelError && error.code === 'UPSTREAM_FAILURE' &&
       error.details?.diagnostic === 'request-envelope') {
     return 'Model returned request fields instead of a translation; check the model before retrying'
   }
