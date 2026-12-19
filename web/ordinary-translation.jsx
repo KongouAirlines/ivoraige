@@ -105,10 +105,12 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   const [entryPreviewPaused, setEntryPreviewPaused] = useState(false)
   // Only a new, empty editor may receive a sample. Restoring a draft has
   // priority and preview consent for free typing never covers a sample.
-  const [sample, setSample] = useState(() => !saved && !!trySample)
+  const resumeExample = saved?.example === true && !saved.docId && !!saved.requestId &&
+    Object.hasOwn(setupSamples, saved.sourceLang)
+  const [sample, setSample] = useState(() => resumeExample || (!saved && !!trySample))
   const [freshText, setFreshText] = useState(!saved && !sample)
   const [session, setSession] = useState(saved)
-  const [source, setSource] = useState('')
+  const [source, setSource] = useState(() => resumeExample ? setupSamples[saved.sourceLang] : '')
   const [sourceLang, setSourceLang] = useState(saved?.sourceLang ?? defaultTranslationLanguages.source)
   const [targetLang, setTargetLang] = useState(saved?.targetLang ?? defaultTranslationLanguages.target)
   const [languageReady, setLanguageReady] = useState(Boolean(saved))
@@ -287,8 +289,8 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     return () => { alive.current = false; rewriteRequest.current?.abort() }
   }, [])
 
-  const untouchedSample = sample && !session && source === setupSamples[sourceLang]
-  const hasUnsavedText = Boolean(dirty || manual || (!untouchedSample && source.trim() && (!session || differs)))
+  const untouchedSample = sample && !session?.docId && source === setupSamples[sourceLang]
+  const hasUnsavedText = Boolean(dirty || manual || (!untouchedSample && source.trim() && (!session?.docId || differs)))
   useLayoutEffect(() => {
     onWorkspaceDirtyChange?.(hasUnsavedText)
     return () => onWorkspaceDirtyChange?.(false)
@@ -431,7 +433,9 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
         if (stopped) return
         if (session.requestId && error.code === 'NOT_FOUND') {
           setMissingRequest(taskId)
-          setPollError(t('No matching task yet. Check again or confirm before resubmitting.'))
+          setPollError(!session.docId && !source.trim()
+            ? t('No matching import yet. Check again or re-enter your source text.')
+            : t('No matching task yet. Check again or confirm before resubmitting.'))
         } else setPollError(errorText(error))
       }
     }
@@ -509,7 +513,8 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
       return api(path, { method: 'POST', body, timeout })
     const requestId = canRetryRequest && previous?.docId === (session.docId || undefined)
       ? session.requestId : crypto.randomUUID()
-    const receipt = { ...(previous ?? { docId: '', sourceLang, targetLang }),
+    const receipt = { ...(previous ?? { docId: '', sourceLang, targetLang,
+      ...(untouchedSample ? { example: true } : {}) }),
       taskId: ordinaryTaskId(requestId, previous?.docId), requestId }
     cacheSession(receipt)
     try {
@@ -655,7 +660,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   function guardProjectLink(event) {
     if (dirty && !globalThis.confirm(t('Manual translation edits stay in this page. You can download them first. Leave anyway?'))) event.preventDefault()
   }
-  const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun &&
+  const canTranslate = canImport && !pending && has('translate') && !(settings.value && !destination) && !invalidRun &&
     (canDirect || !dirty) && !(direct && directId && !differs && (directData.error || directData.loading))
   function chooseService(key) {
     const next = runChoices.find(item => item.key === key)

@@ -607,3 +607,67 @@ test('losing the direct result page leaves only the read retry available for tha
   await until(() => read(a, '#ordinary-result')?.value === '译 ' + setupSamples.en)
   assert.equal(engine.requests.length, 1)
 })
+
+for (const example of [true, false]) {
+  test('unsubmitted import after reload ' + (example ? 'restores the built-in example' : 'requests the original without storing it'), async t => {
+    const { f, engine } = await withService(t)
+    const key = 'ivoraige.u01.' + f.app.dataDomainRef
+    const text = example ? setupSamples.en : 'Only I should re-enter this sentence.'
+    const a = mount(f, { beforeFetch(path) {
+      if (path === '/api/documents/import') throw new Error('not sent')
+    } })
+    await home(a)
+    await click(a, '[data-check=translation] button')
+    await until(() => read(a, '#ordinary-source')?.value === setupSamples.en)
+    if (!example) await type(a, '#ordinary-source', text)
+    await click(a, '.ordinary-submit button')
+    await find(a, '.ordinary-translation [role=alert]')
+    const saved = a.window.sessionStorage.getItem(key)
+    assert.ok(saved && !saved.includes(text) && !saved.includes('contentBase64'))
+    const route = a.window.location.hash
+    a.close()
+    const b = f.mount(route, { beforeMount(window) { layout(window); window.sessionStorage.setItem(key, saved) } })
+    const warning = await find(b, '.ordinary-translation [role=alert]')
+    const input = await find(b, '#ordinary-source')
+    assert.equal(input.value, example ? text : '')
+    if (!example) {
+      assert.match(warning.textContent, /重新输入/)
+      assert.ok(read(b, '.ordinary-submit button').disabled)
+      await type(b, '#ordinary-source', text)
+    }
+    await find(b, '.ordinary-submit button:enabled')
+    assert.equal(f.imports.length, 1)
+    assert.deepEqual(f.app.records.listTasks(), [])
+    assert.deepEqual(engine.requests, [])
+    await click(b, '.ordinary-submit button')
+    await until(() => read(b, '#ordinary-result')?.value === '译 ' + text)
+    assert.equal(f.imports.length, 2)
+    assert.equal(f.imports[0].requestId, f.imports[1].requestId)
+    assert.equal(f.app.records.listDocuments().length, 1)
+    assert.equal(engine.requests.length, 1)
+  })
+}
+
+test('a paused first translation resumes the original task without offering another submission', async t => {
+  const { f, engine } = await withService(t)
+  let schedule, paused
+  const a = mount(f, { async beforeFetch(path) {
+    if (path.endsWith('/translate')) schedule = t.mock.method(f.app.tasks, 'schedule', () => {})
+    if (!paused && schedule && path.startsWith('/api/tasks/')) {
+      paused = await f.app.tasks.pause(path.split('/').at(-1))
+      schedule.mock.restore()
+    }
+  } })
+  await home(a)
+  await click(a, '[data-check=translation] button')
+  await click(a, '.ordinary-submit button')
+  await find(a, '.ordinary-task button:enabled')
+  assert.equal(paused.state, 'paused')
+  assert.equal(engine.requests.length, 0)
+  assert.ok(read(a, '.ordinary-submit button').disabled)
+  await click(a, '.ordinary-task button')
+  await until(() => read(a, '#ordinary-result')?.value === '译 ' + setupSamples.en)
+  assert.equal(f.app.records.getTask(paused.id).state, 'succeeded')
+  assert.equal(engine.requests.length, 1)
+  assert.equal(f.writes.filter(url => url.endsWith('/translate')).length, 1)
+})
