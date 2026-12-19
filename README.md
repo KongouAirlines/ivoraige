@@ -24,6 +24,8 @@ The goal is a shared foundation for people and AI: choose the capabilities you n
 
 Choose **Settings → General → Interface language** to follow your system or select English or Simplified Chinese. The home screen, document library, project import and text translation use this preference. The workbench and its separate settings window share it. Switching languages keeps your draft. If you leave the editor immediately, the discard prompt uses the language now on screen. Document languages are selected in the translation editor. On macOS, English passages use Georgia and Chinese passages use Songti SC. The workbench includes Inter for interface text and IBM Plex Mono for segment numbers.
 
+On your first visit to Home, choose your interface language and usual translation direction. If the host offers tray preferences, you can also set startup and window behavior. Skip setup at any time and resume from Home. Opening a project, a task or a separate settings window goes directly there.
+
 The home globe highlights your translation direction. Drag it or use the arrow keys to rotate, then click a greeting or press Enter to bring it forward. Exploring the globe leaves your preferences unchanged. Choose **Settings → Appearance → Home language globe** for animated, static or off. Reduced motion turns off automatic rotation.
 
 When adding an OpenAI model under **Services**, the catalog offers GPT-6.2 Sol and Astra and GPT-6.1 Sol and Terra. New OpenAI presets suggest GPT-6.2 Sol. Select a model to see its inherited capacity and available reasoning levels.

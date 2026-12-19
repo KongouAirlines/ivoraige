@@ -1,7 +1,7 @@
 import { ownerFetch, checkStreamGeneration } from './host-session.mjs'
 import { createStateSync } from '../src/state-sync.mjs'
 
-export const api = async (path, { method = 'GET', body, file, timeout = 20000 } = {}) => {
+export const api = async (path, { method = 'GET', body, file, timeout = 20000, keepalive = false } = {}) => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
   try {
@@ -10,7 +10,7 @@ export const api = async (path, { method = 'GET', body, file, timeout = 20000 } 
       headers: file ? { 'Content-Type': 'application/octet-stream', 'X-Ivoraige-Import': encodeURIComponent(JSON.stringify(body)) } :
         body ? { 'Content-Type': 'application/json' } : {},
       body: file ?? (body ? JSON.stringify(body) : undefined),
-      signal: controller.signal,
+      signal: controller.signal, ...(keepalive ? { keepalive } : {}),
       cache: 'no-store',
     })
     const data = await response.json()

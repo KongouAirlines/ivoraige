@@ -21,7 +21,12 @@ export class FirstRun extends Service {
   }
 
   active() {
-    return this.lease?.expires > Date.now() ? this.lease.windowId : null
+    if (!this.lease || this.lease.expires <= Date.now()) return null
+    const { subscriptionId, windowId } = this.lease
+    // A closing browser cannot always retry a stale CSRF write. A paired
+    // window's state stream is a second, independent sign of liveness.
+    if (subscriptionId && !this.ctx.get('ivoraige.events')?.hasOwnerSession(subscriptionId)) return null
+    return windowId
   }
 
   version() {
@@ -44,7 +49,7 @@ export class FirstRun extends Service {
     return pending
   }
 
-  async apply({ action, windowId, revision, changes }) {
+  async apply({ action, windowId, subscriptionId, revision, changes }) {
     const active = this.active()
     if (action === 'release') {
       if (this.lease?.windowId === windowId) this.lease = null
@@ -56,7 +61,10 @@ export class FirstRun extends Service {
       throw new KernelError('CONFLICT', 'Reopen the introduction from the active window', { reason: 'window' })
     }
     if (action === 'claim' || action === 'renew') {
-      this.lease = { windowId, expires: Date.now() + leaseMs }
+      if (subscriptionId && !this.ctx.get('ivoraige.events')?.hasOwnerSession(subscriptionId))
+        throw new KernelError('CONFLICT', 'Reconnect the workbench before continuing', { reason: 'window' })
+      this.lease = { windowId, expires: Date.now() + leaseMs,
+        subscriptionId: subscriptionId ?? (owns ? this.lease.subscriptionId : undefined) }
       return this.get()
     }
     const version = this.version()
