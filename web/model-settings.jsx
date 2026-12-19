@@ -13,7 +13,7 @@ const subsetLabel = impact => impact.tasks.length < impact.taskCount ? '（最�
 const withDestinationConfirmation = (body, impact) =>
   impact.destination?.requiresConfirmation ? { ...body, allowCredentialDestinationChange: true } : body
 
-export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
+export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorBox, onGuardChange,
   available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard, refreshCapabilities, fullWorkspace = false }) {
   const { t } = useLocale()
   const [settings, setSettings] = useState(null)
@@ -178,7 +178,8 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
       const next = modelForm(result.settings, saved.provider, saved.model)
       setForm(next); setBaseline(next); setDraftRevisions(result.settings.revisions); setReloadNeeded(false)
       setMessage(select ? '模型已保存，并设为当前翻译模型。' : '模型已保存；当前翻译模型保持原选择。')
-      const target = view.connection ? CONNECTIONS_PATH : savedModelPathAfterSave(view, saved)
+      const target = touring && !secret ? LIST_PATH : view.connection ? CONNECTIONS_PATH : savedModelPathAfterSave(view, saved)
+      if (touring) refreshCapabilities?.()
       if (target) {
         successNavigation.current = JSON.stringify(modelSettingsView(target))
         onPagePathChange?.(target)
@@ -373,6 +374,8 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
   const retryRead = () => { setLoadError(''); setReadTick(value => value + 1) }
 
   return <div className="model-settings">
+    {touring && pagePath !== '/services' && <Button variant="text-link" disabled={!!busy || confirming}
+      onClick={() => go(LIST_PATH)}>{t('Return to tour')}</Button>}
     {!available && <div className="notice error" role="alert">模型设置组件已卸载，当前不可保存。非秘密输入保留供核对。</div>}
     <ErrorBox message={error || data.error} onRetry={!error && data.error && available ? retryRead : undefined}/>
     {reloadNeeded && <Button variant="secondary" disabled={!available || !!busy || confirming} onClick={reload}>重新读取设置</Button>}
@@ -418,6 +421,7 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
     {message && secret && <p className="hint">API Key 尚未保存，请在凭据分类中点击“保存凭据”。</p>}
     {!data.value ? <div className="skeleton">{!available ? '模型设置组件已卸载，无法读取设置。'
       : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : !editing ? <>
+      {view.kind === 'list' && serviceOffer}
       <nav className="tabs" aria-label="模型与连接">
         {[['list', '模型', LIST_PATH], ['connections', '提供商连接', CONNECTIONS_PATH]].map(([kind, label, target]) =>
           <button key={kind} type="button" data-ui="navigation" aria-pressed={view.kind === kind}
@@ -446,10 +450,14 @@ export function Settings({ api, useRemote, Button, ErrorBox, onGuardChange,
           </div>
         })}
       </> : <>
-      <div className="settings-heading"><h2>已保存的模型</h2><p>当前翻译模型：{selected ? `${connectionName(selected.provider)} / ${selected.model}` : '尚未选择'}</p></div>
-      <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>添加模型</Button>
-        {selected && <Button variant="quiet" disabled={!available || !!busy || confirming || reloadNeeded}
-          onClick={clearSelection}>清除当前翻译模型</Button>}</div>
+      <div data-tour-target="models">
+        <div className="settings-heading" data-tour-compact=""><h2>{t('Saved models')}</h2>
+          <p>{t('Translation model: {model}', { model: selected ?
+            `${connectionName(selected.provider)} / ${selected.model}` : t('Not selected') })}</p></div>
+        <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>{t('Add model')}</Button>
+          {selected && !touring && <Button variant="quiet" disabled={!available || !!busy || confirming || reloadNeeded}
+            onClick={clearSelection}>清除当前翻译模型</Button>}</div>
+      </div>
       {(data.value.savedModels ?? []).map(item => {
         const active = selected?.provider === item.provider && selected?.model === item.model
         const credential = data.value.credentials?.[item.provider]

@@ -11,7 +11,7 @@ export function Brand() {
 
 export function WorkspaceNav({ pages, path, active }) {
   const { t } = useLocale()
-  return <nav className="workspace-nav" aria-label={t('Main navigation')}>
+  return <nav className="workspace-nav" data-tour-target="sidebar" aria-label={t('Main navigation')}>
     {pages.map(([href, label, icon]) => {
       const current = href === '/' ? path === href : path === href || path.startsWith(href + '/') || path.startsWith(href + '?')
       return <a key={href} data-ui="navigation" href={`#${href}`} title={label} aria-label={label}

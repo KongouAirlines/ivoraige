@@ -1,12 +1,13 @@
 import React from 'react'
+import { useLocale } from './interface-locale.jsx'
 import { PdfSettings } from './pdf-settings.jsx'
 import './plugin-catalog.css'
 
 const detailViews = new Map([['babeldoc', PdfSettings]])
 const readyLabels = new Map([
-  ['ready', '已就绪'],
-  ['configured', '已配置，尚未验证'],
-  ['unavailable', '不可用'],
+  ['ready', 'Ready'],
+  ['configured', 'Configured, not verified'],
+  ['unavailable', 'Unavailable'],
 ])
 const categoryLabels = new Map([['pdf', 'PDF']])
 const pluginLink = id => '#/plugins/' + encodeURIComponent(id)
@@ -18,16 +19,22 @@ function pluginId(path) {
 }
 
 function PluginState({ plugin }) {
-  const label = (value, yes, no) => value === true ? yes : value === false ? no : '未知'
+  const { t } = useLocale()
+  const label = (value, yes, no) => t(value === true ? yes : value === false ? no : 'Unknown')
   return <dl className="plugin-state">
-    <div><dt>安装</dt><dd>{label(plugin.installed, '已安装', '未安装')}</dd></div>
-    <div><dt>启用</dt><dd>{label(plugin.enabled, '已启用', '未启用')}</dd></div>
-    <div><dt>运行</dt><dd>{readyLabels.get(plugin.readiness) ?? '未知'}</dd></div>
+    <div><dt>{t('Installation')}</dt><dd>{label(plugin.installed, 'Installed', 'Not installed')}</dd></div>
+    <div><dt>{t('Activation')}</dt><dd>{label(plugin.enabled, 'Enabled', 'Disabled')}</dd></div>
+    <div><dt>{t('Readiness')}</dt><dd>{t(readyLabels.get(plugin.readiness) ?? 'Unknown')}</dd></div>
   </dl>
 }
 
 export function PluginCatalog({ capabilities, path = '/plugins', api, Button, ErrorBox, refreshCapabilities,
   refreshKey, onGuardChange, confirmation, answerConfirmation }) {
+  const { t } = useLocale()
+  const descriptions = {
+    babeldoc: t('Parse PDFs and preserve their layout in translation.'),
+    mineru: t('Extract document structure, tables, images and formulas.'),
+  }
   const plugins = Array.isArray(capabilities?.plugins) ? capabilities.plugins : []
   const selected = pluginId(path)
   const plugin = selected === null ? null : plugins.find(item => item.id === selected)
@@ -63,11 +70,11 @@ export function PluginCatalog({ capabilities, path = '/plugins', api, Button, Er
     </div>
     {!readable ? <p role="status">{capabilities ? '此宿主版本没有提供插件目录。' : '正在读取插件…'}</p>
       : !plugins.length ? <p role="status">此宿主没有可显示的插件。</p>
-      : <ul className="plugin-catalog-list" aria-label="插件列表">{plugins.map(item =>
-        <li className="settings-card" key={item.id}>
-          <h3><a data-ui="text-link" href={pluginLink(item.id)}>{item.label}</a></h3>
+      : <ul className="plugin-catalog-list" aria-label={t('Plugin list')}>{plugins.map((item, index) =>
+        <li className="settings-card" key={item.id} data-tour-target={index === 0 ? 'plugins' : undefined}>
+          <h3 data-tour-compact=""><a data-ui="text-link" href={pluginLink(item.id)}>{item.label}</a></h3>
           <small>{categoryLabels.get(item.category) ?? item.category}</small>
-          <p>{item.description}</p><PluginState plugin={item}/>
+          <p>{descriptions[item.id] ?? item.description}</p><PluginState plugin={item}/>
         </li>)}</ul>}
   </main>
 }

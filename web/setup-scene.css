@@ -8,8 +8,6 @@
 .setup-loading button { animation: setup-wait .22s 1.2s both; }
 @keyframes setup-wait { from { visibility: hidden; opacity: 0; } to { visibility: visible; opacity: 1; } }
 .setup-scene { display: contents; }
-.setup-link { display: grid; justify-items: start; gap: 6px; }
-.setup-link small { color: var(--muted); }
 .globe-position { width: 100%; transform-origin: top left; }
 .setup-scene[data-step] { --globe-ground: var(--intro-ground); }
 .setup-scene[data-step] :is(.welcome-globe, .setup-chapter, .setup-tools) { z-index: 3; }

@@ -15,13 +15,14 @@ export function InterfaceSelect({ disabled, label }) {
   </Select>
 }
 
-export function GeneralSettings({ available, api, useRemote, ErrorBox, beginSettingsWrite }) {
+export function GeneralSettings({ introduction, available, api, useRemote, ErrorBox, beginSettingsWrite }) {
   const { t, loaded, saving, error, retry } = useLocale()
   return <div className="settings-preference-page">
     <SettingRow label={t('Interface language')}>
       <InterfaceSelect disabled={!available || !loaded || saving} />
     </SettingRow>
     {error && <ErrorBox message={t('Could not load or save the interface language.')} onRetry={retry} />}
+    {introduction}
     {available && <DesktopPreferences {...{ api, useRemote, ErrorBox, beginSettingsWrite }} />}
   </div>
 }

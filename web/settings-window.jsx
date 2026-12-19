@@ -10,7 +10,7 @@ import './settings-window.css'
 export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, close, onGuardChange, refreshKey,
   confirmDiscard, confirmation, answerConfirmation,
   capabilities, refreshCapabilities, api, useRemote, Button, ErrorBox, appearance,
-  standalone = false, resourceLinks = [], entries, translation }) {
+  introduction, serviceOffer, touring, standalone = false, resourceLinks = [], entries, translation }) {
   const { t, label: localizedLabel } = useLocale()
   const pages = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
   const dialog = useRef(null)
@@ -117,7 +117,8 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
           <p className="hint">{t('This host does not provide text translation defaults.')}</p>}
       </div> : shownEntries ? <div className="settings-preference-page">{entries}</div>
         : shownAppearance ? <div className="settings-preference-page">{appearance}</div>
-        : Page ? <Page key={page.id} beginSettingsWrite={beginSettingsWrite} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
+        : Page ? <Page key={page.id} introduction={page.id === 'general' ? introduction : undefined}
+        serviceOffer={servicePage ? serviceOffer : undefined} touring={servicePage && touring} beginSettingsWrite={beginSettingsWrite} api={api} useRemote={useRemote} Button={Button} ErrorBox={ErrorBox}
         available={!!active} onGuardChange={onGuardChange} refreshKey={refreshKey} confirmDiscard={confirmDiscard}
         pagePath={path} onPagePathChange={next => navigate(
           managerEntry ? next.replace(/^\/settings\/models(?=\?|$)/, servicePage ? '/services' : '/models') : next,
