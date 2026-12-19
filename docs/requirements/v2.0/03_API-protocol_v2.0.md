@@ -403,6 +403,10 @@ Records 域的 prompt 字段写入前先将 DSH unit 版本从 1／2 提升到 3
 
 ## 5. CLI 输出协议
 
+`ivoraige text [TEXT] [--from LANG] [--to LANG]` 接受一个参数或 UTF-8 标准输入，按 TXT JSON 上传限额校验。省略的方向取自 `getTranslationEntry`，服务使用 `getSettings` 返回的正式选择。按 `importDocument`、`translate(mode=direct)` 的受理结果等待 `getTask`，通过 `listDirectTranslationUnits` 逐页读取。沿用既有任务和存储协议。`ivoraige text --task ID` 只等待和读取原任务，不接受文本或语言覆盖，无需默认服务。
+
+`text` 的成功输出是 UTF-8 译文，段落间两个 LF，末尾一个 LF。仅在全部分页读取完成且 `coverage.failed` 为 0 时写入。失败、用法和恢复提示写标准错误，中断等待返回 5，部分翻译失败返回 4。不支持 `--no-wait`、`--json-events` 或 JSON 成功输出。其他命令原有输出不变。
+
 0.1.x 新增 `ivoraige web [--data-dir DIR | --store FILE]`。选择当前数据域，启动或复用常驻宿主，通过一次性配对页打开浏览器。与 `serve` 一样，标准输出只有不含凭据的本机地址。浏览器无法启动时将重试提示写入标准错误，后台仍可用，附加命令返回 4。新启动的宿主留在前台直到停止。命令行不带命令仍显示帮助，`serve` 不打开浏览器。Windows 受管安装的稳定入口 `ivoraige-cli.exe` 保留参数、工作目录、标准流和退出码，图形入口 `ivoraige.cmd` 继续转发到启动器。
 
 

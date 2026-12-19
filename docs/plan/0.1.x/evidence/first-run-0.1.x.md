@@ -37,10 +37,22 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 Windows x64 运行 `npm run check:ui` 通过 41 项。下列入口回归通过 78 项，Windows 跳过一项依赖清空 PATH 的非 Windows 测试。另有注入打开失败的跨平台用例。
 
 ```sh
-node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/install-plan.test.mjs test/release-docs.test.mjs test/shell-updates.test.mjs test/shell-domain.test.mjs test/runtime.test.mjs test/host-entry-race.test.mjs test/windows-release-tooling.test.mjs test/host-observation.test.mjs test/launch.test.mjs test/launch-pairing.test.mjs test/host-entry-binding.test.mjs test/cli.test.mjs test/host-session.test.mjs test/host-shell-session.test.mjs
+node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/install-plan.test.mjs test/release-docs.test.mjs test/shell-updates.test.mjs test/shell-domain.test.mjs test/runtime.test.mjs test/host-entry-race.test.mjs test/windows-release-tooling.test.mjs test/host-observation.test.mjs test/launch.test.mjs test/launch-pairing.test.mjs test/host-entry-binding.test.mjs test/host-session.test.mjs test/host-shell-session.test.mjs
 ```
 
 - Rust 1.100.1、Slint 1.19.1，用[构建步骤](../../../../installer/README.md)生成本地签名桌面介质。带 `IVORAIGE_TEST_KIT` 运行 `cargo test --locked --release --manifest-path installer/Cargo.toml -- --include-ignored --nocapture`，3 项通过。内存窗口覆盖桌面、仅 Web、仅托盘、纯在线、缺件、迟到结果、改选和维护。真实桌面介质初选桌面，未选 MinerU 或 MCP。维护读不到原包时保留已装项并禁止应用。
 - `node test/native/setup-kit.mjs <kit> --headless` 使用中文路径、只含 System32 的 PATH 和临时数据。仅托盘无 Web、桌面和 MinerU 文件。损坏运行时被拒绝。从 26.13.0 切到 26.12.1 再回退，固定 CLI 的帮助、相对路径导入、中文带空格参数、JSON 错误与退出码通过。卸载重装保留数据。测试期间另外编译了托盘偏好查询不占单实例锁的修改，完整候选包留待 11 复测。
 - Windows 便携包构建通过帮助、隔离设置与 SQLite 启停。实际安装本地 npm tarball 后，通过本地 bin 运行无参数、`serve`、`web`。测试拦截系统打开请求，将同一私有配对页交给无头 Edge。在 390×844 和 1440×900 测中英界面、日夜主题，未授权返回 401，四个独立浏览器上下文均成功配对并复用同一宿主。恢复页面无横向溢出，重试按钮至少 44 px 高。
 - 未在用户桌面拉起交互窗口、修改登录项或测真实默认浏览器唤起。安装完成页的系统字形、缩放、键盘、图标就绪及登录实机验证仍待隔离交互环境复核。仅托盘首次基础设置见第 06 层，成品联验见第 11 层。
+
+## 04 CLI 直接翻译
+
+[实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-04-cli-text)在 P04 入口复用已有 TXT 和直接翻译操作，按任务 ID 等待再按页拼接。没有增加宿主方法、数据表或导出步骤。`--from` 与 `--to` 只对本次生效。新增 `text --task ID` 支持中断后只读恢复。
+
+Windows x64、Node 26.13.0 下通过 102 项。涉及跨进程权限核验的测试在独立用户临时目录运行。
+
+```sh
+node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/cli-text.test.mjs test/host-cli-review.test.mjs test/host-owner-integration.test.mjs test/translation-entry-settings.test.mjs test/translation-model.test.mjs test/first-run.test.mjs test/direct-translation.test.mjs test/tasks.test.mjs test/operation-catalog.test.mjs test/shell-domain.test.mjs test/host-entry-binding.test.mjs test/launch.test.mjs
+```
+
+回环模拟模型覆盖分块 UTF-8、多段、空输入、输入冲突、超限、缺少服务、临时内核释放和宿主附加。强制异步导入并限制每页一段时，只受理一次导入与一次直接任务，三页输出顺序正确。局部失败标准输出为空，补译只处理失败段。中断等待返回 5，宿主继续执行，清除服务后读回完整译文且没有增加请求。未调用在线模型。
