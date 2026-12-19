@@ -6,15 +6,19 @@ ivoraige 的 MCP 入口将已装插件贡献的内核能力提供给本机 AI �
 
 ## 连接方式
 
+**首次连接建议使用 stdio。** 选装 MCP 后，在安装完成页、托盘菜单的「基础设置」或已配对工作台的设置中找到「连接 AI 客户端」。查看或复制配置，按客户端要求粘贴到 MCP 设置。未选装时可从安装维护添加。复制不会改写客户端文件，也不会启动后台。先从托盘启动后台、打开工作台，或对同一 `--store` 运行 `ivoraige serve`，再让客户端连接。连接期间保持后台运行。
+
+受管 Windows 安装使用程序目录中的 `ivoraige-cli.exe`。升级保留这个路径，命令会转到当前版本。npm 与便携包使用实际 Node 和 CLI 文件的绝对路径。移动安装目录、变更数据目录或重新安装组件后，请检查并重新复制。不要将配对凭据填入配置。
+
 目前不提供预构建下载包，请从源码构建运行：默认使用 Node.js **26.13.0**，Node 24 仅保留兼容（支持范围 `>=24.22.1 <25 || >=26.12.1 <27`，可使用这两个主版本内更新的稳定补丁版），并先按[开发指南](development-guide.md)完成依赖和 DSH 构建。从仓库运行时命令为 `node C:/path/to/ivoraige/src/cli.mjs`；安装包含 MCP 的本地 npm 包后可使用 `ivoraige` 命令。以下示例中的路径均需替换为服务器上的实际绝对路径。
 
 ### 1. 连接已运行的工作台（Streamable HTTP）
 
-常驻服务 `ivoraige serve --store C:/data/ivoraige/store.sqlite` 默认关闭 HTTP MCP。只在本次运行中需要它时使用 `ivoraige serve --store C:/data/ivoraige/store.sqlite --mcp-enabled`，在 `http://127.0.0.1:8787/mcp` 提供 Streamable HTTP；`--no-mcp` 优先将它关闭。启动器不会默认启用 HTTP MCP，目前也没有持久的启用开关。`/mcp` 与所有 `/api/*` 路由一样需要已配对的浏览器 owner 会话；普通 HTTP MCP 客户端不能凭回环地址或服务 URL 获得授权。HTTP 仅监听回环地址，并另外检查 Host 与 Origin。具体边界见[本机宿主指南](../0.1.x/host-control-guide.md)。
+常驻服务 `ivoraige serve --store C:/data/ivoraige/store.sqlite` 默认关闭 HTTP MCP。只在本次运行中需要它时使用 `ivoraige serve --store C:/data/ivoraige/store.sqlite --mcp-enabled`，在 `http://127.0.0.1:8787/mcp` 提供 Streamable HTTP；`--no-mcp` 优先将它关闭。已配对工作台的设置和托盘菜单可以显式开关本次运行的 HTTP MCP。工作台在确认启用后提供当前地址。`/mcp` 与所有 `/api/*` 路由一样需要已配对的浏览器 owner 会话；普通 HTTP MCP 客户端不能凭回环地址或服务 URL 获得授权。HTTP 仅监听回环地址，并另外检查 Host 与 Origin。具体边界见[本机宿主指南](../0.1.x/host-control-guide.md)。
 
 ### 2. 附加到常驻宿主（stdio）
 
-先启动同一 store 的常驻宿主，再使用 `ivoraige mcp --stdio --store C:/data/ivoraige/store.sqlite`。桥接进程连接已有 owner，不创建内核或持有第二把数据库锁；owner 缺席或只是临时 owner 时直接报错。标准输出仅供 MCP 协议使用；关闭客户端/stdin 只断开桥接，不停止常驻宿主。省略 `--store` 会使用 CLI 的默认数据路径，须确保与已启动宿主一致。
+先启动同一 store 的常驻宿主，再使用 `ivoraige mcp --stdio --store C:/data/ivoraige/store.sqlite`。桥接进程连接已有 owner，不创建内核或持有第二把数据库锁；owner 缺席或只是临时 owner 时直接报错。标准输出仅供 MCP 协议使用；关闭客户端/stdin 只断开桥接，不停止常驻宿主。省略 `--store` 会使用 CLI 的默认数据路径，须确保与已启动宿主一致。从工作台或托盘复制的配置还会带上 `--registry-root` 和实际的登记目录。客户端在另一个工作目录启动时，也要保留这两个参数。
 
 通用 MCP 客户端的 `stdio` 配置示例（具体配置文件位置和字段名以各客户端文档为准）：
 
@@ -22,7 +26,7 @@ ivoraige 的 MCP 入口将已装插件贡献的内核能力提供给本机 AI �
 {
   "mcpServers": {
     "ivoraige": {
-      "command": "ivoraige",
+      "command": "C:/Apps/ivoraige/ivoraige-cli.exe",
       "args": ["mcp", "--stdio", "--store", "C:/data/ivoraige/store.sqlite"]
     }
   }
@@ -34,6 +38,10 @@ ivoraige 的 MCP 入口将已装插件贡献的内核能力提供给本机 AI �
 ## 工具与工作流程
 
 完整工具映射见 [v2.0 API 协议 §6](../../requirements/v2.0/03_API-protocol_v2.0.md#6-mcp-tools-映射)。
+
+初次连接先发现工具并读取 `ivoraige_capabilities`。如有 `ivoraige_settings_get`，用它区分尚未选择默认服务、读取失败和已有选择。读取设置不会试译。客户端自己生成译文时，可用 `ivoraige_unit_update` 写入修订，再以 `current-translation` 导出，整个过程无需 ivoraige 的默认服务。
+
+使用内置翻译且尚无默认服务时，可询问用户是否把 Index-Translate 设为默认。仅在用户明确同意且可写时，用读取结果中的预设和版本调用 `ivoraige_settings_select_preset`，随后回读确认。用户拒绝或没有权限时保留原设置，可让用户从「基础设置」、工作台或 `ivoraige setup` 选择。断线后重新连接，按原任务 ID 查询 `ivoraige_task_status`，避免重复提交。
 
 ### 能力发现与文档导入
 

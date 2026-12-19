@@ -176,6 +176,10 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       throw fail('INVALID_ARGUMENT', 'invalid-request')
     }
     const host = {
+      async mcpConfiguration() {
+        const { mcpConfiguration } = await import('./mcp-configuration.mjs')
+        return mcpConfiguration(domain.canonicalStore, { registryRoot: dirname(directory) })
+      },
       desktopPreferences: basename(domain.canonicalStore) === 'store.sqlite'
         ? command => desktopPreferences(dirname(domain.canonicalStore), command) : undefined,
       generation, dataDomainRef: domain.dataDomainRef, lifetime, control, whenClosed,

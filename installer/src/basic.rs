@@ -163,6 +163,7 @@ fn load(kit: &Path, start: bool) -> Result<Value> {
     } else {
         json!({"status":state})
     };
+    reply["mcp"] = slot.receipt["active"]["mcp"].clone();
     reply["options"] = options(kit);
     reply["revision"] = slot.receipt["revision"].clone();
     Ok(reply)
@@ -338,6 +339,9 @@ fn set_status(ui: &Ui, status: &str) {
 }
 
 fn render(ui: &Ui, state: &mut Value, result: Value) {
+    if let Some(mcp) = result["mcp"].as_bool() {
+        ui.set_mcp(mcp);
+    }
     let status = text(&result["status"]);
     let previous = &state["view"];
     if result.get("options").is_some() {
@@ -599,6 +603,10 @@ fn request(ui: &Ui, state: &Value, action: &str) -> Value {
 }
 
 fn bind(ui: &Ui, kit: PathBuf, state: Rc<RefCell<Value>>) {
+    let config_kit = kit.clone();
+    ui.on_client_config(move || {
+        super::client_config::configuration(&config_kit).unwrap_or_default()
+    });
     let weak = ui.as_weak();
     let fields = state.clone();
     ui.on_update_service(move || {
@@ -822,6 +830,7 @@ mod tests {
         ui.set_locale(2);
         ui.invoke_switch_locale();
         assert!(ui.get_en());
+        ui.set_mcp(true);
         capture(&ui, "basic-en")?;
         assert_eq!(ui.get_source(), 1);
         let save = request(&ui, &state.borrow(), "save");

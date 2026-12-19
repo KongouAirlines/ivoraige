@@ -63,6 +63,10 @@ try {
   assert.equal(existsSync(join(dir(base), 'app/dist/web')), false)
   assert.equal(existsSync(join(dir(base), 'app/plugins/mineru')), false)
   assert.equal(existsSync(join(dir(base), 'app/dist/native')), false)
+  const noConfiguration = () => assert.throws(() => run(join(dir(base), 'node.exe'),
+    [join(dir(base), 'app/src/mcp-configuration.mjs'), join(dataDir, 'store.sqlite')]),
+    error => error.status === 1 && error.stdout === '')
+  noConfiguration()
   if (!headless) run(installed, ['--smoke'])
   const cli = join(destination, 'ivoraige-cli.exe')
   const exerciseCli = async active => {
@@ -169,6 +173,7 @@ try {
     bundle: existsSync(bundled) ? bundled : media }, installed)).installed.active
   if (existsSync(bundled)) assert.notEqual(base.runtime, web.runtime)
   await exerciseCli(web)
+  console.log(run(join(dir(web), 'node.exe'), [join(import.meta.dirname, 'mcp-settings-kit.mjs')], join(dir(web), 'app')))
   const plugin = join(dir(web), 'app/plugins/mineru')
   const source = resolve(import.meta.dirname, '../../plugins/mineru')
   const pkg = JSON.parse(await readFile(join(source, 'package.json')))
@@ -189,6 +194,7 @@ try {
     const cmd = [join(dir(base), 'app/src/managed-install.mjs'), 'web', media]
     assert.equal(JSON.parse(run(join(dir(base), 'node.exe'), cmd)).phase, 'pending')
   }
+  noConfiguration()
   const store = await readFile(join(dataDir, 'store.sqlite'))
   const removed = await invoke('uninstall', {}, installed)
   assert.ok(removed.retired)

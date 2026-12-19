@@ -55,6 +55,6 @@ export async function textFixture(t) {
       await app.settings.setCredential({ ref: config.credentialRef, value: 'test-only' })
       await close()
     },
-    async start() { app = await startHost(options); return app },
+    async start(overrides = {}) { app = await startHost({ ...options, ...overrides }); return app },
     cli: (args, input, io) => execute(['--store', store, ...args], input, io) }
 }

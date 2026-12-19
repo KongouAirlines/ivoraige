@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+import { Button, Palette, TextEdit } from "std-widgets.slint";
+
+export component ClientPanel inherits VerticalLayout {
+    in property <bool> en;
+    in property <bool> busy;
+    callback generate() -> string;
+    private property <string> config;
+    private property <string> verified;
+    private property <string> message;
+    private property <color> ink: Palette.color-scheme == ColorScheme.dark ? #C4C2B2 : #53665A;
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: root.en ? "Connect an AI client" : "连接 AI 客户端"; color: root.ink; vertical-alignment: center; }
+        Button {
+            text: root.config == "" ? (root.en ? "Show stdio configuration" : "查看 stdio 配置") :
+                (root.en ? "Hide configuration" : "收起配置");
+            enabled: !root.busy;
+            clicked => {
+                if root.config == "" {
+                    root.config = root.generate();
+                    root.message = root.config == "" ?
+                        (root.en ? "Check the installation and MCP component." : "请检查安装目录和 MCP 组件。") : "";
+                } else { root.config = ""; root.message = ""; }
+            }
+        }
+    }
+    if root.config != "": VerticalLayout {
+        spacing: 6px;
+        editor := TextEdit { text: root.config; read-only: true; wrap: word-wrap; height: 102px; }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.en ? "Keep the host running while using your client." : "使用客户端时请保持后台运行。";
+                color: root.ink; wrap: word-wrap; vertical-alignment: center; }
+            Button {
+                text: root.en ? "Copy configuration" : "复制配置"; enabled: !root.busy;
+                clicked => {
+                    root.verified = root.generate();
+                    if root.verified != "" && root.verified == root.config {
+                        editor.select-all();
+                        editor.copy();
+                        root.message = root.en ? "Paste into your client's MCP settings." : "请粘贴到客户端的 MCP 设置中。";
+                    } else {
+                        root.config = root.verified;
+                        root.message = root.en ? "Installation changed. Review the configuration." : "安装已变化，请重新检查配置。";
+                    }
+                }
+            }
+        }
+    }
+    if root.message != "": Text { text: root.message; color: root.ink; wrap: word-wrap; }
+}

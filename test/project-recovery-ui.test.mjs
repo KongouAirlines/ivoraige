@@ -1,7 +1,7 @@
 import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -229,6 +229,45 @@ function mcpSettings(f) {
   const ready = () => page.reads.some(path => path.startsWith('/api/state?')) && toggle()
   return { ...page, toggle, address, ready }
 }
+
+test('copying a client configuration uses the actual store, keeps HTTP off and supports manual copying', async t => {
+  const f = await fixture(t)
+  await pair(f)
+  const page = mcpSettings(f)
+  let clipboard, copy, alreadyRequested
+  Object.defineProperty(page.window.navigator, 'clipboard', { value: { async writeText(value) { clipboard = value } } })
+  // Click on the first visible frame, before passive effects necessarily run.
+  const observer = new page.window.MutationObserver(() => {
+    copy = [...page.doc.querySelectorAll('.mcp-copy button:not(:disabled)')].find(button => button.textContent.includes('stdio'))
+    if (!copy) return
+    observer.disconnect()
+    alreadyRequested = page.reads.includes('/api/entries/mcp/configuration')
+    copy.click()
+  })
+  observer.observe(page.doc.body, { subtree: true, childList: true, attributes: true })
+  const toggle = await until(page.ready)
+  await until(() => copy && page.reads.includes('/api/entries/mcp/configuration'), 'first click did not request the configuration')
+  assert.equal(alreadyRequested, false)
+  const config = JSON.parse(await until(() => clipboard, 'configuration was not copied'))
+  const { args, command } = config.mcpServers.ivoraige
+  assert.equal(command, process.execPath)
+  assert.deepEqual(args.slice(-6), ['mcp', '--stdio', '--store', await realpath(f.target.store),
+    '--registry-root', f.target.registryRoot])
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  assert.equal(f.writes.includes('/api/entries/mcp'), false)
+  page.window.navigator.clipboard.writeText = async () => { throw new Error('denied') }
+  await until(() => !copy.disabled)
+  copy.click()
+  const manual = await until(() => page.doc.querySelector('.mcp-copy textarea[readonly]'))
+  assert.deepEqual(JSON.parse(manual.value), config)
+  assert.equal(page.address(), undefined)
+  page.window.navigator.clipboard.writeText = async value => { clipboard = value }
+  toggle.click()
+  const copyAddress = await until(() => [...page.doc.querySelectorAll('.mcp-copy button')]
+    .find(button => button.textContent.includes('地址')))
+  copyAddress.click()
+  await until(() => clipboard === f.url + '/mcp')
+})
 
 test('paired MCP settings follows tray changes without window focus', async t => {
   const f = await fixture(t)
