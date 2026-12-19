@@ -1,8 +1,8 @@
 # Index-Translate 官方 API 接入
 
 - ID: index-translate-provider
-- 状态: 待评估
-- 实施分支／PR: 文档登记 codex/0.1.0-documentation；代码实现未安排
+- 状态: 已安排
+- 实施分支／PR: [设计 PR #140](https://github.com/KongouAirlines/ivoraige/pull/140)（codex/0.1.x-first-run，跟踪 [#139](https://github.com/KongouAirlines/ivoraige/issues/139)）；代码接入待实施
 - 类型: 后续功能
 - 发现依据: 2026-10-13 用户指定 bilibili/Index-Translate；已阅读官方 README 与 inference/llm/call_api.py，未调用模型
 - 目标分支: main
@@ -26,3 +26,4 @@
 ## 处理记录
 
 - 2026-10-13：完成官方脚本静态核对，未发起翻译请求。后续以独立代码 PR 实施。
+- 2026-12-17：纳入 [0.1.x 首次启动](../0.1.x/first-run.md)的服务选择步骤。[工作台、原生基础设置、CLI 和 MCP](../0.1.x/first-run-entries.md)均可在用户明确同意后设为默认，也可跳过。现有选择不被覆盖，保存和填入示例均不发起翻译。接口兼容性与实际生成仍待验证。
