@@ -208,6 +208,10 @@ export class EntryEvents extends Service {
     return session
   }
 
+  hasOwnerSession(id) {
+    return this.sessions.get(id)?.ownerAccess === true
+  }
+
   getSession(id) {
     const session = this.sessions.get(id)
     if (!session) throw new KernelError('NOT_FOUND', 'Event subscription not found')

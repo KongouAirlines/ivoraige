@@ -30,6 +30,7 @@ import { api, allPages, query, observeOwnerState } from './client.mjs'
 import { navigate, taskPath, projectPath, projectTaskPath, projectDocumentPath, projectLocationFromPath, taskIdFromPath, rememberTask, restoreTaskLocation } from './navigation.mjs'
 import { Button, Empty, ErrorBox, Icon, kindNames, status, useMediaQuery, useRemote } from './ui.jsx'
 import { Welcome } from './welcome.jsx'
+import { useFirstRun } from './use-first-run.mjs'
 import { OrdinaryTranslation } from './ordinary-translation.jsx'
 import { DocumentTranslation } from './document-translation.jsx'
 import { ProjectDocument } from './project-document-review.jsx'
@@ -343,6 +344,7 @@ function App({ dataDomainRef, ownerGeneration }) {
   }, [previewGrantKey, ownerGeneration])
   const [entryWrites, setEntryWrites] = useState(0)
   const [entryWriteError, setEntryWriteError] = useState('')
+  const [entryRefresh, reloadEntry] = useState(0)
   const entryWriteQueue = useRef(Promise.resolve())
   // Count queued writes before React commits the saving state to the controls.
   const pendingSettingsWrites = useRef(0)
@@ -386,6 +388,10 @@ function App({ dataDomainRef, ownerGeneration }) {
   ).length
 
   const path = locationState.background
+  const first = useFirstRun({ disabled: settingsOnly || lost, path: locationState.path, capabilities,
+    subscriptionId: snapshot?.subscriptionId,
+    taskData, hasTasks, beginSettingsWrite,
+    revision: snapshot?.state?.settings?.find(row => row.namespace === 'ivoraige-first-run')?.revision })
   const projectLocation = projectLocationFromPath(path)
   const directDocument = !settingsOnly && Boolean(projectLocation?.documentId && !projectLocation.review)
   const ordinaryEditor = !settingsOnly && path === '/translate'
@@ -404,12 +410,12 @@ function App({ dataDomainRef, ownerGeneration }) {
   const translationSettings = { value: modelReadCurrent ? translationModels.value.settings : null,
     error: translationModels.error, loading: !!readOrdinarySettings &&
       (translationModels.loading || !modelReadCurrent && !translationModels.error) }
-  const homeGlobe = !settingsOnly && path === '/' && globe !== 'off'
+  const homeGlobe = !settingsOnly && path === '/' && (globe !== 'off' || !!first.step)
   const readEntryPreference = supportsEntryPreference && (ordinaryEditor || directDocument || translationSettingsPage || homeGlobe)
   const entrySettingsVersion = JSON.stringify([snapshot?.generation,
     snapshot?.state?.settings?.find(({ namespace }) => namespace === 'ivoraige-translation-entry')?.revision])
   const entryRequest = useMemo(() => readEntryPreference ? {} : null,
-    [readEntryPreference, ordinaryEditor, projectLocation?.documentId, entrySettingsVersion])
+    [readEntryPreference, ordinaryEditor, projectLocation?.documentId, entrySettingsVersion, entryRefresh])
   const latestEntryRequest = useRef(entryRequest)
   latestEntryRequest.current = entryRequest
   const entryPreference = useRemote(() => entryRequest ?
@@ -760,7 +766,7 @@ function App({ dataDomainRef, ownerGeneration }) {
 
   useEffect(() => {
     const key = e => {
-      if (settingsOpen || document.querySelector('dialog[open]')) return
+      if (first.initial || first.step || settingsOpen || document.querySelector('dialog[open]')) return
       if (!(e.ctrlKey || e.metaKey) || !/^\d$/.test(e.key)) return
       const item = pages[Number(e.key) - 1]
       if (item) {
@@ -770,7 +776,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [pages.map(p => p[0]).join(','), settingsOpen])
+  }, [pages.map(p => p[0]).join(','), settingsOpen, first.initial, first.step])
 
   // Keep the same editor and its unload guards mounted. Re-pairing is an
   // explicit launcher action, never a reason to copy drafts to another owner.
@@ -827,8 +833,11 @@ function App({ dataDomainRef, ownerGeneration }) {
 
   return (
     <LocaleContext.Provider value={locale}>
+      {first.initial && <div className="setup-loading">
+        <Button variant="quiet" onClick={() => first.close()}>{t('Open workbench')}</Button>
+      </div>}
       {!settingsOnly && <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
-        <aside className="sidebar">
+        <aside className="sidebar" inert={first.initial || first.step ? '' : undefined}>
           <Brand />
           <WorkspaceNav pages={pages} path={resourceEntry} active={active} />
           <div className="sidebar-bottom">
@@ -916,7 +925,12 @@ function App({ dataDomainRef, ownerGeneration }) {
               <Tasks data={taskData} refresh={() => setTaskTick(n => n + 1)} />
             ) : (
               <Welcome capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents}
-                globe={globe} languages={translationPreference.languages} paused={settingsOpen || hideWorkspace}
+                first={first} beginSettingsWrite={beginSettingsWrite}
+                entry={{ enabled: supportsEntryPreference, loading: entryLoading, saving: entryWrites > 0,
+                  error: entryReadError || entryWriteError, change: updateTranslationPreference,
+                  retry: () => { setEntryWriteError(''); reloadEntry(n => n + 1) } }}
+                globe={globe} languages={entryPreference.value?.preference?.languages ?? translationPreference.languages}
+                paused={settingsOpen || hideWorkspace}
                 projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />
             )}
             </div>
