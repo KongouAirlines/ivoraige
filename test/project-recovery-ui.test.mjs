@@ -118,13 +118,21 @@ test('copying a client configuration uses the actual store, keeps HTTP off and s
   const f = await fixture(t)
   await pair(f)
   const page = mcpSettings(f)
-  const toggle = await until(page.ready)
-  const copy = await until(() => [...page.doc.querySelectorAll('.mcp-copy button')].find(button => button.textContent.includes('stdio')))
-  assert.equal(page.reads.includes('/api/entries/mcp/configuration'), false)
-  let clipboard
+  let clipboard, copy, alreadyRequested
   Object.defineProperty(page.window.navigator, 'clipboard', { value: { async writeText(value) { clipboard = value } } })
-  copy.click()
-  const config = JSON.parse(await until(() => clipboard))
+  // Click on the first visible frame, before passive effects necessarily run.
+  const observer = new page.window.MutationObserver(() => {
+    copy = [...page.doc.querySelectorAll('.mcp-copy button:not(:disabled)')].find(button => button.textContent.includes('stdio'))
+    if (!copy) return
+    observer.disconnect()
+    alreadyRequested = page.reads.includes('/api/entries/mcp/configuration')
+    copy.click()
+  })
+  observer.observe(page.doc.body, { subtree: true, childList: true, attributes: true })
+  const toggle = await until(page.ready)
+  await until(() => copy && page.reads.includes('/api/entries/mcp/configuration'), 'first click did not request the configuration')
+  assert.equal(alreadyRequested, false)
+  const config = JSON.parse(await until(() => clipboard, 'configuration was not copied'))
   const { args, command } = config.mcpServers.ivoraige
   assert.equal(command, process.execPath)
   assert.deepEqual(args.slice(-4), ['mcp', '--stdio', '--store', await realpath(f.target.store)])
