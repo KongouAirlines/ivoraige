@@ -32,6 +32,24 @@ try {
   // Optional test-only sibling media, signed with the same ephemeral key.
   // Keep these separate from the actual kit and never persist the private key.
   if (process.argv[3]) {
+    // Vary the signed inventory as well as the files. Removing a declared
+    // desktop archive alone would exercise damaged media, not a Web kit.
+    for (const variant of ['core', 'web']) {
+      const media = join(destination, 'fixtures', variant)
+      await mkdir(media, { recursive: true })
+      const assets = { ...manifest.assets }
+      delete assets.desktop
+      delete assets.mineru
+      if (variant === 'core') delete assets.web
+      for (const { file } of Object.values(assets)) {
+        const source = join(bundle, file), target = join(media, file)
+        await link(source, target).catch(() => copy(source, target))
+      }
+      const payload = Buffer.from(JSON.stringify({ ...manifest, expires: undefined, offline: true, assets }))
+      await writeFile(join(media, 'offline.json'), JSON.stringify({
+        payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64'),
+      }))
+    }
     for (const [name, runtime] of [['alternate', await readFile(process.argv[3])], ['broken', Buffer.from('invalid runtime')]]) {
       const media = join(destination, 'fixtures', name)
       await mkdir(media, { recursive: true })
