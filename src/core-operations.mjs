@@ -14,7 +14,7 @@ function capabilityHandlers(ctx, ops) {
       const components = parser?.componentStatus() ?? {}
       return { features: [
         ...(hasRecords ? ['documents', 'workbench', 'current-translation'] : []),
-        ...(hasRecords && hasTasks ? ['draft-segment-retry', 'draft-batch-retry'] : []),
+        ...(hasRecords && hasTasks ? ['draft-segment-retry', 'draft-batch-retry', 'ordinary-text-requests'] : []),
         ...(hasRecords && hasTasks ? ['document-context'] : []),
         ...(hasRecords && hasTasks && ctx.get('ivoraige.projectTerms') ? ['document-term-refresh'] : []),
         ...(hasRecords ? ['projects'] : []),
@@ -62,10 +62,11 @@ function recordHandlers(ctx, ops) {
   }
   return {
     importDocument: async p => {
-      const { language, origin, sourceId, externalRef, projectId, background, ...file } = p
+      const { language, origin, sourceId, externalRef, projectId, background, requestId, ...file } = p
       if (projectId) records().getProject(projectId)
-      return tasks().importDocument(file, { language, origin, sourceId, externalRef, projectId },
-        { wait: projectId || background ? false : undefined, waitForQueued: false, legacyWire: true })
+      return records().withTextRequest(requestId, undefined, reservedTaskId =>
+        tasks().importDocument(file, { language, origin, sourceId, externalRef, projectId },
+          { wait: projectId || background ? false : undefined, waitForQueued: false, legacyWire: true, reservedTaskId }))
     },
     createProject: async p => ({ project: await records().createProject(p.title) }),
     listProjects: async p => paginate(records().listProjects().sort((a, b) =>
@@ -96,7 +97,15 @@ function recordHandlers(ctx, ops) {
     writeRevision: async p => ({ revision: await records().writeRevision(p.unitId, { ...p, origin: 'human' }) }),
     acceptRevision: async p => ({ accepted: await records().acceptRevision(p.revisionId, p) }),
     unaccept: async p => records().unaccept(p.unitId, p),
-    translate: async p => ops.withModelAdmission(() => tasks().submit(p.docId, p)),
+    translate: async ({ requestId, routesRevision, ...request }) =>
+      records().withTextRequest(requestId, request.docId, reservedTaskId => ops.withModelAdmission(() => {
+        // A user may have confirmed a destination before a queued import.
+        // Check it under the same lock used for edits and freezeAdmission.
+        if (routesRevision !== undefined && ops.settings().referenceForms().routeForm.revision !== routesRevision)
+          throw new KernelError('CONFLICT', 'Translation service changed. Check the destination before translating again.',
+            { reason: 'route-changed' })
+        return tasks().submit(request.docId, { ...request, reservedTaskId })
+      })),
     ordinaryCandidate: async (p, { signal }) => ordinaryCandidate(records(), ctx.get('ivoraige.translationModel'), p, signal),
     getOrdinaryPreview: async p => describeOrdinaryPreview(ops.settings(), p.connectionId === undefined ? undefined : p),
     ordinaryPreview: async (p, { signal }) => runOrdinaryPreview(ops.settings(), ctx.get('credentials'), p, signal),

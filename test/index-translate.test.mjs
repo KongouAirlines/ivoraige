@@ -60,6 +60,7 @@ test('public preset requires confirmation, stays local until generation and reus
   const selected = await f.select()
   assert.equal(selected.selected.model, model)
   assert.equal(selected.savedModels.length, 1)
+  assert.equal(selected.savedModels[0].credentialRequired, false)
   assert.equal(selected.routes[selected.selected.provider].apiKeyEnv, undefined)
   await assert.rejects(f.select(revisions(before)), { code: 'CONFLICT' })
   assert.deepEqual((await f.select()).revisions, selected.revisions)
