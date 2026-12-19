@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod active;
+mod basic;
+mod basic_window;
 mod window;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -652,7 +654,6 @@ fn finish_setup(ui: &Setup, catalog: &Catalog, original: &mut Startup, open: boo
         match ui.get_variant().as_str() {
             "desktop" => "--desktop",
             "web" => "--web",
-            "core" if *original == Some((false, ui.get_start_login())) => "--tray-only",
             _ => "",
         }
     } else {
@@ -879,6 +880,15 @@ fn run() -> Result<()> {
         Some("--finish-retired") => {
             finish_retired(Path::new(&args.next().ok_or("Missing target")?))
         }
+        Some("--basic-settings") => {
+            let first = match args.next().as_deref().and_then(|v| v.to_str()) {
+                None => false,
+                Some("--first") => true,
+                _ => return Err("Invalid settings arguments".into()),
+            };
+            if args.next().is_some() { return Err("Invalid settings arguments".into()); }
+            basic::run(kit, first)
+        }
         Some("--launch") => launch(&kit, "manual"),
         Some("--login") => launch(&kit, "login"),
         Some("--smoke") => launch(&kit, "smoke"),
@@ -904,7 +914,7 @@ mod tests {
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
     };
 
-    struct Headless;
+    pub(super) struct Headless;
     impl Platform for Headless {
         fn create_window_adapter(
             &self,

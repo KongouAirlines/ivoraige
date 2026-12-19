@@ -66,3 +66,13 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-05-cli-setup)。Windows x64、Node 26.13.0，`test/cli-setup.test.mjs` 的 7 项用例覆盖非交互输入和 JSON、返回与跳过、重入、并发修改、部分保存、免密与独立密钥、另行确认的直接试译及失败恢复。与 CLI 文本、首次进度、宿主、设置、入口和配对等共 15 个文件联跑，128 项通过，1 项非 Windows 测试跳过。
 
 在 Windows 伪终端用隔离目录和假密钥走通预设保存、拒绝试译（退出 0），验证密钥没有回显。另测 Ctrl+C 取消（退出 5）。复现并修复逐题切换控制台模式失败和退出时多等一次回车的问题。试译仅使用本机模拟服务，未向公共服务发请求。
+
+## 06 仅托盘基础设置
+
+补测在本层复现了试译回显误报和密钥写入失败后原连接不可见的问题。使用真实私有管道，确认中断后可按原任务号读取，模型只收到一次请求。密钥写入失败再重启，取消、使用失效的确认以及重复添加都不会写入密钥，核对目的地后补录只保留原连接。8 个文件 90 项通过。Rust 4 项通过，另 1 项等待整栈安装介质。用软件渲染器检查了[继续设置页面](../../../assets/0.1.x/first-run/basic-repair.png)。
+
+[实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-06-tray-setup)。Windows x64、Node 26.13.0，MSVC 2026 和 Rust 1.100.1。用 Slint 软件渲染器检查了 [540 × 570 中文初始页](../../../assets/0.1.x/first-run/basic-zh.png)和[英文添加预设页](../../../assets/0.1.x/first-run/basic-en.png)。用例使用临时目录、模拟服务和虚构凭据。
+
+- 托盘、服务选择、CLI 与宿主等 13 个文件共 98 项通过。原生观察器从新目录、临时登记和常驻后台读取状态，进程计数为 1。后台换代后拒绝旧的试译确认。只读载入不会启动后台。
+- `node test/native/setup-kit.mjs <kit> --headless` 在中文路径和仅有 System32 的 PATH 下安装无桌面、Web、MCP、MinerU 的 core。用随包观察器与短时设置客户端实际完成选择本机模拟服务、保存零请求、试译一次、客户端退出后后台仍可用。验证无效运行时拒绝切换、改装 Web 和附加组件、回退、卸载重装及数据保留。
+- Rust 的 5 项用例均通过，含实际介质刷新。原生控件测试覆盖状态未知、后台未启动、方向互换、预设、密钥清空、停止等待与结果展示。介质联验后补充了常驻输入标签、预设快捷选项及停止等待时保留页面的行为，用无窗口控件回归验证。实际 Explorer 菜单、登录快捷方式、窗口焦点与点击体验仍需在独立交互桌面检查，后续统一候选包复跑。
