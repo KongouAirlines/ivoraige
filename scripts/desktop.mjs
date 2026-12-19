@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
+import { webDirectory } from '../src/web-assets.mjs'
 import { shellDomain, shellExecutable } from './shell-domain.mjs'
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -27,7 +28,7 @@ export async function runDesktop(args, { source = false, stdout = process.stdout
 
   const useBinary = !source || options['--binary'] !== undefined
   const command = source ? (useBinary ? resolve(options['--binary']) : 'cargo') : await shellExecutable(options['--binary'])
-  if (!source && (!existsSync(resolve(appRoot, 'dist/web/index.html')) || !existsSync(resolve(appRoot, 'dist/web/app.js'))))
+  if (!source && !await webDirectory(appRoot))
     throw new Error('Install the matching Web workbench before starting the desktop.')
   const { dataDir, key } = await shellDomain(options['--data-dir'])
   // The native entry recognizes --settings only as the first argument.

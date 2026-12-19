@@ -230,6 +230,9 @@ test('Web settings uses its own launch intent and missing Web assets cannot star
   const { adapters, starts } = fixture(() => assert.fail('unexpected CLI'))
   assert.equal(await trayAction(input('web-settings'), adapters), 'opening-web')
   assert.deepEqual(starts[0][1].slice(1), ['--web-settings', '--data-dir', dataDir])
+  adapters.isFile = async path => !path.endsWith('app.css')
+  for (const action of ['web', 'web-settings', 'workbench', 'settings'])
+    assert.equal(await trayAction(input(action), adapters), 'no-web')
   adapters.isFile = async () => false
   assert.equal(await trayAction(input('web'), adapters), 'no-web')
   assert.equal(starts.length, 1)
