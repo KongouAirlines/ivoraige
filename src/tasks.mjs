@@ -208,7 +208,7 @@ export class Tasks extends Service {
     return importer
   }
 
-  async importDocument(file, metadata, { wait, waitForQueued = true, deferSelection = false, legacyWire = false } = {}) {
+  async importDocument(file, metadata, { wait, waitForQueued = true, reservedTaskId, deferSelection = false, legacyWire = false } = {}) {
     await this.ready
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
     metadata = metadata && typeof metadata === 'object' ? Object.freeze({ ...metadata }) : metadata
@@ -224,9 +224,12 @@ export class Tasks extends Service {
     const adapterVersion = selection.adapterVersion
     const queued = selection.importMode === 'queued' || !adapter
     const shouldWait = metadata?.projectId ? false : wait ?? (!queued || waitForQueued)
-    if (queued || !shouldWait) {
+    // Commit a recoverable task before parsing an identified TXT request,
+    // including the normal synchronous reply path.
+    if (queued || !shouldWait || reservedTaskId) {
       const admission = (async () => {
-        const task = await this.records.createImportTask(file.title ?? (file.path ? basename(file.path) : 'Import'), adapter, metadata?.projectId)
+        const task = await this.records.createImportTask(file.title ?? (file.path ? basename(file.path) : 'Import'),
+          adapter, metadata?.projectId, reservedTaskId)
         if (this.closing) await this.records.updateTask(task.id, current => ({ ...current, state: 'canceled' }))
         else {
           this.pendingImports.set(task.id, { file: pinnedFile, metadata, selection })

@@ -1,4 +1,5 @@
 import { Service, DshSchema as z } from '../dist/dsh.mjs'
+import { mutatePreference } from './mutate-preference.mjs'
 import { defaultTranslationLanguages, translationLanguages } from './translation-languages.mjs'
 
 export const TRANSLATION_ENTRY_SETTINGS_NS = 'ivoraige-translation-entry'
@@ -35,14 +36,14 @@ export class TranslationEntrySettings extends Service {
     }
   }
 
-  async update({ mode, fixed, last, languages }) {
+  async update({ mode, fixed, last, languages, expectedLanguages }) {
     const changes = [['mode', mode], ['fixed', fixed], ['last', last], ['languages', languages]]
       .filter(([, value]) => value !== undefined)
       .map(([key, value]) => ({ op: 'set', path: [key], value: value ?? EMPTY_REFERENCE }))
     if (changes.length) {
       // DSH applies field edits against the latest document under its existing
       // lock. A last-choice write and a mode change preserve each other's fields.
-      await this.ctx.settings.mutate(TRANSLATION_ENTRY_SETTINGS_NS, changes)
+      await mutatePreference(this.ctx.settings, TRANSLATION_ENTRY_SETTINGS_NS, changes, expectedLanguages, this.get().languages)
     }
     return this.get()
   }

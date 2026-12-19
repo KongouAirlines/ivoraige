@@ -71,7 +71,7 @@ Windows x64 source builds require the MSVC C++ x64 tools and a Windows SDK. The 
 
 For configuration, debugging, and contributing, see the [development guide](docs/plan/0.1.0/development-guide.md). Detailed guides are currently mostly in Chinese.
 
-Run `ivoraige setup` in a terminal to keep or choose languages and a default service. Review the changes before saving. The sample translation requires separate confirmation. Use `/back` or `/skip` to go back or leave.
+Run `ivoraige setup` in a terminal to keep or choose languages and a default service. Review the changes before saving. The sample translation requires separate confirmation. Use `/back` or `/skip` to go back or leave. If a connection was saved without its key, rerun `ivoraige setup`, choose **Finish** for that connection, and verify its address before entering the key.
 
 With a default service selected, run `ivoraige text "The train is on time."` or pipe UTF-8 text to `ivoraige text`. The source and task stay in the local data directory. Only the complete translation goes to stdout. To retrieve a result without submitting again, use `ivoraige text --task ID`.
 
