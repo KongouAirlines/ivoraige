@@ -120,7 +120,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 ## 11 候选产物联验
 
-[第一轮独立审阅](#第一轮独立审阅) · [第二轮独立审阅](#第二轮独立审阅) · [最终候选产物](#第二轮修复后的候选产物) · [验收边界](#验收边界)
+[第一轮独立审阅](#第一轮独立审阅) · [第二轮独立审阅](#第二轮独立审阅) · [第二轮候选产物](#第二轮修复后的候选产物) · [本轮审阅后的发行物复验](#本轮审阅后的发行物复验) · [验收边界](#验收边界)
 
 ### 初次构建
 
@@ -213,7 +213,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 | 独立 MCP | 按原样复制已配对工作台返回的 stdio 参数，用独立工作目录的官方 SDK 连接。在无模型时导入、写入外部译文、导出、断开并按原任务重读，`llmCalls` 为 0。分别拒绝和同意预设，未创建翻译任务，HTTP MCP 保持关闭。 |
 | Windows 离线安装 | [安装器测试](../../../../installer/src/main.rs) 5 项全部通过，含实际介质。三种介质初选分别为桌面、Web、仅托盘。按上面的[复测步骤](#复测边界)运行完整的 [`setup-kit.mjs`](../../../../test/native/setup-kit.mjs) 无头联验。裁剪介质未装入未选组件。仅托盘在私有管道完成设置和一次试译。无效运行时未替换现有安装。改装组件并将 Node 26.13.0 切换至 26.12.1 后，MCP 可读原有偏好。回退、保护外来文件、卸载、重装桌面及按原号读取均通过，翻译任务仍只有一个。 |
 
-### 最终代码的自动化检查
+### 第二轮候选的自动化检查
 
 以下取自 `b9e4c9a` 对应的 `npm run test:ci`。三个环境均完成实际 npm 包的隔离安装、重装和移除。各行包含相同的跨平台用例，与本地定向回归也有重叠。
 
@@ -224,6 +224,44 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 | [Windows](https://github.com/KongouAirlines/ivoraige/actions/runs/50485971676/job/155777985192) | 1366 | 1353 | 13 | 0 |
 
 [Windows 常驻日志](https://github.com/KongouAirlines/ivoraige/actions/runs/50485971676/job/155777985192)中，工作台关闭时托盘进程树只有 1 个进程。空闲采样相隔 2009.739 ms，两次均为 174 个句柄、工作集 12,447,744 字节、私有提交 1,978,368 字节，累计 CPU 时间均为 15.625 ms，额外宿主读取为 0。随后 64 条通知合并为 1 次读取。退出后托盘活动进程为 0，宿主仍在运行。短时采样未计入宿主和更新助手，不能据此推断整机长期功耗。
+
+### 本轮审阅后的发行物复验
+
+在 Windows x64 上从干净提交 [64fa89c](https://github.com/KongouAirlines/ivoraige/commit/64fa89c8c6667bcc148fd50a1b4f8e6519cee9eb) 重建 0.1.0 的 npm 包、便携 ZIP 和本地签名的离线安装介质。Node 26.13.0，DSH `639ed015`。各项修复在引入对应功能的 PR 中单独验证，并在 #151 重跑安装与跨入口测试。
+
+| 功能 | 修改与证据 |
+| --- | --- |
+| 命令行和托盘 | [f25f4a9](https://github.com/KongouAirlines/ivoraige/commit/f25f4a97548daa01ddd1104ffab697902a256e30)、[884e706](https://github.com/KongouAirlines/ivoraige/commit/884e706a1255959ebb4b04c4cb38a4926216fed5)、[3d54f53](https://github.com/KongouAirlines/ivoraige/commit/3d54f538509783bcde1ccaa822d79bf037774fe9) 覆盖大输入、确认后改址、原文回显、保存中断和按原任务号查回。见[直接翻译](#04-cli-直接翻译)、[命令行设置](#05-cli-初始化)、[托盘设置](#06-仅托盘基础设置)和[协议表](../../../requirements/v2.0/03_API-protocol_v2.0.md)。 |
+| 独立 MCP | [62acc82](https://github.com/KongouAirlines/ivoraige/commit/62acc8224125ac810235e9a3c73d3cd50a9d8764) 在复制配置中保留实际登记目录。独立工作目录的 SDK 进程自行连接、重连并读回同一任务。见[首次连接](#07-mcp-首次连接)。 |
+| 工作台 | [05684a5](https://github.com/KongouAirlines/ivoraige/commit/05684a5036788b7d8d33f71f889811f1fdf013e5) 在引导卸载并解锁工作台的同一轮更新中交还键盘焦点。此前用 `625da9d` 的 npm 包复现窄屏重试后焦点落在页面主体。见[介绍与首译](#10-页面介绍与首次翻译)。 |
+| 安装和更新 | [8221205](https://github.com/KongouAirlines/ivoraige/commit/82212051d729ff312d1a1e7f85d55a6555435467) 提取各组合共用的启动模块清单。[构建与更新测试](../../../../test/shell-updates.test.mjs)分别移除和清空 `src/web-assets.mjs`。两种情况都无法构建。对已签名的缺件包，更新时拒绝切换，重开仍是原安装。 |
+
+**本机回归**　运行 `node --import ./test/fixtures/host-test-env.mjs --test --test-concurrency=2 --test-timeout=180000 "test/*.test.mjs"`，1375 项中 1360 项通过，15 项按平台、文件系统权限或可选依赖等条件跳过，无失败。`npm run check:ui` 41 项通过。安装器 Rust 5 项通过，包含实际介质。较早在 `8221205` 上有一次样本库检查执行 `git status` 超时。单独重跑及本次完整复跑均通过。
+
+**产物核验**　`scripts/verify-candidate.mjs` 对照干净提交复核了 npm 包与 ZIP 的构建证据和包内文件。三种介质中的 14 个入口及相关源码文件均与该提交一致。只有 Web 和桌面包含工作台资源，只有桌面含原生桌面程序。下表为本机测试产物的字节数和 SHA-256，三份清单仅用于测试。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `ivoraige-0.1.0.tgz` | 3,006,407 | `a116c47294e77151e57f5f744b19ace1b165ff4afd0b3fa49882df373f7f716b` |
+| `ivoraige-0.1.0-win32-x64.zip` | 71,621,413 | `feac2044a8478e0d2d66b466faeb21d7392e053bba5320ed0412d34596516085` |
+| `ivoraige-setup.exe` | 14,490,112 | `fcafd76ba5d8bd69a6f8d4c276cc6b762d3e0e60351d8872e797b012020db1fd` |
+| `ivoraige-cli.exe` | 296,448 | `210b654b51108f8966f90228622b30d867c8e5490e483257f29133c298c5b2ff` |
+| `media/offline.json` | 1,569 | `8b3efc025be5af82e0eab4a909911cd521e08b9e7532598fb6b2dd79367d51c5` |
+| `fixtures/core/offline.json` | 993 | `9637513ba501cd6ac709be2f9fa1fa8376112f99f340fe182d90749158f8d84f` |
+| `fixtures/web/offline.json` | 1,185 | `06b26849956a82bb61858823cc62e0dd127cbd91e1e627b4821b3aa7ca7ec74b` |
+| `ivoraige-0.1.0-win32-x64-core.tgz` | 23,138,090 | `217364103d18ad7aad501ac39b072dbdc5702ccc4fa78fed794fc281e86623d0` |
+| `ivoraige-0.1.0-win32-x64-web.tgz` | 24,291,325 | `0fa976b15552eea61b89290696e568b16d72d2952844a3fa86544896affa641d` |
+| `ivoraige-0.1.0-win32-x64-desktop.tgz` | 27,301,134 | `dc573e75168e8ccb1c3894c0e4b0e6908451cb4e4914224fabde420c86fe54b9` |
+| `ivoraige-tray.exe` | 463,360 | `5bae439ab6509a16cdc4b05cb08bbe21c35b769bff5c9acc833107d9365b4ec0` |
+
+- **长文本**　分别安装 npm 包和解压 ZIP，连接各自的常驻后台。管道分别传入 7 MiB 和 800 KiB 的空白填充短句。每包各生成一次，按原任务号读回译文，未留下临时输入。
+- **示例和改址**　两个包各自开启即时预览，从清单试译后点击「新建文本」。等一秒仍为空，预览接口只有两次 GET 读取设置，生成 POST 为零，模型仅调用一次。另一组在导入后、提交翻译时改写同一连接的地址。两个回环服务均未收到生成请求，未产生翻译任务，输入仍在。
+- **介绍进度保存失败**　每个包在无头 Edge 中重复两轮。阻断首次写入 `tour: complete` 的请求，1440 × 900 中文桌面视图按 Esc 退出，390 × 844 英文深色 Web 视图开启减少动态效果后点击重试。8 次均释放占用并恢复侧栏当前页焦点。退出时总共尝试一次保存，进度为 `finish`。重试时总共两次，进度为 `complete`。
+- **创建任务时断线**　分别在两个包的导入和翻译阶段模拟「受理后丢失响应」和「发送前中断」。8 次都在原标签页重载。受理后按原号读取，未送达时等用户确认再用原号重试。每次最终均为一份文档、一个导入任务、一个翻译任务和一次回环生成。
+- **跨入口补录**　在[仅托盘安装](../../../../test/native/setup-recovery-kit.mjs)中用脚本模拟终端输入，运行 CLI 设置，让模型列表在路由保存后写入失败。CLI 报告已保存的连接与短编号，退出码为 4。重启后台后从独立托盘设置进程按短编号找到原连接。未确认时无写入，确认后只保留原连接，无任务。CLI 进度仍待设置，托盘进度完成。
+- **安装和回退**　[Windows 无头安装联验](../../../../test/native/setup-kit.mjs)覆盖裁剪介质、仅托盘首译、独立 MCP、切换组件与 Node 运行时。移除回退目标 core 的 `src/web-assets.mjs` 后，回退失败，活动 Web 安装和原任务保留。恢复文件后回退成功，卸载重装仍能读回同一译文。应用始终为本次 0.1.0 构建。
+
+这些测试使用同批构建的客户端和后台，生成请求只发往本机回环。未操作前台窗口或系统登录项。其他验收边界见下节。
 
 ### 验收边界
 
