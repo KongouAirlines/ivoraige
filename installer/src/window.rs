@@ -134,8 +134,8 @@ slint::slint! {
                 }
                 Text {
                     text: root.variant == "core"
-                        ? (root.en ? "Right-click the ivoraige icon to check the host, start it again or change startup options."
-                                   : "右键单击 ivoraige 托盘图标，可以查看后台状态、重试启动或更改启动选项。")
+                        ? (root.en ? "Open the tray for basic settings. Right-click its icon to return to settings or check the host."
+                                   : "首次打开托盘可进行基础设置。以后右键单击托盘图标，随时修改设置或查看后台状态。")
                         : root.variant == "web"
                             ? (root.en ? "If the browser does not open or the session expires, choose Open again."
                                        : "浏览器没有打开或配对过期时，请再次点击打开。")

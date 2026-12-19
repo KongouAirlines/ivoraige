@@ -150,7 +150,12 @@ observer, including when there is no channel.
 
 For the current [Slint setup and maintenance kit](../installer/README.md),
 the installed launcher starts the selected native tray directly. New managed
-login shortcuts reference the stable executable with `--launch`. A local
+login shortcuts reference the stable executable with `--login`. A manual
+`--launch` with no overrides can offer basic settings on a tray-only install.
+The native icon remembers that the window was shown per Windows user and
+data directory. Only the opened settings client reads or changes shared
+preferences through the resident owner. Login, explicit view overrides,
+probes and icon refreshes never consume the introduction. A local
 hint allows the first timer (three seconds) and hourly checks to skip
 Node when reminders and automatic downloads are both disabled. A pending
 activation runs on a separate worker after icon registration. The hint
