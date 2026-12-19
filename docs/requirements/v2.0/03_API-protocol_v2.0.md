@@ -318,11 +318,11 @@ interface RagChunk {
 | GET | /api/desktop-preferences | — | 已配对的本机常驻宿主返回 {preferences}。同一用户会话与数据目录无可用托盘时值为 null。可用时包含 desktop、web 能力，startup 选择与下列布尔开关。login 表示 Windows 用户启动文件夹中存在该域的快捷方式 |
 | POST | /api/desktop-preferences | 同源、会话与 CSRF 校验后仅接受一个字段。startup 取 desktop、web 或 tray，其余 login、autoHost、startMinimized、hide、minimize、desktopOnly 只接受布尔值 | 设置绝对值并返回托盘读回的 {preferences}。无托盘时返回 COMPONENT_MISSING，参数错误为 INVALID_ARGUMENT，保存失败或超时为 CONFLICT。拒绝自定义路径和宿主操作。超时后重新读取，不自动重放写操作 |
 | GET | `/api/settings/locale` | — | `{preference}`，从 DSH 的 `locale.preference` 读取界面语言。原值为语言标签，缺省返回 `null` |
-| PATCH | `/api/settings/locale` | `{"preference":"en"}`，可取 `zh`、`en` 或 `null` | 返回已保存的 `{preference}`。`null` 清除显式选择。所有窗口经既有 `settings.changed` 失效通知重读。成功写入按宿主提交顺序生效 |
+| PATCH | `/api/settings/locale` | `{ preference, expected? }`，新值可取 `zh`、`en` 或 `null`。`expected` 为原语言标签或 `null` | 返回已保存的 `{preference}`。`null` 清除显式选择。所有窗口经既有 `settings.changed` 失效通知重读。成功写入按宿主提交顺序生效 |
 | GET | `/api/settings/first-run` | — | `getFirstRun` 返回 `{ progress }`，含步骤、版本和派生状态 |
 | PATCH | `/api/settings/first-run` | `{ action, windowId }` 或 `{ action: "save", revision, changes, windowId? }` | `updateFirstRun` 返回同一结构。版本或窗口占用冲突返回 409 |
-| GET | `/api/settings/translation-entry` | — | `{ preference: { mode, fixed, last } }`；读取文本翻译进页偏好，`mode` 为 `remember` 或 `fixed`，`fixed`、`last` 是 `{ connectionId, model }` 或 `null` |
-| PATCH | `/api/settings/translation-entry` | `{ mode?, fixed?, last? }` | `{ preference }`；仅更新提供的字段。偏好在现有宿主配置中持久化，不改变正式默认、凭据或预览授权；引用失效不会阻止移除服务 |
+| GET | `/api/settings/translation-entry` | — | `{ preference: { mode, fixed, last, languages } }`；读取文本翻译进页偏好，`mode` 为 `remember` 或 `fixed`，`fixed`、`last` 是 `{ connectionId, model }` 或 `null` |
+| PATCH | `/api/settings/translation-entry` | `{ mode?, fixed?, last?, languages?, expectedLanguages? }` | `{ preference }`；仅更新提供的字段。偏好在现有宿主配置中持久化，不改变正式默认、凭据或预览授权；引用失效不会阻止移除服务 |
 | GET | `/api/ordinary/preview` | 查询参数 `connectionId`、`model` 一起提供或都不提供 | `{ preview }`；只读当前精确连接与模型的实际目的地、配置修订和上限等信息，或不可用原因；省略引用时仅解析正式翻译默认，不读旧预览引用 |
 | POST | `/api/ordinary/preview` | `{ modelRef?: { connectionId, model }, revision, confirmed: true, sourceText, sourceLang, targetLang }` | `{ text }`；使用同一目标重新核验修订，过期返回 409，显式引用失效不回退。预览只发送允许的输入，不跟随重定向 |
 | GET | `/api/settings/runtime` | — | `{ settings: { revision, translationTimeout: { overrideMs, effectiveMs, source, builtInMs, maximumMs } } }`；读取正式翻译全局请求超时；`revision` 是不透明字符串 |
@@ -331,12 +331,16 @@ interface RagChunk {
 | PATCH | `/api/settings/modelconfig/connection` | `{ connectionId, api?, baseURL?, credentialRef?, reasoning?, compat?, allowCredentialDestinationChange?, routesRevision, selectedRevision }` | `{ settings }`；只写共享连接，省略项不改，`null` 恢复继承或清除，校验 DSH 路由；可能将凭据改送到另一来源时需显式提供 `allowCredentialDestinationChange: true` |
 | POST | `/api/settings/modelconfig/remove` | `{ connectionId, model?, routesRevision, selectedRevision }` | `{ settings }`；未传模型时是移除整个连接，已用默认与宿主继承阻止移除，不改凭据或历史；第二步路由移除失败时报告 `details.partialSave: { persisted: "selected", failed: "routes" }`，重新读取后核对 |
 | POST | `/api/settings/modelconfig/clear-selection` | `{ selectedRevision }` | `{ settings }`；仅清除当前翻译模型，不改预览引用或连接 |
-| PUT | `/api/settings/credentials` | `{ ref, value }` | `{ configured, source?, writable }` 等 DSH 凭据状态字段；秘密仅写入 `dsh-credentials-local`，响应不回显 `value` |
+| PUT | `/api/settings/credentials` | `{ ref, value, expectedConnection?: { connectionId, model, routesRevision } }` | `{ configured, source?, writable }` 等 DSH 凭据状态字段；秘密仅写入 `dsh-credentials-local`，响应不回显 `value` |
 | GET | `/api/artifacts/{artifactId}/download` | — | 产物文件流；文件下载是 §1.1 JSON 规则的二进制例外 |
 
 首次使用进度的读写仅对本机 Owner 入口开放，不投影为 MCP 工具。首次使用进度按设置目录保存。可写字段和枚举见[步骤表](../../../src/first-run-choices.mjs)，各字段第一项为缺省值。`changes` 只接受非空的字段子集。`revision` 是宿主本次挂载内的版本令牌，冲突或重启后重新读取并核对变更。`busy` 表示已有窗口占用引导，`translated` 按持久直接翻译结果计算，缺少记录服务时为 `null`。两者均只读。
 
 更新 `setup`、`tour` 需要先以独立的窗口 UUID 发送 `claim`，保存时附同一个 `windowId`。活动窗口在 45 秒内用 `renew` 续期，退出用 `release` 主动释放。占用只在当前宿主中有效，不作为鉴权。读写遵守原配对和请求校验。进度变更沿用 `settings.changed` 通知，读取结果不含窗口标识、用户文本、连接或凭据。
+
+首次设置在保存语言时可传 `expected`（包括明确的 `null`），保存翻译方向时可传 `expectedLanguages: { source, target }`。两者分别比对操作前读到的值，任一项不符时对应写入返回 `CONFLICT`，保留另一窗口的修改。省略校验字段时沿用原有的按字段更新。
+
+首次设置新建连接或补录缺失密钥时，`setCredential` 携带 `expectedConnection`。宿主在模型设置锁内检查路由版本、连接与模型、凭据引用的唯一归属和未配置状态。冲突时拒绝写入。路由保存成功但后续步骤失败时，入口重新读取设置以识别已保存的连接，不自动重发密钥。未携带该字段的常规凭据管理仍可更新已有密钥。
 
 界面语言操作名为 `getInterfaceLocale`、`updateInterfaceLocale`。宿主装配设置时提供操作和通用设置页。旧宿主或无设置的内核组合使用浏览器语言显示已覆盖页面。设置页描述可增加可选字段 `labels`（语言键到文案的映射），原来的 `id`、`label`、`order` 保持有效。界面读取未知偏好时按系统语言回退，原值保留至用户主动修改。翻译参数、项目记录、导出快照和 API 版本沿用原协议。
 

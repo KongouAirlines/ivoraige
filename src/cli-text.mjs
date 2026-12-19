@@ -70,6 +70,10 @@ export async function printText(invoke, input, { stdout, stderr, signal, store, 
   try {
     const run = input.taskId ? readDirectText : directText
     const result = await run(invoke, { ...input, attached, signal, onTask: task => { job = task } })
+    if (input.sample && !result.translated) {
+      stderr.write('No translated sample. The result kept the original text.\n')
+      return 4
+    }
     stdout.write(result.text + '\n')
     return 0
   } catch (error) {

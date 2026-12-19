@@ -122,8 +122,8 @@ export const parameters = {
   ]),
   getTranslationEntry: shape({}),
   getInterfaceLocale: shape({}),
-  updateInterfaceLocale: shape({ preference: z.enum(['en', 'zh']).nullable() }),
-  updateTranslationEntry: shape({ mode: translationEntryMode.optional(),
+  updateInterfaceLocale: shape({ preference: z.enum(['en', 'zh']).nullable(), expected: id.nullable().optional() }),
+  updateTranslationEntry: shape({ mode: translationEntryMode.optional(), expectedLanguages: translationEntryLanguages.optional(),
     fixed: translationEntryReference.optional(), last: translationEntryReference.optional(), languages: translationEntryLanguages.optional() }),
   getRuntimeSettings: shape({}),
   updateRuntimeSettings: shape({
@@ -161,7 +161,8 @@ export const parameters = {
   removeModelReference: shape({ connectionId: id, model: id.optional(),
     routesRevision: z.number().int().nonnegative(), selectedRevision: z.number().int().nonnegative() }),
   clearTranslationModel: shape({ selectedRevision: z.number().int().nonnegative() }),
-  setCredential: shape({ ref: id, value: z.string().min(1) }),
+  setCredential: shape({ ref: id, value: z.string().min(1),
+    expectedConnection: shape({ connectionId: id, model: id, routesRevision: z.number().int().nonnegative() }).optional() }),
 }
 
 // Result checks protect the shared entry boundary without changing the

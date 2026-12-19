@@ -69,6 +69,8 @@ Windows x64 源码构建需要 MSVC C++ x64 工具和 Windows SDK。构建产出
 
 配置、调试与贡献代码请看[开发指南](docs/plan/0.1.0/development-guide.md)。详细指南目前以中文为主。
 
+在终端运行 `ivoraige setup`，可保留或修改语言、翻译方向和默认服务。确认后保存，试译示例另行确认。用 `/back` 返回，`/skip` 跳过。若连接已保存但缺少密钥，重新运行 `ivoraige setup`，选择对应的「继续设置」，核对地址后补录密钥。
+
 选好默认服务后，执行 `ivoraige text "The train is on time."` 或通过管道输入 UTF-8 文本。原文和任务保存在本机，标准输出只写完整译文。中断后用 `ivoraige text --task ID` 读取原任务结果，无需重新翻译。
 
 执行 `ivoraige web` 打开浏览器或重新配对，`ivoraige serve` 仅启动后台。两者可以使用同一 `--store FILE`。本地 npm 安装后用 `./node_modules/.bin/ivoraige web`。Windows 受管安装用 `ivoraige.cmd` 打开程序，命令行和 stdio 客户端使用固定的 `ivoraige-cli.exe`。
