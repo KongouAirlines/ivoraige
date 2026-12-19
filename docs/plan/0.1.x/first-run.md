@@ -2,7 +2,7 @@
 
 [跟踪首次启动 #139](https://github.com/KongouAirlines/ivoraige/issues/139) · [各入口设计](first-run-entries.md) · [PR 拆分与联验](first-run-delivery.md) · [工作包](work-packages.md) · [启动与退出](desktop-lifecycle.md) · [界面规范](../../requirements/0.1.x/ui-style.md)
 
-本文记录 0.1.x 的设计和待验收场景。以 [eecd6164](https://github.com/KongouAirlines/ivoraige/commit/eecd61649d667637e744cdbf55308c1bbe5da017) 为起点，现有[首页](../../../web/welcome.jsx)已提供文本翻译、新建项目与最近工作入口，[文本页](../../../web/ordinary-translation.jsx)支持直接翻译。下文的球面、介绍、清单和 Index-Translate 预设尚待实现。
+本文记录 0.1.x 的设计和待验收场景。以 [eecd6164](https://github.com/KongouAirlines/ivoraige/commit/eecd61649d667637e744cdbf55308c1bbe5da017) 为起点，现有[首页](../../../web/welcome.jsx)已提供文本翻译、新建项目与最近工作入口，[文本页](../../../web/ordinary-translation.jsx)支持直接翻译。下文为设计目标，各层的实际进度及验证范围见[实施记录](evidence/first-run-0.1.x.md)。
 
 用户第一次打开工作台，可以先选语言和启动习惯，跟随介绍操作真实页面，再从首页翻译一句话。也可以跳过整个流程，稍后再配置服务。没有模型时仍能保存原文、手写译文和管理项目。
 
@@ -66,7 +66,7 @@
 
 ## 分步实施与验收
 
-按[桌面 D03、D05](packages/desktop.md)和[界面 U01、U02](packages/ui.md)衔接。具体顺序见 [PR 拆分与联验](first-run-delivery.md)。计划新增 CLI 子命令并复用现有内核操作。实际接口变化随对应实现同步协议、用户指南与测试。本设计文档不改变现有运行行为。
+按[桌面 D03、D05](packages/desktop.md)和[界面 U01、U02](packages/ui.md)衔接。具体顺序见 [PR 拆分与联验](first-run-delivery.md)。CLI 子命令复用内核操作。实际接口变化随对应实现同步协议、用户指南与测试。本设计文档不改变现有运行行为。
 
 | 验收路径 | 需要看到的结果 |
 | --- | --- |
