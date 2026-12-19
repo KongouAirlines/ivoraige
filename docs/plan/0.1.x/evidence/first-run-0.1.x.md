@@ -108,6 +108,10 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 ## 11 候选产物联验
 
+[第一轮独立审阅](#第一轮独立审阅) · [第二轮独立审阅](#第二轮独立审阅) · [最终候选产物](#第二轮修复后的候选产物) · [验收边界](#验收边界)
+
+### 初次构建
+
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-11-acceptance)。2026-12-19 在 Windows x64、Node 26.13.0、Rust 1.100.1 上，从 [#150 的干净工作树](https://github.com/KongouAirlines/ivoraige/tree/e5989f0e7f95f0bed00375ef21fa7b3a2c6ec968)打出 0.1.0 的本地候选包。安装器使用同一应用目录、本层新增的裁剪介质夹具和一次性本地签名。签名只验证离线清单。未发布安装包、npm 包或更新通道。
 
 | 文件 | 字节 | SHA-256 |
@@ -159,3 +163,58 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 首轮修复后，38 个测试文件共 335 项，334 项通过，1 项按平台跳过（非 Windows 默认打开器失败）。Rust 4 项通过，需实际介质的第 5 项另测。扩大范围时发现模拟服务未提供路由版本，以及凭据文案误覆盖普通连接，修复后重跑了相同范围。
 
 [Windows 常驻测量](https://github.com/KongouAirlines/ivoraige/actions/runs/50481529416/job/155764447282)对应首轮候选 `489f7a9`。工作台未打开，托盘进程树只有 1 个进程。空闲两次采样相隔 2006.937 ms，句柄均为 174，工作集 12,435,456 字节，私有提交 1,966,080 字节，累计 CPU 时间均为 62.5 ms，没有额外宿主读取。随后 64 条通知合并为 1 次读取。退出托盘后进程数为 0，后台仍运行。这个短时样本不能推断整套后台资源或长期唤醒次数。
+
+### 第二轮独立审阅
+
+三名新审阅者分别复核协议与存储、实际入口与发行物、桌面与 Web 工作台。审阅对象是 [`2aa16e5..b70e010`](https://github.com/KongouAirlines/ivoraige/compare/2aa16e5d150d9d580d89ed7c2c246a3d51b37034...b70e010ccb908304c31d3cf7cbd5b160e0c70bee)，其中包含[第一轮修复](https://github.com/KongouAirlines/ivoraige/compare/489f7a9450d18fcf9d88cdb614f40d6382b53670...b70e010ccb908304c31d3cf7cbd5b160e0c70bee)。随后三人分别对 [`b70e010..b9e4c9a`](https://github.com/KongouAirlines/ivoraige/compare/b70e010ccb908304c31d3cf7cbd5b160e0c70bee...b9e4c9a254537459062c3bff7c89f8d7bfe993f8) 做了针对性复核，未发现尚未处理的阻塞问题。审阅依据为差异、测试代码和已有运行记录。下面单列候选包的实际运行结果。
+
+| 复核发现 | 修复与实测 |
+| --- | --- |
+| 托盘与部分启动脚本只检查首页和脚本。缺少样式时，选择入口后才能发现工作台不完整。 | [5a4f140](https://github.com/KongouAirlines/ivoraige/commit/5a4f140d5a8f63347e68884a8c4e99ceab20ae83) 在原生菜单和命令启动前检查三个必需文件。桌面和浏览器在配对前检查宿主响应。[原生测试](../../../../test/native/tray-actions-windows.mjs)分别移除、置空、恢复每个文件，核对菜单决策。另取便携包资源副本，确认缺失或空样式回到托盘，修复后可打开 Web。 |
+| 命令行与托盘在翻译已受理但客户端还未拿到回执时，仍然只显示导入号。 | [7e817b2](https://github.com/KongouAirlines/ivoraige/commit/7e817b2ca5b8c62ed0e288ca52b12fa2160250ff) 在翻译提交前生成可查询的任务号，区分提交中与已受理。[CLI](../../../../test/cli-text.test.mjs)在实际 IPC 请求成功后丢弃回包。[托盘](../../../../test/tray-setup.test.mjs)让宿主停在已入库、尚未应答的边界后中止等待。两项修复前都只能找回导入号，修复后均按原号读到译文，模型只收到一次请求。 |
+| 导入未发出就重载，示例也随编辑器消失。暂停任务同时出现翻译和恢复按钮。 | [b9e4c9a](https://github.com/KongouAirlines/ivoraige/commit/b9e4c9a254537459062c3bff7c89f8d7bfe993f8) 使用内置示例标记和语言重建示例，自填内容则提示重新输入。两种路径都不在浏览器会话中保存正文，确认后沿用原请求号。[暂停与重开回归](../../../../test/workbench-tour.test.mjs)覆盖原任务恢复。记录层原有同文档互斥，暂停时误点会报冲突，未发现该条件造成重复计费。 |
+
+**复测范围**　Windows x64 本地 44 个测试文件共 390 项，388 项通过，2 项按平台跳过，分别涉及 Unix 套接字目录和非 Windows 默认打开器。另跑原生资源探针、Slint 无头渲染与实际安装介质检查。GitHub 上的[原生 WebView2 验证](https://github.com/KongouAirlines/ivoraige/actions/runs/50485971758/job/155777985208)和[托盘构建检查](https://github.com/KongouAirlines/ivoraige/actions/runs/50485971677/job/155777985408)对应 `b9e4c9a`。运行器实际打开原生工作台和独立设置窗口，验证两者共用同一后台，关闭窗口后翻译可完成。窗口内交互步骤只在手动指定时运行，本次跳过。下表的页面交互使用无头 Edge。
+
+### 第二轮修复后的候选产物
+
+下表产物均基于 [`b9e4c9a` 的干净工作树](https://github.com/KongouAirlines/ivoraige/tree/b9e4c9a254537459062c3bff7c89f8d7bfe993f8)。应用版本 0.1.0，构建环境与上面相同。npm 包安装时禁用安装脚本。Windows 安装器本地签名的离线清单仅用于此次验收。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `ivoraige-setup.exe` | 14,455,296 | `88006907b36271271b1d0c7fa8929d246264eda43b85f0c9e84b7dfcf0549cad` |
+| `ivoraige-cli.exe` | 296,448 | `210b654b51108f8966f90228622b30d867c8e5490e483257f29133c298c5b2ff` |
+| `media/offline.json` | 1,569 | `675709eff873bacad2bddddbc7e50322564ea68c2ad0163c99fbe32d6cef6727` |
+| `fixtures/core/offline.json` | 993 | `86283f1091b30ad31fced05dc382a98cd472d53dac38b817ff9fef86c7bf66b2` |
+| `fixtures/web/offline.json` | 1,185 | `b533ce13b76df7e809be4a140c8e4566d50acc299e5681a200de2fc064a6651a` |
+| `ivoraige-0.1.0-win32-x64.zip` | 71,618,372 | `9bdc2607b29807a1e54f8f6ad3b831df64ad27add91ea7af5083e129b5d0f6d7` |
+| `ivoraige-0.1.0.tgz` | 3,004,107 | `d75709e52de6de4b8ccf4c3dc05fbcddd052b6cefd99434228bedcc21046cb2b` |
+| `ivoraige-tray.exe` | 463,360 | `5bae439ab6509a16cdc4b05cb08bbe21c35b769bff5c9acc833107d9365b4ec0` |
+
+| 实际对象 | 结果 |
+| --- | --- |
+| npm 命令与便携包 | 在独立终端用实际安装的 `ivoraige setup` 保存中文界面、英语到日语、已有回环模型并跳过试译。用管道翻译一句话。将 PATH 限制为 System32，解压包的 `ivoraige.cmd tasks --json` 只列出一项成功的直接翻译，`text --task` 返回相同译文，最后一共调用模型一次。 |
+| 附加已有后台的大输入 | npm 命令实际管道输入 7,340,032 字节，便携命令输入 819,200 字节。使用空白填充和短句。各自产生一次模型请求，按原号读回后没有遗留临时原文目录。 |
+| 同数据目录接续 | 便携包后台、短时托盘设置客户端和从独立目录连接的 MCP 客户端读到原语言或服务。npm 命令配对该后台，英文浏览器以中文显示欢迎页。跳过后清单自动勾选已有服务和首次翻译。重启为 npm 后台后桌面视图保留进度。改用空目录出现独立问候，未选服务。 |
+| 配对与工作台 | 两种包分别以四组语言、尺寸及主题组合配对已有后台。模拟系统打开器失败后重开成功，已用授权拒绝重复消费。无头 Edge 走完中英文、浅色与深色、正常与减少动画的设置和介绍。1440 × 900 和 390 × 844 均确认焦点开口与介绍文字分离，结束语出现时开口为零。另测重复标签页、键盘、375 × 565 缩放、表单取消和清单恢复。 |
+| 首译断线对照 | 两个包分别覆盖 TXT 导入与直接翻译，把「已受理后丢弃响应」和「未向宿主发出」各跑一次，共 8 条。用无头 Edge 实际重载。前者用 `route.fetch({ maxRetries: 0 })` 送达请求，确认响应成功且宿主已有任务后才丢弃回包，重载后按原号读取。后者等待用户明确重试，使用同一请求号。只恢复到导入完成时仍须点击翻译。每条最终均为一份文档、一个导入任务、一个翻译任务、一次回环生成。 |
+| 独立 MCP | 按原样复制已配对工作台返回的 stdio 参数，用独立工作目录的官方 SDK 连接。在无模型时导入、写入外部译文、导出、断开并按原任务重读，`llmCalls` 为 0。分别拒绝和同意预设，未创建翻译任务，HTTP MCP 保持关闭。 |
+| Windows 离线安装 | [安装器测试](../../../../installer/src/main.rs) 5 项全部通过，含实际介质。三种介质初选分别为桌面、Web、仅托盘。按上面的[复测步骤](#复测边界)运行完整的 [`setup-kit.mjs`](../../../../test/native/setup-kit.mjs) 无头联验。裁剪介质未装入未选组件。仅托盘在私有管道完成设置和一次试译。无效运行时未替换现有安装。改装组件并将 Node 26.13.0 切换至 26.12.1 后，MCP 可读原有偏好。回退、保护外来文件、卸载、重装桌面及按原号读取均通过，翻译任务仍只有一个。 |
+
+### 最终代码的自动化检查
+
+以下取自 `b9e4c9a` 对应的 `npm run test:ci`。三个环境均完成实际 npm 包的隔离安装、重装和移除。各行包含相同的跨平台用例，与本地定向回归也有重叠。
+
+| 运行器 | 总数 | 通过 | 跳过 | 失败 |
+| --- | ---: | ---: | ---: | ---: |
+| [Ubuntu](https://github.com/KongouAirlines/ivoraige/actions/runs/50485971676/job/155777985462) | 1365 | 1310 | 55 | 0 |
+| [macOS](https://github.com/KongouAirlines/ivoraige/actions/runs/50485971676/job/155777985377) | 1365 | 1311 | 54 | 0 |
+| [Windows](https://github.com/KongouAirlines/ivoraige/actions/runs/50485971676/job/155777985192) | 1366 | 1353 | 13 | 0 |
+
+[Windows 常驻日志](https://github.com/KongouAirlines/ivoraige/actions/runs/50485971676/job/155777985192)中，工作台关闭时托盘进程树只有 1 个进程。空闲采样相隔 2009.739 ms，两次均为 174 个句柄、工作集 12,447,744 字节、私有提交 1,978,368 字节，累计 CPU 时间均为 15.625 ms，额外宿主读取为 0。随后 64 条通知合并为 1 次读取。退出后托盘活动进程为 0，宿主仍在运行。短时采样未计入宿主和更新助手，不能据此推断整机长期功耗。
+
+### 验收边界
+
+- 浏览器只在同一标签页、同一来源与数据目录中用会话记录自动找回请求号。未发送的自填原文需重输。关闭整个标签页或从外部强制结束 CLI 进程，可能来不及显示或保留任务号。重新提交前可用同一数据目录的 `ivoraige tasks` 查询已受理任务，再用 `ivoraige text --task <任务号>` 读取翻译结果。
+- Windows 本次实际安装、改装和回退都使用同一候选应用，变更的是组件与运行时。未验证跨应用版本升级、在线更新通道或非 Windows 原生安装。未发布产物。
+- 本机未操作用户的 Explorer 托盘、开机登录、默认浏览器、系统剪贴板或前台桌面窗口。安装后完整的原生窗口交互、实际登录与自启仍待手动验收。所有生成均使用本机回环服务，未核实在线预设的当前可用性、实际费用或额度。
