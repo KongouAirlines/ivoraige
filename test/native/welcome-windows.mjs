@@ -110,8 +110,8 @@ try {
   await request('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
   await eventually(() => evaluate("document.documentElement.dataset.theme === 'day'"), 'Light theme did not activate')
   assert.equal(await evaluate(`Boolean(
-    document.querySelector('.welcome-landscape[aria-hidden="true"]') &&
-    getComputedStyle(document.querySelector('.bridge-art')).backgroundImage.includes('bridge-day.webp') &&
+    document.querySelector('.language-globe [data-accent="0"]') &&
+    document.querySelector('.language-globe [data-accent="1"]') &&
     getComputedStyle(document.querySelector('.welcome-work')).backgroundColor === 'rgba(0, 0, 0, 0)' &&
     !document.querySelector('.welcome-masthead, .welcome-intro')
   )`), true, 'The desktop must render the shared background and left rail')
@@ -124,13 +124,13 @@ try {
   assert.equal(await evaluate(integratedFrame), true, 'The independent settings window must also use integrated controls')
   assert.equal(await evaluate('Boolean(document.querySelector("main.standalone-settings") && !document.querySelector(".sidebar"))'), true)
   await evaluate(`(() => {
-    const [theme, water] = document.querySelectorAll('.appearance-settings select');
+    const [theme, globe] = document.querySelectorAll('.appearance-settings select');
     theme.value = 'dark'; theme.dispatchEvent(new Event('change', { bubbles: true }));
-    water.value = 'off'; water.dispatchEvent(new Event('change', { bubbles: true }));
+    globe.value = 'off'; globe.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   })()`)
   await attach(mainWindow)
-  await eventually(() => evaluate(`document.documentElement.dataset.theme === 'night' && !document.querySelector('.ripple')`),
+  await eventually(() => evaluate(`document.documentElement.dataset.theme === 'night' && !document.querySelector('.language-globe')`),
     'Standalone settings did not update the workbench appearance')
   await evaluate(`document.querySelector('.welcome-page a[href="#/projects?new=1"]').click(); true`)
   await eventually(() => evaluate(`document.activeElement?.id === 'project-title'`), 'New project did not focus its name field')

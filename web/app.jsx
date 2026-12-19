@@ -353,7 +353,10 @@ function App({ dataDomainRef, ownerGeneration }) {
   const lost = useSyncExternalStore(subscribeOwnerLoss, ownerSessionLost)
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
-  const [water, setWater] = useState(() => readPreference('ivoraige.bridge-water') || 'little')
+  const [globe, setGlobe] = useState(() => {
+    const value = readPreference('ivoraige.language-globe')
+    return ['off', 'static'].includes(value) ? value : 'animated'
+  })
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)')
   const [collapsed, setCollapsed] = useState(
     () => readPreference('ivoraige.sidebar') === 'collapsed'
@@ -401,7 +404,8 @@ function App({ dataDomainRef, ownerGeneration }) {
   const translationSettings = { value: modelReadCurrent ? translationModels.value.settings : null,
     error: translationModels.error, loading: !!readOrdinarySettings &&
       (translationModels.loading || !modelReadCurrent && !translationModels.error) }
-  const readEntryPreference = supportsEntryPreference && (ordinaryEditor || directDocument || translationSettingsPage)
+  const homeGlobe = !settingsOnly && path === '/' && globe !== 'off'
+  const readEntryPreference = supportsEntryPreference && (ordinaryEditor || directDocument || translationSettingsPage || homeGlobe)
   const entrySettingsVersion = JSON.stringify([snapshot?.generation,
     snapshot?.state?.settings?.find(({ namespace }) => namespace === 'ivoraige-translation-entry')?.revision])
   const entryRequest = useMemo(() => readEntryPreference ? {} : null,
@@ -700,13 +704,13 @@ function App({ dataDomainRef, ownerGeneration }) {
   }, [theme, systemDark])
 
   useEffect(() => {
-    writePreference('ivoraige.bridge-water', water)
-  }, [water])
+    writePreference('ivoraige.language-globe', globe)
+  }, [globe])
 
   useEffect(() => {
     const readChange = event => {
       if (event.key === 'ivoraige.theme' && ['system', 'dark', 'light'].includes(event.newValue)) setTheme(event.newValue)
-      if (event.key === 'ivoraige.bridge-water' && ['off', 'little', 'many'].includes(event.newValue)) setWater(event.newValue)
+      if (event.key === 'ivoraige.language-globe' && ['off', 'animated', 'static'].includes(event.newValue)) setGlobe(event.newValue)
     }
     window.addEventListener('storage', readChange)
     return () => window.removeEventListener('storage', readChange)
@@ -781,7 +785,7 @@ function App({ dataDomainRef, ownerGeneration }) {
           beginSettingsWrite={beginSettingsWrite}
           runtime={settingsRuntime}
           path={locationState.path}
-          appearance={<AppearanceSettings {...{ theme, setTheme, water, setWater }} />}
+          appearance={<AppearanceSettings {...{ theme, setTheme, globe, setGlobe }} />}
           entries={<EntrySettings beginSettingsWrite={beginSettingsWrite}
             version={JSON.stringify([snapshot?.generation, snapshot?.subscriptionId, snapshot?.state?.entries?.revision])} />}
           translation={supportsEntryPreference || hasPreviewSettings ? {
@@ -912,7 +916,8 @@ function App({ dataDomainRef, ownerGeneration }) {
               <Tasks data={taskData} refresh={() => setTaskTick(n => n + 1)} />
             ) : (
               <Welcome capabilities={capabilities.value} tasks={taskData} documents={snapshot?.state?.documents}
-                water={water} projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />
+                globe={globe} languages={translationPreference.languages} paused={settingsOpen || hideWorkspace}
+                projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />
             )}
             </div>
           </div>

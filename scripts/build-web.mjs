@@ -27,6 +27,9 @@ for (const output of appBuild.outputFiles) {
 const generatedCss = appBuild.outputFiles.find(output => output.path.endsWith('app.css'))?.text ?? ''
 await writeFile(resolve(outdir, 'app.css'), [await readFile(resolve(root, 'web/app.css'), 'utf8'), generatedCss].join('\n'))
 await copyFile(resolve(root, 'web/index.html'), resolve(outdir, 'index.html'))
+// Incremental builds must not ship the old home illustrations.
+for (const name of ['bridge-day.webp', 'bridge-night.webp'])
+  await rm(resolve(outdir, 'assets', name), { force: true })
 await cp(resolve(root, 'web/assets'), resolve(outdir, 'assets'), { recursive: true })
 const design = resolve(root, 'docs/assets/0.1.x/ui')
 const kitFiles = ['ui/tokens.css', 'ui/controls.css', 'ui/symbols.svg',

@@ -3,7 +3,7 @@ import React from 'react'
 import { Select } from './ui.jsx'
 import { SettingRow } from './settings-row.jsx'
 
-export function AppearanceSettings({ theme, setTheme, water, setWater }) {
+export function AppearanceSettings({ theme, setTheme, globe, setGlobe }) {
   const { t } = useLocale()
   return <div className="appearance-settings">
     <SettingRow label={t('Theme')}>
@@ -13,11 +13,11 @@ export function AppearanceSettings({ theme, setTheme, water, setWater }) {
         <option value="dark">{t('Dark')}</option>
       </Select>
     </SettingRow>
-    <SettingRow label={t('Home page ripples')}>
-      <Select value={water} onChange={event => setWater(event.target.value)}>
+    <SettingRow label={t('Home language globe')}>
+      <Select value={globe} onChange={event => setGlobe(event.target.value)}>
+        <option value="animated">{t('Animated')}</option>
+        <option value="static">{t('Static')}</option>
         <option value="off">{t('Off')}</option>
-        <option value="little">{t('A few')}</option>
-        <option value="many">{t('Many')}</option>
       </Select>
     </SettingRow>
   </div>
