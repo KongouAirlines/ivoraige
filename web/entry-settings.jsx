@@ -1,6 +1,6 @@
 import { UpdateNotice } from './update-notice.jsx'
 import { useLocale } from './interface-locale.jsx'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
 import { Button, ErrorBox } from './ui.jsx'
 import { SettingRow, SettingSwitch } from './settings-row.jsx'
@@ -11,7 +11,9 @@ function CopyConnection({ address, disabled, ...attributes }) {
   const [fallback, setFallback] = useState('')
   const [pending, setPending] = useState(false)
   const active = useRef(false)
-  useEffect(() => {
+  // A visible copy button must accept the very first click. Deactivate
+  // it in the same commit that removes the target or invalidates the row.
+  useLayoutEffect(() => {
     active.current = !disabled
     return () => { active.current = false }
   }, [disabled])
