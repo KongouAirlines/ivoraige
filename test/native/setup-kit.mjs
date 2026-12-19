@@ -46,9 +46,15 @@ try {
   for (const path of [dataDir, profile, registry]) await mkdir(path)
   await writeFile(keep, 'keep')
   assert.throws(() => run(join(env.PATH, 'where.exe'), ['node.exe']))
-  const { available } = await invoke('list')
+  const { available, mediaVariant } = await invoke('list')
+  assert.equal(mediaVariant, available.some(item => item.variant === 'desktop') ? 'desktop' : 'web')
+  await assert.rejects(invoke('install', { quote: { version: available[0].version, download: 1 } }), /catalog changed/)
+  assert.equal(existsSync(destination), false)
   assert.equal(available[0].variant, 'core')
   assert.ok(available.every(item => !item.download && item.mineru))
+  const headless = process.argv.includes('--headless')
+  if (headless && (process.argv.includes('--startup') || process.argv.includes('--ui')))
+    throw new Error('Choose either headless or interactive checks')
   if (process.argv.includes('--ui')) run(setup, ['--ui-smoke'])
   await assert.rejects(invoke('install', { scope: 'machine' }), /Program Files/)
   await assert.rejects(invoke('install', { destination: join(dataDir, 'bad') }), /Invalid installation/)
@@ -57,8 +63,21 @@ try {
   assert.equal(existsSync(join(dir(base), 'app/dist/web')), false)
   assert.equal(existsSync(join(dir(base), 'app/plugins/mineru')), false)
   assert.equal(existsSync(join(dir(base), 'app/dist/native')), false)
-  run(installed, ['--smoke'])
-  if (process.argv.includes('--startup')) {
+  if (!headless) run(installed, ['--smoke'])
+  const cli = join(destination, 'ivoraige-cli.exe')
+  const exerciseCli = async active => {
+    assert.match(run(cli, []), /ivoraige web/)
+    assert.match(run(cli, ['help']), /ivoraige web/)
+    assert.throws(() => run(cli, ['unknown-argument', '--json']), error =>
+      error.status === 2 && JSON.parse(error.stdout).error.code === 'INVALID_ARGUMENT')
+    const file = '第一句 ' + active.variant + '.txt'
+    await writeFile(join(root, file), 'A single line.')
+    const title = '来自 “CLI” ' + active.variant + ' & more'
+    const doc = JSON.parse(run(cli, ['import', file, '--source-lang', 'en', '--title', title])).document
+    assert.equal(doc.title, title)
+    assert.equal(existsSync(join(dataDir, 'store.sqlite')), true)
+  }
+  if (!headless && process.argv.includes('--startup')) {
     const probe = resolve(import.meta.dirname, '../../dist/test/windows-setup-startup.exe')
     const key = (await invoke('status')).installed.key
     assert.equal(key, shellKey(dataDir))
@@ -135,7 +154,9 @@ try {
     assert.deepEqual((await invoke('rollback', {}, installed)).installed.active, base)
   }
   assert.deepEqual(host(base), { adapters: ['txt', 'markdown'], mcp: false })
-  console.log('Installed core and ran tray with System32-only PATH', base.runtime)
+  await exerciseCli(base)
+  assert.throws(() => run(cli, ['web']), error => error.status !== 0 && /Web workbench unavailable/.test(error.stderr))
+  console.log('Installed core and checked stable CLI with System32-only PATH', base.runtime)
   const bundled = join(kit, 'fixtures', 'alternate')
   const extended = { ...selection, variant: 'web', mineru: true, mcp: true }
   if (existsSync(bundled)) {
@@ -146,6 +167,7 @@ try {
   const web = (await invoke('modify', { selection: extended,
     bundle: existsSync(bundled) ? bundled : media }, installed)).installed.active
   if (existsSync(bundled)) assert.notEqual(base.runtime, web.runtime)
+  await exerciseCli(web)
   const plugin = join(dir(web), 'app/plugins/mineru')
   const source = resolve(import.meta.dirname, '../../plugins/mineru')
   const pkg = JSON.parse(await readFile(join(source, 'package.json')))
@@ -157,6 +179,7 @@ try {
   assert.deepEqual((await invoke('rollback', {}, installed)).installed.active, base)
   assert.deepEqual(host(base), { adapters: ['txt', 'markdown'], mcp: false })
   await checkData()
+  assert.match(run(cli, ['documents']), /来自/)
   const unrelated = join(destination, 'user.txt')
   await writeFile(unrelated, 'keep')
   await assert.rejects(invoke('uninstall'), /Unrecognized files/)

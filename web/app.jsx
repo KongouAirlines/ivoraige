@@ -770,7 +770,7 @@ function App({ dataDomainRef, ownerGeneration }) {
 
   // Keep the same editor and its unload guards mounted. Re-pairing is an
   // explicit launcher action, never a reason to copy drafts to another owner.
-  const sessionError = lost ? t('Authorization expired. Copy unsaved changes, then reopen from the launcher. Check saved changes before retrying.') : ''
+  const sessionError = lost ? t('Authorization expired. Copy unsaved changes. Reopen from the launcher or run ivoraige web for the same data directory. Check saved work before retrying.') : ''
   const connection = <span className={`connection ${connected && !lost ? 'online' : 'offline'}`} role="status">
     {lost ? t('Local authorization required') : connected ? t('Connected') : t('Connecting')}
   </span>
@@ -933,7 +933,8 @@ function Pairing() {
   }, [lang])
   return <main style={{ maxWidth: 560, margin: '12vh auto', padding: 24 }} role="status">
     <h1>{t('Local authorization required')}</h1>
-    <p>{t('Open the workbench from the ivoraige launcher to access documents, tasks and settings.')}</p>
+    <p>{t('Connection interrupted? Retry here. If pairing expired, reopen from the launcher or run ivoraige web for the same data directory.')}</p>
+    <Button style={{ minHeight: 44 }} onClick={() => location.reload()}>{t('Retry')}</Button>
   </main>
 }
 const pairing = <Pairing />

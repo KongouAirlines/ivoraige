@@ -23,7 +23,7 @@ async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', ba
     manifest, publicKey: publicKey.export({ type: 'spki', format: 'pem' }),
   }))
   await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'ivoraige', version, dependencies: {}, engines: { node: '>=24' } }))
-  for (const path of ['src/launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'src/managed-install.mjs', 'dist/dsh.mjs', 'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css'])
+  for (const path of ['src/launch.mjs', 'src/web-launch.mjs', 'src/cli.mjs', 'src/shell-updates.mjs', 'src/managed-install.mjs', 'dist/dsh.mjs', 'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css'])
     await writeFile(join(app, path), 'fixture ' + version)
   for (const name of [...hostNativeFiles(), ...shellLauncherFiles()]) {
     await mkdir(dirname(join(app, name)), { recursive: true })

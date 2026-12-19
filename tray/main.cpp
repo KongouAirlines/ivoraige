@@ -303,7 +303,7 @@ bool loginToggle(const Tray& tray) {
   if (length && length < ARRAYSIZE(binary) &&
       SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
     // Use the console-free native entry; never persist a one-shot CLI override.
-    const auto args = !tray.launcher.empty() ? L"--launch" : quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
+    const auto args = !tray.launcher.empty() ? L"--login" : quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
         L" " + quote(tray.desktop) + L" " + tray.key + L" login \"\" default";
     IPersistFile* file = nullptr;
     if (SUCCEEDED(link->SetPath(tray.launcher.empty() ? binary : tray.launcher.c_str())) && SUCCEEDED(link->SetArguments(args.c_str())) &&
@@ -963,8 +963,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const std::wstring intent = count > 7 ? argv[count - 2] : L"";
   const std::wstring host = count > 7 ? argv[count - 1] : L"default";
   LocalFree(argv);
+  const bool options = mode == L"options" || mode == L"save-options";
+  const bool graphical = mode == L"login" || mode == L"launch" || mode == L"manual";
   if (key.size() != 64 || key.find_first_not_of(L"0123456789abcdef") != key.npos ||
-      (mode != L"run" && mode != L"smoke" && mode != L"login" && mode != L"launch")) return 2;
+      (mode != L"run" && mode != L"smoke" && !graphical && !options)) return 2;
   if (mode != L"smoke") {
     // Recheck the local Web build, also required by the desktop preview.
     const auto suffix = std::wstring(L"\\tray\\bridge.mjs");
@@ -980,11 +982,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   }
   tray.smoke = mode == L"smoke";
   const auto lockName = L"Local\\ivoraige-tray-" + key;
-  Handle lock(CreateMutexW(nullptr, FALSE, lockName.c_str()));
-  const bool duplicate = GetLastError() == ERROR_ALREADY_EXISTS;
-  if (!lock.value) return 1;
+  // Reading settings must never claim the single-instance tray slot.
+  Handle lock(options ? OpenMutexW(SYNCHRONIZE, FALSE, lockName.c_str())
+                      : CreateMutexW(nullptr, FALSE, lockName.c_str()));
+  const bool duplicate = options ? lock.value != nullptr : GetLastError() == ERROR_ALREADY_EXISTS;
+  if (!lock.value && (!options || GetLastError() != ERROR_FILE_NOT_FOUND)) return 1;
   const auto channel = std::filesystem::path(tray.bridge).parent_path().parent_path() / L"desktop-channel.json";
-  tray.managed = (mode == L"login" || mode == L"launch") && GetFileAttributesW(channel.c_str()) != INVALID_FILE_ATTRIBUTES;
+  tray.managed = (graphical || options) && GetFileAttributesW(channel.c_str()) != INVALID_FILE_ATTRIBUTES;
   tray.minimized = readPreference(tray, L"StartMinimized");
   tray.launchHost = readPreference(tray, L"AutoHost", true);
   tray.closeToTray = readPreference(tray, L"Hide");
@@ -997,7 +1001,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     tray.preferBrowser = choice == preferWeb;
   }
   tray.startup = startupLink(tray);
-  const bool graphical = mode == L"login" || mode == L"launch";
+  if (options) {
+    if (!tray.managed || tray.webInstalled || tray.startup.empty()) return 2;
+    tray.launcher = (channel.parent_path().parent_path().parent_path() / L"ivoraige-setup.exe").wstring();
+    if (GetFileAttributesW(tray.launcher.c_str()) == INVALID_FILE_ATTRIBUTES) return 2;
+    // A live tray must own writes so its next launch and menus agree.
+    auto query = [&](WPARAM field = 0, LPARAM value = 0) -> DWORD_PTR {
+      if (!duplicate) return preferences(tray, field, value);
+      auto window = FindWindowW(L"ivoraige.Tray", (L"ivoraige-" + key).c_str());
+      DWORD_PTR result = 0;
+      return window && SendMessageTimeoutW(window, preferencesMessage, field, value,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK, 1000, &result) ? result : 0;
+    };
+    if (mode == L"save-options") {
+      if ((intent != L"on" && intent != L"off") || (host != L"on" && host != L"off")) return 2;
+      if (!query(autoHost, host == L"on") || !query(login, intent == L"on")) return 1;
+    }
+    const auto bits = query();
+    if (!(bits & 1)) return 1;
+    const char result[2] = {bits & 32 ? '1' : '0', bits & 64 ? '1' : '0'};
+    DWORD written{};
+    return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), result, 2, &written, nullptr) && written == 2 ? 0 : 1;
+  }
   const Menu initial = !graphical ? refresh : intent == L"--web" ? web : intent == L"--desktop" ? workbench :
       (intent == L"--tray-only" || tray.iconOnly) ? refresh : preferred(tray);
   const bool withHost = graphical && (host == L"default" ? tray.launchHost : host == L"on");

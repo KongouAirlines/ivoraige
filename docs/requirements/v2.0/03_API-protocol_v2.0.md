@@ -403,6 +403,9 @@ Records 域的 prompt 字段写入前先将 DSH unit 版本从 1／2 提升到 3
 
 ## 5. CLI 输出协议
 
+0.1.x 新增 `ivoraige web [--data-dir DIR | --store FILE]`。选择当前数据域，启动或复用常驻宿主，通过一次性配对页打开浏览器。与 `serve` 一样，标准输出只有不含凭据的本机地址。浏览器无法启动时将重试提示写入标准错误，后台仍可用，附加命令返回 4。新启动的宿主留在前台直到停止。命令行不带命令仍显示帮助，`serve` 不打开浏览器。Windows 受管安装的稳定入口 `ivoraige-cli.exe` 保留参数、工作目录、标准流和退出码，图形入口 `ivoraige.cmd` 继续转发到启动器。
+
+
 Windows x64 另提供独立启动命令 `ivoraige desktop|tray --binary FILE [--data-dir DIR]`。入口名放在首位，各自的 `--help` 输出用法。它们不接受业务选项或 `--json`，不在 stdout 打印会话信息。托盘命令成功表示已创建进程，桌面命令等待原生程序结束。配对、同代次退出和 HTTP MCP 开关使用[本机控制协议](../0.1.x/host-control-contract.md)。
 
 - `--json` 时 stdout 输出与该操作对应的 REST 响应体**逐字节同构**（同一序列化函数）。

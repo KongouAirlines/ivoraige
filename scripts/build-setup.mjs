@@ -52,7 +52,12 @@ try {
     format: 'esm', bundle: true, target: 'node26', outfile: join(tools, 'src/controller.mjs'),
     external: ['../dist/dsh.mjs', '../scripts/tray.mjs'],
     banner: { js: 'import {createRequire as __req} from "node:module"; const require = __req(import.meta.url);' } })
-  const files = {}
+  const target = process.env.CARGO_TARGET_DIR ?? join(root, 'installer/target')
+  const buildBin = name => ['build', '--locked', '--release', '--manifest-path', join(root, 'installer/Cargo.toml'), '--bin', name]
+  execFileSync('cargo', buildBin('ivoraige-cli'), { stdio: 'inherit', windowsHide: true })
+  const cli = 'ivoraige-cli.exe'
+  await copy(join(target, 'release', cli), join(destination, cli))
+  const files = { [cli]: hash(await readFile(join(destination, cli))) }
   for (const name of ['src/controller.mjs', 'dist/dsh.mjs', 'dist/host/win32-x64/ivoraige.node',
     'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', 'LICENSE', 'COPYING', 'COPYING.LESSER']) {
     const file = join(tools, name)
@@ -67,8 +72,7 @@ try {
     publicKey: publicKey.export({ type: 'spki', format: 'pem' }) } })
   await writeFile(join(destination, 'setup.json'), config)
   console.log('Kit:', destination)
-  const target = process.env.CARGO_TARGET_DIR ?? join(root, 'installer/target')
-  execFileSync('cargo', ['build', '--locked', '--release', '--manifest-path', join(root, 'installer/Cargo.toml')],
+  execFileSync('cargo', buildBin('ivoraige-setup'),
     { stdio: 'inherit', env: { ...process.env, IVORAIGE_SETUP_SHA: hash(config) } })
   await copy(join(target, 'release/ivoraige-setup.exe'), join(destination, 'ivoraige-setup.exe'))
   console.log('Ready:', destination)

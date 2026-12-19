@@ -49,14 +49,22 @@ npm start
 
 ```sh
 npm install ./ivoraige-0.1.0.tgz
-node node_modules/ivoraige/src/launch.mjs
+./node_modules/.bin/ivoraige web
 ```
 
-该包内置构建后的应用和指南；需要上述受支持版本的 Node.js，安装时联网取得 npm 依赖，无需再次运行 `setup:dsh`。它不包含独立 PDF 运行时。启动时可追加 `--data-dir <目录>` 或 `--no-open`。
+该包内置构建后的应用和指南；需要上述受支持版本的 Node.js，安装时联网取得 npm 依赖，无需再次运行 `setup:dsh`。它不包含独立 PDF 运行时。Windows PowerShell 使用 `.\node_modules\.bin\ivoraige.cmd web`。全局安装时直接运行 `ivoraige web`。无参数只显示帮助。需要指定数据目录时可用 `ivoraige web --data-dir <目录>`。
+
+`ivoraige serve` 只启动本机后台并打印地址。在另一个终端运行同一安装的 `ivoraige web` 完成一次性配对。若启动时指定了 `--store <文件>`，请在两条命令中指定同一文件。浏览器没有打开或配对过期时，保留后台，重新执行 `web`。启动后台的终端需要保持运行，按 Ctrl+C 可停止。
 
 面向 Windows 的 npm 包包含 `dist/host/win32-x64/ivoraige.node`。Windows x64 便携 ZIP 将同一模块放在 `app/dist/host/win32-x64/ivoraige.node`，并自带 Node 和应用依赖。安装并运行这两种 Windows 产物无需 PowerShell 5.1、PowerShell 7 或本机编译。针对无 PowerShell 的干净 Windows 镜像，仍须随实际发行成品验收。
 
 Windows x64 的两个包都带启动脚本。CLI 和后台可以单独使用。如已另行取得匹配的托盘或桌面程序，请先核实它的来源和版本，再按[选装入口](../0.1.x/host-control-guide.md#optional-windows-entries)传入程序路径。核心包没有内置这两个 EXE，也不会在本机查找 Cargo 或替你编译窗口。桌面需要 WebView2 和同版工作台资源。
+
+## Windows 安装与便携入口
+
+完整离线安装包预选桌面，仅内置 Web 工作台时预选 Web，仅托盘介质选中仅托盘。在线安装时按下载量选择。确认前可改选。安装完成后可立即打开或稍后打开。仅托盘默认同时启动后台，登录自启默认关闭，两项均可在托盘菜单修改。运行安装目录的 `ivoraige.cmd` 按保存的偏好打开，命令行和 stdio 客户端使用独立的 `ivoraige-cli.exe`，升级后路径不变。
+
+便携 ZIP 解压后运行 `ivoraige.cmd` 会打开浏览器。使用 `ivoraige.cmd help` 查看帮助，`ivoraige.cmd serve` 只启动后台。安装包与便携包可独立使用，未选择的组件需主动添加。
 
 ## 数据与更新
 

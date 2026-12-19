@@ -29,3 +29,18 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 ```
 
 预设测试使用禁止外联的 Undici MockAgent。未确认、过期写入、带密钥同名连接、第二次写入失败后重启、切换与移除均有覆盖。保存零调用，单句直接译文一次请求，冻结导出零追加调用。用量缺失返回未知。429、重定向、截断、空回复、解析失败及超限响应均停止，取消不写成果，在途切换返回冲突。未调用真实模型。[跟进记录](../../follow-ups/index-translate-provider.md)保留在线验证条件。
+
+## 03 安装与启动
+
+[实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-03-launch)以签名介质、可安装的组合与已选意图处理首次安装。在线列表只读目录，安装前核对版本和下载量。完成页以实际安装记录决定打开入口。仅托盘通过短时原生进程读取或保存外壳偏好。登录、主动打开与显式覆盖分别传递。受管安装用 `ivoraige-cli.exe` 随活动版本转发，便携图形入口保持原义。npm 新增 `web`，保留无参帮助、现有 `serve` 输出、API 版本及浏览器单次授权机制。
+
+Windows x64 运行 `npm run check:ui` 通过 41 项。下列入口回归通过 78 项，Windows 跳过一项依赖清空 PATH 的非 Windows 测试。另有注入打开失败的跨平台用例。
+
+```sh
+node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/install-plan.test.mjs test/release-docs.test.mjs test/shell-updates.test.mjs test/shell-domain.test.mjs test/runtime.test.mjs test/host-entry-race.test.mjs test/windows-release-tooling.test.mjs test/host-observation.test.mjs test/launch.test.mjs test/launch-pairing.test.mjs test/host-entry-binding.test.mjs test/cli.test.mjs test/host-session.test.mjs test/host-shell-session.test.mjs
+```
+
+- Rust 1.100.1、Slint 1.19.1，用[构建步骤](../../../../installer/README.md)生成本地签名桌面介质。带 `IVORAIGE_TEST_KIT` 运行 `cargo test --locked --release --manifest-path installer/Cargo.toml -- --include-ignored --nocapture`，3 项通过。内存窗口覆盖桌面、仅 Web、仅托盘、纯在线、缺件、迟到结果、改选和维护。真实桌面介质初选桌面，未选 MinerU 或 MCP。维护读不到原包时保留已装项并禁止应用。
+- `node test/native/setup-kit.mjs <kit> --headless` 使用中文路径、只含 System32 的 PATH 和临时数据。仅托盘无 Web、桌面和 MinerU 文件。损坏运行时被拒绝。从 26.13.0 切到 26.12.1 再回退，固定 CLI 的帮助、相对路径导入、中文带空格参数、JSON 错误与退出码通过。卸载重装保留数据。测试期间另外编译了托盘偏好查询不占单实例锁的修改，完整候选包留待 11 复测。
+- Windows 便携包构建通过帮助、隔离设置与 SQLite 启停。实际安装本地 npm tarball 后，通过本地 bin 运行无参数、`serve`、`web`。测试拦截系统打开请求，将同一私有配对页交给无头 Edge。在 390×844 和 1440×900 测中英界面、日夜主题，未授权返回 401，四个独立浏览器上下文均成功配对并复用同一宿主。恢复页面无横向溢出，重试按钮至少 44 px 高。
+- 未在用户桌面拉起交互窗口、修改登录项或测真实默认浏览器唤起。安装完成页的系统字形、缩放、键盘、图标就绪及登录实机验证仍待隔离交互环境复核。仅托盘首次基础设置见第 06 层，成品联验见第 11 层。

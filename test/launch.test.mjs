@@ -200,3 +200,61 @@ test('browser opener failure leaves the owner usable and removes the pairing pag
   assert.equal(second.reused, true)
   await second.close()
 })
+
+test('web opens a paired page on the selected serve host, while help and serve do not invoke an opener', async t => {
+  const defer = createCleanup(t)
+  const root = await mkdtemp(join(tmpdir(), 'ivoraige 浏览器 '))
+  const store = join(root, 'store.sqlite')
+  defer(() => rm(root, { recursive: true, force: true }))
+  const out = [], err = [], pages = []
+  const io = { stdout: { write: value => out.push(value) }, stderr: { write: value => err.push(value) },
+    opener: async url => { pages.push(fileURLToPath(url)) } }
+  for (const args of [[], ['web', '--help']]) assert.equal(await runCli(args, io), 0)
+  assert.equal(pages.length, 0)
+  assert.equal(await runCli(['web', '--data-dir', root, '--store', store], io), 2)
+  assert.equal(await runCli(['web', '--no-wait'], io), 2)
+  assert.equal(pages.length, 0)
+  const ac = new AbortController()
+  const { promise, resolve } = Promise.withResolvers()
+  const host = runCli(['serve', '--store', store, '--port', '0'], { ...io, signal: ac.signal,
+    stdout: { write: value => resolve(value.trim()) } })
+  defer(async () => { ac.abort(); await host })
+  const url = await Promise.race([promise, host.then(code => assert.fail('serve exited ' + code))])
+  assert.equal(pages.length, 0)
+  assert.match(err.join(''), /ivoraige web/)
+  assert.equal((await fetch(url + '/api/capabilities')).status, 401)
+  const args = ['web', '--data-dir', root]
+  assert.equal(await runCli(args, { ...io, opener: () => { throw new Error('opener failed') } }), 4)
+  assert.match(err.join(''), /owner remains available/)
+  assert.equal(await runCli(args, io), 0)
+  assert.equal(await runCli(['web', '--store', store], io), 0)
+  assert.equal(pages.length, 2)
+  assert.notEqual(pages[0], pages[1])
+  assert.deepEqual(out.slice(-2).map(value => value.trim()), [url, url])
+  for (const path of pages) {
+    const html = await readFile(path, 'utf8')
+    const target = new URL(JSON.parse(html.match(/location\.replace\((".+?")\)/)[1]))
+    const credential = new URLSearchParams(target.hash.slice(1)).get('owner')
+    assert.equal(target.origin, url)
+    assert.ok(credential)
+    assert.ok(![...out, ...err, path].join('').includes(credential))
+    const pair = () => fetch(url + '/api/host/session', { method: 'POST',
+      headers: { Origin: url, 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) })
+    assert.equal((await pair()).status, 200)
+    assert.equal((await pair()).ok, false)
+  }
+})
+
+test('web starts a resident host until interrupted and reports absent resources without opening a browser', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ivoraige-web-'))
+  const ac = new AbortController()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  let opened = 0
+  const opener = () => { opened++ }
+  await assert.rejects(launch({ appRoot: root, dataDir: root, opener }), { code: 'COMPONENT_MISSING' })
+  assert.equal(opened, 0)
+  const code = await runCli(['web', '--data-dir', root], { opener,
+    stdout: { write: () => ac.abort() }, signal: ac.signal })
+  assert.equal(code, 0)
+  assert.equal(opened, 1)
+})

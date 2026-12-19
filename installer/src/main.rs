@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod active;
 mod window;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -199,23 +200,12 @@ fn detach_pipes() -> Result<()> {
     Ok(())
 }
 
-fn launch(kit: &Path, smoke: bool) -> Result<()> {
-    let receipt: Value = serde_json::from_slice(&fs::read(kit.join("installation.json"))?)?;
-    let id = receipt["active"]["id"].as_str().ok_or("Missing release")?;
-    if id.len() != 44
-        || !id.starts_with("release-")
-        || !id[8..].bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-    {
-        return Err("Invalid release".into());
-    }
-    // Direct native entry. Loading Node here just to find the active release
-    // would defeat the user's tray-only and auto-update preferences.
-    let root = kit.join(id);
-    let data = if let Some(path) = receipt["dataDir"].as_str() {
-        PathBuf::from(path)
-    } else {
-        PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("No local profile")?).join("ivoraige")
-    };
+fn tray_command(kit: &Path) -> Result<Command> {
+    let active::Active {
+        root,
+        data,
+        receipt,
+    } = active::read(kit)?;
     let key = if let Some(key) = receipt["key"].as_str() {
         key.to_owned()
     } else {
@@ -229,25 +219,10 @@ fn launch(kit: &Path, smoke: bool) -> Result<()> {
             ))
         )
     };
-    let mut intent = "";
-    let mut host = "default";
-    for option in env::args().skip(2) {
-        match option.as_str() {
-            "--tray-only" => intent = "--tray-only",
-            "--desktop" => intent = "--desktop",
-            "--web" => intent = "--web",
-            "--no-host" => host = "off",
-            "--host" => host = "on",
-            _ => return Err("Unknown launch option".into()),
-        }
-    }
     let app = root.join("app");
-    #[cfg(windows)]
-    detach_pipes()?;
-    let mut process = child(&root.join("ivoraige-tray.exe"))
+    let mut command = child(&root.join("ivoraige-tray.exe"));
+    command
         .current_dir(&root)
-        // The resident tray must not keep a caller's pipes alive after this
-        // launcher exits. The revision is a wake-up hint, never authority.
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -260,10 +235,57 @@ fn launch(kit: &Path, smoke: bool) -> Result<()> {
         .arg(app.join("tray").join("bridge.mjs"))
         .arg(data)
         .arg(app.join("dist").join("native").join("ivoraige-desktop.exe"))
-        .arg(key)
-        .args([if smoke { "smoke" } else { "launch" }, intent, host])
-        .spawn()?;
-    if smoke {
+        .arg(key);
+    Ok(command)
+}
+
+// This short-lived tray mode reads or commits shell-owned settings. It
+// creates no icon, Node process, host, WebView or resident renderer.
+fn startup_options(kit: &Path, apply: Option<(bool, bool)>) -> Result<(bool, bool)> {
+    let args = match apply {
+        None => ["options", "", "default"],
+        Some((host, login)) => [
+            "save-options",
+            if login { "on" } else { "off" },
+            if host { "on" } else { "off" },
+        ],
+    };
+    let output = tray_command(kit)?
+        .args(args)
+        .stdout(Stdio::piped())
+        .output()?;
+    if !output.status.success()
+        || output.stdout.len() != 2
+        || !output.stdout.iter().all(|b| matches!(b, b'0' | b'1'))
+    {
+        return Err("Startup settings unavailable".into());
+    }
+    Ok((output.stdout[0] == b'1', output.stdout[1] == b'1'))
+}
+
+fn launch(kit: &Path, source: &str) -> Result<()> {
+    let mut intent = "";
+    let mut host = "default";
+    for option in env::args().skip(2) {
+        match option.as_str() {
+            "--tray-only" => intent = "--tray-only",
+            "--desktop" => intent = "--desktop",
+            "--web" => intent = "--web",
+            "--no-host" => host = "off",
+            "--host" => host = "on",
+            _ => return Err("Unknown launch option".into()),
+        }
+    }
+    // The resident tray must not keep a caller's pipes alive after this launcher exits.
+    let mode = if source == "manual" && (!intent.is_empty() || host != "default") {
+        "launch"
+    } else {
+        source
+    };
+    #[cfg(windows)]
+    detach_pipes()?;
+    let mut process = tray_command(kit)?.args([mode, intent, host]).spawn()?;
+    if mode == "smoke" {
         for _ in 0..200 {
             if let Some(status) = process.try_wait()? {
                 if status.success() {
@@ -301,7 +323,12 @@ struct Catalog {
 }
 
 impl Catalog {
-    fn refresh(&mut self, record: &Value, available: Option<&Vec<Value>>) -> bool {
+    fn refresh(
+        &mut self,
+        record: &Value,
+        available: Option<&Vec<Value>>,
+        media_variant: Option<&str>,
+    ) -> bool {
         let changed = self.revision != record["revision"];
         if changed || available.is_none() {
             self.revision = record["revision"].clone();
@@ -310,11 +337,25 @@ impl Catalog {
         if let Some(rows) = available {
             self.rows = rows.clone();
         }
-        if self.wanted.is_null() {
-            self.wanted = json!("core");
+        self.rows
+            .retain(|row| row["missing"] != true && !row["variant"].is_null());
+        if self.wanted.is_null() && available.is_some() {
+            // The signed medium describes intent even when a required file
+            // is missing. A later network result never replaces a choice.
+            if let Some(name) = media_variant.or_else(|| {
+                ["desktop", "web", "core"].into_iter().find(|id| {
+                    self.rows
+                        .iter()
+                        .any(|row| row["variant"] == *id && row["download"] == 0)
+                })
+            }) {
+                self.wanted = json!(name);
+            }
         }
-        self.rows.retain(|row| row["missing"] != true);
-        if !self.revision.is_null() && !self.rows.iter().any(|r| r["variant"] == self.wanted) {
+        if self.wanted.is_null() && !self.rows.is_empty() {
+            self.rows.insert(0, json!({ "placeholder": true }));
+        }
+        if !self.wanted.is_null() && !self.rows.iter().any(|r| r["variant"] == self.wanted) {
             self.rows
                 .push(json!({ "variant": self.wanted, "missing": true }));
         }
@@ -330,10 +371,21 @@ impl Catalog {
 
     fn selection(&self, index: i32, mineru: bool) -> Option<&Value> {
         self.rows.get(index as usize).filter(|row| {
-            row["variant"] == self.wanted
+            !self.wanted.is_null()
+                && row["variant"] == self.wanted
                 && row["missing"] != true
                 && (!mineru || !row["mineru"].is_null())
         })
+    }
+}
+
+fn download_label(ui: &Setup, bytes: &Value) -> SharedString {
+    let size = bytes.as_u64().unwrap_or_default() as f64;
+    let text = label(ui, "Download", "需下载");
+    if size > 0. && size < 104858. {
+        format!("{text}  {} B", size as u64).into()
+    } else {
+        format!("{text}  {:.1} MiB", size / 1048576.).into()
     }
 }
 
@@ -341,6 +393,12 @@ fn estimate(ui: &Setup, catalog: &Catalog) {
     let index = ui.get_selected();
     let item = catalog.selection(index, ui.get_mineru());
     ui.set_can_apply(item.is_some());
+    ui.set_tray_selected(catalog.wanted == "core");
+    if catalog.wanted.is_null() {
+        ui.set_estimate(label(ui, "Choose to continue", "请选择安装组合"));
+        ui.set_can_mineru(false);
+        return;
+    }
     ui.set_can_mineru(catalog.selection(index, true).is_some());
     let Some(item) = item else {
         ui.set_estimate(label(ui, "Selection unavailable", "所选组件不齐"));
@@ -351,16 +409,55 @@ fn estimate(ui: &Setup, catalog: &Catalog) {
     } else {
         item
     };
-    let size = entry["download"].as_u64().unwrap_or(0) as f64 / 1048576.0;
-    let text = label(ui, "Download", "需下载");
-    ui.set_estimate(format!("{text}  {size:.1} MiB").into());
+    ui.set_estimate(download_label(ui, &entry["download"]));
+}
+
+fn set_choices(ui: &Setup, catalog: &Catalog) {
+    let labels: Vec<SharedString> = catalog
+        .rows
+        .iter()
+        .map(|row| {
+            if row["placeholder"] == true {
+                return label(
+                    ui,
+                    "Choose a workbench or tray only",
+                    "请选择工作台或仅托盘",
+                );
+            }
+            let title = match row["variant"].as_str() {
+                Some("desktop") => label(ui, "Desktop · recommended", "桌面工作台 · 推荐"),
+                Some("web") => label(ui, "Web workbench", "Web 工作台"),
+                _ => label(ui, "Tray only", "仅托盘"),
+            };
+            let source = if row["missing"] == true {
+                label(ui, "Unavailable", "介质缺少此组件")
+            } else if row["download"] == 0 {
+                label(ui, "Included", "已内置")
+            } else {
+                let amount = if ui.get_mineru() && !row["mineru"].is_null() {
+                    &row["mineru"]["download"]
+                } else {
+                    &row["download"]
+                };
+                download_label(ui, amount)
+            };
+            format!("{title}     /     {source}").into()
+        })
+        .collect();
+    ui.set_variants(slint::ModelRc::new(slint::VecModel::from(labels)));
+    ui.set_selected(catalog.index());
 }
 
 fn render(ui: &Setup, result: Value, catalog: &mut Catalog) {
     let record = &result["installed"];
     let active = &record["active"];
-    let reset = catalog.refresh(record, result["available"].as_array());
+    let reset = catalog.refresh(
+        record,
+        result["available"].as_array(),
+        result["mediaVariant"].as_str(),
+    );
     ui.set_installed(!active.is_null());
+    ui.set_variant(active["variant"].as_str().unwrap_or("").into());
     ui.set_can_restore(!record["previous"].is_null());
     if ui.get_installed() {
         ui.set_current(
@@ -379,29 +476,12 @@ fn render(ui: &Setup, result: Value, catalog: &mut Catalog) {
             ui.set_mcp(active["mcp"].as_bool().unwrap_or(false));
         }
     }
-    let labels: Vec<SharedString> = catalog
-        .rows
-        .iter()
-        .map(|row| {
-            let title = match row["variant"].as_str() {
-                Some("desktop") => label(ui, "Desktop · recommended", "桌面工作台 · 推荐"),
-                Some("web") => label(ui, "Web workbench", "Web 工作台"),
-                _ => label(ui, "Tray only", "仅托盘"),
-            };
-            let source = if row["missing"] == true {
-                label(ui, "Unavailable", "介质缺少此组件")
-            } else if row["download"] == 0 {
-                label(ui, "Included", "已内置")
-            } else {
-                label(ui, "Online", "需下载")
-            };
-            format!("{title}     /     {source}").into()
-        })
-        .collect();
-    ui.set_variants(slint::ModelRc::new(slint::VecModel::from(labels)));
-    ui.set_selected(catalog.index());
+    set_choices(ui, catalog);
     if let Some(rows) = result["available"].as_array() {
-        ui.set_message(if rows.is_empty() {
+        ui.set_message(if !catalog.wanted.is_null() && catalog.selection(ui.get_selected(), false).is_none() {
+            label(ui, "Selected files are missing. Check the media, refresh or choose another option.",
+                "所选组合缺少文件。请补齐安装介质后刷新，或改选其他组合。")
+        } else if rows.is_empty() {
             label(
                 ui,
                 "Select media and refresh. Rollback and removal work offline.",
@@ -410,8 +490,8 @@ fn render(ui: &Setup, result: Value, catalog: &mut Catalog) {
         } else if result["online"] == true {
             label(
                 ui,
-                "Included components are listed first.",
-                "内置组件优先显示。",
+                "Only the selected files will be downloaded after confirmation.",
+                "确认安装后只下载所选组合需要的文件。",
             )
         } else {
             label(
@@ -430,8 +510,8 @@ fn render(ui: &Setup, result: Value, catalog: &mut Catalog) {
         } else {
             label(
                 ui,
-                "Ready. Launch using ivoraige.cmd.",
-                "操作完成，使用程序目录中的 ivoraige.cmd 启动。",
+                "You can open ivoraige now or later.",
+                "可以立即打开，也可以稍后从安装目录启动。",
             )
         });
     }
@@ -449,6 +529,12 @@ fn failure(ui: &Setup, error: &str) {
                 ui,
                 "Permission denied. Choose current user or a writable folder.",
                 "权限不足，请改选仅当前用户或可写目录。",
+            )
+        } else if error.contains("catalog changed") {
+            label(
+                ui,
+                "Version or download size changed. Refresh and confirm again.",
+                "版本或下载量已变化，请刷新后重新确认。",
             )
         } else if error.contains("Cancelled") {
             label(
@@ -488,21 +574,132 @@ fn bind_selection(ui: &Setup, rows: &Rc<RefCell<Catalog>>) {
     let view = ui.as_weak();
     ui.on_choose(move |index| {
         if let Some(ui) = view.upgrade() {
-            if ui.get_busy() {
+            if ui.get_busy() && !ui.get_listing() {
                 return;
             }
             let mut catalog = choice.borrow_mut();
             if let Some(row) = catalog.rows.get(index as usize) {
+                let missing = row["missing"] == true;
                 catalog.wanted = row["variant"].clone();
+                ui.set_failed(false);
+                ui.set_message(if missing {
+                    label(
+                        &ui,
+                        "Check the media and refresh, or choose another option.",
+                        "请补齐介质后刷新，或改选其他组合。",
+                    )
+                } else {
+                    "".into()
+                });
             }
             estimate(&ui, &catalog);
         }
     });
     ui.on_recalculate(move || {
         if let Some(ui) = weak.upgrade() {
+            set_choices(&ui, &catalog.borrow());
             estimate(&ui, &catalog.borrow());
         }
     });
+}
+
+fn installed_kit(ui: &Setup, catalog: &Catalog) -> Result<PathBuf> {
+    let dir = PathBuf::from(ui.get_destination().to_string());
+    if digest(&env::current_exe()?)? != digest(&dir.join("ivoraige-setup.exe"))?
+        || active::read(&dir)?.receipt["revision"] != catalog.revision
+    {
+        return Err("Setup mismatch".into());
+    }
+    Ok(dir)
+}
+
+type Startup = Option<(bool, bool)>;
+
+fn load_options(ui: &Setup, options: Startup) {
+    ui.set_options_ready(options.is_some());
+    if let Some((host, login)) = options {
+        ui.set_start_host(host);
+        ui.set_start_login(login);
+    }
+}
+
+fn finish_setup(ui: &Setup, catalog: &Catalog, original: &mut Startup, open: bool) -> Result<()> {
+    if !open && (ui.get_opening() || original.is_none()) {
+        ui.hide()?;
+        return Ok(());
+    }
+    let dir = installed_kit(ui, catalog)?;
+    if let Some(previous) = *original {
+        let next = (ui.get_start_host(), ui.get_start_login());
+        if next != previous {
+            let current = startup_options(&dir, None)?;
+            if current != previous {
+                *original = Some(current);
+                load_options(ui, *original);
+                return Err("Startup settings changed".into());
+            }
+            if startup_options(&dir, Some(next))? != next {
+                return Err("Startup settings unavailable".into());
+            }
+            *original = Some(next);
+        }
+    }
+    if !open {
+        ui.hide()?;
+        return Ok(());
+    }
+    let intent = if ui.get_finished() {
+        match ui.get_variant().as_str() {
+            "desktop" => "--desktop",
+            "web" => "--web",
+            "core" if *original == Some((false, ui.get_start_login())) => "--tray-only",
+            _ => "",
+        }
+    } else {
+        ""
+    };
+    // Explicit buttons override the view for this invocation only. A
+    // maintenance window's generic Open retains the user's saved choice.
+    let mode = if intent.is_empty() {
+        "manual"
+    } else {
+        "launch"
+    };
+    tray_command(&dir)?
+        .args([mode, intent, "default"])
+        .spawn()?;
+    ui.set_failed(false);
+    ui.set_opening(true);
+    Ok(())
+}
+
+fn bind_finish(ui: &Setup, rows: &Rc<RefCell<Catalog>>, options: &Rc<RefCell<Startup>>) {
+    let bind = |open| {
+        let weak = ui.as_weak();
+        let rows = rows.clone();
+        let options = options.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Err(err) = finish_setup(&ui, &rows.borrow(), &mut options.borrow_mut(), open) {
+                ui.set_failed(true);
+                ui.set_message(if err.to_string().starts_with("Startup settings") {
+                    label(
+                        &ui,
+                        "Check startup options and retry, or close and change them from the tray.",
+                        "请核对启动选项后重试，或关闭窗口后从托盘更改。",
+                    )
+                } else {
+                    label(
+                        &ui,
+                        "Unable to open this installation. Reopen setup to check or repair it.",
+                        "无法打开当前安装。请重新打开维护程序检查或修复。",
+                    )
+                });
+            }
+        }
+    };
+    ui.on_open_program(bind(true));
+    ui.on_later(bind(false));
 }
 
 fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
@@ -525,20 +722,8 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
         PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ivoraige");
     ui.set_data(default_data.to_string_lossy().as_ref().into());
     let rows = Rc::new(RefCell::new(Catalog::default()));
-    let opener = ui.as_weak();
-    ui.on_open_program(move || {
-        if let Some(ui) = opener.upgrade() {
-            let exe = PathBuf::from(ui.get_destination().to_string()).join("ivoraige-setup.exe");
-            let trusted = env::current_exe().ok().and_then(|p| digest(&p).ok());
-            if trusted.is_none() || trusted != digest(&exe).ok() {
-                failure(&ui, "Setup mismatch");
-                return;
-            }
-            if let Err(err) = child(&exe).arg("--launch").spawn() {
-                failure(&ui, &err.to_string());
-            }
-        }
-    });
+    let startup = Rc::new(RefCell::new(None));
+    bind_finish(&ui, &rows, &startup);
     bind_selection(&ui, &rows);
     let weak = ui.as_weak();
     ui.on_switch_scope(move || {
@@ -596,7 +781,14 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
             "destination": ui.get_destination().to_string(), "bundle": ui.get_media().to_string(),
             "dataDir": ui.get_data().to_string(), "online": name != "list",
             "selection":{"variant":variant,"mineru":ui.get_mineru(),"mcp":ui.get_mcp()}});
+        if name == "install" || name == "modify" {
+            if let Some(row) = catalog.borrow().selection(ui.get_selected(), ui.get_mineru()) {
+                let plan = if ui.get_mineru() { &row["mineru"] } else { row };
+                request["quote"] = json!({"version":row["version"], "download":plan["download"]});
+            }
+        }
         ui.set_busy(true);
+        ui.set_opening(false);
         ui.set_failed(false);
         ui.set_message(label(&ui,"Checking installation…","正在检查安装内容…"));
         let kit = kit.clone();
@@ -629,6 +821,7 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
                     continue;
                 }
                 let done = action != "local";
+                ui.set_listing(!done);
                 if done {
                     ui.set_busy(false);
                 }
@@ -638,6 +831,18 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
                             let _ = slint::quit_event_loop();
                         }
                         render(&ui, value, &mut rows.borrow_mut());
+                        if matches!(action.as_str(), "install" | "modify" | "rollback")
+                            && ui.get_installed()
+                        {
+                            ui.set_finished(true);
+                            if ui.get_variant() == "core" {
+                                let state = installed_kit(&ui, &rows.borrow())
+                                    .and_then(|kit| startup_options(&kit, None))
+                                    .ok();
+                                load_options(&ui, state);
+                                *startup.borrow_mut() = state;
+                            }
+                        }
                         if done && smoke {
                             *complete.borrow_mut() =
                                 rows.borrow().rows.iter().any(|r| r["missing"] != true);
@@ -674,8 +879,9 @@ fn run() -> Result<()> {
         Some("--finish-retired") => {
             finish_retired(Path::new(&args.next().ok_or("Missing target")?))
         }
-        Some("--launch") => launch(&kit, false),
-        Some("--smoke") => launch(&kit, true),
+        Some("--launch") => launch(&kit, "manual"),
+        Some("--login") => launch(&kit, "login"),
+        Some("--smoke") => launch(&kit, "smoke"),
         Some("--ui-smoke") => graphical(kit, true),
         None => graphical(kit, false),
         _ => Err("Invalid setup arguments".into()),
@@ -705,6 +911,84 @@ mod tests {
         ) -> std::result::Result<Rc<dyn WindowAdapter>, PlatformError> {
             Ok(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer))
         }
+    }
+
+    #[test]
+    fn media_and_manual_intent_are_independent_of_catalog_order() {
+        platform::set_platform(Box::new(Headless)).unwrap();
+        let ui = Setup::new().unwrap();
+        let catalog = Rc::new(RefCell::new(Catalog::default()));
+        bind_selection(&ui, &catalog);
+        let core = json!({"variant":"core","download":0});
+        let web = json!({"variant":"web","download":0});
+        let desktop = json!({"variant":"desktop","download":0});
+        let online = json!({"variant":"desktop","download":1048576});
+        let show = |rows: Value| render(&ui, json!({"available":rows}), &mut catalog.borrow_mut());
+        let check = |variant: &str| {
+            let catalog = catalog.borrow();
+            assert_eq!(
+                catalog.selection(ui.get_selected(), false).unwrap()["variant"],
+                variant
+            );
+        };
+        for (rows, expected) in [
+            (json!([web, core, desktop]), "desktop"),
+            (json!([core, web]), "web"),
+            (json!([core]), "core"),
+        ] {
+            *catalog.borrow_mut() = Catalog::default();
+            show(rows);
+            check(expected);
+            assert_eq!(ui.get_tray_selected(), expected == "core");
+            assert!(!ui.get_mineru() && !ui.get_mcp());
+        }
+        *catalog.borrow_mut() = Catalog::default();
+        show(json!([web, core]));
+        show(json!([online, core, web]));
+        check("web");
+        ui.set_busy(true);
+        ui.set_listing(true);
+        ui.set_selected(1);
+        ui.invoke_choose(1);
+        ui.set_listing(false);
+        ui.set_busy(false);
+        ui.set_en(true);
+        show(json!([desktop, web, core]));
+        check("core");
+        show(json!([desktop, web]));
+        assert!(!ui.get_can_apply());
+        assert!(ui.get_message().contains("missing"));
+        show(json!([web, core]));
+        check("core");
+
+        *catalog.borrow_mut() = Catalog::default();
+        show(json!([online,{"variant":"core","download":57}]));
+        assert!(!ui.get_can_apply());
+        assert!(ui.get_variants().row_data(1).unwrap().contains("1.0 MiB"));
+        assert!(ui.get_variants().row_data(2).unwrap().contains("57 B"));
+        ui.set_selected(2);
+        ui.invoke_choose(2);
+        check("core");
+        show(json!([desktop, core]));
+        check("core");
+
+        *catalog.borrow_mut() = Catalog::default();
+        render(
+            &ui,
+            json!({"mediaVariant":"desktop","available":[core]}),
+            &mut catalog.borrow_mut(),
+        );
+        assert_eq!(catalog.borrow().wanted, "desktop");
+        assert!(!ui.get_can_apply());
+        render(
+            &ui,
+            json!({"installed":{"revision":"r","active":{"variant":"web"}}}),
+            &mut catalog.borrow_mut(),
+        );
+        assert_eq!(ui.get_variant(), "web");
+        assert!(ui.get_installed());
+        load_options(&ui, Some((false, true)));
+        assert!(!ui.get_start_host() && ui.get_start_login());
     }
 
     #[test]
@@ -815,6 +1099,14 @@ mod tests {
             );
             Ok(serde_json::from_slice(&output.stdout)?)
         };
+        let fresh = Setup::new()?;
+        let mut initial = Catalog::default();
+        render(&fresh, invoke(&kit, "list", &media)?, &mut initial);
+        assert_eq!(
+            initial.selection(fresh.get_selected(), false).unwrap()["variant"],
+            "desktop"
+        );
+        assert!(!fresh.get_mineru() && !fresh.get_mcp() && !program.exists());
         invoke(&kit, "install", &media)?;
         let receipt = program.join("installation.json");
         let before = digest(&receipt)?;
