@@ -262,11 +262,18 @@ export class ModelSettings extends Service {
       previewDefault: reference ? { ...reference, unavailableReason: previewReason } : null,
       previewOptions,
       presets: structuredClone(modelPresets),
+      publicPresets: this.ctx.get('ivoraige.publicModels')?.list() ?? [],
       routes: providers,
       connections: Object.keys(providers).map(connectionFor),
       credentials,
       revisions: { routes: routeForm.revision, selected: modelForm.revision },
     }
+  }
+
+  connection(id) { return connectionFor(id) }
+
+  publicRequest(id, model) {
+    return this.ctx.get('ivoraige.publicModels')?.match(id, model)?.request
   }
 
   referenceForms() {

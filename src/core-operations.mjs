@@ -143,6 +143,7 @@ function settingsHandlers(ctx, ops) {
     getTranslationEntry: async () => ({ preference: translationEntry().get() }),
     updateTranslationEntry: async p => ({ preference: await translationEntry().update(p) }),
     getSettings: async () => ({ settings: await ops.settings().get() }),
+    selectModelPreset: async p => ({ settings: await ops.changeModel(() => ctx.get('ivoraige.publicModels').select(p)) }),
     updateSettings: async p => ({ settings: await ops.changeModel(() => ops.settings().update(p)) }),
     updatePreviewSettings: async p => ({ settings: await ops.withModelAdmission(() => ops.settings().updatePreview(p)) }),
     getModelReferenceImpact: async p => ({ impact: await ops.settings().referenceImpact(p) }),
@@ -211,6 +212,7 @@ export function apply(ctx) {
           ['getFirstRun', 'updateFirstRun'].includes(id) ? ['ivoraige.firstRun'] :
           ['getTranslationEntry', 'updateTranslationEntry'].includes(id) ? ['ivoraige.translationEntrySettings'] :
           ['getInterfaceLocale', 'updateInterfaceLocale'].includes(id) ? ['ivoraige.interfaceLocale'] :
+          id === 'selectModelPreset' ? ['ivoraige.publicModels'] :
           ['getSettings', 'updateSettings', 'updatePreviewSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
             'clearTranslationModel', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
             id === 'importDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.parse', 'ivoraige.import'] :
@@ -226,7 +228,7 @@ export function apply(ctx) {
         ...(id === 'exportDocument' ? { isAvailable: () =>
           ['source', 'accepted-translation', 'direct-translation', 'current-translation'].some(contentMode =>
             ctx.get('ivoraige.outputs').listFormats({ contentMode }).length > 0) } : {}),
-        ...(['updateSettings', 'setCredential'].includes(id) ? { preflight: () => ops.assertNoActiveTranslations() } : {}),
+        ...(['updateSettings', 'selectModelPreset', 'setCredential'].includes(id) ? { preflight: () => ops.assertNoActiveTranslations() } : {}),
         cancellable: requestWaits.has(id) ? 'request' : taskAdmissions.has(id) ? 'task' : 'none' }))
     }
 }

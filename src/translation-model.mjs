@@ -228,6 +228,8 @@ export class TranslationModel extends Service {
         if (chunk.type === 'finish') finished = true
       }
     } catch (cause) {
+      if (!requestSignal.aborted && cause instanceof KernelError && cause.details?.reason === 'rate-limited')
+        throw cause
       throw upstreamFailure(requestSignal.aborted && !timeout.aborted, requestSignal.aborted
         ? 'Model translation canceled or timed out' : 'Model translation failed', cause)
     }
