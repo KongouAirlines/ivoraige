@@ -397,20 +397,40 @@ test('a missing target offers return, retry and skip and recovers in place', asy
   assert.equal(progress(f).tour, 'skipped')
 })
 
-test('a failed final write shows an operable escape from the closed aperture', async t => {
+async function interruptedFinish(t) {
   const f = await profile(t, { tour: 'finish' })
+  let attempts = 0
   const a = mount(f, { beforeFetch(path, { body }) {
-    if (path === '/api/settings/first-run' && body && JSON.parse(body).changes?.tour === 'complete')
+    if (path === '/api/settings/first-run' && body && JSON.parse(body).changes?.tour === 'complete' && ++attempts === 1)
       throw new Error('offline')
   } })
   const button = await find(a, '.tour-panel [role=alert] button')
   assert.equal(button.closest('.tour-panel').dataset.ready, 'true')
   assert.equal(button.closest('[inert]'), null)
-  button.click()
+  return { f, a, button, attempts: () => attempts }
+}
+
+async function releasedToSidebar(f, a) {
   await home(a)
   await until(() => !progress(f).busy)
-  assert.equal(progress(f).tour, 'finish')
   assert.equal(read(a, '.sidebar[inert]'), null)
+  await until(() => a.doc.activeElement === read(a, '.workspace-nav a[aria-current="page"]'), 'sidebar focus')
+}
+
+test('a failed final write retries once and restores sidebar focus after saving', async t => {
+  const { f, a, button, attempts } = await interruptedFinish(t)
+  button.click()
+  await releasedToSidebar(f, a)
+  assert.equal(attempts(), 2)
+  assert.equal(progress(f).tour, 'complete')
+})
+
+test('leaving a failed final write releases the tour and restores sidebar focus without saving', async t => {
+  const { f, a, attempts } = await interruptedFinish(t)
+  await click(a, '[data-tour-skip]')
+  await releasedToSidebar(f, a)
+  assert.equal(attempts(), 1)
+  assert.equal(progress(f).tour, 'finish')
 })
 
 test('a different entry can save its own progress without interrupting the tour', async t => {

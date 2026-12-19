@@ -29,6 +29,7 @@ export function WorkbenchTour({ first, pages, path, move, serviceProps }) {
   const panel = useRef(null)
   const alive = useRef(true)
   const arriving = useRef(true)
+  const retriedFinish = useRef(false)
   const [attempt, retry] = useState(0)
   const [changing, setChanging] = useState(false)
   const [writing, setWriting] = useState(false)
@@ -67,7 +68,7 @@ export function WorkbenchTour({ first, pages, path, move, serviceProps }) {
 
   async function go(next) {
     if (locked || !alive.current) return
-    if (first.error) return first.close('save')
+    if (first.error) return exit('save')
     setChanging(true)
     if (!reduced) await new Promise(resolve => setTimeout(resolve, 160))
     if (!alive.current) return
@@ -83,10 +84,17 @@ export function WorkbenchTour({ first, pages, path, move, serviceProps }) {
     setChanging(false)
   }
 
-  function exit() {
-    first.close()
-    requestAnimationFrame(() => document.querySelector('.getting-started header button, .welcome-shortcuts a')
-      ?.focus({ preventScroll: true }))
+  function exit(reason) {
+    first.close(reason)
+    const selector = reason || retriedFinish.current ? '.workspace-nav a[aria-current="page"]'
+      : '.getting-started header button, .welcome-shortcuts a'
+    requestAnimationFrame(() => document.querySelector(selector)?.focus({ preventScroll: true }))
+  }
+
+  async function finish() {
+    if (locked || !alive.current) return
+    if (first.error) retriedFinish.current = true
+    if (await first.save({ tour: 'complete' }, true) && alive.current) setDeparting(true)
   }
   function skip() {
     if (locked || (ending && !missing)) return
@@ -100,13 +108,10 @@ export function WorkbenchTour({ first, pages, path, move, serviceProps }) {
 
   // Complete the close first. Only the unbroken ground carries the farewell.
   useEffect(() => {
-    if (!ending || !here || !settled || first.error || changing || departing) return
-    const timer = setTimeout(async () => {
-      if (!await first.save({ tour: 'complete' }, true) || !alive.current) return
-      setDeparting(true)
-    }, reduced ? 850 : 1350)
+    if (!ending || !here || !settled || first.error || locked) return
+    const timer = setTimeout(finish, reduced ? 850 : 1350)
     return () => clearTimeout(timer)
-  }, [ending, here, settled, first.error, changing, departing])
+  }, [ending, here, settled, first.error, locked, reduced])
   useEffect(() => {
     if (!departing) return
     const timer = setTimeout(exit, reduced ? 0 : 480)
@@ -124,14 +129,17 @@ export function WorkbenchTour({ first, pages, path, move, serviceProps }) {
       <div className="tour-copy">
         {!missing && <small>{number(index + 1)} / {number(sequence.length)}</small>}
         <h2 id="tour-title" tabIndex={-1}>{missing ? t('Tour paused') : titles[step]}</h2>
-        {first.error ? <ErrorBox message={t('Progress could not be saved. Reopen setup to check your choices.')}
-          onRetry={() => first.close('save')} /> :
+        {first.error ? <ErrorBox message={ending ? t('Could not save the end of the tour. Retry or return to the workbench.')
+          : t('Progress could not be saved. Reopen setup to check your choices.')}
+          onRetry={ending ? finish : () => exit('save')} /> :
           missing ? <ErrorBox message={t('This part of the page is not visible.')}
             onRetry={() => { serviceProps.refresh(); retry(n => n + 1) }} /> :
             <Story {...{ step, serviceProps, locked, onBusy: setWriting, move }} />}
       </div>
       <div className="tour-actions">
-        <Button variant="quiet" disabled={locked} data-tour-skip="" onClick={skip}>{t('Skip tour')}</Button>
+        <Button variant="quiet" disabled={locked} data-tour-skip="" onClick={skip}>
+          {first.error ? t('Open workbench') : t('Skip tour')}
+        </Button>
         <div>
           {back && !first.error && <Button variant="quiet" disabled={locked} data-tour-back=""
             onClick={() => go(back)}><Icon name="back" />{t('Back')}</Button>}

@@ -344,6 +344,7 @@ export const zh = {
   'Back': '返回',
   'Skip setup': '跳过设置',
   'Check your saved translation direction.': '请重新读取已保存的翻译方向。',
+  'Could not save the end of the tour. Retry or return to the workbench.': '未能保存介绍进度。请重试，或先返回工作台。',
   'Progress could not be saved. Reopen setup to check your choices.': '进度保存失败。重新打开设置后可核对已保存的选择。',
   'Continue': '继续',
   'Get to know ivoraige.': '来认识一下 ivoraige 吧。',
