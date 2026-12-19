@@ -397,6 +397,7 @@ export const zh = {
   'Extract document structure, tables, images and formulas.': '提取文档结构、表格、图像和公式。',
   'The service returned the original text.': '服务返回了与原文相同的文本。',
   'Retry with the service used for this task.': '重试将沿用原任务的服务。',
+  'No matching task yet. Check again or confirm before resubmitting.': '尚未查到原任务。可以再查一次，或确认后重新提交。',
   'Checking task status failed. Check the original task before starting again.': '未能读取任务状态，请先核对原任务再决定是否重试。',
   'Continue the tour in the desktop workbench.': '请回到桌面工作台继续介绍。',
   'Open the desktop workbench and finish any pending edits, then try again.': '请先打开桌面工作台，处理未保存的修改后再试。',

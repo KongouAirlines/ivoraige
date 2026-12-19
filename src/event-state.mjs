@@ -52,8 +52,15 @@ export function installEventState(ctx) {
     operations: ctx.get('ivoraige.operationCatalog')?.list().map(({ id, requires }) =>
       ({ id, available: ctx.get('ivoraige.operationCatalog').available({ id, requires }) })) ?? [],
   }))
-  read('settings', () => ctx.get('settings')?.describe({ redactSecrets: true })
-    .map(row => ({ namespace: row.ns, revision: row.revision })) ?? [])
+  // Credential changes do not mutate a settings form. Expose only a
+  // host-local invalidation counter, never credential references or values.
+  let credentialRevision = 0
+  read('settings', () => {
+    const rows = ctx.get('settings')?.describe({ redactSecrets: true })
+      .map(row => ({ namespace: row.ns, revision: row.revision })) ?? []
+    if (credentialRevision) rows.push({ namespace: 'ivoraige-credentials', revision: credentialRevision })
+    return rows
+  })
   read('components', scope => {
     const components = ctx.get('ivoraige.components')
     if (!components || (scope.componentId && scope.componentId !== 'babeldoc')) return []
@@ -69,7 +76,10 @@ export function installEventState(ctx) {
   observe('settings/document-updated', (namespace, revision) => bridge.publish('settings.changed', {
     data: { namespace, revision },
   }))
-  observe('ivoraige/settings-changed', () => bridge.publish('settings.changed'))
+  observe('ivoraige/settings-changed', change => {
+    if (change?.namespace === 'credentials') credentialRevision++
+    bridge.publish('settings.changed')
+  })
   observe('ivoraige/capabilities-changed', () => bridge.publish('capabilities.changed'))
   let detachCatalog
   const observeCatalog = () => {

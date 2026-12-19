@@ -158,7 +158,7 @@ async function withService(t) {
   return { engine, f }
 }
 
-test('a sample never spends existing preview permission, direct output can be copied and the result is recognized on Home', async t => {
+async function translateSample(t) {
   const { f, engine } = await withService(t)
   engine.respond(() => '下午三点发车。')
   const a = mount(f, { liveEvents: true })
@@ -187,6 +187,24 @@ test('a sample never spends existing preview permission, direct output can be co
   await click(a, '#ordinary-result + .ordinary-controls button')
   await until(() => copied === output.value, 'direct copy')
   assert.equal(f.writes.some(path => path.includes('/accept')), false)
+  return { a, f, engine, copied }
+}
+
+test('new text after translating a sample does not insert or preview it again', async t => {
+  const { a, f, engine } = await translateSample(t)
+  const fresh = [...a.doc.querySelectorAll('#ordinary-source + .ordinary-controls button')]
+    .find(button => button.textContent === '新建文本')
+  assert.ok(fresh && !fresh.disabled)
+  fresh.click()
+  await until(() => !fresh.isConnected && read(a, '#ordinary-source:enabled'), 'new text')
+  await delay(800)
+  assert.equal(read(a, '#ordinary-source').value, '')
+  assert.equal(engine.requests.length, 1)
+  assert.ok(!f.writes.includes('/api/ordinary/preview'))
+})
+
+test('a sample never spends existing preview permission, direct output can be copied and the result is recognized on Home', async t => {
+  const { a, f, engine, copied } = await translateSample(t)
   await go(a, '/')
   await find(a, '[data-check=translation][data-done=true]')
   assert.equal(progress(f).translated, true)
@@ -210,6 +228,9 @@ test('service setup from an empty editor keeps the draft and direction without g
   await click(a, '.ordinary-service a[href="#/services"]')
   await click(a, '.model-settings [data-default-service]')
   await until(() => !read(a, '.model-settings [data-default-service]') && read(a, '.ordinary-submit button:enabled'))
+  const publicModel = await find(a, '.model-settings .saved-model')
+  assert.match(publicModel.textContent, /无需配置凭据/)
+  assert.doesNotMatch(publicModel.textContent, /凭据未配置/)
   await go(a, '/translate')
   await until(() => a.window.location.hash === '#/translate')
   assert.equal(read(a, '#ordinary-source'), input)
@@ -374,4 +395,215 @@ test('a missing target offers return, retry and skip and recovers in place', asy
   await click(a, '[data-tour-skip]')
   await home(a)
   assert.equal(progress(f).tour, 'skipped')
+})
+
+test('a failed final write shows an operable escape from the closed aperture', async t => {
+  const f = await profile(t, { tour: 'finish' })
+  const a = mount(f, { beforeFetch(path, { body }) {
+    if (path === '/api/settings/first-run' && body && JSON.parse(body).changes?.tour === 'complete')
+      throw new Error('offline')
+  } })
+  const button = await find(a, '.tour-panel [role=alert] button')
+  assert.equal(button.closest('.tour-panel').dataset.ready, 'true')
+  assert.equal(button.closest('[inert]'), null)
+  button.click()
+  await home(a)
+  await until(() => !progress(f).busy)
+  assert.equal(progress(f).tour, 'finish')
+  assert.equal(read(a, '.sidebar[inert]'), null)
+})
+
+test('a different entry can save its own progress without interrupting the tour', async t => {
+  const f = await profile(t, { tour: 'sidebar' })
+  const a = mount(f)
+  await step(a, 'sidebar')
+  await f.app.operations.invoke('updateFirstRun', { action: 'save', revision: progress(f).revision,
+    changes: { cli: 'skipped', checklist: 'collapsed' } })
+  await next(a)
+  await step(a, 'translation')
+  assert.equal(progress(f).tour, 'translation')
+  assert.equal(progress(f).cli, 'skipped')
+  assert.equal(progress(f).checklist, 'collapsed')
+})
+
+test('retrying service discovery also reloads a failed translation entry preference', async t => {
+  const { f, engine } = await withService(t)
+  let offline = true
+  const a = mount(f, { beforeFetch(path) {
+    if (offline && path === '/api/settings/translation-entry') throw new Error('offline')
+  } })
+  await home(a)
+  await click(a, '[data-check=tour] button')
+  await step(a, 'sidebar')
+  await go(a, '/services')
+  await find(a, '.tour-panel [role=alert]')
+  offline = false
+  await click(a, '.tour-panel [role=alert] button')
+  await find(a, '.tour-panel .first-service p[title]')
+  assert.equal(engine.requests.length, 0)
+})
+
+test('repairing a missing credential in another client updates the checklist without changing the model', async t => {
+  const engine = await textFixture(t)
+  const f = await profile(t, { tour: 'skipped' })
+  await f.app.settings.update(engine.config)
+  const a = mount(f, { liveEvents: true })
+  await home(a)
+  await until(() => read(a, '[data-check=service] small')?.textContent.includes('不可用'), 'missing credential')
+  const before = (await f.app.settings.get()).revisions
+  await f.app.operations.invoke('setCredential', { ref: engine.config.credentialRef, value: 'test-only' })
+  await find(a, '[data-check=service][data-done=true]')
+  assert.deepEqual((await f.app.settings.get()).revisions, before)
+  assert.equal(engine.requests.length, 0)
+})
+
+test('a lost document read after a successful task keeps submission locked until retry', async t => {
+  const { f, engine } = await withService(t)
+  let lost = false
+  const a = mount(f, { beforeFetch(path, options) {
+    if (!lost && (!options.method || options.method === 'GET') && /^\/api\/documents\/[^/]+$/.test(path) &&
+      f.app.records.listTasks().some(task => task.kind === 'translate' && task.state === 'succeeded')) {
+      lost = true
+      throw new Error('lost document response')
+    }
+  } })
+  await home(a)
+  await click(a, '[data-check=translation] button')
+  await click(a, '.ordinary-submit button')
+  await find(a, '[data-original-task]')
+  assert.ok(lost)
+  assert.ok(read(a, '.ordinary-submit button').disabled)
+  await click(a, '.ordinary-translation [role=alert] button')
+  await until(() => read(a, '#ordinary-result')?.value === '译 ' + setupSamples.en)
+  assert.equal(engine.requests.length, 1)
+  assert.equal(f.writes.filter(url => url.endsWith('/translate')).length, 1)
+})
+
+test('the workbench does not send text if the displayed endpoint changed during import', async t => {
+  const { f, engine } = await withService(t)
+  const other = await textFixture(t)
+  let changed = false
+  const a = mount(f, { beforeFetch: async path => {
+    if (!changed && path.endsWith('/translate')) {
+      changed = true
+      const { revisions } = await f.app.settings.get()
+      await f.app.operations.invoke('updateModelConnection', { connectionId: engine.config.provider,
+        baseURL: other.config.baseURL, routesRevision: revisions.routes, selectedRevision: revisions.selected,
+        allowCredentialDestinationChange: true })
+    }
+  } })
+  await home(a)
+  await click(a, '[data-check=translation] button')
+  await click(a, '.ordinary-submit button')
+  await until(() => changed && (other.requests.length || read(a, '.ordinary-translation [role=alert]')), 'route checked')
+  assert.deepEqual(other.requests, [])
+  assert.deepEqual(engine.requests, [])
+  assert.equal(f.app.records.listTasks().filter(task => task.kind === 'translate').length, 0)
+  assert.equal(read(a, '#ordinary-source').value, setupSamples.en)
+})
+
+for (const stage of ['import', 'translate']) {
+  const creation = (path, options) => options.method === 'POST' && String(path).endsWith('/' + stage)
+
+  test('a lost ' + stage + ' receipt resumes the exact admitted task after reopening without creating another', async t => {
+    const { f, engine } = await withService(t)
+    const key = 'ivoraige.u01.' + f.app.dataDomainRef
+    let received, before, id, body, requestPath
+    const a = mount(f, { beforeMount(window) {
+      layout(window)
+      const send = window.fetch
+      window.fetch = async (path, options = {}) => {
+        if (id && String(path).startsWith('/api/tasks/')) throw new Error('still offline')
+        if (!received && creation(path, options)) {
+          before = window.sessionStorage.getItem(key)
+          const response = await send(path, options)
+          if (response.ok) {
+            id = (await response.json()).taskId
+            received = f.app.records.getTask(id)
+            requestPath = path
+            body = JSON.parse(options.body)
+            throw new Error('lost receipt')
+          }
+          return response
+        }
+        return send(path, options)
+      }
+    } })
+    await home(a)
+    await click(a, '[data-check=translation] button')
+    await click(a, '.ordinary-submit button')
+    await until(() => received && read(a, '.ordinary-translation [role=alert]'), 'lost receipt')
+    assert.equal(received.kind, stage)
+    assert.equal(JSON.parse(before ?? '{}').taskId, id)
+    assert.ok(!before.includes(setupSamples.en) && !before.includes('contentBase64') && !before.includes('credential'))
+    assert.ok(read(a, '.ordinary-submit button').disabled)
+    const saved = a.window.sessionStorage.getItem(key)
+    const route = a.window.location.hash
+    a.close()
+    const b = f.mount(route, { beforeMount(window) { layout(window); window.sessionStorage.setItem(key, saved) } })
+    await until(() => b.reads.includes('/api/tasks/' + id), 'resume the matching task')
+    await until(() => read(b, '#ordinary-source')?.value === setupSamples.en, 'restore the original source')
+    if (stage === 'translate') await until(() => read(b, '#ordinary-result')?.value === '译 ' + setupSamples.en)
+    else await find(b, '.ordinary-submit button:enabled')
+    assert.equal(f.imports.length, 1)
+    assert.equal(f.writes.filter(url => url.endsWith('/translate')).length, stage === 'translate' ? 1 : 0)
+    // Even an explicit duplicate after completion must not enter the queue.
+    const params = stage === 'import' ? body : { ...body, docId: requestPath.split('/')[3] }
+    const op = stage === 'import' ? 'importDocument' : 'translate'
+    const different = stage === 'import' ? { title: 'Changed' } : { targetLang: 'de' }
+    for (const input of [params, { ...params, ...different }]) {
+      await assert.rejects(f.app.operations.invoke(op, input), e => e.code === 'CONFLICT' && e.details.taskId === id)
+    }
+    assert.equal(f.app.records.listDocuments().length, 1)
+    assert.equal(f.app.records.listTasks().filter(row => row.kind === stage).length, 1)
+    assert.equal(engine.requests.length, stage === 'translate' ? 1 : 0)
+    if (stage === 'import') {
+      await click(b, '.ordinary-submit button')
+      await until(() => read(b, '#ordinary-result')?.value === '译 ' + setupSamples.en)
+      assert.equal(f.imports.length, 1)
+      assert.equal(engine.requests.length, 1)
+    }
+  })
+
+  test('an unsent ' + stage + ' keeps the text and waits for explicit retry using the original request ID', async t => {
+    const { f, engine } = await withService(t)
+    const ids = []
+    const a = mount(f, { beforeFetch(path, options) {
+      if (creation(path, options)) {
+        ids.push(JSON.parse(options.body).requestId)
+        if (ids.length === 1) throw new Error('not sent')
+      }
+    } })
+    await home(a)
+    await click(a, '[data-check=translation] button')
+    await click(a, '.ordinary-submit button')
+    await until(() => ids.length && read(a, '.ordinary-translation [role=alert]'), 'no receipt')
+    await find(a, '.ordinary-submit button:enabled')
+    assert.ok(ids[0])
+    assert.equal(read(a, '#ordinary-source').value, setupSamples.en)
+    assert.equal(f.app.records.listTasks().some(row => row.kind === stage), false)
+    assert.deepEqual(engine.requests, [])
+    await click(a, '.ordinary-submit button')
+    await until(() => read(a, '#ordinary-result')?.value === '译 ' + setupSamples.en)
+    assert.deepEqual(ids, [ids[0], ids[0]])
+    assert.equal(f.app.records.listDocuments().length, 1)
+    assert.equal(f.app.records.listTasks().filter(row => row.kind === stage).length, 1)
+    assert.equal(engine.requests.length, 1)
+  })
+}
+
+test('losing the direct result page leaves only the read retry available for that input', async t => {
+  const { f, engine } = await withService(t)
+  let lost = false
+  const a = mount(f, { beforeFetch(path) {
+    if (!lost && path.includes('/direct-translations/')) { lost = true; throw new Error('lost direct result') }
+  } })
+  await home(a)
+  await click(a, '[data-check=translation] button')
+  await click(a, '.ordinary-submit button')
+  await until(() => lost && read(a, '.ordinary-translation [role=alert] button'), 'lost direct result')
+  assert.ok(read(a, '.ordinary-submit button').disabled)
+  await click(a, '.ordinary-translation [role=alert] button')
+  await until(() => read(a, '#ordinary-result')?.value === '译 ' + setupSamples.en)
+  assert.equal(engine.requests.length, 1)
 })

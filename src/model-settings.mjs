@@ -257,7 +257,8 @@ export class ModelSettings extends Service {
     }
     return {
       selected,
-      savedModels,
+      savedModels: savedModels.map(item => this.publicRequest(item.provider, item.model)
+        ? { ...item, credentialRequired: false } : item),
       runtimeTimeout: this.runtimeTimeout(),
       previewDefault: reference ? { ...reference, unavailableReason: previewReason } : null,
       previewOptions,

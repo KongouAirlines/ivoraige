@@ -6,6 +6,7 @@ import { ownerFetch } from './host-session.mjs'
 import { projectDocumentPath, taskPath } from './navigation.mjs'
 import { ProjectDocumentJoin } from './project-document-join.jsx'
 import { setupSamples } from '../src/setup-samples.mjs'
+import { ordinaryTaskId } from '../src/ordinary-request.mjs'
 import { resourcePolicy } from '../src/resource-policy.mjs'
 import { defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
 import { Button, ErrorBox, Select, status, useRemote, useSavingGuard } from './ui.jsx'
@@ -104,7 +105,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   const [entryPreviewPaused, setEntryPreviewPaused] = useState(false)
   // Only a new, empty editor may receive a sample. Restoring a draft has
   // priority and preview consent for free typing never covers a sample.
-  const [sample] = useState(() => !saved && !!trySample)
+  const [sample, setSample] = useState(() => !saved && !!trySample)
   const [freshText, setFreshText] = useState(!saved && !sample)
   const [session, setSession] = useState(saved)
   const [source, setSource] = useState('')
@@ -136,6 +137,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   useSavingGuard(busy === 'save' || busy === 'accept')
   const [error, setError] = useState('')
   const [pollError, setPollError] = useState('')
+  const [missingRequest, setMissingRequest] = useState('')
   const [retry, setRetry] = useState(0)
   const [loaded, setLoaded] = useState(!saved?.docId)
   const [candidateId, setCandidateId] = useState('')
@@ -173,7 +175,8 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   const taskId = session?.taskId
   const result = direct && !taskId && !directData.error && directData.value?.id === directId ? directData.value : null
   const failed = result?.coverage?.failed ?? 0
-  const pending = !!taskId && (!task || active.has(task.state) || (task.state === 'succeeded' && !pollError))
+  const canRetryRequest = !!session?.requestId && !!taskId && missingRequest === taskId
+  const pending = !!taskId && !canRetryRequest && (!task || active.has(task.state) || task.state === 'succeeded')
   const running = pending && task?.state !== 'paused'
   const inProgress = !!busy || running
   const unit = units.find(item => item.id === unitId)
@@ -353,13 +356,17 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     setRewrite(null)
   }
 
-  function remember(next) {
+  function cacheSession(next) {
     if (dataDomainRef) {
       try {
         const key = 'ivoraige.u01.' + dataDomainRef
         if (next) sessionStorage.setItem(key, JSON.stringify(next)); else sessionStorage.removeItem(key)
       } catch {}
     }
+  }
+
+  function remember(next) {
+    cacheSession(next)
     if (alive.current) setSession(next)
   }
 
@@ -402,7 +409,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
       try {
         const { task: latest } = await api('/tasks/' + enc(taskId))
         if (stopped) return
-        setPollError('')
+        setPollError(''); setMissingRequest('')
         setTask(latest)
         if (latest.state === 'queued' || latest.state === 'running') {
           timer = setTimeout(read, 450)
@@ -410,23 +417,27 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
         }
         if (latest.state === 'paused') return
         if (latest.state === 'succeeded') {
-          const docId = session.docId || latest.result?.document?.id
+          const docId = session.docId || latest.docId || latest.result?.document?.id
           if (!docId) throw new Error('The task finished without a document to open.')
-          const next = { ...session, docId, taskId: '',
+          const next = { ...session, docId, taskId: '', requestId: undefined,
             ...(latest.mode === 'direct' ? { directTaskId: latest.id } : {}) }
           if (latest.mode === 'direct') { setDirectEdit(null); setManual('') }
-          await hydrate(next, session.unitId, { restore: !original.current, valid: () => !stopped })
+          await hydrate(next, session.unitId, { restore: !original.current || !session.docId, valid: () => !stopped })
           if (stopped) return
           remember(next)
           setRetry(value => value + 1)
         }
       } catch (error) {
-        if (!stopped) setPollError(errorText(error))
+        if (stopped) return
+        if (session.requestId && error.code === 'NOT_FOUND') {
+          setMissingRequest(taskId)
+          setPollError(t('No matching task yet. Check again or confirm before resubmitting.'))
+        } else setPollError(errorText(error))
       }
     }
     void read()
     return () => { stopped = true; clearTimeout(timer) }
-  }, [taskId, retry])
+  }, [taskId, session?.requestId, retry])
 
   useEffect(() => {
     setDetail(null)
@@ -470,6 +481,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     if (!dirty && (manual || (!session?.docId && source.trim()) || differs) && !globalThis.confirm(t('Discard the unsaved text and start a new one?'))) return
     guardChange(() => {
       pausePreview()
+      setSample(false)
       setFreshText(true); setEntryGrant(entryPreviewGrant); setEntryPreviewPaused(false)
       original.current = null
       setSource(''); setManual(''); setDirectEdit(null); setUnitId(''); setUnits([]); setDocument(null)
@@ -490,13 +502,42 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     }
   }
 
+  // Keep only the reference and language pair. On an ambiguous POST never
+  // replay a write automatically, even after a page reload or owner restart.
+  async function createTextTask(path, body, previous, timeout) {
+    if (!capabilities?.features?.includes('ordinary-text-requests') || (previous && body.mode !== 'direct'))
+      return api(path, { method: 'POST', body, timeout })
+    const requestId = canRetryRequest && previous?.docId === (session.docId || undefined)
+      ? session.requestId : crypto.randomUUID()
+    const receipt = { ...(previous ?? { docId: '', sourceLang, targetLang }),
+      taskId: ordinaryTaskId(requestId, previous?.docId), requestId }
+    cacheSession(receipt)
+    try {
+      const result = await api(path, { method: 'POST', body: { ...body, requestId }, timeout })
+      if (result.taskId !== receipt.taskId) throw new Error('Missing task receipt')
+      return result
+    } catch (error) {
+      if (typeof error.code === 'string' && error.details?.reason !== 'text-request-used' &&
+          error.details?.taskId !== receipt.taskId) {
+        cacheSession(previous ?? session)
+        throw error
+      }
+      if (alive.current) {
+        setTask(null); setPollError(''); setMissingRequest(''); setRetry(value => value + 1)
+      }
+      remember(receipt)
+      return null
+    }
+  }
+
   async function ensureDocument({ requireUnits = false } = {}) {
     if (session?.docId && !differs) return session
     const snapshot = { source, sourceLang, targetLang }
-    const imported = await api('/documents/import', { method: 'POST', body: {
+    const imported = await createTextTask('/documents/import', {
       contentBase64: encodeText(source), format: 'txt', language: sourceLang,
       title: source.trim().split(/\r\n|\n|\r/, 1)[0].slice(0, 72), origin: 'manual',
-    }, timeout: 60000 })
+    }, null, 60000)
+    if (!imported) return null
     const docId = imported.document?.id
     if (!docId && imported.taskId) {
       // TXT may queue behind a busy owner; keep the admitted ID rather than re-importing.
@@ -522,15 +563,17 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
       if (canDirect) setWhole(false)
       const current = await ensureDocument()
       if (!current) return
-      const { taskId } = await post('/documents/' + enc(current.docId) + '/translate', {
+      const submitted = await createTextTask('/documents/' + enc(current.docId) + '/translate', {
         targetLang: current.targetLang, mode: canDirect ? 'direct' : 'careful',
         ...(!canDirect && scope === 'unit' && unitId ? { unitIds: [unitId] } : {}),
         ...(scope === 'failed' ? { retryFailedFrom: directId } :
-          permitsOverrides && runModel ? { modelRef: modelReference(runModel) } : {}),
-      })
+          permitsOverrides && runModel ? { modelRef: modelReference(runModel), routesRevision: settings.value.revisions?.routes } : {}),
+      }, current)
+      if (!submitted) return
+      const { taskId } = submitted
       if (!taskId) throw new Error('No translation task ID was returned. Check the task history.')
       setTask(null); setPollError('')
-      remember({ ...current, taskId, unitId })
+      remember({ ...current, taskId, unitId, requestId: undefined })
     })
   }
 
@@ -612,7 +655,8 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   function guardProjectLink(event) {
     if (dirty && !globalThis.confirm(t('Manual translation edits stay in this page. You can download them first. Leave anyway?'))) event.preventDefault()
   }
-  const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun && (canDirect || !dirty)
+  const canTranslate = canImport && has('translate') && !(settings.value && !destination) && !invalidRun &&
+    (canDirect || !dirty) && !(direct && directId && !differs && (directData.error || directData.loading))
   function chooseService(key) {
     const next = runChoices.find(item => item.key === key)
     if (!next || key === modelChoice) return
@@ -681,11 +725,11 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
       </Button>
     </div> : result?.coverage?.translated === 0 ? <p role="status" data-result="unchanged">{t('No translation needed')}</p>
       : result?.echo && <p role="status" data-result="echo">{t('The service returned the original text.')}</p>}
-    {pollError && taskId && !task && <p role="status">
+    {pollError && taskId && !canRetryRequest && (!task || task.state === 'succeeded') && <p role="status">
       {t('Checking task status failed. Check the original task before starting again.')}{' '}
       <a data-ui="text-link" data-original-task="" href={'#' + taskPath(taskId)}>{t('View task')}</a>
     </p>}
-    {pollError && <ErrorBox message={pollError} onRetry={() => setRetry(value => value + 1)} />}
+    {pollError && <ErrorBox message={pollError} onRetry={() => { setMissingRequest(''); setRetry(value => value + 1) }} />}
     {error && <ErrorBox message={error} />}
     {direct && directData.error && <ErrorBox message={directData.error} onRetry={() => setRetry(value => value + 1)} />}
     {differs && <p role="status">{t('The input or language has changed. Your next action uses the new text and preserves the saved source and revisions.')}</p>}
