@@ -395,6 +395,15 @@ function App({ dataDomainRef, ownerGeneration }) {
     subscriptionId: snapshot?.subscriptionId,
     taskData, hasTasks, beginSettingsWrite,
     revision: JSON.stringify([taskVersion, snapshot?.state?.settings?.find(row => row.namespace === 'ivoraige-first-run')?.revision]) })
+  // The shell stays inert until the tour unmounts. A frame scheduled
+  // from the closing button can fire before React commits that change.
+  const focusAfterTour = useRef(null)
+  useLayoutEffect(() => {
+    if (first.tour || !focusAfterTour.current) return
+    const selector = focusAfterTour.current
+    focusAfterTour.current = null
+    document.querySelector(selector)?.focus({ preventScroll: true })
+  }, [first.tour])
   const projectLocation = projectLocationFromPath(path)
   const directDocument = !settingsOnly && Boolean(projectLocation?.documentId && !projectLocation.review)
   const ordinaryEditor = !settingsOnly && path === '/translate'
@@ -968,7 +977,7 @@ function App({ dataDomainRef, ownerGeneration }) {
       </div>}
 
       {!servicePage && settingsSurface}
-      {first.tour && <WorkbenchTour first={first} pages={pages} path={locationState.path}
+      {first.tour && <WorkbenchTour first={first} pages={pages} path={locationState.path} focusOnExit={focusAfterTour}
         move={moveSettings} serviceProps={firstService} />}
     </LocaleContext.Provider>
   )

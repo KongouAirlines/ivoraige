@@ -22,7 +22,7 @@ function Story({ step, serviceProps, locked, onBusy, move }) {
   }
 }
 
-export function WorkbenchTour({ first, pages, path, move, serviceProps }) {
+export function WorkbenchTour({ first, pages, path, move, serviceProps, focusOnExit }) {
   const { t, number } = useLocale()
   const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
   const mask = useRef(null)
@@ -85,10 +85,9 @@ export function WorkbenchTour({ first, pages, path, move, serviceProps }) {
   }
 
   function exit(reason) {
-    first.close(reason)
-    const selector = reason || retriedFinish.current ? '.workspace-nav a[aria-current="page"]'
+    focusOnExit.current = reason || retriedFinish.current ? '.workspace-nav a[aria-current="page"]'
       : '.getting-started header button, .welcome-shortcuts a'
-    requestAnimationFrame(() => document.querySelector(selector)?.focus({ preventScroll: true }))
+    first.close(reason)
   }
 
   async function finish() {

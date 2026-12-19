@@ -109,7 +109,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 本层补测先复现了三条失败路径。修复后新建文本保持空白，预览为零。导入后地址改变时新旧服务均未收到原文。结束时进度写入失败，原用例只检查了侧栏解除禁用。补充写入次数与键盘焦点断言后复现了重试未保存、退出后焦点丢失。修复后 10 个文件共 134 项通过，覆盖未收到创建回执时按原号恢复、暂停后继续原任务以及另一入口补录密钥。
 
-无头 Edge 连接回环宿主，在结束时阻断第一次保存。1440 × 900 中文桌面视图按 Esc 退出，只尝试一次保存，进度留在 `finish`。390 × 844 英文深色 Web 视图开启减少动态效果，点重试只追加一次写入，进度为 `complete`。两边都释放引导占用，`document.activeElement` 指向侧栏当前页。
+在实际 npm 包中复现了一次窄屏重试后焦点停在页面主体的问题。退出时改为在引导卸载、工作台解除禁用的同一轮界面更新中恢复焦点。回归用例在引导移除时立即检查活动元素。用无头 Edge 连接回环宿主，在结束时阻断第一次保存，重复以下两条路径各三次。1440 × 900 中文桌面视图按 Esc 退出，只尝试一次保存，进度留在 `finish`。390 × 844 英文深色 Web 视图开启减少动态效果，点重试只追加一次写入，进度为 `complete`。两边都释放引导占用，`document.activeElement` 指向侧栏当前页。
 
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-10-tour)。Windows x64、Node 26.13.0。可查看[开口移动、结束语和清单实录](../../../assets/0.1.x/first-run/tour.mp4)、[服务选择](../../../assets/0.1.x/first-run/tour-models-zh.png)、[小窗](../../../assets/0.1.x/first-run/tour-small-en.png)和[首页清单](../../../assets/0.1.x/first-run/checklist-zh.png)。
 
