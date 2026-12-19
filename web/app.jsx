@@ -379,7 +379,7 @@ function App({ dataDomainRef, ownerGeneration }) {
   const features = capabilities.value?.features || []
   const hasTasks = !settingsOnly && features.includes('tasks')
   const ordinarySettingsVersion = JSON.stringify([settingsTick, snapshot?.generation,
-    snapshot?.state?.settings?.filter(({ namespace }) => ['llm-pi-ai', 'ivoraige-model'].includes(namespace))
+    snapshot?.state?.settings?.filter(({ namespace }) => ['llm-pi-ai', 'ivoraige-model', 'ivoraige-credentials'].includes(namespace))
       .map(({ namespace, revision }) => [namespace, revision]).sort() ?? []])
   const projectedTasks = snapshot?.state?.tasks
   const taskVersion = useMemo(() => projectedTasks
@@ -797,7 +797,11 @@ function App({ dataDomainRef, ownerGeneration }) {
   </span>
 
   const redirectingLegacyPlugin = catalogExists.current && canonicalPluginPath(locationState.path) !== locationState.path
-  const firstService = { service, settings: translationSettings.value, beginSettingsWrite, refresh: refreshCapabilities }
+  const retryEntry = () => { setEntryWriteError(''); reloadEntry(n => n + 1) }
+  const firstService = { service, settings: translationSettings.value, beginSettingsWrite, refresh() {
+    if (entryReadError || entryWriteError) retryEntry()
+    refreshCapabilities()
+  } }
   const replay = useDesktopTour(desktopView, dataDomainRef, ownerGeneration, async () => {
     if (!first.available || first.busy || first.initial || first.step || first.tour) return false
     if (locationState.path === '/' || await moveSettings('/')) return first.open(false, true)
@@ -953,7 +957,7 @@ function App({ dataDomainRef, ownerGeneration }) {
                 introduction={{ service, services: pages.some(([page]) => page === '/services'), onTry: trySample }}
                 entry={{ enabled: supportsEntryPreference, loading: entryLoading, saving: entryWrites > 0,
                   error: entryReadError || entryWriteError, change: updateTranslationPreference,
-                  retry: () => { setEntryWriteError(''); reloadEntry(n => n + 1) } }}
+                  retry: retryEntry }}
                 globe={globe} languages={entryPreference.value?.preference?.languages ?? translationPreference.languages}
                 paused={settingsOpen || hideWorkspace || !!first.tour}
                 projects={snapshot?.state?.projects} captureRouteVisit={captureRouteVisit} />

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { KernelError } from './errors.mjs'
+import { saveProgress } from './first-run-choices.mjs'
 import { defaultServiceState, modelReference, selectSavedService, serviceKey,
   translationServiceChoices } from './translation-selection.mjs'
 
@@ -85,8 +86,9 @@ export async function saveSetupService(invoke, settings, { key, model, secret },
 export async function markSetup(invoke, entry, state) {
   const { progress } = await invoke('getFirstRun', {})
   if (progress[entry] === state || progress[entry] === 'complete') return progress
-  return (await invoke('updateFirstRun', { action: 'save', revision: progress.revision,
-    changes: { [entry]: state } })).progress
+  const changes = { [entry]: state }
+  return (await saveProgress(progress, changes, () => invoke('getFirstRun', {}),
+    revision => invoke('updateFirstRun', { action: 'save', revision, changes }))).progress
 }
 
 export async function saveSetup(invoke, before, draft, entry, onSaved) {
@@ -97,9 +99,9 @@ export async function saveSetup(invoke, before, draft, entry, onSaved) {
     throw new KernelError('CONFLICT', 'Reload before saving.', { reason: 'setup-stale' })
   const selectedSettings = draft.service
     ? await saveSetupService(invoke, current.settings, draft.service, onSaved) : current.settings
-  if (draft.locale !== current.locale) await invoke('updateInterfaceLocale', { preference: draft.locale })
+  if (draft.locale !== current.locale) await invoke('updateInterfaceLocale', { preference: draft.locale, expected: current.locale })
   if (pairKey(draft.languages) !== pairKey(current.languages))
-    await invoke('updateTranslationEntry', { languages: draft.languages })
+    await invoke('updateTranslationEntry', { languages: draft.languages, expectedLanguages: current.languages })
   const saved = await readSetup(invoke)
   if (saved.locale !== draft.locale || pairKey(saved.languages) !== pairKey(draft.languages) ||
       serviceKey(saved.settings.selected) !== serviceKey(selectedSettings.selected) ||

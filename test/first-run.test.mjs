@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createApp } from '../src/app.mjs'
+import { textFixture } from './fixtures/text-cli.mjs'
 import { defaultServiceState, initialTranslationModel, selectSavedService } from '../src/translation-selection.mjs'
 import { serve } from './fixtures/owner-http.mjs'
 
@@ -153,4 +154,36 @@ test('closing a paired subscription frees only its own lease, even if pagehide c
   assert.equal((await f.request({ action: 'release', windowId })).busy, true)
   await f.request({ action: 'renew', windowId }, 409)
   unpaired.close()
+})
+
+test('ordinary text request IDs prevent concurrent admission and survive a new owner', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  let app = await f.start()
+  const submit = (op, input) => app.operations.invoke(op, input)
+  const importParams = { origin: 'manual', format: 'txt', language: 'en', requestId: randomUUID(),
+    contentBase64: Buffer.from('Keep only one.').toString('base64') }
+  const once = async (op, body) => {
+    const all = await Promise.allSettled([submit(op, body), submit(op, body)])
+    const accepted = all.find(result => result.status === 'fulfilled')?.value
+    const rejected = all.find(result => result.status === 'rejected')?.reason
+    assert.ok(accepted?.taskId)
+    assert.equal(rejected?.code, 'CONFLICT')
+    assert.equal(rejected.details.taskId, accepted.taskId)
+    return accepted
+  }
+  await assert.rejects(submit('importDocument', { ...importParams, requestId: 'bad' }), { code: 'INVALID_ARGUMENT' })
+  await assert.rejects(submit('importDocument', { ...importParams, origin: 'mcp' }), { code: 'INVALID_ARGUMENT' })
+  const doc = await once('importDocument', importParams)
+  const translation = { mode: 'direct', docId: doc.document.id, targetLang: 'zh-CN', requestId: randomUUID() }
+  const result = await once('translate', translation)
+  assert.equal((await app.tasks.wait(result.taskId)).state, 'succeeded')
+  await f.close()
+  app = await f.start()
+  await assert.rejects(submit('importDocument', importParams), e => e.code === 'CONFLICT' && e.details.taskId === doc.taskId)
+  await assert.rejects(submit('translate', { ...translation, routesRevision: 999999 }),
+    e => e.code === 'CONFLICT' && e.details.taskId === result.taskId)
+  assert.equal(app.records.listDocuments().length, 1)
+  assert.equal(app.records.listTasks().length, 2)
+  assert.equal(f.requests.length, 1)
 })

@@ -177,3 +177,65 @@ test('a concurrent edit reopens review and a later failure never replays the key
   assert.ok(!result.log.includes('masked-test-only'))
   assert.equal((await app.settings.get()).selected, null)
 })
+
+test('setup pins the confirmed destination through import even when a connection is edited in place', async t => {
+  const f = await textFixture(t), other = await textFixture(t)
+  await f.configure()
+  const app = await f.start()
+  let changed = false
+  const invoke = async (id, params) => {
+    const result = await app.operations.invoke(id, params)
+    if (id === 'importDocument') {
+      const { revisions } = await app.settings.get()
+      await app.operations.invoke('updateModelConnection', { connectionId: f.config.provider,
+        baseURL: other.config.baseURL, routesRevision: revisions.routes, selectedRevision: revisions.selected,
+        allowCredentialDestinationChange: true })
+      changed = true
+    }
+    return result
+  }
+  const wrapped = { cli: (args, stdin, io) => execute(args, stdin, { ...io, app: { cli: { invoke } } }) }
+  const trial = await terminal(wrapped, ['en', '', '', '', 'y', 'y'])
+  assert.ok(changed)
+  assert.deepEqual(f.requests, [])
+  assert.deepEqual(other.requests, [])
+  assert.notEqual(trial.code, 0)
+  assert.match(trial.log, /changed/i)
+  assert.equal(app.records.listTasks().some(row => row.kind === 'translate'), false)
+})
+
+test('a returned source is not a successful setup translation', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  f.respond(({ sourceText }) => sourceText)
+  const app = await f.start()
+  const trial = await terminal(f, ['en', '', '', '', 'y', 'y'])
+  assert.equal(f.requests.length, 1)
+  assert.notEqual(trial.code, 0)
+  assert.equal(trial.stdout, '')
+  assert.match(trial.log, /original text/)
+  assert.equal((await app.operations.invoke('getFirstRun')).progress.translated, false)
+})
+
+for (const field of ['locale', 'languages']) test('setup preserves a concurrent ' + field + ' change during credential setup', async t => {
+  const f = await textFixture(t)
+  const app = await f.start()
+  const invoke = (id, params) => app.operations.invoke(id, params)
+  const before = await readSetup(invoke)
+  const other = { source: 'ja', target: 'ko' }
+  const race = async (id, params) => {
+    const result = await invoke(id, params)
+    if (id === 'setCredential') {
+      if (field === 'locale') await invoke('updateInterfaceLocale', { preference: 'zh' })
+      else await invoke('updateTranslationEntry', { languages: other })
+    }
+    return result
+  }
+  const writes = []
+  await assert.rejects(saveSetup(race, before, { locale: 'en', languages: { source: 'en', target: 'ja' },
+    service: { key: 'provider/ollama', model: 'llama3.2' } }, 'cli', key => writes.push(key)), { code: 'CONFLICT' })
+  const saved = await readSetup(invoke)
+  assert.equal(saved.progress.cli, 'pending')
+  assert.deepEqual(saved[field], field === 'locale' ? 'zh' : other)
+  assert.equal(writes.filter(write => write === 'credential').length, 1)
+})

@@ -64,6 +64,8 @@ try {
   assert.equal(calls, 0)
   const { translation } = await send({ action: 'sample', confirmed: true, version: saved.view.version })
   assert.equal(translation, '下午三点发车。')
+  const taskId = host.app.records.listTasks().find(item => item.kind === 'translate').id
+  assert.equal((await send({ action: 'result', taskId })).translation, translation)
   assert.equal(calls, 1)
   assert.equal(await inspect(), 'ready')
   const progress = await host.app.operations.invoke('getFirstRun')

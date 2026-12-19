@@ -13,6 +13,11 @@ int wmain(int argc, wchar_t** argv) {
   tray.bridge = argv[2];
   tray.dataDir = argv[3];
   const std::wstring action = argv[4], expected = argv[5];
+  if (action == L"assets") {
+    tray.webInstalled = webAssetsReady(std::filesystem::path(tray.bridge).parent_path().parent_path() / L"dist");
+    std::cout << (preferred(tray) == web ? "web" : "tray") << std::endl;
+    return 0;
+  }
   if (action == L"watch") {
     // Keep the same authenticated handle across refreshes. No HWND, menu,
     // notification area, desktop or browser is created by this fixture.

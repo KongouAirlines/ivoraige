@@ -4,6 +4,7 @@ import { constants } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KernelError } from './errors.mjs'
+import { defaultHostRegistryRoot } from './host-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 async function file(path, mode) {
@@ -18,16 +19,20 @@ async function channel(folder) {
 
 // Shared by the installed setup client and the paired HTTP entry. Resolve
 // files afresh on every copy. Never create a store, pair or start a host.
-export async function mcpConfiguration(store, { folder = root, runtime = process.execPath, managedOnly = false } = {}) {
+export async function mcpConfiguration(store, {
+  folder = root, runtime = process.execPath, managedOnly = false, registryRoot = defaultHostRegistryRoot(),
+} = {}) {
   try {
-    if (!isAbsolute(store) || !isAbsolute(folder)) throw new Error('Invalid location')
+    if (!isAbsolute(store) || !isAbsolute(folder) || !isAbsolute(registryRoot)) throw new Error('Invalid location')
     const config = await channel(folder)
     const slot = dirname(folder)
     const cli = join(folder, 'src', 'cli.mjs')
     await file(cli, constants.R_OK)
     await file(join(folder, 'src', 'mcp.mjs'), constants.R_OK)
     let command = runtime
-    const args = ['mcp', '--stdio', '--store', store]
+    // A client started by a different application need not inherit the
+    // host's registry environment, including a custom --registry-root.
+    const args = ['mcp', '--stdio', '--store', store, '--registry-root', resolve(registryRoot)]
     if (managedOnly || config?.managed || /^release-[\da-f-]{36}$/.test(basename(slot))) {
       if (!config?.managed || config.mcp !== true) throw new Error('MCP not selected')
       const kit = dirname(slot)

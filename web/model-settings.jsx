@@ -13,6 +13,12 @@ const subsetLabel = impact => impact.tasks.length < impact.taskCount ? '（最�
 const withDestinationConfirmation = (body, impact) =>
   impact.destination?.requiresConfirmation ? { ...body, allowCredentialDestinationChange: true } : body
 
+function credentialLabel(settings, provider, models) {
+  if (models.length && models.every(item => item.credentialRequired === false)) return '无需配置凭据'
+  const credential = settings.credentials?.[provider]
+  return credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'
+}
+
 export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorBox, onGuardChange,
   available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard, refreshCapabilities, fullWorkspace = false }) {
   const { t } = useLocale()
@@ -325,6 +331,7 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
       if (!alive.current || version !== requestVersion.current || currentView.current !== viewKey) return
       setSecret('')
       setMessage('凭据已保存。')
+      refreshCapabilities?.()
       try {
         const refreshed = (await api('/settings/modelconfig')).settings
         if (alive.current && version === requestVersion.current && currentView.current === viewKey) {
@@ -435,10 +442,9 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
         {connections.length === 0 && <p className="muted">尚无已配置连接。</p>}
         {connections.map(connection => {
           const models = sharedRouteModels(data.value, connection.id)
-          const credential = data.value.credentials?.[connection.id]
           return <div className="saved-model" key={connection.id}>
             <div><strong>{connectionName(connection.id)}</strong><small>
-              {credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'} · {models.length} 个模型
+              {credentialLabel(data.value, connection.id, models)} · {models.length} 个模型
             </small></div>
             <div className="row">{models.map(item => <Button variant="secondary" key={item.model}
               disabled={!available || !!busy || confirming}
@@ -460,9 +466,8 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
       </div>
       {(data.value.savedModels ?? []).map(item => {
         const active = selected?.provider === item.provider && selected?.model === item.model
-        const credential = data.value.credentials?.[item.provider]
         return <div className="saved-model" key={JSON.stringify([item.provider, item.model])}>
-          <div><strong>{item.model}</strong><small>{connectionName(item.provider)} · {credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'}{active ? ' · 当前翻译模型' : ''}</small></div>
+          <div><strong>{item.model}</strong><small>{connectionName(item.provider)} · {credentialLabel(data.value, item.provider, [item])}{active ? ' · 当前翻译模型' : ''}</small></div>
           <div className="row"><Button variant="secondary" disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath(item.provider, item.model))}>查看／编辑</Button>
             <Button variant="secondary" disabled={!available || active || !!busy || confirming || reloadNeeded} onClick={() => select(item)}>用于翻译</Button>
             <Button variant="quiet" disabled={!available || !!busy || confirming || reloadNeeded}
@@ -526,7 +531,13 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
       </div>}
       {tab === 'credential' && <div>
         <p>凭据由内核保存，模型配置只引用名称。共用同一个引用时，修改凭据会影响所有使用该引用的连接。</p>
-        <p className="credential"><code>{form.credentialRef || '尚未填写凭据引用'}</code><span>{credentialStatus?.exists || credentialStatus?.configured ? '✓ 已配置' : (form.credentialRef && (form.newConnection || form.credentialRef !== savedCredentialRef) ? '○ 未核对引用状态' : '○ 尚未配置')}</span></p>
+        <p className="credential">{form.credentialRef ? <><code>{form.credentialRef}</code>
+          <span>{credentialStatus?.exists || credentialStatus?.configured ? '✓ 已配置' :
+            form.newConnection || form.credentialRef !== savedCredentialRef ? '○ 未核对引用状态' : '○ 尚未配置'}</span>
+        </> : !form.newConnection && data.value.savedModels?.some(item => item.provider === form.provider &&
+          item.model === form.model && item.credentialRequired === false &&
+          form.baseURL === data.value.routes[form.provider]?.baseURL && form.api === data.value.routes[form.provider]?.api)
+          ? '无需配置凭据' : '尚未填写凭据引用'}</p>
         {activePreset?.placeholderCredential && <p><button data-ui="text-link" disabled={!available || !!busy || confirming} onClick={() => setSecret(activePreset.placeholderCredential)}>填入本地占位凭据 local</button>，然后保存凭据。</p>}
         <div className="credential-form"><label>凭据引用<input data-ui="input" disabled={!available || !!busy || confirming} value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)}/></label>
           <label>API Key<input data-ui="input" disabled={!available || !!busy || confirming} type="password" autoComplete="new-password" value={secret} onChange={event => setSecret(event.target.value)} placeholder="输入后保存"/></label>

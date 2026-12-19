@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { webDirectory } from '../src/web-assets.mjs'
 import { shellDomain, shellExecutable } from './shell-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -24,7 +25,7 @@ export async function runTray(args, { source = false, stdout = process.stdout, s
   const desktop = options['--desktop-binary'] ? await shellExecutable(options['--desktop-binary'], '--desktop-binary') : ''
   const views = ['--desktop', '--web', '--tray-only'].filter(name => options[name])
   const host = options['--host'] ? 'on' : options['--no-host'] ? 'off' : 'default'
-  const web = ['index.html', 'app.js'].every(file => existsSync(join(root, 'dist/web', file)))
+  const web = await webDirectory(root)
   // Only an explicit view request needs to look up a managed selection.
   let selected
   if ((options['--web'] || options['--desktop']) && existsSync(join(root, 'desktop-channel.json'))) {

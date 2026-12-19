@@ -373,9 +373,11 @@ public static class WindowsTrayProbe {
         var memory = new ProcessMemory { Size = (uint)Size<ProcessMemory>() };
         Check(K32GetProcessMemoryInfo(process, ref memory, memory.Size), "Query owned tray private commit");
         Console.WriteLine(String.Format(CultureInfo.InvariantCulture,
-            "{{\"handles\":{0},\"privateBytes\":{1},\"peakPrivateBytes\":{2},\"processes\":{3},\"activeProcesses\":{4},\"elapsedMs\":{5:0.###}}}",
+            "{{\"handles\":{0},\"privateBytes\":{1},\"peakPrivateBytes\":{2},\"processes\":{3},\"activeProcesses\":{4},\"elapsedMs\":{5:0.###}," +
+            "\"workingSetBytes\":{6},\"cpuMs\":{7:0.###}}}",
             handles, memory.PrivateUsage.ToUInt64(), PeakCommit(job), accounting.TotalProcesses,
-            accounting.ActiveProcesses, clock.Elapsed.TotalMilliseconds));
+            accounting.ActiveProcesses, clock.Elapsed.TotalMilliseconds, memory.WorkingSet.ToUInt64(),
+            TimeSpan.FromTicks(accounting.UserTime + accounting.KernelTime).TotalMilliseconds));
         Console.Out.Flush();
     }
 

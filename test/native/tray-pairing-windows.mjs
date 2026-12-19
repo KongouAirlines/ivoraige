@@ -51,7 +51,7 @@ async function expectTip(pattern) {
 }
 
 try {
-  for (const name of ['scripts/tray.mjs', 'scripts/shell-domain.mjs', 'src/data-directory.mjs', 'src/errors.mjs',
+  for (const name of ['scripts/tray.mjs', 'scripts/shell-domain.mjs', 'src/data-directory.mjs', 'src/errors.mjs', 'src/web-assets.mjs',
     'src/host-artifacts.mjs', 'src/host-notification.mjs', 'src/windows-native.mjs', 'tray/bridge.mjs']) {
     await mkdir(dirname(join(bare, name)), { recursive: true })
     await copyFile(join(repo, name), join(bare, name))

@@ -15,11 +15,21 @@ const { stdout, stderr } = await promisify(execFile)(process.execPath,
 assert.equal(stderr, '')
 const configuration = JSON.parse(stdout)
 assert.deepEqual(configuration, { mcpServers: { ivoraige: {
-  command: resolve('../../ivoraige-cli.exe'), args: ['mcp', '--stdio', '--store', store],
+  command: resolve('../../ivoraige-cli.exe'),
+  args: ['mcp', '--stdio', '--store', store, '--registry-root', process.env.IVORAIGE_HOST_REGISTRY_ROOT],
 } } })
 const { launch } = await import(pathToFileURL(resolve('src/launch.mjs')))
+const { readSetup } = await import(pathToFileURL(resolve('src/setup-service.mjs')))
 const host = await launch({ dataDir, open: false, port: 0 })
 try {
+  const { locale, languages, progress } = await readSetup((...args) => host.app.operations.invoke(...args))
+  assert.equal(locale, 'zh')
+  assert.deepEqual(languages, { source: 'en', target: 'zh-CN' })
+  assert.equal(progress.tray, 'complete')
+  assert.equal(progress.translated, true)
+  assert.equal(progress.setup, 'welcome')
+  assert.equal(progress.tour, 'pending')
+  assert.equal(progress.cli, 'pending')
   const client = await connectMcp(configuration, dataDir)
   try {
     const { settings } = await client.read('settings_get')

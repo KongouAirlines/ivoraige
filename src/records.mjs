@@ -8,6 +8,7 @@ import { KernelError } from './errors.mjs'
 import { basisFor, digest, sameBasis } from './basis.mjs'
 import { documentRequiresRetention, importRequiresRetention } from './retention-payload.mjs'
 import { pageCursor, paginate } from './protocol.mjs'
+import { ordinaryTaskId } from './ordinary-request.mjs'
 import { directIndex, failurePages, isFallback, preservationReasons } from './direct-translation.mjs'
 import { managedPathKey } from './managed-path.mjs'
 import { canSetContext, documentWindows, termChanges } from './document-context.mjs'
@@ -214,6 +215,7 @@ export class Records {
     this.pendingArtifactPaths = new Map()
     this.reuse = new Map()
     this.reuseByDocument = new Map()
+    this.pendingTextRequests = new Set()
     this.ownership = Object.fromEntries(['units', 'revisions', 'tasks', 'artifacts'].map(key => [key, new Map()]))
     this.indexedDocuments = new Map()
     this.indexedImports = new Map()
@@ -739,9 +741,23 @@ export class Records {
     const { promptTemplateId, promptSelection, modelAdmission, termsSnapshot } = retryRun(this.record(task.docId), task, index)
     return clone({ promptTemplateId, promptSelection, modelAdmission, termsSnapshot })
   }
+  // One owner writes this domain. Check both outstanding admissions and the
+  // committed index before model selection or import. Reusing a request ID
+  // can only point to the original task, never requeue it or change its input.
+  async withTextRequest(requestId, docId, admit) {
+    if (!requestId) return admit()
+    this.requireReady()
+    const taskId = ordinaryTaskId(requestId, docId)
+    if (this.pendingTextRequests.has(taskId) || this.ownership.tasks.has(taskId))
+      throw new KernelError('CONFLICT', 'Check the original text task before starting again.',
+        { reason: 'text-request-used', taskId })
+    this.pendingTextRequests.add(taskId)
+    try { return await admit(taskId) }
+    finally { this.pendingTextRequests.delete(taskId) }
+  }
   async createTranslationTask(docId, { targetLang, unitIds, mode = 'fast', fillMissing, retryFailedFrom,
     retryFailedTaskIds, checkedRetryPlan, documentContext, termPreviewKey, profileId, promptTemplateId, modelAdmission, expectedTermsSnapshot,
-    workflowAttempt, workflowPromptSelection, workflowTermsSnapshot } = {}) {
+    workflowAttempt, workflowPromptSelection, workflowTermsSnapshot, reservedTaskId } = {}) {
     await this.ready
     required(language(targetLang), 'targetLang must be a real BCP-47 tag')
     required(['fast', 'careful', 'direct'].includes(mode), 'Invalid translation mode')
@@ -860,7 +876,8 @@ export class Records {
         }
       }
       const timestamp = now()
-      created = { id: `${docId}.${id()}`, kind: 'translate', docId, targetLang, mode,
+      if (reservedTaskId) required(this.pendingTextRequests.has(reservedTaskId), 'Unexpected task ID')
+      created = { id: reservedTaskId ?? `${docId}.${id()}`, kind: 'translate', docId, targetLang, mode,
         ...(fillMissing ? { fillMissing: true } : {}),
         ...(retrySources ? { retrySources } : {}),
         ...(termRefresh ? { termRefresh } : {}),
@@ -922,11 +939,12 @@ export class Records {
     return clone([...records.flatMap(record => [...(record.tasks ?? []), ...(record.operationTasks ?? [])]),
       ...[...this.importTable.entries()].map(([, task]) => task).filter(task => docId === undefined || task.docId === docId)])
   }
-  async createImportTask(label, adapter, projectId) {
+  async createImportTask(label, adapter, projectId, reservedTaskId) {
+    if (reservedTaskId) required(this.pendingTextRequests.has(reservedTaskId), 'Unexpected task ID')
     if (projectId) this.getProject(projectId)
     if (projectId) this.activateProjects()
     const stamp = now()
-    const task = { id: `import.${id()}`, kind: 'import', label, state: 'queued',
+    const task = { id: reservedTaskId ?? `import.${id()}`, kind: 'import', label, state: 'queued',
       ...(projectId ? { projectId } : {}),
       ...(adapter ? { adapterId: adapter.id, adapterVersion: adapter.version ?? 'unversioned' } : {}),
       progress: { stage: 'import', done: 0, total: 1 }, cursor: 0,
