@@ -407,28 +407,39 @@ async function interruptedFinish(t) {
   const button = await find(a, '.tour-panel [role=alert] button')
   assert.equal(button.closest('.tour-panel').dataset.ready, 'true')
   assert.equal(button.closest('[inert]'), null)
-  return { f, a, button, attempts: () => attempts }
+  // Verify focus in the commit that removes the tour. An animation
+  // frame scheduled by the button can run while the shell is inert.
+  let focusOnClose
+  const observer = new a.window.MutationObserver(() => {
+    if (read(a, '.workbench-tour')) return
+    observer.disconnect()
+    focusOnClose = a.doc.activeElement === read(a, '.workspace-nav a[aria-current="page"]')
+  })
+  observer.observe(a.doc.body, { childList: true, subtree: true })
+  t.after(() => observer.disconnect())
+  return { f, a, button, attempts: () => attempts, focused: () => focusOnClose }
 }
 
-async function releasedToSidebar(f, a) {
+async function releasedToSidebar(f, a, focused) {
   await home(a)
   await until(() => !progress(f).busy)
   assert.equal(read(a, '.sidebar[inert]'), null)
-  await until(() => a.doc.activeElement === read(a, '.workspace-nav a[aria-current="page"]'), 'sidebar focus')
+  assert.equal(focused(), true)
+  assert.equal(a.doc.activeElement, read(a, '.workspace-nav a[aria-current="page"]'))
 }
 
 test('a failed final write retries once and restores sidebar focus after saving', async t => {
-  const { f, a, button, attempts } = await interruptedFinish(t)
+  const { f, a, button, attempts, focused } = await interruptedFinish(t)
   button.click()
-  await releasedToSidebar(f, a)
+  await releasedToSidebar(f, a, focused)
   assert.equal(attempts(), 2)
   assert.equal(progress(f).tour, 'complete')
 })
 
 test('leaving a failed final write releases the tour and restores sidebar focus without saving', async t => {
-  const { f, a, attempts } = await interruptedFinish(t)
+  const { f, a, attempts, focused } = await interruptedFinish(t)
   await click(a, '[data-tour-skip]')
-  await releasedToSidebar(f, a)
+  await releasedToSidebar(f, a, focused)
   assert.equal(attempts(), 1)
   assert.equal(progress(f).tour, 'finish')
 })
