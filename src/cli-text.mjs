@@ -83,6 +83,7 @@ export async function printText(invoke, input, { stdout, stderr, signal, store, 
       stderr.write('Configure a default service with ivoraige setup.\n')
     else if (error.details?.reason === 'same-language')
       stderr.write('Set both --from and --to to override the saved pair.\n')
+    if (job?.unconfirmed) stderr.write('Translation request unconfirmed. Check this task before trying again.\n')
     if (job?.taskId) {
       if (store) stderr.write('Use the same --store for the commands below.\n')
       stderr.write('Inspect with ivoraige task ' + job.taskId + '\n')

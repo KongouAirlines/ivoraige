@@ -4,6 +4,7 @@ import { realpath, rmdir, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { KernelError } from './errors.mjs'
+import { ordinaryTaskId } from './ordinary-request.mjs'
 import { defaultServiceState, modelReference } from './translation-selection.mjs'
 
 // A thin client of the same operations used by the text editor. Import and
@@ -38,7 +39,7 @@ async function importSource(text, attached, consume) {
   }
 }
 
-export async function directText(invoke, { text, source, target, signal, onTask, modelRef, routesRevision, attached = false, origin = 'cli' }) {
+export async function directText(invoke, { text, source, target, signal, onTask, onSubmitting, modelRef, routesRevision, attached = false, origin = 'cli' }) {
   const call = async (operation, params = {}) => {
     signal?.throwIfAborted()
     return invoke(operation, params)
@@ -72,8 +73,22 @@ export async function directText(invoke, { text, source, target, signal, onTask,
   })
   if (!document?.id) throw new KernelError('PRECONDITION_FAILED', 'The import returned no document.')
   const docId = document.id
-  const { taskId } = await call('translate', { docId, mode: 'direct', targetLang: target, modelRef, routesRevision })
-  return readDirectText(invoke, { taskId, signal, onTask })
+  const requestId = randomUUID()
+  const expected = { kind: 'translate', taskId: ordinaryTaskId(requestId, docId) }
+  // The tray may stop its short-lived client before the owner can reply.
+  // Announce the lookup ID separately from admission. Never replay the call.
+  signal?.throwIfAborted()
+  onSubmitting?.(expected)
+  let reply
+  try {
+    reply = await call('translate', { docId, mode: 'direct', targetLang: target, modelRef, routesRevision, requestId })
+  } catch (error) {
+    if (signal?.aborted || !error.code || error.code === 'INTERNAL' ||
+        ['outcome-unknown', 'request-cancelled', 'text-request-used'].includes(error.details?.reason))
+      onTask?.({ ...expected, unconfirmed: true })
+    throw error
+  }
+  return readDirectText(invoke, { taskId: reply.taskId, signal, onTask })
 }
 
 export async function readDirectText(invoke, { taskId, signal, onTask }) {

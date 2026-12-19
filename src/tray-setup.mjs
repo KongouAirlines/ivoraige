@@ -31,10 +31,11 @@ async function trial(run, notify) {
   const onTask = info => {
     if (!info.taskId || info.taskId === task?.taskId) return
     task = { kind: info.kind, taskId: info.taskId }
-    notify?.(task)
+    if (info.unconfirmed) task.unconfirmed = true
+    else notify?.(task, 'admitted')
   }
   try {
-    const result = await run(onTask)
+    const result = await run(onTask, request => notify?.(request, 'submitting'))
     if (!result.translated) return { status: 'unchanged' }
     return { status: 'translated', translation: result.text }
   } catch {
@@ -80,9 +81,9 @@ export async function traySetup(dataDir, input, { signal, notify } = {}) {
       }
     }
     if (input.action === 'sample' && input.confirmed === true && current.sample) {
-      return await trial(onTask => directText(invoke, { text: current.sample, ...current.languages, origin: 'manual',
+      return await trial((onTask, onSubmitting) => directText(invoke, { text: current.sample, ...current.languages, origin: 'manual',
         modelRef: activeService(snapshot.settings).ref, routesRevision: snapshot.settings.revisions.routes,
-        signal, onTask }), notify)
+        signal, onTask, onSubmitting }), notify)
     }
     return { status: 'invalid' }
   } finally { await app.dispose() }
@@ -100,7 +101,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     }
     const input = JSON.parse(Buffer.concat(chunks).toString())
     const notify = input.reportTask === true
-      ? task => process.stdout.write(JSON.stringify({ status: 'admitted', ...task }) + '\n') : undefined
+      ? (task, status) => process.stdout.write(JSON.stringify({ status, ...task }) + '\n') : undefined
     result = await traySetup(process.argv[2], input, { notify })
   } catch { /* Never return upstream details, request bodies or credentials over the pipe. */ }
   process.stdout.write(JSON.stringify(result))

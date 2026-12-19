@@ -63,21 +63,21 @@ fn node(slot: &active::Active) -> Result<std::process::Command> {
     Ok(cmd)
 }
 
-// The short-lived client sends an admission line before polling the host.
-// When the user stops waiting the pipe can end in a partial final response.
-// In that case retain the last complete admission, never an unverified suffix.
+// Retain a lookup ID even if the short-lived client is stopped between
+// sending the request and receiving its receipt. Ignore a partial suffix.
 fn trial_reply(bytes: &[u8], stopped: bool) -> Value {
     let mut fallback = json!({"status": if stopped { "stopped" } else { "translation-failed" }});
     for line in bytes.split(|&byte| byte == b'\n') {
         let Ok(reply) = serde_json::from_slice::<Value>(line) else {
             break;
         };
-        if reply["status"] != "admitted" {
+        if reply["status"] != "admitted" && reply["status"] != "submitting" {
             if reply["status"] != "unknown" {
                 return reply;
             }
             break;
         }
+        fallback["unconfirmed"] = (reply["status"] == "submitting").into();
         fallback["kind"] = reply["kind"].clone();
         fallback["taskId"] = reply["taskId"].clone();
     }
@@ -382,7 +382,13 @@ fn render(ui: &Ui, state: &mut Value, result: Value) {
                     r".\ivoraige-cli.exe tasks".into()
                 });
             }
-            ui.set_message(if status == "stopped" {
+            ui.set_message(if result["unconfirmed"] == true {
+                label(
+                    ui,
+                    "Request unconfirmed. Check the task before trying again.",
+                    "尚未确认请求是否送达，请先查看原任务。",
+                )
+            } else if status == "stopped" {
                 label(
                     ui,
                     "Stopped waiting. The task may still finish.",
@@ -827,6 +833,12 @@ mod tests {
         );
         assert!(!ui.get_waiting() && !ui.get_close_after_stop() && ui.get_saved());
         assert!(ui.get_task_id().is_empty() && ui.get_recovery().ends_with("tasks"));
+        let pending = trial_reply(
+            br#"{"status":"submitting","kind":"translate","taskId":"local.text-123"}"#,
+            true,
+        );
+        assert_eq!(pending["taskId"], "local.text-123");
+        assert_eq!(pending["unconfirmed"], true);
         let reply = trial_reply(b"{\"status\":\"admitted\",\"kind\":\"import\",\"taskId\":\"in\"}\n{\"status\":\"admitted\",\"kind\":\"translate\",\"taskId\":\"saved.123\"}\n{\"status\":", true);
         ui.invoke_finish("sample".into(), reply.to_string().into());
         assert_eq!(ui.get_task_id(), "saved.123");

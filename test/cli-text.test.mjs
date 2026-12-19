@@ -203,3 +203,31 @@ test('large IPC sources survive queued admission and are removed after success a
   assert.ok(!existsSync(dirname(path)))
   assert.equal(f.requests.length, 1)
 })
+
+test('an attached CLI can find the translation when the owner reply never reaches the caller', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  const owner = await f.start()
+  const attached = await attachHost({ store: f.store })
+  let admission
+  const app = { reused: true, cli: { async invoke(operation, input, options) {
+    const reply = await attached.cli.invoke(operation, input, options)
+    if (operation === 'translate') {
+      admission = owner.records.getTask(reply.taskId)
+      throw new KernelError('CONFLICT', 'Local connection lost', { reason: 'outcome-unknown' })
+    }
+    return reply
+  } } }
+  try {
+    const result = await execute(['text', 'One submission.'], [], { app })
+    assert.notEqual(result.code, 0)
+    assert.equal(result.stdout, '')
+    assert.equal(admission.kind, 'translate')
+    assert.match(result.stderr, /request unconfirmed/)
+    assert.ok(result.stderr.includes('text --task ' + admission.id), result.stderr)
+    const recovered = await f.cli(['text', '--task', admission.id])
+    assert.deepEqual(recovered, { code: 0, stdout: '译 One submission.\n', stderr: '' })
+    assert.equal(f.requests.length, 1)
+    assert.equal(owner.records.listTasks().filter(task => task.kind === 'translate').length, 1)
+  } finally { await attached.dispose() }
+})
