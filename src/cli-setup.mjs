@@ -199,7 +199,7 @@ async function configure(invoke, io, before) {
     const text = setupSamples[source]
     line(text + '  →  ' + target + ' · ' + label(service))
     if (!yes(await ask(io, t('Translate this sample? [y/N] > ', '要翻译这句示例吗？[y/N] > ')))) return 0
-    return { text, source, target, modelRef: service.ref }
+    return { text, source, target, modelRef: service.ref, routesRevision: saved.settings.revisions.routes, sample: true }
   } catch (error) {
     if (error.name !== 'AbortError' && !io.signal.aborted) throw error
     line(saved ? t('Settings kept.', '已保留设置。') : t('Setup canceled.', '已取消设置。'))

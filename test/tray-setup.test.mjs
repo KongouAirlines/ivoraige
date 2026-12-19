@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createInterface } from 'node:readline'
 import { traySetup } from '../src/tray-setup.mjs'
 import { textFixture } from './fixtures/text-cli.mjs'
 
@@ -81,4 +82,50 @@ test('native service setup rechecks the owner, keeps secrets out of the reply an
   assert.match(result.view.selection, /Index-Translate/)
   assert.deepEqual(app.records.listTasks(), [])
   assert.deepEqual(f.requests, [])
+})
+
+test('native setup reports an echoed source without completing the first translation', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  f.respond(({ sourceText }) => sourceText)
+  const app = await f.start()
+  const { view } = await traySetup(f.directory, { action: 'load' })
+  const result = await traySetup(f.directory, { action: 'sample', confirmed: true, version: view.version })
+  assert.equal(result.status, 'unchanged')
+  assert.equal(f.requests.length, 1)
+  assert.equal((await app.operations.invoke('getFirstRun')).progress.translated, false)
+})
+
+test('closing the private settings pipe leaves an admitted translation readable without resending', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  const app = await f.start()
+  const { view } = await traySetup(f.directory, { action: 'load' })
+  const pending = Promise.withResolvers()
+  f.respond(async () => { await pending.promise; return '下午三点发车。' })
+  const child = spawn(process.execPath, ['src/tray-setup.mjs', f.directory], { windowsHide: true })
+  const closed = once(child, 'close')
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  child.stdin.end(JSON.stringify({ action: 'sample', confirmed: true, version: view.version, reportTask: true }))
+  try {
+    const imported = JSON.parse((await lines.next()).value)
+    const task = JSON.parse((await lines.next()).value)
+    assert.equal(imported.kind, 'import')
+    assert.deepEqual(Object.keys(task).sort(), ['kind', 'status', 'taskId'])
+    assert.equal(task.status, 'admitted')
+    assert.equal(task.kind, 'translate')
+    assert.ok(app.records.getTask(task.taskId))
+    child.kill()
+    await closed
+    pending.resolve()
+    const result = await pipe(f.directory, { action: 'result', taskId: task.taskId })
+    assert.deepEqual(result, { status: 'translated', translation: '下午三点发车。' })
+    assert.equal(f.requests.length, 1)
+    assert.equal(app.records.listTasks().filter(item => item.kind === 'translate').length, 1)
+    assert.equal((await pipe(f.directory, { action: 'result', taskId: 'invalid --value' })).status, 'invalid')
+  } finally {
+    pending.resolve()
+    if (child.exitCode === null && child.signalCode === null) child.kill()
+    await closed
+  }
 })

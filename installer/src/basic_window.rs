@@ -23,6 +23,9 @@ slint::slint! {
         in-out property <string> selected;
         in-out property <string> sample;
         in-out property <string> translation;
+        in-out property <string> recovery;
+        in-out property <string> task-id;
+        in-out property <bool> unchanged;
         in-out property <[string]> languages;
         in-out property <[string]> services;
         in-out property <int> locale;
@@ -139,9 +142,19 @@ slint::slint! {
                             spacing: 12px;
                             Text { text: root.selected; color: root.ink; wrap: word-wrap; }
                             if root.preview: Text { text: root.sample; font-size: 18px; color: root.ink; wrap: word-wrap; }
-                            if root.preview && root.translation == "": Button {
+                            if root.preview && root.translation == "" && !root.unchanged && root.recovery == "": Button {
                                 enabled: !root.busy; text: root.en ? "Translate" : "翻译";
                                 clicked => { root.request("sample"); }
+                            }
+                            if root.task-id != "": Button {
+                                enabled: !root.busy; text: root.en ? "Read original result" : "读取原任务结果";
+                                clicked => { root.request("result"); }
+                            }
+                            if root.recovery != "": VerticalLayout {
+                                spacing: 4px;
+                                Text { color: root.muted; wrap: word-wrap;
+                                    text: root.en ? "In the installation folder, run" : "也可在安装目录执行"; }
+                                TextEdit { text: root.recovery; read-only: true; wrap: char-wrap; min-height: 90px; }
                             }
                             if root.translation != "": TextEdit { text: root.translation; read-only: true; wrap: word-wrap; min-height: 120px; }
                             if !root.preview && root.sample != "": Button {

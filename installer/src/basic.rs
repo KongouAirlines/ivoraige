@@ -63,6 +63,27 @@ fn node(slot: &active::Active) -> Result<std::process::Command> {
     Ok(cmd)
 }
 
+// The short-lived client sends an admission line before polling the host.
+// When the user stops waiting the pipe can end in a partial final response.
+// In that case retain the last complete admission, never an unverified suffix.
+fn trial_reply(bytes: &[u8], stopped: bool) -> Value {
+    let mut fallback = json!({"status": if stopped { "stopped" } else { "translation-failed" }});
+    for line in bytes.split(|&byte| byte == b'\n') {
+        let Ok(reply) = serde_json::from_slice::<Value>(line) else {
+            break;
+        };
+        if reply["status"] != "admitted" {
+            if reply["status"] != "unknown" {
+                return reply;
+            }
+            break;
+        }
+        fallback["kind"] = reply["kind"].clone();
+        fallback["taskId"] = reply["taskId"].clone();
+    }
+    fallback
+}
+
 // Send credentials only through the child's private stdin. This client
 // can attach to an existing resident, but has no owner-starting operation.
 fn exchange(slot: &active::Active, request: &Value, stop: &Stop) -> Result<Value> {
@@ -85,11 +106,8 @@ fn exchange(slot: &active::Active, request: &Value, stop: &Stop) -> Result<Value
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let limit = if request["action"] == "sample" {
-        180
-    } else {
-        30
-    };
+    let trial = request["action"] == "sample" || request["action"] == "result";
+    let limit = if trial { 180 } else { 30 };
     let until = Instant::now() + Duration::from_secs(limit);
     let status = loop {
         if let Some(status) = client.try_wait()? {
@@ -99,15 +117,20 @@ fn exchange(slot: &active::Active, request: &Value, stop: &Stop) -> Result<Value
             // This child only owns the reply pipe. An admitted host task survives.
             let _ = client.kill();
             let _ = client.wait();
-            let _ = reader.join();
-            return Ok(
-                json!({"status": if request["action"] == "sample" {"stopped"} else {"unknown"}}),
-            );
+            let bytes = reader.join().map_err(|_| "Settings reader stopped")??;
+            return Ok(if trial {
+                trial_reply(&bytes, true)
+            } else {
+                json!({"status":"unknown"})
+            });
         }
         thread::sleep(Duration::from_millis(35));
     };
     let bytes = reader.join().map_err(|_| "Settings reader stopped")??;
     sent?;
+    if trial {
+        return Ok(trial_reply(&bytes, false));
+    }
     if !status.success() {
         return Err("Settings unavailable".into());
     }
@@ -321,6 +344,8 @@ fn render(ui: &Ui, state: &mut Value, result: Value) {
             return;
         }
         "translated" => {
+            ui.set_recovery("".into());
+            ui.set_task_id("".into());
             ui.set_translation(text(&result["translation"]).into());
             ui.set_message(label(
                 ui,
@@ -329,18 +354,51 @@ fn render(ui: &Ui, state: &mut Value, result: Value) {
             ));
             return;
         }
+        "unchanged" => {
+            ui.set_recovery("".into());
+            ui.set_task_id("".into());
+            ui.set_unchanged(true);
+            ui.set_message(label(
+                ui,
+                "The result kept the original text.",
+                "本次结果保留了原文。",
+            ));
+            return;
+        }
         "translation-failed" | "stopped" => {
+            let id = text(&result["taskId"]);
+            let valid = id.len() <= 256
+                && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+            if valid && result["kind"] == "translate" {
+                ui.set_task_id(id.into());
+                ui.set_recovery(format!(r".\ivoraige-cli.exe text --task {id}").into());
+            } else if ui.get_task_id().is_empty() {
+                ui.set_recovery(if valid {
+                    format!(r".\ivoraige-cli.exe task {id}").into()
+                } else {
+                    r".\ivoraige-cli.exe tasks".into()
+                });
+            }
             ui.set_message(if status == "stopped" {
                 label(
                     ui,
-                    "Stopped waiting. Check tasks before retrying.",
-                    "已停止等待，重试前请先查看任务。",
+                    "Stopped waiting. The task may still finish.",
+                    "已停止等待，后台任务可能仍在继续。",
+                )
+            } else if !ui.get_task_id().is_empty() {
+                label(
+                    ui,
+                    "Check the original task without resending the sample.",
+                    "请查看原任务，读取结果不会重新发送示例。",
                 )
             } else {
                 label(
                     ui,
-                    "Sample failed. Settings kept. Check the service.",
-                    "试译失败。已保留设置，请检查服务。",
+                    "Check tasks and service settings before trying again.",
+                    "请先核对任务和服务设置，再决定是否重新试译。",
                 )
             });
             return;
@@ -363,6 +421,9 @@ fn render(ui: &Ui, state: &mut Value, result: Value) {
     ui.set_saved(status == "saved");
     ui.set_preview(false);
     ui.set_translation("".into());
+    ui.set_unchanged(false);
+    ui.set_task_id("".into());
+    ui.set_recovery("".into());
     ui.set_sample(text(&view["sample"]).into());
     if view.is_object() {
         let old_service = service(previous, ui.get_service()).clone();
@@ -501,6 +562,12 @@ fn request(ui: &Ui, state: &Value, action: &str) -> Value {
             }
         }
     }
+    if action == "result" {
+        input["taskId"] = ui.get_task_id().to_string().into();
+    }
+    if action == "sample" || action == "result" {
+        input["reportTask"] = true.into();
+    }
     if action == "save" || action == "sample" {
         input["confirmed"] = true.into();
     }
@@ -561,17 +628,12 @@ fn bind(ui: &Ui, kit: PathBuf, state: Rc<RefCell<Value>>) {
             let _ = ui.hide();
             return;
         }
-        let result = serde_json::from_str(&output).unwrap_or(json!({"status":"unknown"}));
-        if action == "sample" && result["status"] == "unknown" {
-            ui.set_message(label(
-                &ui,
-                "Host disconnected. Check tasks before retrying.",
-                "后台已断开，重试前请先查看任务。",
-            ));
-        } else {
-            render(&ui, &mut fields.borrow_mut(), result);
-            *direction.borrow_mut() = (ui.get_source(), ui.get_target());
+        let mut result = serde_json::from_str(&output).unwrap_or(json!({"status":"unknown"}));
+        if (action == "sample" || action == "result") && result["status"] == "unknown" {
+            result["status"] = "translation-failed".into();
         }
+        render(&ui, &mut fields.borrow_mut(), result);
+        *direction.borrow_mut() = (ui.get_source(), ui.get_target());
     });
     let weak = ui.as_weak();
     let stop = Stop::default();
@@ -593,8 +655,10 @@ fn bind(ui: &Ui, kit: PathBuf, state: Rc<RefCell<Value>>) {
         stop.store(false, Ordering::Release);
         let input = request(&ui, &state.borrow(), &action);
         ui.set_busy(true);
-        ui.set_waiting(action == "sample");
-        ui.set_message(if ui.get_waiting() {
+        ui.set_waiting(action == "sample" || action == "result");
+        ui.set_message(if action == "result" {
+            label(&ui, "Reading the original task…", "正在读取原任务…")
+        } else if ui.get_waiting() {
             label(&ui, "Translating…", "正在试译…")
         } else if action == "save" {
             label(&ui, "Saving…", "正在保存…")
@@ -762,6 +826,20 @@ mod tests {
             json!({"status":"stopped"}).to_string().into(),
         );
         assert!(!ui.get_waiting() && !ui.get_close_after_stop() && ui.get_saved());
+        assert!(ui.get_task_id().is_empty() && ui.get_recovery().ends_with("tasks"));
+        let reply = trial_reply(b"{\"status\":\"admitted\",\"kind\":\"import\",\"taskId\":\"in\"}\n{\"status\":\"admitted\",\"kind\":\"translate\",\"taskId\":\"saved.123\"}\n{\"status\":", true);
+        ui.invoke_finish("sample".into(), reply.to_string().into());
+        assert_eq!(ui.get_task_id(), "saved.123");
+        assert!(ui.get_recovery().ends_with("text --task saved.123"));
+        let read = request(&ui, &state.borrow(), "result");
+        assert_eq!(read["taskId"], "saved.123");
+        assert!(!read["confirmed"].is_boolean() && read["service"].is_null());
+        ui.invoke_finish(
+            "result".into(),
+            json!({"status":"unknown"}).to_string().into(),
+        );
+        assert_eq!(ui.get_task_id(), "saved.123");
+        capture(&ui, "basic-recovery")?;
         ui.invoke_finish(
             "sample".into(),
             json!({"status":"translated","translation":"列车"})
@@ -769,6 +847,7 @@ mod tests {
                 .into(),
         );
         assert_eq!(ui.get_translation(), "列车");
+        assert!(ui.get_task_id().is_empty() && ui.get_recovery().is_empty());
         capture(&ui, "basic-result")?;
         ui.invoke_finish(
             "sample".into(),

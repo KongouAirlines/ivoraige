@@ -2,7 +2,7 @@
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { attachHost } from './host-client.mjs'
-import { directText } from './direct-text.mjs'
+import { directText, readDirectText } from './direct-text.mjs'
 import { translationLanguages } from './translation-languages.mjs'
 import { activeService, markSetup, readSetup, saveSetup, setupSamples, setupServices } from './setup-service.mjs'
 
@@ -26,12 +26,35 @@ function view(snapshot, generation) {
   }
 }
 
-export async function traySetup(dataDir, input, { signal } = {}) {
+async function trial(run, notify) {
+  let task
+  const onTask = info => {
+    if (!info.taskId || info.taskId === task?.taskId) return
+    task = { kind: info.kind, taskId: info.taskId }
+    notify?.(task)
+  }
+  try {
+    const result = await run(onTask)
+    if (!result.translated) return { status: 'unchanged' }
+    return { status: 'translated', translation: result.text }
+  } catch {
+    return { status: 'translation-failed', ...task }
+  }
+}
+
+export async function traySetup(dataDir, input, { signal, notify } = {}) {
   const app = await attachHost({ store: join(dataDir, 'store.sqlite'), signal })
   const invoke = (id, params) => app.operations.invoke(id, params, { signal })
   const render = snapshot => view(snapshot, app.generation)
   try {
     if (app.attached.state.lifetime !== 'resident' || app.attached.state.state !== 'ready') return { status: 'unknown' }
+    // Reading an admitted result does not depend on the current model or
+    // the generation that originally accepted it. It never runs a sample.
+    if (input.action === 'result') {
+      if (typeof input.taskId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,255}$/i.test(input.taskId))
+        return { status: 'invalid' }
+      return await trial(onTask => readDirectText(invoke, { taskId: input.taskId, signal, onTask }), notify)
+    }
     const snapshot = await readSetup(invoke)
     const current = render(snapshot)
     if (input.action === 'load') return { status: 'ready', view: current }
@@ -57,14 +80,9 @@ export async function traySetup(dataDir, input, { signal } = {}) {
       }
     }
     if (input.action === 'sample' && input.confirmed === true && current.sample) {
-      let task
-      try {
-        const result = await directText(invoke, { text: current.sample, ...current.languages, origin: 'manual',
-          modelRef: activeService(snapshot.settings).ref, signal, onTask: info => { task = info } })
-        return { status: 'translated', translation: result.text }
-      } catch {
-        return { status: 'translation-failed', taskId: task?.taskId }
-      }
+      return await trial(onTask => directText(invoke, { text: current.sample, ...current.languages, origin: 'manual',
+        modelRef: activeService(snapshot.settings).ref, routesRevision: snapshot.settings.revisions.routes,
+        signal, onTask }), notify)
     }
     return { status: 'invalid' }
   } finally { await app.dispose() }
@@ -80,7 +98,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       if (bytes > 65536) throw new Error('Too large')
       chunks.push(chunk)
     }
-    result = await traySetup(process.argv[2], JSON.parse(Buffer.concat(chunks).toString()))
+    const input = JSON.parse(Buffer.concat(chunks).toString())
+    const notify = input.reportTask === true
+      ? task => process.stdout.write(JSON.stringify({ status: 'admitted', ...task }) + '\n') : undefined
+    result = await traySetup(process.argv[2], input, { notify })
   } catch { /* Never return upstream details, request bodies or credentials over the pipe. */ }
   process.stdout.write(JSON.stringify(result))
 }
