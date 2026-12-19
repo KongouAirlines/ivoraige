@@ -1,28 +1,12 @@
 import { useLocale } from './interface-locale.jsx'
-import React, { useEffect, useState } from 'react'
+import React from 'react'
+import { defaultTranslationLanguages } from '../src/translation-languages.mjs'
+import { LanguageGlobe } from './language-globe.jsx'
 import { allPages } from './client.mjs'
 import { navigate, projectDocumentPath, projectPath, projectTaskPath, taskPath } from './navigation.mjs'
 import { Upload } from './document-upload.jsx'
 import { ErrorBox, Icon, kindNames, status, useRemote } from './ui.jsx'
 import './welcome.css'
-
-function Bridge({ water }) {
-  const [visible, setVisible] = useState(!document.hidden)
-  useEffect(() => {
-    const changed = () => setVisible(!document.hidden)
-    document.addEventListener('visibilitychange', changed)
-    return () => document.removeEventListener('visibilitychange', changed)
-  }, [])
-  return <div className="welcome-landscape" data-water={water} data-visible={visible} aria-hidden="true">
-    <div className="bridge-art">
-      {water !== 'off' && <>
-        <span className="ripple ripple-one">~ · ∼</span>
-        <span className="ripple ripple-two">∼ · ~</span>
-        {water === 'many' && <span className="ripple ripple-three">~ ∼ ·</span>}
-      </>}
-    </div>
-  </div>
-}
 
 function RecentList({ title, href, link, children }) {
   return <section className="welcome-list">
@@ -31,7 +15,8 @@ function RecentList({ title, href, link, children }) {
   </section>
 }
 
-export function Welcome({ capabilities, tasks, documents, water, projects, captureRouteVisit }) {
+export function Welcome({ capabilities, tasks, documents, globe, paused,
+  languages = defaultTranslationLanguages, projects, captureRouteVisit }) {
   const { t, date: fmt, number } = useLocale()
   const hasDocs = capabilities?.features?.includes('documents')
   const hasTasks = capabilities?.features?.includes('tasks')
@@ -47,7 +32,9 @@ export function Welcome({ capabilities, tasks, documents, water, projects, captu
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 3)
   const canImport = capabilities?.operations?.find(op => op.id === 'importDocument')?.available ?? hasDocs
   return <main className="welcome-page" aria-label={t('Home')}>
-    <Bridge water={water} />
+    {globe !== 'off' && <div className="welcome-globe">
+      <LanguageGlobe mode={globe} selected={[languages.source, languages.target]} paused={paused} />
+    </div>}
     <div className="welcome-work">
       {!capabilities ? <p role="status">{t('Loading workspace…')}</p> : <>
         <nav className="welcome-shortcuts" aria-label={t('Get started')}>
