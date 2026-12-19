@@ -9,10 +9,24 @@ import { inspectHostDomain, recoverHostDomain } from './host-domain.mjs'
 import { serialize, errorEnvelope } from './protocol-envelope.mjs'
 import { KernelError } from './errors.mjs'
 
+const quickHelp = `ivoraige setup    Choose languages and a default service in a terminal
+ivoraige text "The train is on time."    Translate text or read UTF-8 stdin
+ivoraige web      Open a paired browser workbench
+ivoraige help     Show all commands
+`
+
+const setupHelp = `ivoraige setup [--store FILE]
+Use an interactive terminal to choose languages and a default translation service.
+Enter keeps a value. Use /back to return or /skip to leave. Review before saving.
+A separate optional translation saves the sample and task locally.
+For scripts use ivoraige settings or ivoraige settings --set JSON.
+`
+
 const usage = `ivoraige [--store FILE] [--url URL] [--pdf-config FILE] [--json] COMMAND [arguments] [options]
 Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
   text, translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
-  settings, prompts, capabilities, components, call, web, serve, mcp, host, desktop, tray, help
+  setup, settings, prompts, capabilities, components, call, web, serve, mcp, host, desktop, tray, help
+Choose languages and a default service in a terminal: ivoraige setup [--store FILE]
 Translate text or UTF-8 stdin: ivoraige text "Hello" [--from en --to zh-CN] (saves text and tasks locally)
 Open a paired browser workbench: ivoraige web [--data-dir DIR | --store FILE]
 Run the host without opening a browser: ivoraige serve [--store FILE]
@@ -247,6 +261,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       }
     }
     const { positional, options: o } = parse(argv)
+    if (!positional.length && !o.help) { stdout.write(quickHelp); return 0 }
     const command = positional.shift() ?? 'help'
     if (command === 'desktop' || command === 'tray')
       throw new KernelError('INVALID_ARGUMENT', 'Put the entry name first and select its directory with --data-dir')
@@ -254,6 +269,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (o.wait && (command !== 'host' || positional[0] !== 'exit' || o['no-wait']))
       throw new KernelError('INVALID_ARGUMENT', '--wait is only supported by host exit')
     if (o.stdio && command !== 'mcp') throw new KernelError('INVALID_ARGUMENT', '--stdio is only supported by mcp')
+    if (command === 'setup') {
+      if (o.help) { stdout.write(setupHelp); return 0 }
+      if (positional.length || !stdin.isTTY || !stderr.isTTY || typeof stdin.setRawMode !== 'function' ||
+          Object.keys(o).some(key => !['store', 'registry-root', 'settings-dir'].includes(key)))
+        throw new KernelError('INVALID_ARGUMENT', setupHelp.trimEnd())
+    }
     if (command === 'text' && o.help) { stdout.write((await import('./cli-text.mjs')).textUsage); return 0 }
     if (command !== 'text' && (o.from || o.to || o.task))
       throw new KernelError('INVALID_ARGUMENT', '--from, --to and --task are only supported by text')
@@ -376,7 +397,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
     const textCommand = command === 'text' ? await import('./cli-text.mjs') : null
     const input = textCommand ? await textCommand.readText(positional, o, stdin, requestSignal) : null
-    const [name, params, method, path] = textCommand ? [] : route(command, positional, o)
+    const [name, params, method, path] = textCommand || command === 'setup' ? [] : route(command, positional, o)
     let remote = app?.reused === true
     if (o.url && o['pdf-config']) throw new KernelError('INVALID_ARGUMENT', '--pdf-config only applies to a local kernel')
     const startsComponent = command === 'components' && ['install', 'local'].includes(positional[0])
@@ -416,6 +437,11 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
           'Local call cannot own a background task; use its waiting CLI alias or a resident owner selected by --store')
     }
     const invoke = (operation, p) => app.cli.invoke(operation, clean(p), { signal: requestSignal })
+    if (command === 'setup') {
+      const { runSetup } = await import('./cli-setup.mjs')
+      return await runSetup(invoke, { stdin, stdout, stderr, signal: requestSignal, store: o.store,
+        directory: dirname(resolve(storePath(o))), settingsDir: o['settings-dir'] && resolve(o['settings-dir']) })
+    }
     if (textCommand) return await textCommand.printText(invoke, input, { stdout, stderr, signal: requestSignal, store: o.store })
     if (o['json-events'] && startsTask) {
       if (remote) throw new KernelError('PRECONDITION_FAILED', 'Attached CLI task events are unavailable; use task polling')
