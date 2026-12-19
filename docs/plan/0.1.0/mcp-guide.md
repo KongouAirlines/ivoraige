@@ -18,7 +18,7 @@ ivoraige 的 MCP 入口将已装插件贡献的内核能力提供给本机 AI �
 
 ### 2. 附加到常驻宿主（stdio）
 
-先启动同一 store 的常驻宿主，再使用 `ivoraige mcp --stdio --store C:/data/ivoraige/store.sqlite`。桥接进程连接已有 owner，不创建内核或持有第二把数据库锁；owner 缺席或只是临时 owner 时直接报错。标准输出仅供 MCP 协议使用；关闭客户端/stdin 只断开桥接，不停止常驻宿主。省略 `--store` 会使用 CLI 的默认数据路径，须确保与已启动宿主一致。
+先启动同一 store 的常驻宿主，再使用 `ivoraige mcp --stdio --store C:/data/ivoraige/store.sqlite`。桥接进程连接已有 owner，不创建内核或持有第二把数据库锁；owner 缺席或只是临时 owner 时直接报错。标准输出仅供 MCP 协议使用；关闭客户端/stdin 只断开桥接，不停止常驻宿主。省略 `--store` 会使用 CLI 的默认数据路径，须确保与已启动宿主一致。从工作台或托盘复制的配置还会带上 `--registry-root` 和实际的登记目录。客户端在另一个工作目录启动时，也要保留这两个参数。
 
 通用 MCP 客户端的 `stdio` 配置示例（具体配置文件位置和字段名以各客户端文档为准）：
 

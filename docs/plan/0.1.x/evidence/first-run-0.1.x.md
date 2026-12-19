@@ -49,6 +49,8 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-04-cli-text)在 P04 入口复用已有 TXT 和直接翻译操作，按任务 ID 等待再按页拼接。没有增加宿主方法、数据表或导出步骤。`--from` 与 `--to` 只对本次生效。新增 `text --task ID` 支持中断后只读恢复。
 
+本层补测（Windows x64、Node 26.13.0）在原提交复现了 800 KiB 管道连接常驻后台时报错并误提示语言。修复后临时内核与附加后台均返回相同译文。另测 7 MiB 上限、排队导入、失败清理、丢失翻译回执后查回原任务，以及请求号并发和重启。下列 12 个文件在一次并行运行中有一项外壳帮助进程超时，限制 3 个并行文件后 106 项均通过，未调整用例超时。
+
 Windows x64、Node 26.13.0 下通过 102 项。涉及跨进程权限核验的测试在独立用户临时目录运行。
 
 ```sh
@@ -59,11 +61,15 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 ## 05 CLI 初始化
 
+补测使用实际附加后台。让 DSH 写入连接后拒绝保存模型列表，在原实现复现了 Ollama 和免密预设两种漏报。修复后重启仍能按短编号识别原连接，取消补录不写密钥，确认后各保留一条路由。另测改址、另一窗口已补录密钥、语言被并发修改、试译回显和同一请求恢复。未重新构建本层前端时一项双窗口语言测试超时，重新构建对应 Web 资源后，13 个文件共 119 项通过。
+
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-05-cli-setup)。Windows x64、Node 26.13.0，`test/cli-setup.test.mjs` 的 7 项用例覆盖非交互输入和 JSON、返回与跳过、重入、并发修改、部分保存、免密与独立密钥、另行确认的直接试译及失败恢复。与 CLI 文本、首次进度、宿主、设置、入口和配对等共 15 个文件联跑，128 项通过，1 项非 Windows 测试跳过。
 
 在 Windows 伪终端用隔离目录和假密钥走通预设保存、拒绝试译（退出 0），验证密钥没有回显。另测 Ctrl+C 取消（退出 5）。复现并修复逐题切换控制台模式失败和退出时多等一次回车的问题。试译仅使用本机模拟服务，未向公共服务发请求。
 
 ## 06 仅托盘基础设置
+
+补测在本层复现了试译回显误报和密钥写入失败后原连接不可见的问题。使用真实私有管道，确认中断后可按原任务号读取，模型只收到一次请求。密钥写入失败再重启，取消、使用失效的确认以及重复添加都不会写入密钥，核对目的地后补录只保留原连接。8 个文件 90 项通过。Rust 4 项通过，另 1 项等待整栈安装介质。用软件渲染器检查了[继续设置页面](../../../assets/0.1.x/first-run/basic-repair.png)。
 
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-06-tray-setup)。Windows x64、Node 26.13.0，MSVC 2026 和 Rust 1.100.1。用 Slint 软件渲染器检查了 [540 × 570 中文初始页](../../../assets/0.1.x/first-run/basic-zh.png)和[英文添加预设页](../../../assets/0.1.x/first-run/basic-en.png)。用例使用临时目录、模拟服务和虚构凭据。
 
@@ -72,6 +78,8 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 - Rust 的 5 项用例均通过，含实际介质刷新。原生控件测试覆盖状态未知、后台未启动、方向互换、预设、密钥清空、停止等待与结果展示。介质联验后补充了常驻输入标签、预设快捷选项及停止等待时保留页面的行为，用无窗口控件回归验证。实际 Explorer 菜单、登录快捷方式、窗口焦点与点击体验仍需在独立交互桌面检查，后续统一候选包复跑。
 
 ## 07 MCP 首次连接
+
+补测先移除 SDK 测试客户端额外传入的登记环境变量，复现 `Connection closed`。生成配置后，客户端只用复制出的命令和参数，从另一工作目录连接。宿主通过环境变量和显式参数指定目录两种情况都能在重连后按原 ID 查到同一导出任务，模型调用为零。MCP、宿主和设置等 11 个文件 71 项通过，工作台和样式 20 项通过，Rust 4 项通过，介质用例后续联验。
 
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-07-mcp-connect)。Windows x64、Node 26.13.0。MCP、宿主、CLI、设置与入口等 15 个测试文件共 140 项通过，`npm run check:ui` 41 项通过。安装器 Rust 5 项通过，含在临时目录用实际安装介质调用原生窗口共用的生成器。
 
@@ -98,6 +106,8 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 - 本层首次 GitHub macOS 检查在 MCP 复制用例等待剪贴板内容时超时。本地同项通过。把复制可用状态与可见按钮在同一次布局提交中同步，在节点出现时立即点击并分别检查请求和剪贴板，联合回归仍为 161 项通过。
 
 ## 10 页面介绍与首次翻译
+
+本层补测先复现了三条失败路径。修复后新建文本保持空白，预览为零。导入后地址改变时新旧服务均未收到原文。结束时进度写入失败可重试或离开，侧栏焦点和窗口占用恢复。9 个测试文件 128 项通过，覆盖未收到创建回执时按原号恢复、暂停后继续原任务以及另一入口补录密钥。`npm run check:ui` 另跑 41 项通过，含重叠的语言回归。
 
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-10-tour)。Windows x64、Node 26.13.0。可查看[开口移动、结束语和清单实录](../../../assets/0.1.x/first-run/tour.mp4)、[服务选择](../../../assets/0.1.x/first-run/tour-models-zh.png)、[小窗](../../../assets/0.1.x/first-run/tour-small-en.png)和[首页清单](../../../assets/0.1.x/first-run/checklist-zh.png)。
 

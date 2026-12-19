@@ -3,11 +3,15 @@ import './fixtures/host-test-env.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PassThrough } from 'node:stream'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { execute, textFixture } from './fixtures/text-cli.mjs'
 import { attachHost } from '../src/host-client.mjs'
 import { resourcePolicy } from '../src/resource-policy.mjs'
+import { KernelError } from '../src/errors.mjs'
 
 test('text validates argument, UTF-8, length, duplicate input and options before host calls', async () => {
   const app = { cli: { invoke: () => assert.fail('unexpected owner request') } }
@@ -152,4 +156,78 @@ test('interrupting an attached text wait leaves the admitted task on its owner a
     assert.deepEqual(await f.cli(['text', '--task', task.id]), { code: 0, stdout: '保留。\n', stderr: '' })
     assert.equal(f.requests.length, 1)
   } finally { unblock.resolve(); await attached.dispose() }
+})
+
+test('UTF-8 pipes above the IPC frame size work with and without a resident owner', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  // Keep the translated segment small. It is the original input size, not
+  // the capacity of the model, that this transport test exercises.
+  const source = ' '.repeat(800 * 1024) + 'Last line.'
+  const expected = { code: 0, stdout: '译 Last line.\n', stderr: '' }
+  assert.deepEqual(await f.cli(['text'], [source]), expected)
+  await f.start()
+  assert.deepEqual(await f.cli(['text'], [source]), expected)
+  assert.deepEqual(f.requests.map(row => row.sourceText), ['Last line.', 'Last line.'])
+})
+
+test('large IPC sources survive queued admission and are removed after success and failure', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  const host = await f.start()
+  let path
+  const source = ' '.repeat(resourcePolicy.uploadFileBytes - 4) + 'End.'
+  const invoke = async (op, params) => {
+    if (op === 'importDocument') {
+      path = params.path
+      assert.equal(params.contentBase64, undefined)
+      assert.equal(await readFile(path, 'utf8'), source)
+      assert.match(params.sourceId, /^manual:/)
+      params.background = true
+    } else if (op === 'getTask' && !host.records.listTasks().some(t => t.kind === 'translate')) {
+      assert.ok(existsSync(path))
+    }
+    return host.operations.invoke(op, params)
+  }
+  const run = invoke => execute(['text'], [source], { app: { reused: true, cli: { invoke } } })
+  assert.deepEqual(await run(invoke), { code: 0, stdout: '译 End.\n', stderr: '' })
+  assert.ok(!existsSync(dirname(path)))
+  const old = path
+  const failed = await run((id, params) => {
+    if (id !== 'importDocument') return invoke(id, params)
+    path = params.path
+    throw new KernelError('PRECONDITION_FAILED', 'unavailable')
+  })
+  assert.notEqual(failed.code, 0)
+  assert.notEqual(path, old)
+  assert.ok(!existsSync(dirname(path)))
+  assert.equal(f.requests.length, 1)
+})
+
+test('an attached CLI can find the translation when the owner reply never reaches the caller', async t => {
+  const f = await textFixture(t)
+  await f.configure()
+  const owner = await f.start()
+  const attached = await attachHost({ store: f.store })
+  let admission
+  const app = { reused: true, cli: { async invoke(operation, input, options) {
+    const reply = await attached.cli.invoke(operation, input, options)
+    if (operation === 'translate') {
+      admission = owner.records.getTask(reply.taskId)
+      throw new KernelError('CONFLICT', 'Local connection lost', { reason: 'outcome-unknown' })
+    }
+    return reply
+  } } }
+  try {
+    const result = await execute(['text', 'One submission.'], [], { app })
+    assert.notEqual(result.code, 0)
+    assert.equal(result.stdout, '')
+    assert.equal(admission.kind, 'translate')
+    assert.match(result.stderr, /request unconfirmed/)
+    assert.ok(result.stderr.includes('text --task ' + admission.id), result.stderr)
+    const recovered = await f.cli(['text', '--task', admission.id])
+    assert.deepEqual(recovered, { code: 0, stdout: '译 One submission.\n', stderr: '' })
+    assert.equal(f.requests.length, 1)
+    assert.equal(owner.records.listTasks().filter(task => task.kind === 'translate').length, 1)
+  } finally { await attached.dispose() }
 })

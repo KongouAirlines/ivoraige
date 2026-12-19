@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
+import { saveProgress } from '../src/first-run-choices.mjs'
 
 const endpoint = '/settings/first-run'
 const finished = step => step === 'complete' || step === 'skipped'
@@ -145,8 +146,10 @@ export function useFirstRun({ disabled, settingsOnly, path, capabilities, taskDa
     setBusy(true)
     setError(null)
     try {
-      const { progress: current } = await change({ action: 'save', windowId: id,
-        revision: session.progress.revision, changes })
+      const { progress: current } = await saveProgress(session.progress, changes, () => api(endpoint), revision => {
+        if (lease.current !== id) throw new Error('Setup closed')
+        return change({ action: 'save', windowId: id, revision, changes })
+      })
       if (lease.current !== id) return false
       setProgress(current)
       setSession({ ...session, progress: current, leaving: done,
@@ -171,8 +174,9 @@ export function useFirstRun({ disabled, settingsOnly, path, capabilities, taskDa
     setBusy(true)
     setError(null)
     try {
-      const { progress: next } = await change({ action: 'save', revision: progress.revision,
-        changes: { checklist: value } })
+      const changes = { checklist: value }
+      const { progress: next } = await saveProgress(progress, changes, () => api(endpoint),
+        revision => change({ action: 'save', revision, changes }))
       setProgress(next)
     } catch {
       setError('save')

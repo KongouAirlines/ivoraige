@@ -50,7 +50,7 @@ export function WorkbenchTour({ first, pages, path, move, serviceProps }) {
   const closed = useMemo(() => closedFrame(innerWidth, innerHeight), [step, missing])
   const frame = missing || (ending && here) ? closed : target?.frame
   const settled = useAperture(mask, step, frame, reduced, editing)
-  const ready = !changing && !editing && !ending && (missing || (settled && target?.node))
+  const ready = !changing && !editing && (missing || (!ending && settled && target?.node))
   const later = step === 'models' && serviceProps.service.state !== 'ready'
 
   useEffect(() => () => { alive.current = false }, [])
