@@ -126,6 +126,8 @@ export const parameters = {
     // Older open clients may still send a numeric revision; it must conflict, not save.
     revision: z.union([z.string().min(1).max(80), z.number().int().min(0)]),
   }),
+  selectModelPreset: shape({ presetId: id, confirmed: z.literal(true),
+    routesRevision: z.number().int().nonnegative(), selectedRevision: z.number().int().nonnegative() }),
   getSettings: shape({}), updateSettings: shape({
     provider: id, model: id,
     api: z.string().nullable().optional(), baseURL: z.string().nullable().optional(),
@@ -208,6 +210,7 @@ export const results = {
   getSnapshot: result({ snapshot: result({ id }) }), deleteSnapshot: result({ deleted: z.literal(true) }),
   listTasks: pageResult, getTask: taskResult, pauseTask: taskResult,
   resumeTask: taskResult, cancelTask: taskResult, abandonTask: taskResult,
+  selectModelPreset: result({ settings: anyObject }),
   getSettings: result({ settings: anyObject }), updateSettings: result({ settings: anyObject }),
   updatePreviewSettings: result({ settings: anyObject }),
   getFirstRun: firstRunResult, updateFirstRun: firstRunResult,

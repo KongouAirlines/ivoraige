@@ -32,6 +32,7 @@ const aliases = {
   getRuntimeSettings: ['runtime_settings_get', 'Read the effective translation request timeout default and its source.'],
   updateRuntimeSettings: ['runtime_settings_update', 'Set or clear the default timeout for future inherited translation requests. Does not generate.'],
   getSettings: ['settings_get', 'Read model settings without credential values.'],
+  selectModelPreset: ['settings_select_preset', 'Set a public translation service as the default only with explicit user confirmation. Use publicPresets and revisions from settings_get. Does not generate.'],
   updateSettings: ['settings_update', 'Update model settings using optimistic lock fields.'],
   updatePreviewSettings: ['settings_preview_update', 'Set or clear legacy preview reference metadata for compatibility. Current preview routing does not use it; does not start generation.'],
   getModelReferenceImpact: ['settings_model_impact', 'Inspect affected model references and recorded task references without making a model call.'],
