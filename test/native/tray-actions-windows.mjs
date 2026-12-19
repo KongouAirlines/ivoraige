@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -23,6 +23,29 @@ if (!process.argv[2]) {
     { cwd: root, windowsHide: true, stdio: 'inherit' })
   await import('./tray-recovery-windows.mjs')
 }
+
+test('the native tray requires nonempty Web assets before offering a workbench', async t => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'tray assets 测试-'))
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
+  const bridge = join(home, 'tray', 'bridge.mjs')
+  const web = join(home, 'dist', 'web')
+  await mkdir(web, { recursive: true })
+  const view = async () => (await execute(probe, [runtime, bridge, home, 'assets', ''],
+    { windowsHide: true, timeout: 10000 })).stdout.trim()
+  assert.equal(await view(), 'tray')
+  for (const name of ['index.html', 'app.js', 'app.css'])
+    await copyFile(join(root, 'dist', 'web', name), join(web, name))
+  assert.equal(await view(), 'web')
+  for (const name of ['app.css', 'app.js', 'index.html']) {
+    const path = join(web, name)
+    await unlink(path)
+    assert.equal(await view(), 'tray')
+    await writeFile(path, '')
+    assert.equal(await view(), 'tray')
+    await copyFile(join(root, 'dist', 'web', name), path)
+    assert.equal(await view(), 'web')
+  }
+})
 
 test('native tray applies the displayed MCP choice once and confirms the selected owner exits',
   { timeout: 120_000 }, async t => {

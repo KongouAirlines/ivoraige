@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { nonemptyFile, webDirectory } from '../src/web-assets.mjs'
 import { isHostUuid, setHostMcp, stopHostGeneration } from '../src/host-shell.mjs'
 
 const bootstrap = resolve(import.meta.dirname, '..')
@@ -28,7 +29,7 @@ async function localFile(path) {
 
 // The bridge is an action client. It never starts another CLI to poll state.
 export async function trayAction({ action, dataDir, desktop = '', generation = '' }, {
-  observe = observeLocal, stop, start = startProcess, isFile = localFile, attach, summary,
+  observe = observeLocal, stop, start = startProcess, isFile = nonemptyFile, attach, summary,
   pause = sleep, now = Date.now,
 } = {}) {
   const store = join(dataDir, 'store.sqlite')
@@ -62,12 +63,13 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     return 'pending-start'
   }
   if (action === 'web' || action === 'web-settings') {
-    if (!await isFile(join(root, 'dist/web/index.html')) || !await isFile(join(root, 'dist/web/app.js'))) return 'no-web'
+    if (!await webDirectory(root, isFile)) return 'no-web'
     await start(runtime, [join(root, 'src/launch.mjs'), '--' + action, '--data-dir', dataDir])
     return 'opening-web'
   }
   if (action === 'workbench' || action === 'workbench-minimized' || action === 'settings') {
     if (!desktop || !await isFile(desktop)) return 'no-desktop'
+    if (!await webDirectory(root, isFile)) return 'no-web'
     await start(runtime, [join(root, 'scripts/desktop.mjs'), '--binary', desktop,
       ...(action === 'settings' ? ['--settings'] : action === 'workbench-minimized' ? ['--minimized'] : []), '--data-dir', dataDir])
     // Spawn acknowledged by the launcher, not evidence of a visible window.
@@ -96,7 +98,7 @@ async function managedAction(action, dataDir, desktop, generation) {
   if (configured) {
     const { openUpdates, updateCommands } = await import('../src/shell-updates.mjs')
     const variant = desktop && await localFile(desktop) ? 'desktop'
-      : await localFile(join(bootstrap, 'dist/web/index.html')) ? 'web' : 'core'
+      : await webDirectory(bootstrap) ? 'web' : 'core'
     const channel = await openUpdates({ base: bootstrap, dataDir, variant })
     root = channel.location()
     if (action === 'active') return root === bootstrap ? 'base' : (await channel.run('status')).variant

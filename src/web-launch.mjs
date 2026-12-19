@@ -110,16 +110,19 @@ export async function launch({ dataDir = defaultDataDirectory(), store, open = t
       url = server.url
     }
     if (open) {
-      if (!pairWindow) {
-        // A host can be healthy without the optional workbench. Check its
-        // actual resources before issuing a credential or starting a browser.
-        const { fetch } = await import('undici')
-        const page = await fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(5000) })
-          .catch(() => null)
-        if (!page?.ok || !page.headers.get('content-type')?.startsWith('text/html'))
-          throw new KernelError('COMPONENT_MISSING',
-            'Web workbench unavailable. Install the Web component or the full npm package, then run ivoraige web again.')
-      }
+      // A host can be healthy without the optional workbench. Check its
+      // actual resources before issuing a credential or pairing a desktop or browser view.
+      const { fetch } = await import('undici')
+      const probe = { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(5000) }
+      const files = [['/', 'text/html'], ['/app.js', 'text/javascript'], ['/app.css', 'text/css']]
+      const ready = await Promise.all(files.map(async ([path, mime]) => {
+        const response = await fetch(new URL(path, url), probe).catch(() => null)
+        return response?.ok && response.headers.get('content-type')?.startsWith(mime) &&
+          response.headers.get('content-length') !== '0'
+      }))
+      if (!ready.every(Boolean))
+        throw new KernelError('COMPONENT_MISSING',
+          'Web workbench unavailable. Install the Web component or the full npm package, then run ivoraige web again.')
       const bootstrap = app.reused ? await app.client.request('ownerBootstrap') : app.host.browserBootstrap()
       if (pairWindow) {
         await pairWindow({ url, credential: bootstrap.credential }, app.generation)

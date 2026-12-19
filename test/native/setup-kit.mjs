@@ -58,6 +58,26 @@ try {
   if (process.argv.includes('--ui')) run(setup, ['--ui-smoke'])
   await assert.rejects(invoke('install', { scope: 'machine' }), /Program Files/)
   await assert.rejects(invoke('install', { destination: join(dataDir, 'bad') }), /Invalid installation/)
+  if (existsSync(join(kit, 'fixtures', 'alternate'))) {
+    for (const expected of ['core', 'web']) {
+      const options = { destination: join(root, '介质 ' + expected), dataDir: join(root, '数据 ' + expected),
+        bundle: join(kit, 'fixtures', expected) }
+      await mkdir(options.dataDir)
+      const catalog = await invoke('list', options)
+      assert.equal(catalog.mediaVariant, expected)
+      assert.equal(existsSync(options.destination), false)
+      const { active } = (await invoke('install', { ...options,
+        selection: { ...selection, variant: catalog.mediaVariant } })).installed
+      const app = join(options.destination, active.id, 'app')
+      assert.equal(active.variant, expected)
+      assert.equal(active.mcp, false)
+      assert.equal(existsSync(join(app, 'dist/web/app.js')), expected === 'web')
+      assert.equal(existsSync(join(app, 'dist/native')), false)
+      assert.equal(existsSync(join(app, 'plugins/mineru')), false)
+      assert.equal(existsSync(join(options.dataDir, 'store.sqlite')), false)
+      console.log('Installed advertised offline variant without optional components', expected)
+    }
+  }
   const base = (await invoke('install')).installed.active
   const installed = join(destination, 'ivoraige-setup.exe')
   assert.equal(existsSync(join(dir(base), 'app/dist/web')), false)
@@ -157,8 +177,21 @@ try {
     assert.equal((await status()).variant, 'web')
     assert.deepEqual((await invoke('rollback', {}, installed)).installed.active, base)
   }
+  console.log(run(join(dir(base), 'node.exe'), [join(import.meta.dirname, 'setup-recovery-kit.mjs'),
+    join(root, '连接 恢复')], join(dir(base), 'app')))
   console.log(run(join(dir(base), 'node.exe'), [join(import.meta.dirname, 'basic-settings-kit.mjs')], join(dir(base), 'app')))
   assert.deepEqual(host(base), { adapters: ['txt', 'markdown'], mcp: false })
+  // The loopback service used by basic-settings-kit has already shut down.
+  // Reading this task must work unchanged across every slot and runtime.
+  const translations = () => JSON.parse(run(cli, ['tasks', '--json'])).items.filter(task => task.kind === 'translate')
+  const initial = translations()
+  assert.equal(initial.length, 1)
+  assert.equal(initial[0].state, 'succeeded')
+  const checkTranslation = () => {
+    assert.equal(run(cli, ['text', '--task', initial[0].id]), '下午三点发车。')
+    assert.deepEqual(translations().map(task => task.id), [initial[0].id])
+  }
+  checkTranslation()
   await exerciseCli(base)
   assert.throws(() => run(cli, ['web']), error => error.status !== 0 && /Web workbench unavailable/.test(error.stderr))
   console.log('Installed core and checked stable CLI with System32-only PATH', base.runtime)
@@ -173,6 +206,7 @@ try {
     bundle: existsSync(bundled) ? bundled : media }, installed)).installed.active
   if (existsSync(bundled)) assert.notEqual(base.runtime, web.runtime)
   await exerciseCli(web)
+  checkTranslation()
   console.log(run(join(dir(web), 'node.exe'), [join(import.meta.dirname, 'mcp-settings-kit.mjs')], join(dir(web), 'app')))
   const plugin = join(dir(web), 'app/plugins/mineru')
   const source = resolve(import.meta.dirname, '../../plugins/mineru')
@@ -182,10 +216,22 @@ try {
     assert.deepEqual(await readFile(join(plugin, name)), await readFile(join(source, name)), name)
   assert.deepEqual(host(web), { adapters: ['txt', 'markdown', 'mineru'], mcp: true })
   console.log('Changed runtime, Web, MCP and all MinerU source files', web.runtime)
+  const module = join(dir(base), 'app/src/web-assets.mjs')
+  const backup = join(root, 'core-module.mjs')
+  await rename(module, backup)
+  try {
+    await assert.rejects(invoke('rollback', {}, installed), /Invalid installation/)
+    assert.deepEqual(await status(), web)
+    checkTranslation()
+  } finally {
+    await rename(backup, module)
+  }
+  console.log('Missing core CLI module blocked rollback, active Web slot and task preserved')
   assert.deepEqual((await invoke('rollback', {}, installed)).installed.active, base)
   assert.deepEqual(host(base), { adapters: ['txt', 'markdown'], mcp: false })
   await checkData()
   assert.match(run(cli, ['documents']), /来自/)
+  checkTranslation()
   const unrelated = join(destination, 'user.txt')
   await writeFile(unrelated, 'keep')
   await assert.rejects(invoke('uninstall'), /Unrecognized files/)
@@ -237,6 +283,8 @@ try {
     console.log('Paired installed desktop rejected a Web replacement via HTTP')
   }
   assert.deepEqual(host(restored), { adapters: ['txt', 'markdown'], mcp: false })
+  checkTranslation()
+  console.log('Tray translation recovered via stable CLI after upgrade, rollback and reinstall')
   await invoke('uninstall')
   await checkData()
   console.log('Rollback, foreign file protection, uninstall, reinstall and existing store passed', variant)

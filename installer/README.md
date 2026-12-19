@@ -29,6 +29,8 @@ node test/native/managed-install.mjs --headless
 
 The kit includes a console executable, `ivoraige-cli.exe`, next to the GUI launcher. It reads the active slot each time it starts and passes arguments and streams directly to the selected runtime. Use `node test/native/setup-kit.mjs "PATH_PRINTED_AFTER_READY" --headless` for a temporary installation, CLI, repair, rollback and removal check without a window or tray icon. Supply a second supported Node executable to the build command to exercise a runtime change.
 
+The core package ships the launcher modules in `src`, including `web-assets.mjs`. It does not need a `dist/web` directory. The headless test interrupts CLI setup after the route write, restarts the host and completes the original connection from the tray client. It also removes the shared module from the previous core slot, verifies that rollback leaves the Web slot active and restores the module before retrying.
+
 The GUI preselects the best bundled workbench on fresh media, waits for a choice on online-only media, and keeps an explicit or installed choice on refresh. Only the final Open button starts the selected entry. Startup settings on tray-only installs use a short-lived native mode. Managed sign-in shortcuts pass `--login`, separate from manual `--launch` and explicit overrides.
 
 Keep `ivoraige-setup.exe`, `setup.json` and `tools` together. Start the executable for a bilingual Slint window. Choose an available workbench or tray only, select optional components and review the paths. Setup lists complete local combinations first and also probes the configured catalog. This build uses an ephemeral Ed25519 key and a reserved invalid HTTPS origin. Local media works without a website. There is no production download channel.

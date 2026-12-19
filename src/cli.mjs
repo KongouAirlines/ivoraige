@@ -2,7 +2,8 @@
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { defaultDataDirectory } from './data-directory.mjs'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
+import { webDirectory } from './web-assets.mjs'
 import { realpathSync } from 'node:fs'
 import { attachHost, exitAndObserve, hostConfigBinding, observeHost, observeHostSummary, persistentHostBinding, residentHttp } from './host-client.mjs'
 import { inspectHostDomain, recoverHostDomain } from './host-domain.mjs'
@@ -202,10 +203,7 @@ export async function readPdfConfig(path) {
     ...(config.modelDirs ? { modelDirs: Object.fromEntries(Object.entries(config.modelDirs)
       .map(([name, value]) => [name, resolve(base, value)])) } : {}) }
 }
-async function webDirectory() {
-  const path = resolve(import.meta.dirname, '../dist/web')
-  try { return (await stat(join(path, 'index.html'))).isFile() ? path : undefined } catch { return undefined }
-}
+const appRoot = resolve(import.meta.dirname, '..')
 async function waitForTask(invoke, taskId) {
   while (true) {
     const body = await invoke('getTask', { taskId }, 'GET', `/api/tasks/${segment(taskId)}`)
@@ -294,7 +292,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
     if (command === 'web') {
       const store = resolve(o['data-dir'] ? join(o['data-dir'], 'store.sqlite') : storePath(o))
-      if (!await webDirectory()) throw new KernelError('COMPONENT_MISSING',
+      if (!await webDirectory(appRoot)) throw new KernelError('COMPONENT_MISSING',
         'Web workbench unavailable. Install the Web component or the full npm package, then run ivoraige web again.')
       const { launch } = await import('./web-launch.mjs')
       requestSignal.throwIfAborted()
@@ -394,7 +392,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       }
       const { serve } = await import('./http.mjs')
       server = await serve(app, { host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,
-        mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir: o['static-dir'] ?? await webDirectory() })
+        mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir: o['static-dir'] ?? await webDirectory(appRoot) })
       stdout.write(`${server.url}\n`)
       stderr.write('Owner access is required. Run ivoraige web with the same --store to open a paired workbench.\n')
       await Promise.race([app.host.whenClosed, new Promise(resolveStop => {

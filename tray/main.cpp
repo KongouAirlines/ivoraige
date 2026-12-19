@@ -217,6 +217,16 @@ void updateIcon(HWND window, Tray& tray) {
   if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) installIcon(window, tray);
 }
 
+bool webAssetsReady(const std::filesystem::path& dist) {
+  for (const wchar_t* name : {L"index.html", L"app.js", L"app.css"}) {
+    WIN32_FILE_ATTRIBUTE_DATA file{};
+    if (!GetFileAttributesExW((dist / L"web" / name).c_str(), GetFileExInfoStandard, &file) ||
+        (file.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (!file.nFileSizeHigh && !file.nFileSizeLow)) return false;
+  }
+  return true;
+}
+
 bool hasDesktop(const Tray& tray) {
   if (tray.selectedVariant) return tray.managedDesktop;
   if (!tray.webInstalled || tray.desktop.empty()) return false;
@@ -1025,11 +1035,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (tray.bridge.size() < suffix.size() ||
         tray.bridge.compare(tray.bridge.size() - suffix.size(), suffix.size(), suffix) != 0) return 2;
     const auto dist = tray.bridge.substr(0, tray.bridge.size() - suffix.size()) + L"\\dist\\";
-    const auto available = [&](const wchar_t* asset) {
-      const auto attributes = GetFileAttributesW((dist + asset).c_str());
-      return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
-    };
-    tray.webInstalled = available(L"web\\index.html") && available(L"web\\app.js");
+    tray.webInstalled = webAssetsReady(dist);
     if (tray.desktop.empty()) tray.desktop = dist + L"native\\ivoraige-desktop.exe";
   }
   tray.smoke = mode == L"smoke";

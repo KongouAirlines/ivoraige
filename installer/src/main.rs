@@ -679,7 +679,9 @@ fn bind_finish(ui: &Setup, rows: &Rc<RefCell<Catalog>>, options: &Rc<RefCell<Sta
     let weak = ui.as_weak();
     let catalog = rows.clone();
     ui.on_client_config(move || {
-        let Some(ui) = weak.upgrade() else { return SharedString::default() };
+        let Some(ui) = weak.upgrade() else {
+            return SharedString::default();
+        };
         installed_kit(&ui, &catalog.borrow())
             .and_then(|dir| client_config::configuration(&dir))
             .unwrap_or_default()
@@ -895,7 +897,9 @@ fn run() -> Result<()> {
                 Some("--first") => true,
                 _ => return Err("Invalid settings arguments".into()),
             };
-            if args.next().is_some() { return Err("Invalid settings arguments".into()); }
+            if args.next().is_some() {
+                return Err("Invalid settings arguments".into());
+            }
             basic::run(kit, first)
         }
         Some("--launch") => launch(&kit, "manual"),
@@ -1118,14 +1122,24 @@ mod tests {
             );
             Ok(serde_json::from_slice(&output.stdout)?)
         };
-        let fresh = Setup::new()?;
-        let mut initial = Catalog::default();
-        render(&fresh, invoke(&kit, "list", &media)?, &mut initial);
-        assert_eq!(
-            initial.selection(fresh.get_selected(), false).unwrap()["variant"],
-            "desktop"
-        );
-        assert!(!fresh.get_mineru() && !fresh.get_mcp() && !program.exists());
+        let mut inventories = vec![(media.clone(), "desktop")];
+        if kit.join("fixtures/alternate").exists() {
+            inventories.push((kit.join("fixtures/web"), "web"));
+            inventories.push((kit.join("fixtures/core"), "core"));
+        }
+        for (path, expected) in inventories {
+            let fresh = Setup::new()?;
+            let mut initial = Catalog::default();
+            render(&fresh, invoke(&kit, "list", &path)?, &mut initial);
+            assert_eq!(
+                initial.selection(fresh.get_selected(), false).unwrap()["variant"],
+                expected
+            );
+            assert_eq!(fresh.get_tray_selected(), expected == "core");
+            assert!(fresh.get_can_apply());
+            assert!(!fresh.get_mineru() && !fresh.get_mcp() && !program.exists());
+            println!("Fresh offline selection {expected}");
+        }
         invoke(&kit, "install", &media)?;
         let receipt = program.join("installation.json");
         let before = digest(&receipt)?;
@@ -1154,7 +1168,18 @@ mod tests {
         assert_eq!(server["command"], json!(program.join("ivoraige-cli.exe")));
         assert_eq!(
             server["args"],
-            json!(["mcp", "--stdio", "--store", data.join("store.sqlite")])
+            json!([
+                "mcp",
+                "--stdio",
+                "--store",
+                data.join("store.sqlite"),
+                "--registry-root",
+                PathBuf::from(
+                    env::var_os("IVORAIGE_HOST_REGISTRY_ROOT")
+                        .or_else(|| env::var_os("LOCALAPPDATA"))
+                        .unwrap()
+                )
+            ])
         );
         Ok(())
     }

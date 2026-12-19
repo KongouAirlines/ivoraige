@@ -35,7 +35,7 @@ async function fixture(root) {
       ...rootNames, ...licenseNames, ...guideFiles.map(({ source }) => source), 'docs/assets/0.1.0/workbench.jpg'] }))
   await writeFile(join(root, '.gitignore'), 'dist/\nstage/\narchive.zip\narchive.tgz\nbuild-evidence.json\n')
   await mkdir(join(root, 'src'))
-  for (const name of ['app.mjs', 'launch.mjs', 'web-launch.mjs', 'mcp.mjs', 'host-artifacts.mjs',
+  for (const name of ['app.mjs', 'launch.mjs', 'web-launch.mjs', 'web-assets.mjs', 'mcp.mjs', 'host-artifacts.mjs',
     'windows-native.mjs', 'host-maintenance.mjs', 'host-shell.mjs', 'data-directory.mjs',
     'host-transport.mjs', 'host-error-details.mjs', 'host-bootstrap.mjs', 'host-windows-pipe.mjs',
     'store-lock.mjs', 'http.mjs', 'records.mjs',

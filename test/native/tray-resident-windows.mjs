@@ -96,8 +96,7 @@ if (process.argv[2] === '--owner') {
     await message('ready')
     console.log('Test owner published')
     const initial = message('read')
-    const probeArgs = ['--resident', tray, process.execPath, bridge, data, key]
-    if (stress) probeArgs.push('--sample')
+    const probeArgs = ['--resident', tray, process.execPath, bridge, data, key, '--sample']
     monitor = spawn(probe, probeArgs, {
       windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
       env: { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: location.registryRoot },
@@ -109,10 +108,27 @@ if (process.argv[2] === '--owner') {
       assert.equal(done, false, 'Tray monitor closed before the expected report')
       return JSON.parse(value)
     }
+    const sampleResident = async () => {
+      monitor.stdin.write('sample\n')
+      const snapshot = await read()
+      assert.equal(snapshot.processes, 1, 'A refresh started a child process')
+      assert.equal(snapshot.activeProcesses, 1, 'The owned tray was no longer resident')
+      assert.ok(snapshot.handles > 0 && snapshot.privateBytes > 0 && snapshot.elapsedMs > 0,
+        'Required live process measurements are missing')
+      assert.ok(snapshot.workingSetBytes >= 0 && snapshot.cpuMs >= 0, 'Missing process counters')
+      return snapshot
+    }
     const [started] = await Promise.all([read().then(value => { console.log('Resident window', value); return value }), initial])
     console.log('Authenticated first read')
     assert.ok(started.ready && started.pid > 0)
     await delay(800)
+    // The observer runs outside the job. Capture process cost separately
+    // from the host and record owner reads, not inferred OS wakeups.
+    const before = await sampleResident()
+    await delay(2000)
+    const after = await sampleResident()
+    assert.ok(after.elapsedMs > before.elapsedMs && after.cpuMs >= before.cpuMs)
+    console.log(JSON.stringify({ idleTray: { before, after, extraOwnerReads: requests - 1 } }))
     assert.equal(requests, 1, 'An idle tray polled the original owner')
     const refreshed = message('read')
     for (let i = 0; i < 64; ++i) assert.equal(notify(), true)
@@ -120,6 +136,7 @@ if (process.argv[2] === '--owner') {
     console.log('Read after 64 hints')
     await delay(900)
     assert.equal(requests, 2, 'A single burst should cause one authenticated refresh')
+    console.log(JSON.stringify({ trayAfterBurst: await sampleResident(), hints: 64, ownerReads: requests - 1 }))
 
     // Retire without sending any event. Publish the replacement before
     // allowing the original process to exit. No timing race to take a lock.
@@ -163,12 +180,7 @@ if (process.argv[2] === '--owner') {
         // authenticated request also requires the preceding worker to finish.
         await delay(100)
         assert.equal(reads, 1 + warmup + completed, 'Unexpected authenticated refresh count')
-        monitor.stdin.write('sample\n')
-        const snapshot = await read()
-        assert.equal(snapshot.processes, 1, 'A refresh started a child process')
-        assert.equal(snapshot.activeProcesses, 1, 'The owned tray was no longer resident')
-        assert.ok(snapshot.handles > 0 && snapshot.privateBytes > 0 && snapshot.elapsedMs > 0,
-          'Required live process measurements are missing')
+        const snapshot = await sampleResident()
         const segmentElapsedMs = Math.round(performance.now() - segmentStarted)
         const row = { completed, segmentElapsedMs, ...snapshot }
         samples.push(row)

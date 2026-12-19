@@ -5,34 +5,9 @@ import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { existsSync } from 'node:fs'
 import { execute, textFixture } from './fixtures/text-cli.mjs'
+import { terminal } from './fixtures/setup-terminal.mjs'
 import { activeService, readSetup, saveSetup, setupSamples } from '../src/setup-service.mjs'
 import { translationLanguages } from '../src/translation-languages.mjs'
-
-async function terminal(f, answers) {
-  const input = new PassThrough()
-  input.isTTY = true
-  let count = 0, raw = false, log = ''
-  const toggles = []
-  input.setRawMode = on => { raw = on; toggles.push(on) }
-  const write = value => {
-    log += value
-    if (!value.endsWith(' > ')) return
-    assert.equal(raw, true)
-    const answer = answers[count++]
-    setImmediate(() => {
-      if (answer === undefined) input.write('\x03')
-      else if (answer === null) input.end()
-      else input.write(answer + '\r')
-    })
-  }
-  const result = await f.cli(['setup'], input, { stderr: { isTTY: true, write } })
-  assert.equal(raw, false)
-  assert.deepEqual(toggles, [true, false])
-  assert.equal(input.listenerCount('data'), 0)
-  assert.equal(input.listenerCount('keypress'), 0)
-  assert.equal(count, answers.length, log)
-  return { ...result, log }
-}
 
 test('short help and noninteractive setup never boot the host or wait for input', async t => {
   const f = await textFixture(t)

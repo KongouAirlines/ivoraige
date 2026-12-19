@@ -251,7 +251,7 @@ test('public Windows entries resolve a relocated application and forward Unicode
       ...['semver', 'zod'].map(name => cp(join(repository, 'node_modules', name), join(app, 'node_modules', name),
         { recursive: true, dereference: true })),
       ...files.map(file => copyFile(join(repository, file), join(app, file))),
-      ...['dist/web/index.html', 'dist/web/app.js'].map(file => writeFile(join(app, file), '')),
+      ...['dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css'].map(file => writeFile(join(app, file), 'fixture')),
     ])
     const desktopName = '桌面 程序.exe', trayName = '托盘 程序.exe', selected = '数据 目录'
     await Promise.all([desktopName, trayName].map(file => writeFile(join(cwd, file), '')))
@@ -282,6 +282,11 @@ test('public Windows entries resolve a relocated application and forward Unicode
         })
       }
     }
+    await writeFile(join(app, 'dist/web/app.css'), '')
+    const unavailable = launcher('src/cli.mjs', cwd, ['desktop', '--binary', desktopName], app)
+    assert.notEqual(unavailable.status, 0)
+    assert.match(unavailable.stderr, /matching Web workbench/)
+    assert.equal(unavailable.stdout, '')
     const noDesktop = launcher('tray/bridge.mjs', cwd, ['workbench', dataDir, ''], app)
     assert.equal(noDesktop.status, 0, noDesktop.stderr)
     assert.equal(noDesktop.stdout.trim(), 'no-desktop')
