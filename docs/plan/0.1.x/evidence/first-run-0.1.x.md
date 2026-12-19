@@ -49,6 +49,8 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 [实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-04-cli-text)在 P04 入口复用已有 TXT 和直接翻译操作，按任务 ID 等待再按页拼接。没有增加宿主方法、数据表或导出步骤。`--from` 与 `--to` 只对本次生效。新增 `text --task ID` 支持中断后只读恢复。
 
+本层补测（Windows x64、Node 26.13.0）在原提交复现了 800 KiB 管道连接常驻后台时报错并误提示语言。修复后临时内核与附加后台均返回相同译文。另测 7 MiB 上限、排队导入、失败清理、丢失翻译回执后查回原任务，以及请求号并发和重启。下列 12 个文件在一次并行运行中有一项外壳帮助进程超时，限制 3 个并行文件后 106 项均通过，未调整用例超时。
+
 Windows x64、Node 26.13.0 下通过 102 项。涉及跨进程权限核验的测试在独立用户临时目录运行。
 
 ```sh

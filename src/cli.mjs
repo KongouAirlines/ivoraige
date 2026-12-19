@@ -416,7 +416,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
           'Local call cannot own a background task; use its waiting CLI alias or a resident owner selected by --store')
     }
     const invoke = (operation, p) => app.cli.invoke(operation, clean(p), { signal: requestSignal })
-    if (textCommand) return await textCommand.printText(invoke, input, { stdout, stderr, signal: requestSignal, store: o.store })
+    if (textCommand) return await textCommand.printText(invoke, input, { stdout, stderr, signal: requestSignal, store: o.store, attached: remote })
     if (o['json-events'] && startsTask) {
       if (remote) throw new KernelError('PRECONDITION_FAILED', 'Attached CLI task events are unavailable; use task polling')
       observer = await observeEvents(app, stdout)
