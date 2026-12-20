@@ -25,6 +25,8 @@ cargo test --locked --release --manifest-path installer/Cargo.toml -- --include-
 node test/native/managed-install.mjs --headless
 ```
 
+The kit builder runs MSVC x64 `dumpbin /dependents` on both Rust launchers before printing `Ready`. They use the Windows Universal CRT and link the VC runtime statically. Test a fresh installation without the VC redistributable as well. A successful launch on a development machine can hide this dependency. The installed desktop must use the Windows GUI subsystem. Verify that opening the workbench from the tray creates no extra console window.
+
 ## Using a test kit
 
 The kit includes a console executable, `ivoraige-cli.exe`, next to the GUI launcher. It reads the active slot each time it starts and passes arguments and streams directly to the selected runtime. Use `node test/native/setup-kit.mjs "PATH_PRINTED_AFTER_READY" --headless` for a temporary installation, CLI, repair, rollback and removal check without a window or tray icon. Supply a second supported Node executable to the build command to exercise a runtime change.

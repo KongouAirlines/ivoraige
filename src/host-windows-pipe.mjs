@@ -211,3 +211,12 @@ export function createWindowsPipeServer(onConnection) {
 export function connectWindowsPipe(address) {
   return windowsPipeAdapter(windowsNative()).connect(address)
 }
+
+// A busy or inaccessible pipe is not absent. Never send a frame here.
+export function windowsPipeMissing(address, native = windowsNative()) {
+  let peer
+  try { peer = native.open(address, false, false) }
+  catch (error) { return error.win32 === 2 } // ERROR_FILE_NOT_FOUND
+  native.close(peer.handle)
+  return false
+}

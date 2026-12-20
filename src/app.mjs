@@ -12,6 +12,7 @@ import { Exporter } from './export.mjs'
 import { TextOutputs } from './adapters/text-output.mjs'
 import { KernelError } from './errors.mjs'
 import { PublicModels } from './public-models.mjs'
+import { ModelTrial } from './model-trial.mjs'
 import { indexTranslate } from './index-translate.mjs'
 import { TranslationModel } from './translation-model.mjs'
 import { PromptLibrary } from './prompt-library.mjs'
@@ -183,6 +184,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
     }
     await ctx.plugin(Operations, { dataDirectory: storeLock ? dirname(storeLock.path) : settingsDir })
     await ctx.plugin(CoreOperations)
+    if (settingsDir !== undefined && store !== undefined) await ctx.plugin(ModelTrial)
     if (store !== undefined) {
       await ctx.plugin(ProjectWorkflowHost)
       await ctx.plugin(ProjectOperations)

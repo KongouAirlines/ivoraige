@@ -7,7 +7,7 @@ import { hostErrorDetails } from './host-error-details.mjs'
 import { ERROR_STATUSES, KernelError } from './errors.mjs'
 import { assertPrivateDirectory, assertPrivateFile, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
 
-import { createWindowsPipeServer, connectWindowsPipe } from './host-windows-pipe.mjs'
+import { createWindowsPipeServer, connectWindowsPipe, windowsPipeMissing } from './host-windows-pipe.mjs'
 
 import { hostSocketDirectory, releaseHostSocketDirectory } from './host-socket-directory.mjs'
 import { acquireRegistryLockBounded } from './host-domain.mjs'
@@ -692,6 +692,18 @@ async function confirmEndpoint(directory, record) {
   })
   if (current.generation !== record.generation || current.address !== record.address ||
       current.lifetime !== record.lifetime) throw fail('CONFLICT', 'owner-unreachable')
+}
+
+// A new Windows login has no previous tray process handle. Only consider a
+// valid, private resident publication whose exact pipe no longer exists.
+export async function missingWindowsEndpoint(directory, dataDomainRef) {
+  const { record, capability } = await readEndpoint(directory, dataDomainRef)
+  if (!windowsPipeMissing(record.address)) return null
+  return async () => {
+    const next = await readEndpoint(directory, dataDomainRef)
+    return next.record.generation === record.generation && next.record.address === record.address &&
+      next.capability === capability && windowsPipeMissing(record.address)
+  }
 }
 
 // One bounded exchange can verify this precise publication and read a

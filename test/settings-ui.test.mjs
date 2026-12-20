@@ -21,7 +21,7 @@ const modelSettings = { selected: null, savedModels: [], routes: {}, credentials
   revisions: { routes: 1, selected: 1 } }
 
 function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
-  deferWrite,
+  deferWrite, trialReply,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -53,6 +53,7 @@ function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project
     const path = String(url).replace(/^\/api/, '')
     calls.push({ path, method: options.method ?? 'GET', body: options.body })
     if (options.method && options.method !== 'GET') await deferWrite?.(path)
+    if (path === '/operations/trialTranslation' && trialReply) return trialReply(options)
     if (path.startsWith('/state?')) return new Promise(resolve => snapshots.push(value =>
       resolve({ ok: true, status: 200, json: async () => value })))
     if (path === '/settings/modelconfig' && failures-- > 0) {
@@ -659,6 +660,96 @@ const twoConnections = {
   credentials: { [independentConnection]: { exists: true } },
   savedModels: [{ provider: independentConnection, model: 'same/model' }, { provider: 'custom', model: 'different-model' }],
 }
+
+test('without trial capability saved services still support normal model actions', async () => {
+  const app = fixture({ hash: '#/services', initialSettings: twoConnections,
+    operations: [{ id: 'trialTranslation', available: false }] })
+  try {
+    const { document } = app.window
+    await until(() => document.querySelectorAll('.saved-service').length === 2, 'no saved services')
+    assert.equal(document.querySelector('.saved-service button[aria-expanded]'), null)
+    assert.ok(document.querySelector('.saved-service button:enabled'))
+    assert.deepEqual(writes(app.calls), [])
+  } finally { app.close() }
+})
+
+test('service test shows a public sample first, pins the chosen connection and drops late responses', async () => {
+  const replies = []
+  const initialSettings = { ...twoConnections, selected: { provider: 'custom', model: 'same/model' },
+    savedModels: twoConnections.savedModels.map(item => ({ ...item, model: 'same/model' })) }
+  const app = fixture({ hash: '#/services', initialSettings, operations: [{ id: 'trialTranslation', available: true }],
+    trialReply: options => new Promise(resolve => replies.push({ signal: options.signal, resolve })) })
+  const { window, calls } = app
+  const { document } = window
+  const buttons = () => [...document.querySelectorAll('.saved-service button[aria-expanded]')]
+  const panel = () => document.querySelector('.model-trial')
+  const action = () => panel()?.querySelector('button')
+  try {
+    await until(() => buttons().length === 2, 'missing per-service test buttons')
+    assert.match(buttons()[0].getAttribute('aria-label'), /one\.example/)
+    assert.doesNotMatch(buttons()[0].getAttribute('aria-label'), /not-visible/)
+    click(window, buttons()[0])
+    const select = await until(() => panel()?.querySelector('select'), 'missing sample')
+    assert.equal(select.getAttribute('aria-label'), '试译方向')
+    assert.equal(panel().querySelector('.trial-source[lang="en"]').textContent, 'The sun rises in the east.')
+    select.value = 'weather'
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => panel()?.querySelector('.trial-source[lang="zh-CN"]')?.textContent === '今天天气很好。', 'missing full sample')
+    assert.deepEqual(writes(calls), [])
+    const send = action()
+    click(window, send)
+    click(window, send)
+    await until(() => replies.length, 'sample did not start')
+    assert.equal(send.disabled, true)
+    assert.equal(replies[0].signal.aborted, false)
+    assert.equal(replies.length, 1)
+    assert.deepEqual(JSON.parse(writes(calls)[0].body), { sampleId: 'weather', confirmed: true,
+      modelRef: { connectionId: independentConnection, model: 'same/model' }, selectedRevision: 1, routesRevision: 1 })
+    assert.equal(select.disabled, true)
+    click(window, buttons()[1])
+    await until(() => replies[0].signal.aborted && buttons()[1].getAttribute('aria-expanded') === 'true', 'old trial still active')
+    replies[0].resolve({ ok: true, json: async () => ({ text: 'stale reply' }) })
+    click(window, action())
+    await until(() => replies.length === 2, 'second service was not called')
+    assert.equal(JSON.parse(writes(calls)[1].body).modelRef.connectionId, 'custom')
+    replies[1].resolve({ ok: true, json: async () => ({ text: '太阳从东边升起。' }) })
+    await until(() => panel()?.querySelector('[lang="zh-CN"].trial-output')?.textContent === '太阳从东边升起。', 'missing output')
+    assert.doesNotMatch(document.body.textContent, /stale reply/)
+    assert.equal(writes(calls).length, 2)
+    assert.ok(writes(calls).every(call => call.path === '/operations/trialTranslation'))
+  } finally { app.close() }
+})
+
+test('failed trials are explicit, can be stopped, and stale settings require reloading', async () => {
+  const replies = []
+  const app = fixture({ hash: '#/models', initialSettings: twoConnections, languages: ['en'],
+    operations: [{ id: 'trialTranslation', available: true }],
+    trialReply: options => new Promise(resolve => replies.push({ signal: options.signal, resolve })) })
+  const { window, calls } = app
+  const panel = () => window.document.querySelector('.model-trial')
+  const action = () => panel()?.querySelector('button')
+  try {
+    click(window, await until(() => window.document.querySelector('.saved-service button[aria-expanded]'), 'test missing'))
+    await until(() => action()?.textContent === 'Send sample', 'not localized')
+    click(window, action())
+    const stop = await until(() => [...panel().querySelectorAll('button')].find(button => button.textContent === 'Stop waiting'), 'cannot stop')
+    click(window, stop)
+    await until(() => replies[0]?.signal.aborted && action()?.textContent === 'Send sample', 'not stopped')
+    replies[0].resolve({ ok: true, json: async () => ({ text: 'ignore this reply' }) })
+    click(window, action())
+    await until(() => replies.length === 2, 'not sent after cancel')
+    replies[1].resolve({ ok: false, json: async () => ({ error: { code: 'UPSTREAM_FAILURE', message: 'sensitive detail' } }) })
+    await until(() => action()?.textContent === 'Retry', 'retry not offered')
+    assert.doesNotMatch(panel().textContent, /sensitive detail|ignore this reply/)
+    click(window, action())
+    await until(() => replies.length === 3, 'explicit retry did not start')
+    replies[2].resolve({ ok: false, json: async () => ({ error: { code: 'CONFLICT' } }) })
+    await until(() => action()?.textContent === 'Reload settings', 'expected conflict')
+    click(window, action())
+    await until(() => calls.filter(c => c.path === '/settings/modelconfig').length === 2, 'settings not reloaded')
+    assert.equal(writes(calls).length, 3)
+  } finally { app.close() }
+})
 
 test('model sidebar and settings alias share one draft and preserve the unsaved workbench behind it', async () => {
   const app = fixture({ initialSettings: twoConnections })

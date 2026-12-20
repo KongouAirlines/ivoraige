@@ -18,6 +18,23 @@ const bundle = join(destination, 'media')
 const tools = join(destination, 'tools')
 const bootstrap = await mkdtemp(join(runs, 'setup-runtime-'))
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+// A developer machine usually has the VC redistributable installed. Check
+// both entry points before declaring this standalone kit ready for testing.
+function checkLauncherImports(directory) {
+  const vswhere = join(process.env['ProgramFiles(x86)'] ?? process.env.ProgramFiles,
+    'Microsoft Visual Studio', 'Installer', 'vswhere.exe')
+  const options = { encoding: 'utf8', windowsHide: true }
+  const dumpbin = execFileSync(vswhere, ['-latest', '-products', '*', '-requires',
+    'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-find', 'VC\\Tools\\MSVC\\*\\bin\\Hostx64\\x64\\dumpbin.exe',
+    '-utf8'], options).trim().split(/\r?\n/)[0]
+  if (!dumpbin) throw new Error('MSVC x64 dumpbin is required to check launcher dependencies')
+  for (const file of ['ivoraige-setup.exe', 'ivoraige-cli.exe']) {
+    const imports = execFileSync(dumpbin, ['/dependents', join(directory, file)], options)
+    const runtime = imports.match(/^\s*((?:VCRUNTIME|MSVCP|CONCRT)\d+[\w_]*\.dll)\s*$/im)
+    if (runtime) throw new Error(`${file} requires an external VC runtime: ${runtime[1]}`)
+  }
+}
+
 const copy = async (from, to) => {
   await mkdir(dirname(to), { recursive: true })
   await copyFile(from, to)
@@ -93,5 +110,6 @@ try {
   execFileSync('cargo', buildBin('ivoraige-setup'),
     { stdio: 'inherit', env: { ...process.env, IVORAIGE_SETUP_SHA: hash(config) } })
   await copy(join(target, 'release/ivoraige-setup.exe'), join(destination, 'ivoraige-setup.exe'))
+  checkLauncherImports(destination)
   console.log('Ready:', destination)
 } finally { await rm(bootstrap, { recursive: true, force: true }) }

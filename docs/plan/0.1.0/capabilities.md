@@ -21,7 +21,7 @@
 
 ## 0.1.x 分支验证
 
-可通过设置接口显式选择 [Index-Translate 免密连接](settings-guide.md#index-translate)。[模拟验证](../0.1.x/evidence/first-run-0.1.x.md#02-index-translate)覆盖直接翻译、重试和导出。未实测在线服务、调用配额或翻译质量。
+桌面和 Web 工作台可以[逐项试译已保存的服务](settings-guide.md#试译已保存的服务)，保留默认模型和任务记录。可通过设置接口显式选择 [Index-Translate 免密连接](settings-guide.md#index-translate)。[模拟验证](../0.1.x/evidence/first-run-0.1.x.md#02-index-translate)覆盖直接翻译、重试和导出。[一次在线试译](../0.1.x/evidence/first-run-0.1.x.md#service-trial)确认了当次请求和回显，未评估调用配额、价格、长期可用性或翻译质量。
 
 ## 尚未交付的规划范围
 
