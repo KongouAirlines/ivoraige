@@ -1227,6 +1227,46 @@ function layoutPdf() {
   return { pages, views, projection }
 }
 
+test('MinerU v5 keeps native equations out of translation and binds image-only fallbacks', async t => {
+  for (const image of [false, true]) {
+    const rich = layoutPdf()
+    rich.projection.textJoins = []
+    const asset = 'images/page_0_image_1.png'
+    const block = { type: 'equation', index: 2, bbox: [.2, .48, .5, .55],
+      content: image ? '' : 'P^{7}=r^{3}' }
+    rich.pages[0].blocks.push({ ...block, image_path: asset })
+    rich.views[0].blocks.push({ ...block, image_source: asset })
+    rich.projection.pagePlan.nativeFormulas = [[0, 2]]
+    const { app, docId, targetLang } = await gridFixture(t, rich)
+    const { sourceBinding: binding } = app.records.record(docId)
+    assert.equal(binding.parseOptions.nativeMath, binding.files.find(f => f.path === 'middle_json.json').sha256)
+    const notes = app.records.getDocument(docId).warnings.join(' ')
+    assert.match(notes, image ? /without a reliable transcription: 1/ : /check exponents: 1/)
+    const formula = app.records.listUnits(docId, { targetLang }).find(u => u.kind === 'formula')
+    assert.equal(formula.translatable, false)
+    assert.equal(formula.sourceText, image ? '[equation]' : block.content)
+  }
+})
+
+test('MinerU rejects misplaced native math notices and missing source crops before import', async t => {
+  for (const position of [1, [0, -1], [1, 0], [0, 1], [0, 2]]) {
+    const dir = await fixture(t)
+    const rich = layoutPdf()
+    rich.projection.textJoins = []
+    const block = { type: 'equation', bbox: [.2, .48, .5, .55], content: '' }
+    rich.pages[0].blocks.push({ ...block, image_path: 'images/missing.png' })
+    rich.views[0].blocks.push({ ...block, image_source: 'images/missing.png' })
+    rich.projection.pagePlan.nativeFormulas = [position]
+    const runner = await fakeRunner(dir, { rich })
+    const app = await createFixtureApp(t, { store: join(dir, 'db.sqlite') })
+    await app.ctx.plugin(MinerUSource, { directory: join(dir, 'mineru-data'), command: process.execPath, runner })
+    const ticket = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
+      contentBase64: pdf.toString('base64'), language: 'en' })
+    assert.equal((await app.tasks.wait(ticket.taskId)).state, 'failed')
+    assert.deepEqual(app.records.listDocuments(), [])
+  }
+})
+
 test('MinerU v5 rejects orphan or overlapping image masks, shifted spans and ambiguous page joins', () => {
   const read = ({ pages, views, projection }) => projectStructured({
     schema: 'docvortex.middle', schema_version: '2.0', pages,

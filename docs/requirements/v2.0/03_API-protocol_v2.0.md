@@ -495,6 +495,7 @@ Node 将连续表格投影为首表位置的一个单元。`locator.headerSpans`
 
 - `textJoins:[{from,to}]` 只允许相邻页末首的普通正文各用一次。首段保留 `locator.nextPage` 和一个不可删的 `<f0>` 页界，左右均非空。文字输出去掉页界。回放时分成两项，Python 从存档重算投影，拒绝单边替换。行内带上下标的短表达式可作为一个固定标记，回放恢复原始 span。
 - `figureLabels` 按 `"pageIndex/blockIndex/childOrder"` 保存顺序数组 `[{text,box,fill}]`。仅绑定带受管图片的图像或图表主体。`box` 是相对于主体的归一化左、上、右、下边界，区域不得重叠。`fill` 保存原浅底 RGB。替换以 `part:"label"`、`childOrder`、`itemIndex`、页内归一化 `childBbox` 和原文定位。核对位置、数字和单行内容后按实际图片布局裁剪绘制。坐标及颜色取自受管存档。没有图中文字时传空对象。
+- `pagePlan.nativeFormulas` 可选，仅用于投影 5。每项为零起始的 `[pageIndex,blockIndex]`，指向物理页中的一个 `equation` 块。不得重复、指向 OCR 页或绑定其他块。MiddleJson 的 `content` 与结构化视图一致，`image_path` 和 `image_source` 指向清单内同一张局部图。文字投影取可用的公式内容，内容为空时使用 `[equation]`。该单元不可译。PDF 重建只在渲染副本中选择原图，不修改存档。缺失或变化的受管资源仍按原校验拒绝。无可靠转写时，重建可按页返回 `pdf_formula_fallback`。
 
 MinerU 私有 `rebuild` 参数为 `{bundlePath,files,replacements,outputPath,layout:"original",projectionVersion?,rotations?}`，结果为 `{sha256,size,warnings?:string[],warningPages?:Record<string,number[]>}`。`warningPages` 只允许以本次 `warnings` 中的代码为键，值为同一代码对应的不重复、零起始页号。宿主校验范围后转成从 1 开始的页码提示，沿用已有任务及产物 `warnings`。原文模式直接返回受管原件。当前译稿、已接受译文、历史直译均只使用冻结单位，未替换的内容保留原文。Node 校验来源归属、文件清单、单位原文和定位。Python 复核 MinerU 4.0.10、DocVortex 0.6.21、`docvortex.middle` 2.0、文件摘要和源块。旧投影 1/2 保留单个纯文本 span 规则。投影 3/4/5 的 `rotations` 必须等于受管计划，对同一位置的重复替换一律拒绝。
 

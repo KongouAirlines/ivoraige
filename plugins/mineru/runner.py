@@ -152,6 +152,7 @@ def rebuild(params):
     if projection >= 3:
         plan = saved_projection.get("pagePlan", {})
         if (saved_projection.get("version") != projection or plan.get("rotations") != params.get("rotations") or
+                (projection != 5 and "nativeFormulas" in plan) or
                 plan.get("repaired") is not (repaired_source is not None)):
             raise SidecarError(-32001, "MinerU replay page plan changed")
     if projection == 5:
@@ -301,7 +302,18 @@ def rebuild(params):
         warning_pages = {}
         with collect_pdf_diagnostics() as diagnostics:
             if projection >= 3:
+                from pdf_pages import preserve_saved_equations
                 from pdf_render import render_original
+                rotations = params.get("rotations", [])
+                if (not isinstance(rotations, list) or any(not isinstance(pair, list) or len(pair) != 2 or
+                        type(pair[0]) is not int or not 0 <= pair[0] < len(document.pages) or type(pair[1]) is not int or
+                        pair[1] not in (0, 90, 180, 270) for pair in rotations) or len(dict(rotations)) != len(rotations)):
+                    raise SidecarError(-32001, "MinerU page rotations are invalid")
+                try:
+                    preserve_saved_equations(document, repaired_source or saved_source, plan,
+                                             {(p, b) for p, b, _, _ in seen}, warning_pages)
+                except ValueError as exc:
+                    raise SidecarError(-32001, "MinerU native equation could not be replayed") from exc
                 rendered = render_original(document, asset_resolver, warnings, translated_grids,
                                            translated_labels, drawn_labels, warning_pages)
             else:
@@ -310,11 +322,6 @@ def rebuild(params):
         raise SidecarError(-32001, "MinerU PDF image could not be replayed")
     if projection >= 3:
         from pdf_render import restore_line_art
-        rotations = params.get("rotations", [])
-        if (not isinstance(rotations, list) or any(not isinstance(pair, list) or len(pair) != 2 or
-                type(pair[0]) is not int or not 0 <= pair[0] < len(document.pages) or type(pair[1]) is not int or
-                pair[1] not in (0, 90, 180, 270) for pair in rotations) or len(dict(rotations)) != len(rotations)):
-            raise SidecarError(-32001, "MinerU page rotations are invalid")
         with contextlib.redirect_stdout(sys.stderr):
             rendered = restore_line_art(rendered, repaired_source or saved_source, document, dict(rotations),
                                         warning_pages, set(plan.get("ocr", [])))
