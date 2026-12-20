@@ -1102,6 +1102,43 @@ code, pre, kbd, samp { font-family: var(--mono); }
   flex-wrap: wrap;
 }
 
+.saved-service {
+  flex-wrap: wrap;
+}
+
+.saved-service > :first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-trial {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--paper);
+  color: var(--fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.model-trial .trial-source {
+  min-width: 0;
+  color: var(--text);
+}
+
+.model-trial .select-wrap, .model-trial select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.model-trial .trial-output {
+  margin: 0;
+  color: var(--text);
+  font: var(--passage);
+}
+
 .preset-picker {
   display: flex;
   flex-direction: column;

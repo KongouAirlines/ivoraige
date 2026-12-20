@@ -8,7 +8,7 @@ import { acquireStoreLock } from './store-lock.mjs'
 import { watchHostProcess } from './host-process.mjs'
 import { KernelError } from './errors.mjs'
 import { readHostCandidate } from './host-domain.mjs'
-import { connectHostTransport, requestHostSummary } from './host-transport.mjs'
+import { connectHostTransport, missingWindowsEndpoint, requestHostSummary } from './host-transport.mjs'
 
 const fail = (code, reason, details = {}) => new KernelError(code, reason, { reason, ...details })
 
@@ -155,6 +155,26 @@ export async function observeHostSummary({ store, registryRoot, signal, timeoutM
       return summary
     })
   } catch (error) { return observationFailure(error) }
+}
+
+// Only an explicit or preselected launch may probe the writer lease. This does
+// not change observation, claim a successful exit or remove a publication.
+// Normal startup must still claim ownership and verify the DSH identity.
+export async function canRestartWindowsHost({ store, registryRoot }) {
+  if (process.platform !== 'win32') return false
+  try {
+    const candidate = await readHostCandidate({ store, registryRoot })
+    if (!candidate) return false
+    const confirmMissing = await missingWindowsEndpoint(candidate.directory, candidate.record.domainId)
+    if (!confirmMissing) return false
+    const lease = await acquireStoreLock(candidate.record.canonicalStore, { deferBusy: true })
+    if (!lease) return false
+    try {
+      if (lease.path !== candidate.record.canonicalStore) return false
+      await candidate.confirm()
+      return await confirmMissing()
+    } finally { lease.release() }
+  } catch { return false }
 }
 
 // A timeout can stop observation. It can never complete a write or a release.

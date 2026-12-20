@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use serde::Deserialize;
 use std::{
     env,
@@ -255,6 +257,12 @@ fn open_view<R: tauri::Runtime>(
             }
             NewWindowResponse::Deny
         });
+    // Leave room for the resize frame at high DPI. Constrain just the
+    // opening size, so the user can still resize or maximize the window.
+    #[cfg(windows)]
+    let builder = builder
+        .prevent_overflow_with_margin(tauri::LogicalSize::new(32.0, 32.0))
+        .center();
     let window = caption::configure(builder, &caption_origin, diagnostics)
         .on_page_load(move |_, payload| {
             if diagnostics

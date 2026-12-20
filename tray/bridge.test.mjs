@@ -21,6 +21,7 @@ function fixture(respond) {
   return {
     calls, starts, elapsed: () => clock,
     adapters: {
+      canRestart: async () => false,
       observe: async args => { calls.push(args); return respond(args, calls.length) },
       stop: async args => { calls.push(args); return respond(args, calls.length) },
       start: async (...args) => { starts.push(args) },
@@ -62,6 +63,17 @@ test('explicit start requests an owner without a renderer and never retries an u
   assert.equal(await trayAction(input('start'), slow.adapters), 'pending-start')
   assert.equal(slow.elapsed(), 12_000)
   assert.equal(slow.starts.length, 1)
+})
+
+test('a configured launch checks a stale endpoint once, never on refresh or repeated unknown reads', async () => {
+  const f = fixture(() => ({ status: 'unknown' }))
+  const checks = []
+  f.adapters.canRestart = async options => { checks.push(options); return true }
+  assert.equal(await trayAction(input('status'), f.adapters), 'unknown')
+  assert.deepEqual(checks, [])
+  assert.equal(await trayAction(input('start'), f.adapters), 'pending-start')
+  assert.deepEqual(checks, [{ store }])
+  assert.equal(f.starts.length, 1)
 })
 
 test('recovery requires a generation and never launches over a known owner', async () => {

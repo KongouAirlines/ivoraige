@@ -132,7 +132,7 @@ test('day and night text and focus colors stay legible on paper, navigation and 
 
 // These three pre-existing settings pages still contain untranslated labels.
 // New components start at zero. Lower the limits when migrating those pages.
-const existingLabels = { 'web/model-settings.jsx': 29, 'web/pdf-settings.jsx': 14, 'web/plugin-catalog.jsx': 11 }
+const existingLabels = { 'web/model-settings.jsx': 24, 'web/pdf-settings.jsx': 14, 'web/plugin-catalog.jsx': 11 }
 const fixedLabels = {
   'web/document-upload.jsx': ['English'],
   'web/general-settings.jsx': ['简体中文', 'English'],

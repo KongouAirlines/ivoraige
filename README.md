@@ -126,7 +126,9 @@ For PDF workflows, prepare the optional Windows development environment using th
 
 ## What works today
 
-The 0.1.x preview includes an optional [Index-Translate preset](docs/plan/0.1.0/settings-guide.md#index-translate). Selecting it saves a keyless connection locally. Translation sends text to bilibili. The integration was tested with simulated responses.
+In **Services → Models**, choose **Test translation** next to any saved model. Select a direction, read the public example, then choose **Send sample**. Only that service receives the example. Your default service, draft and task history stay unchanged. The request counts toward any usage limits or charges set by the provider.
+
+The optional [Index-Translate preset](docs/plan/0.1.0/settings-guide.md#index-translate) saves a keyless connection locally. A translation request sends text to bilibili.
 
 **First formal source version: `0.1.0`.** Features and the interface are still evolving.
 
@@ -180,7 +182,7 @@ The first 0.1.x UI milestone connects the shared welcome page to document import
 2. **Bring documents, review and output into projects.** Adding a document to a project should carry its source and revision history with it. Document-level export and recovery of earlier tasks by ID remain part of the migration.
 3. **Extend project workflows.** Saved workflows, reusable templates and partial reruns follow once project membership and records are in place. [Page-by-page roadmap (中文)](docs/plan/0.1.x/desktop-ui-roadmap.md#页面迁移与功能改造同步交付)
 
-Optional formats and file-processing tools, richer review and integrations such as KT and Zotero progress on their own dependencies. Dedicated Index-Translate API support and a lower-priority option to install ivoraige inside DSH are also planned. [0.1.x work packages (中文)](docs/plan/0.1.x/work-packages.md) · [Earlier 0.1.0 roadmap (中文)](docs/plan/0.1.0/roadmap.md)
+Optional formats and file-processing tools, richer review and integrations such as KT and Zotero progress on their own dependencies. Installing ivoraige inside DSH is a lower-priority option under consideration. [0.1.x work packages (中文)](docs/plan/0.1.x/work-packages.md) · [Earlier 0.1.0 roadmap (中文)](docs/plan/0.1.0/roadmap.md)
 
 ## Explore and contribute
 

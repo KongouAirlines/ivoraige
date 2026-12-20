@@ -111,6 +111,8 @@ asks for the task list or displays document names.
 | Starting or shutting down | Clock. Wait for the transition or refresh. |
 | Unverified or failed | Red diamond. Refresh to check. Owner controls require an authenticated generation. |
 
+A Windows reboot can leave a private endpoint record without a running host. A newly opened tray without an authenticated process handle can offer **检查并启动后台** when discovery is unknown. On a requested start, including a saved background-start preference, the bridge checks that the exact pipe is missing both before and under an exclusive store lease. The private registration and endpoint must still match. It then releases the lease and uses normal startup, which must acquire ownership again. A busy pipe, an active writer or an unverified path blocks this recovery. Observation alone never starts a host or clears a record.
+
 Recovery requires a signalled process handle from this tray's authenticated
 observation, the same registration and publication, and a missing pipe.
 A timeout, a busy pipe or a cold `--probe-status` cannot establish death.

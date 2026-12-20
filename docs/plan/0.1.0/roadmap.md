@@ -23,7 +23,6 @@
 | 更多文档格式与基础文件处理 | 按需插件化；首批工具随 Issue #16 的独立文档处理流程确定，不在文档整理中选定或实现 |
 | 持久术语与审校 | 沿用 v2.0 及术语适用范围补充，词库结构与权限仍需细化 |
 | Zotero 等场景集成 | 沿用 v2.0 规划；科研是具体桥接场景，不作为所有功能的默认前提 |
-| Index-Translate 官方 API | [接入评估](../follow-ups/index-translate-provider.md)；优先复用 DSH 模型层，独立实现与验收 |
 | 作为 DSH 插件安装 | [宿主集成探索](../follow-ups/dsh-host-integration.md)；低优先级，前端复用或适配形式未定 |
 | 发版文档与产物对应 | [release-documentation-binding](../follow-ups/release-documentation-binding.md)；本次整理入口，正式发布前仍需绑定实际源码与附件 |
 

@@ -252,7 +252,15 @@ try {
   assert.deepEqual(await readFile(join(dataDir, 'store.sqlite')), store)
   const variant = available.some(item => item.variant === 'desktop') ? 'desktop' : 'core'
   const restored = (await invoke('install', { selection: { ...selection, variant } })).installed.active
-  if (variant === 'desktop') assert.ok(existsSync(join(dir(restored), 'app/dist/native/ivoraige-desktop.exe')))
+  if (variant === 'desktop') {
+    // A console-subsystem shell opens a second, visible window when the
+    // installed tray starts it without an inherited terminal. Inspect the
+    // shipped PE optional header so a headless runner also catches this.
+    const binary = await readFile(join(dir(restored), 'app/dist/native/ivoraige-desktop.exe'))
+    const pe = binary.readUInt32LE(0x3c)
+    assert.equal(binary.readUInt32LE(pe), 0x4550)
+    assert.equal(binary.readUInt16LE(pe + 24 + 68), 2, 'The installed desktop must use the Windows GUI subsystem')
+  }
   assert.deepEqual(await readFile(join(dataDir, 'store.sqlite')), store)
   if (process.argv.includes('--startup')) {
     const folder = (await readdir(profile)).find(name => name.startsWith('.ivoraige-updates-'))

@@ -1,6 +1,8 @@
 import { useLocale } from './interface-locale.jsx'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Select, Toast } from './ui.jsx'
+import { ModelTrial } from './model-trial.jsx'
+import { serviceKey } from '../src/translation-selection.mjs'
 import { isTranslationTimeout, MAX_TRANSLATION_TIMEOUT_MS } from '../src/request-timeout.mjs'
 import { emptyModelForm, modelDraftDirty, modelForm, modelSettingsPath, modelSettingsRequest,
   modelSettingsView, formForPresetChoice, sharedRouteModels, shouldReplaceModelDraft,
@@ -13,16 +15,18 @@ const subsetLabel = impact => impact.tasks.length < impact.taskCount ? '（最�
 const withDestinationConfirmation = (body, impact) =>
   impact.destination?.requiresConfirmation ? { ...body, allowCredentialDestinationChange: true } : body
 
-function credentialLabel(settings, provider, models) {
-  if (models.length && models.every(item => item.credentialRequired === false)) return '无需配置凭据'
+function credentialLabel(t, settings, provider, models) {
+  if (models.length && models.every(item => item.credentialRequired === false)) return t('No credentials required')
   const credential = settings.credentials?.[provider]
-  return credential?.exists || credential?.configured ? '凭据已配置' : '凭据未配置'
+  return credential?.exists || credential?.configured ? t('Credentials configured') : t('Credentials not configured')
 }
 
-export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorBox, onGuardChange,
+export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorBox, onGuardChange, capabilities,
   available = true, refreshKey = 0, pagePath = LIST_PATH, onPagePathChange, confirmDiscard, refreshCapabilities, fullWorkspace = false }) {
   const { t } = useLocale()
   const [settings, setSettings] = useState(null)
+  const [trial, setTrial] = useState('')
+  const canTrial = available && capabilities?.operations?.some(op => op.id === 'trialTranslation' && op.available)
   const [loadError, setLoadError] = useState('')
   const [readTick, setReadTick] = useState(0)
   const data = { value: settings, error: loadError, setValue: setSettings }
@@ -87,6 +91,7 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
     // Saving changes the detail URL, but does not submit the credential draft.
     if (!keepSuccess) { setSecret(''); setMessage(''); setTab(connectionEdit ? 'provider' : 'model') }
     setBusy(''); setError(''); setReloadNeeded(false); setReview(null)
+    setTrial('')
   }, [viewKey])
   useLayoutEffect(() => {
     if (!shouldReplaceModelDraft({ available, settings, initializedView: initializedView.current,
@@ -429,8 +434,8 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
     {!data.value ? <div className="skeleton">{!available ? '模型设置组件已卸载，无法读取设置。'
       : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : !editing ? <>
       {view.kind === 'list' && serviceOffer}
-      <nav className="tabs" aria-label="模型与连接">
-        {[['list', '模型', LIST_PATH], ['connections', '提供商连接', CONNECTIONS_PATH]].map(([kind, label, target]) =>
+      <nav className="tabs" aria-label={t('Models and connections')}>
+        {[['list', t('Models'), LIST_PATH], ['connections', t('Provider connections'), CONNECTIONS_PATH]].map(([kind, label, target]) =>
           <button key={kind} type="button" data-ui="navigation" aria-pressed={view.kind === kind}
             className={view.kind === kind ? 'selected' : undefined} disabled={!!busy || confirming}
             onClick={() => { if (view.kind !== kind) void go(target) }}>{label}</button>)}
@@ -444,7 +449,7 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
           const models = sharedRouteModels(data.value, connection.id)
           return <div className="saved-model" key={connection.id}>
             <div><strong>{connectionName(connection.id)}</strong><small>
-              {credentialLabel(data.value, connection.id, models)} · {models.length} 个模型
+              {credentialLabel(t, data.value, connection.id, models)} · {models.length} 个模型
             </small></div>
             <div className="row">{models.map(item => <Button variant="secondary" key={item.model}
               disabled={!available || !!busy || confirming}
@@ -462,19 +467,30 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
             `${connectionName(selected.provider)} / ${selected.model}` : t('Not selected') })}</p></div>
         <div className="row model-settings-actions"><Button disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath())}>{t('Add model')}</Button>
           {selected && !touring && <Button variant="quiet" disabled={!available || !!busy || confirming || reloadNeeded}
-            onClick={clearSelection}>清除当前翻译模型</Button>}</div>
+            onClick={clearSelection}>{t('Clear translation model')}</Button>}</div>
       </div>
       {(data.value.savedModels ?? []).map(item => {
         const active = selected?.provider === item.provider && selected?.model === item.model
-        return <div className="saved-model" key={JSON.stringify([item.provider, item.model])}>
-          <div><strong>{item.model}</strong><small>{connectionName(item.provider)} · {credentialLabel(data.value, item.provider, [item])}{active ? ' · 当前翻译模型' : ''}</small></div>
-          <div className="row"><Button variant="secondary" disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath(item.provider, item.model))}>查看／编辑</Button>
-            <Button variant="secondary" disabled={!available || active || !!busy || confirming || reloadNeeded} onClick={() => select(item)}>用于翻译</Button>
+        const key = serviceKey(item)
+        const expanded = canTrial && trial === key
+        return <div className="saved-model saved-service" key={key}>
+          <div><strong>{item.model}</strong><small>{[connectionName(item.provider), credentialLabel(t, data.value, item.provider, [item]),
+            active && t('Current translation model')].filter(Boolean).join(' · ')}</small></div>
+          <div className="row">
+            {canTrial && <Button variant="secondary" aria-expanded={expanded}
+              aria-label={t('Test translation with {name}', { name: connectionName(item.provider) + ' / ' + item.model })}
+              disabled={!!busy || confirming || !!review || reloadNeeded}
+              onClick={() => setTrial(expanded ? '' : key)}>{t('Test translation')}</Button>}
+            <Button variant="secondary" disabled={!available || !!busy || confirming} onClick={() => go(modelSettingsPath(item.provider, item.model))}>{t('View or edit')}</Button>
+            <Button variant="secondary" disabled={!available || active || !!busy || confirming || reloadNeeded} onClick={() => select(item)}>{t('Use for translation')}</Button>
             <Button variant="quiet" disabled={!available || !!busy || confirming || reloadNeeded}
-              onClick={() => inspect('remove', { connectionId: item.provider, model: item.model })}>核对移除模型</Button></div>
+              onClick={() => inspect('remove', { connectionId: item.provider, model: item.model })}>{t('Review removal')}</Button></div>
+          {expanded && <ModelTrial key={JSON.stringify(data.value.revisions)} api={api} item={item}
+            disabled={!!busy || confirming || !!review || reloadNeeded} revisions={data.value.revisions}
+            reload={reload} />}
         </div>
       })}
-      {!data.value.savedModels?.length && <p className="muted">尚无已保存模型。添加模型后可选择用于翻译。</p>}
+      {!data.value.savedModels?.length && <p className="muted">{t('No saved models. Add a model to use it for translation.')}</p>}
       </>}
     </> : <>
       <div className="settings-heading"><button data-ui="text-link" disabled={!!busy || confirming}

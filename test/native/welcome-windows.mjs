@@ -79,6 +79,8 @@ try {
   }
   const mainWindow = await findView('desktop')
   await attach(mainWindow)
+  const fitsWorkArea = 'innerWidth <= screen.availWidth && innerHeight <= screen.availHeight'
+  assert.equal(await evaluate(fitsWorkArea), true, 'The opening workbench must fit above the taskbar at the current DPI')
   await eventually(() => evaluate('Boolean(document.querySelector(".sidebar .workspace-nav") && document.querySelector(".welcome-page"))'),
     'Owner pairing did not render the shared home')
   await eventually(() => evaluate(`Boolean(document.querySelector('.setup-scene[data-step="welcome"]'))`),
@@ -130,6 +132,7 @@ try {
   await attach(await findView('desktop-settings'))
   await eventually(() => evaluate('Boolean(document.querySelector(".appearance-settings"))'), 'Standalone settings did not open')
   assert.equal(await evaluate(integratedFrame), true, 'The independent settings window must also use integrated controls')
+  assert.equal(await evaluate(fitsWorkArea), true, 'The opening settings window must fit the work area')
   assert.equal(await evaluate('Boolean(document.querySelector("main.standalone-settings") && !document.querySelector(".sidebar"))'), true)
   await evaluate(`(() => {
     const [theme, globe] = document.querySelectorAll('.appearance-settings select');

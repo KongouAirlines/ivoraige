@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { mkdtemp, mkdir, copyFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dispatchHostAction, HOST_INTERFACE_MINOR, HOST_INTERFACE_VERSION } from '../src/host-transport.mjs'
-import { createWindowsPipeServer, connectWindowsPipe } from '../src/host-windows-pipe.mjs'
+import { createWindowsPipeServer, connectWindowsPipe, windowsPipeMissing } from '../src/host-windows-pipe.mjs'
 import { windowsNative } from '../src/windows-native.mjs'
 import { runWindowsProbe, windowsProbe } from './fixtures/windows-probe.mjs'
 
@@ -170,6 +170,19 @@ test('Windows native pipe streams more than 8 MiB with write backpressure', wind
     await ended
     assert.equal(received, payload.length)
   } finally { client.destroy(); await host.close() }
+})
+
+test('only a missing pipe permits the Windows launch probe to proceed', () => {
+  for (const win32 of [2, 3, 5, 109, 121, 231, 232, 233]) {
+    const native = { open() { throw Object.assign(new Error(), { win32 }) } }
+    assert.equal(windowsPipeMissing(address(), native), win32 === 2)
+  }
+  const handle = {}
+  let released
+  assert.equal(windowsPipeMissing(address(), {
+    open: () => ({ handle }), close: peer => { released = peer },
+  }), false)
+  assert.equal(released, handle)
 })
 
 test('Windows retired pipe reports owner-unreachable rather than a permission failure', windows, async () => {
