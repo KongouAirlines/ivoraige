@@ -101,6 +101,8 @@ export const zh = {
   'MinerU OCR, check recognition': '扫描识别，请核对数字和公式',
   'MinerU could not determine scan orientation': '未能判断方向，请核对原页',
   'MinerU restored script positions, check formulas': '已根据位置恢复上下标，请核对公式',
+  'MinerU recovered equations, check exponents': '已恢复独立公式，请核对指数',
+  'MinerU kept formula images without a reliable transcription': '公式文字无法可靠识别，已保留原图',
   'MinerU retained original tables, check these pages': '部分表格保留了原文',
   'MinerU found no translatable text on pages': '未找到可翻译文字',
   'MinerU repaired PDF structure locally, check page count and order': '已在本机修复 PDF 的结构，请核对总页数和顺序。',

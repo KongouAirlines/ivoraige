@@ -75,7 +75,30 @@ Windows 使用该虚拟环境实际的 `python.exe` 路径和本机 shell 换行
 
 `kernel-check.json` 记录内核检查，`samplelib-report.json` 记录外部工具检查，`samplelib-module.json` 记录实际加载的包和 CLI 文件，`summary.json` 汇总成功结果。每次外部调用还保存 `samplelib-execution.json`（退出码、信号、启动或超时错误）及有大小上限的 `samplelib.stdout.log`、`samplelib.stderr.log`；分享前检查日志是否含有本机路径或私有信息。Git 来源标记区分仓库根目录、非仓库/嵌套提取目录的 `unknown`，以及 Git 命令出错的 `error`。只有所选目录本身是仓库根目录才记录提交及工作区变化；未知来源不是提交归属证明。Git 元数据子进程使用临时空配置文件隔离调用者的系统和全局配置，仍使用仓库自身配置，调用后清理临时文件，不修改用户配置。`ivoraige` 和 `samplelib` Git 状态在新建运行目录前采集，`samplelibAfter` 是外部执行后的再次采集；输出若置于样本库仓库内，后者可能只反映本次生成的文件。提交和工作区状态只是采样时的元数据，不证明执行中源码内容未改变，也不代替固定文件哈希；检出存在未提交改动时，复现需同时保留本地 diff。
 
-库存通过允许显式 `skip`，不表示全文已翻译。此 smoke 只证明原创 Markdown 的持久化、冻结导出和库存接口衔接，不能证明 PDF 捕获完整性、MinerU/OCR、翻译语义或视觉质量。观察报告导出器仍未实现。当前验证与限制见[跨仓库实施记录](evidence/sample-library-contract-0.1.0.md)。
+库存通过允许显式 `skip`，不表示全文已翻译。默认检查覆盖原创 Markdown 的持久化、冻结导出和库存接口衔接。观察报告导出器仍未实现。首次验证与限制见[跨仓库实施记录](evidence/sample-library-contract-0.1.0.md)。
+
+### 可选的三种译文模式检查
+
+样本库本地提交 `3eb89e5e0498c3cc22da10a2f908449a722421e2` 支持当前译稿和直接译文。在上面的构建步骤之后，使用包含该扩展的检出和新的运行目录。
+
+```sh
+node scripts/smoke-sample-library.mjs \
+  --samplelib-root /absolute/translate-source-lib \
+  --python /absolute/translate-source-lib/.venv/bin/python \
+  --output ./evaluation/runs/sample-library-modes-0.1.x \
+  --modes all
+```
+
+除原有 Markdown 外，脚本再导入一份原创 TXT。它使用真实翻译任务和进程内的离线替身，保留一项数字，令一项请求受控失败。补译仅重试失败项。直接翻译另建任务，检查快照所带的任务号。八份 JSON 都在重开内核、移除替身后按快照重放。导出和重放不得发起翻译。
+
+| TXT 导出 | 预期结果 |
+| --- | --- |
+| `accepted` | 1 个修订，2 个显式跳过 |
+| `current-fallback`、`direct-fallback` | 各有 1 个修订、1 个无需翻译、1 个失败回退 |
+| `current-retried` | 1 个已接受修订、1 个草稿、1 个无需翻译 |
+| `direct-success` | 2 个修订、1 个无需翻译 |
+
+每组 TXT 使用 `samplelib-txt-<名称>` 前缀保存报告与执行记录。脚本校验模式、修订状态、保留原因和汇总数字。旧检查器即使返回成功也不能通过扩展检查，去掉 `--modes all` 仍可运行原有检查。仅全文库存相符时仍可能有跳过或回退，应单看 `explicit_skips` 和 `counts.fallbacks`。范围外的原文可能没有原因标记，计入 `unspecified`。报告保留 `translation_completeness: not_assessed`。有关 PDF 捕获、重建与实际联测，见[原生等式与冻结导出](evidence/mineru-native-equations-0.1.x.md)。
 
 ## 怎样表述验证结论
 

@@ -68,6 +68,69 @@ test('sample-library fixture uses real frozen exports and byte-identical restart
   assert.deepEqual(await readFile(join(output, 'translated.json')), await readFile(join(output, 'translated-replay.json')))
 })
 
+test('all modes check the two TXT fallbacks, selective retry and direct success after restart',
+  { skip: pythonSkip }, async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'ivoraige-samplelib-modes-'))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  const samplelibRoot = join(parent, 'samplelib'), output = join(parent, 'run')
+  // This local peer only counts emitted fields. The separate samplelib
+  // command owns validity, provenance and retained-text checks.
+  await fakeSamplelib(samplelibRoot, `import json, sys
+from pathlib import Path
+def arg(flag):
+    return Path(sys.argv[sys.argv.index(flag) + 1])
+source = json.loads(arg('--source-export').read_bytes())
+data = json.loads(arg('--translation-export').read_bytes())
+assert source['document']['id'] == data['document']['id']
+decisions = [u['decision'] for u in data['units']]
+def count(key, values, kind):
+    rows = [d.get(key, 'unspecified') for d in decisions if d['type'] in kind]
+    return {value: rows.count(value) for value in values}
+kinds = ['revision', 'skip', 'keepOriginal']
+types = count('type', kinds, kinds)
+statuses = count('status', ['accepted', 'draft', 'unspecified'], ['revision'])
+reasons = count('reason', ['request-envelope', 'not-needed', 'context-echo', 'placeholder-mismatch',
+                          'model-failure', 'unspecified'], ['keepOriginal'])
+fallbacks = reasons['request-envelope']
+arg('--output').write_text(json.dumps({'scope': 'ivoraige_frozen_export_integrity', 'status': 'pass',
+    'translation_mode': data['contentMode'], 'translation_completeness': 'not_assessed',
+    'capture_summary_status': 'not_available',
+    'explicit_skips': bool(types['skip']), 'explicit_fallbacks': bool(fallbacks),
+    'counts': {'source_units': len(source['units']), 'export_units': len(decisions),
+               'decisions': types, 'revision_statuses': statuses,
+               'keep_original_reasons': reasons, 'fallbacks': fallbacks}}))
+`)
+  const summary = await smokeSampleLibrary({ samplelibRoot, python, output, allModes: true })
+  assert.equal(summary.integrity, 'pass')
+  assert.equal(summary.replayedSnapshots, 8)
+  assert.equal(summary.llmCalls, 0)
+  assert.ok(summary.offlineFixtureCalls > 0)
+  assert.deepEqual(summary.txt.map(s => [s.name, s.fallbacks]), [
+    ['accepted', 0], ['current-fallback', 1], ['direct-fallback', 1],
+    ['current-retried', 0], ['direct-success', 0],
+  ])
+  assert.equal(summary.txt.find(s => s.name === 'direct-fallback').keepOriginalReasons['not-needed'], 1)
+  assert.deepEqual(summary.txt.find(s => s.name === 'current-retried').revisionStatuses,
+    { accepted: 1, draft: 1, unspecified: 0 })
+  for (const { name } of summary.txt) {
+    const bytes = await readFile(join(output, 'txt-' + name + '.json'))
+    assert.deepEqual(await readFile(join(output, 'txt-' + name + '-replay.json')), bytes)
+    const data = JSON.parse(bytes)
+    assert.equal(Boolean(data.translationTaskId), name.startsWith('direct-'))
+    if (name.endsWith('-fallback')) assert.equal(data.units[2].text, data.units[2].sourceText)
+  }
+})
+
+test('all modes reject an old report even if it claims success', { skip: pythonSkip }, async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'ivoraige-samplelib-legacy-'))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  const output = join(parent, 'run')
+  await fakeSamplelib(parent, passingCli)
+  await assert.rejects(smokeSampleLibrary({ samplelibRoot: parent, python, output, allModes: true }),
+    /requires mode-aware samplelib/)
+  await assert.rejects(readFile(join(output, 'summary.json')), { code: 'ENOENT' })
+})
+
 test('existing run directory is preserved, including a prior success summary', async t => {
   const output = await mkdtemp(join(tmpdir(), 'ivoraige-samplelib-existing-'))
   t.after(() => rm(output, { recursive: true, force: true }))
@@ -169,6 +232,11 @@ test('sample-library arguments require explicit tool, checkout and new output di
     ['--samplelib-root', '.', '--python', 'python', '--output', 'out', '--download', 'true']])
     assert.throws(() => parseArguments(args))
   assert.equal(parseArguments(['--python', 'python', '--output', 'out', '--samplelib-root', '.']).python, 'python')
+  const args = ['--samplelib-root', '.', '--python', 'python', '--output', 'out']
+  assert.equal(parseArguments(args).allModes, false)
+  assert.equal(parseArguments([...args, '--modes', 'all']).allModes, true)
+  assert.throws(() => parseArguments([...args, '--modes', 'typo']))
+  assert.throws(() => parseArguments([...args.slice(2), '--modes', 'all']))
 })
 
 test('a symlinked script entry still runs its argument validation', async t => {

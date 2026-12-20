@@ -416,6 +416,13 @@ def recover_insets(result, report, parse_ocr):
     return merged
 
 
+def region_chars(geometry, bounds):
+    x0, y0, x1, y1 = bounds
+    return [c for c in geometry.chars if not c["is_generated"] and
+            x0 <= (c["bbox"][0] + c["bbox"][2]) / 2 <= x1 and
+            y0 <= (c["bbox"][1] + c["bbox"][3]) / 2 <= y1]
+
+
 def script_line(geometry, bounds):
     """Look for one unambiguous horizontal assignment with raised/lowered letters.
 
@@ -424,10 +431,7 @@ def script_line(geometry, bounds):
     """
     from docvortex.analyzers.pdf import classify_char_script_roles
 
-    x0, y0, x1, y1 = bounds
-    chars = [c for c in geometry.chars if not c["is_generated"] and
-             x0 <= (c["bbox"][0] + c["bbox"][2]) / 2 <= x1 and
-             y0 <= (c["bbox"][1] + c["bbox"][3]) / 2 <= y1]
+    chars = region_chars(geometry, bounds)
     equals = [c for c in chars if c["char"] == "="]
     if len(equals) != 1:
         return None
@@ -492,11 +496,201 @@ def scripted_body(span, evidence):
     ] + ([span.model_copy(update={"content": right})] if right else [])
 
 
-def recover_scripts(path, result, ocr):
+# A Word equation may be a plain title in the typed result. Restrict this
+# repair to isolated mathematical italic Latin variables and simple powers.
+# Other alphabets (e.g. bold vectors) must not be folded into plain letters.
+VARIABLE = r"[𝐴-𝑧ℎ]"
+FACTOR = VARIABLE + r"[⁰¹²³⁴⁵⁶⁷⁸⁹0-9!\ufffd]?"
+ASSIGNMENT = re.compile(rf"(?:{FACTOR})+=(?:{FACTOR})+")
+
+
+def assignment_text(block):
+    if (block.type not in ("text", "paragraph_title", "doc_title") or block.anchor or
+            not block.bbox or any(s.type != "text" or s.styles for s in block.content)):
+        return None
+    raw = "".join(s.content for s in block.content)
+    if "=" not in raw or len(raw) > 128:
+        return None
+    text = "".join(raw.split())
+    if len(text) <= 48 and ASSIGNMENT.fullmatch(text):
+        return text
+    return None
+
+
+def native_power(text, chars):
+    """Confirm the whole native line. A raised unmapped glyph is a hole, never a guessed digit."""
+    from unicodedata import normalize
+
+    line = sorted((c for c in chars if not c["char"].isspace()), key=lambda c: c["bbox"][0])
+    if ("".join(c["char"] for c in line) != text or
+            any(c["rotation"] or c["text_render_mode"] != 0 or len(c["char"]) != 1 or
+                not c.get("tight_bbox") or not c.get("origin") or
+                not all(map(isfinite, (*c["tight_bbox"], *c["origin"]))) for c in line)):
+        return None
+    baseline = line[text.index("=")]["origin"][1]
+    height = max(c["tight_bbox"][3] - c["tight_bbox"][1] for c in line)
+    if not 0 < height < 100:
+        return None
+    formula = ""
+    for c in line:
+        ch = c["char"]
+        rise = (baseline - c["origin"][1]) / height
+        if abs(rise) <= 0.12:
+            if ch in "⁰¹²³⁴⁵⁶⁷⁸⁹":
+                formula += "^{" + normalize("NFKC", ch) + "}"
+            elif ch == "\ufffd":
+                return None
+            else:
+                # A real factorial on the baseline is punctuation.
+                formula += normalize("NFKC", ch)
+        elif (0.3 <= rise <= 1 and c["tight_bbox"][3] < baseline - height * 0.2 and
+              ch in "0123456789!\ufffd"):
+            formula += "^{" + (ch if ch.isdigit() else "?") + "}"
+        else:
+            return None
+    return formula
+
+
+def read_power(image):
+    """Use the same local MinerU formula recognizer as the main parse."""
+    from io import BytesIO
+    import numpy as np
+    from PIL import Image
+    from mineru.model.runtime.hybrid import AtomicModelName, AtomModelSingleton
+
+    with Image.open(BytesIO(image)) as crop:
+        pixels = np.asarray(crop.convert("RGB"))
+        box = [0, 0, crop.width, crop.height]
+    model = AtomModelSingleton().get_atom_model(AtomicModelName.MFR)
+    result = model.predict([{"label": "display_formula", "bbox": box}], pixels)
+    return re.sub(r"\s|\\[:,;]", "", result[0]["latex"]) if len(result) == 1 else ""
+
+
+def checked_power(template, small, large):
+    """Allow one missing digit only when two scales agree with every other native symbol."""
+    if "?" not in template:
+        return template
+    if template.count("?") == 1 and small and small != large:
+        try:
+            first = read_power(small)
+            if first in (template.replace("?", n) for n in "0123456789") and read_power(large) == first:
+                return first
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, LookupError):
+            # The local recognition model is optional. Keep the visual source.
+            pass
+    return ""
+
+
+def equation_crop(pdf, index, bounds, scale):
+    """Rasterize only the owned region. Do not import source objects or annotations."""
+    from io import BytesIO
+
+    left, top, right, bottom = bounds
+    # DocVortex 0.6.21 guards the PDFium page and font runtime here. Its
+    # render_image rasterizes the entire page before cropping, even at 576 dpi.
+    with pdf._open_page(index) as page:
+        width, height = page.get_size()
+        crop = (left, height - bottom, width - right, top)
+        with closing(page.render(scale=scale, crop=crop, draw_annots=False)) as bitmap:
+            image = BytesIO()
+            bitmap.to_pil().save(image, format="PNG")
+            return image.getvalue()
+
+
+def native_equation(pdf, page, block, geometry, bounds, recognize):
+    from base64 import b64encode
+    from docvortex.schema import EquationBlock
+
+    text = assignment_text(block)
+    if not text:
+        return None
+    x0, y0, x1, y1 = block.bbox
+    if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1) or any(
+            b is not block and b.bbox and b.bbox[0] < x1 and b.bbox[2] > x0 and
+            b.bbox[1] < y1 and b.bbox[3] > y0 for b in page.blocks):
+        return None
+    left, top, right, bottom = bounds
+    if not (0 < right - left <= 800 and 0 < bottom - top <= 100):
+        return None
+    chars = region_chars(geometry, bounds)
+    template = native_power(text, chars)
+    if not template or any(not (left <= c["tight_bbox"][0] < c["tight_bbox"][2] <= right and
+                                top <= c["tight_bbox"][1] < c["tight_bbox"][3] <= bottom)
+                           for c in chars if not c["char"].isspace()):
+        return None
+    # The transcript is for text views. Keep the glyphs independently so
+    # surrounding text or an OCR mistake can never change the visible PDF.
+    image = equation_crop(pdf, page.page_idx, bounds, 8)
+    small = equation_crop(pdf, page.page_idx, bounds, 4) if recognize and template.count("?") == 1 else None
+    formula = checked_power(template, small, image)
+    return EquationBlock(type="equation", bbox=block.bbox, index=block.index,
+                         content=formula, image_base64="data:image/png;base64," + b64encode(image).decode("ascii"))
+
+
+def preserve_saved_equations(document, source, plan, edited, warning_pages):
+    """Repair only the renderer's view of an untouched title in a saved projection.
+
+    The frozen source text and locators remain authoritative. Never reparse
+    or use a recognition model in replay, even if one is installed.
+    """
+    # DocVortex prefers to typeset nonempty equation content. Only clear the
+    # renderer's copy for exactly the native crops saved by this adapter.
+    locations = plan.get("nativeFormulas", [])
+    if not isinstance(locations, list):
+        raise ValueError("Invalid native equation plan")
+    visited = set()
+    for pair in locations:
+        if (not isinstance(pair, list) or len(pair) != 2 or any(type(i) is not int or i < 0 for i in pair)
+                or pair[0] >= len(document.pages) or pair[1] >= len(document.pages[pair[0]].blocks)
+                or tuple(pair) in visited or pair[0] in plan.get("ocr", [])):
+            raise ValueError("Invalid native equation position")
+        index, pos = pair
+        visited.add((index, pos))
+        block = document.pages[index].blocks[pos]
+        if block.type != "equation" or not block.image_path or (index, pos) in edited:
+            raise ValueError("Invalid native equation binding")
+        if not block.content:
+            warning_pages.setdefault("pdf_formula_fallback", set()).add(index)
+        block.content = ""
+    # Captures which used an upright scratch page need its original transform.
+    skip = set(plan.get("ocr", [])) | set(dict(plan["rotations"]))
+    candidates = []
+    for page in document.pages:
+        blocks = [(i, b) for i, b in enumerate(page.blocks)
+                  if (page.page_idx, i) not in edited and assignment_text(b)]
+        if blocks:
+            warning_pages.setdefault("pdf_formula_fallback", set()).add(page.page_idx)
+            if page.page_idx not in skip and len(blocks) <= 64:
+                candidates.append((page, blocks))
+    if not candidates:
+        return
+    from docvortex.document.pdf import PDFDocument
+
+    with PDFDocument(source) as pdf:
+        for page, blocks in candidates:
+            index = page.page_idx
+            if pdf.page_char_count(index) > 50_000:
+                continue
+            try:
+                width, height = pdf.page_size(index)
+                geometry = pdf.get_page_chars_with_geometry(index)
+            except (ValueError, ArithmeticError, RuntimeError):
+                continue
+            for pos, block in blocks:
+                x0, y0, x1, y1 = block.bbox
+                bounds = (x0 * width, y0 * height, x1 * width, y1 * height)
+                equation = native_equation(pdf, page, block, geometry, bounds, recognize=False)
+                if equation is not None:
+                    equation.content = ""
+                    page.blocks[pos] = equation
+
+
+def recover_scripts(path, result, report, recognize):
     from docvortex.document.pdf import PDFDocument
     from docvortex.schema import EquationBlock, TextBlock, TextSpan, TitleBlockBase
 
     changes = []
+    ocr = set(report["ocr"])
     with PDFDocument(str(path)) as pdf:
         for page in result.pages:
             if page.page_idx in ocr:
@@ -511,12 +705,19 @@ def recover_scripts(path, result, ocr):
             except (ValueError, ArithmeticError, RuntimeError):
                 # Geometry is an optional repair hint. Retain the typed result.
                 continue
+            recovered = set()
             for block in candidates:
                 if not block.bbox or not any(b is block for b in page.blocks):
                     continue
                 x0, y0, x1, y1 = block.bbox
                 try:
-                    line = script_line(geometry, (x0 * width, y0 * height, x1 * width, y1 * height))
+                    bounds = (x0 * width, y0 * height, x1 * width, y1 * height)
+                    equation = native_equation(pdf, page, block, geometry, bounds, recognize)
+                    if equation is not None:
+                        page.blocks[page.blocks.index(block)] = equation
+                        recovered.add(id(equation))
+                        continue
+                    line = script_line(geometry, bounds)
                 except (ValueError, ArithmeticError):
                     continue
                 if not line:
@@ -547,6 +748,9 @@ def recover_scripts(path, result, ocr):
                 for other in enclosed:
                     page.blocks.remove(other)
                 changes.append(page.page_idx)
+            if recovered:
+                report.setdefault("nativeFormulas", []).extend(
+                    [page.page_idx, pos] for pos, block in enumerate(page.blocks) if id(block) in recovered)
     return sorted(set(changes))
 
 
@@ -603,5 +807,5 @@ def parse_pages(source, output, tier, mode, ocr_tier=None):
         if tier == "flash" and mode != "ocr":
             from pdf_tagged import recover_tagged
             recover_tagged(path, result, report, Path(scratch, "physical.pdf"))
-        report["scripts"] = recover_scripts(path, result, set(report["ocr"]))
+        report["scripts"] = recover_scripts(path, result, report, mode != "txt")
         return result, report

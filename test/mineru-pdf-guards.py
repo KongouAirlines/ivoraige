@@ -14,8 +14,9 @@ from pdf_content import (inconsistent_columns, index_entry, inline, is_prose, pr
 from pdf_recovery import bound_label, check_columns, reading_order
 from pdf_render import fit_table_rows, header_spans, rule_fractions, space_columns, wrap_prose
 from pdf_tagged import conflicts, isolated, recover_columns, split_columns
-from pdf_pages import (hidden_prose, merge_ranges, prefer_ocr, recover_insets, rotation_from_lines,
-                       scripted_body, stable_skew, upright_rotation)
+from pdf_pages import (assignment_text, checked_power, hidden_prose, merge_ranges, native_equation,
+                       native_power, prefer_ocr, preserve_saved_equations, recover_insets,
+                       rotation_from_lines, scripted_body, stable_skew, upright_rotation)
 
 
 def text(value, **fields):
@@ -229,6 +230,107 @@ class PageTest(unittest.TestCase):
                 self.assertIsNone(reconstruct(line * 2))
                 self.assertIsNone(reconstruct(line, ["bold"]))
             self.assertIsNone(reconstruct("See e=h-h. wR"))
+
+
+class NativeEquationTest(unittest.TestCase):
+    # Independent synthetic coordinates. The second glyph's text map says
+    # punctuation. Its physical position is the only clue that it is raised.
+    def setUp(self):
+        self.text = "𝑃!=𝑟³"
+        self.template = "P^{?}=r^{3}"
+        self.block = Struct(type="paragraph_title", anchor=None, bbox=(.1, .2, .7, .4), index=9,
+                            content=[Struct(type="text", content="𝑃! = 𝑟³", styles=[])])
+        self.page = Struct(page_idx=3, blocks=[self.block])
+        self.chars = []
+        for i, ch in enumerate(self.text):
+            x, y = 12 + i * 10, 30 if i == 1 else 35
+            bbox = (x, 25, x + 8, y)
+            self.chars.append(dict(char=ch, bbox=bbox, tight_bbox=bbox, origin=(x, y),
+                                   text_render_mode=0, is_generated=False, rotation=0))
+
+    def test_isolated_math_and_native_geometry_must_agree(self):
+        self.assertEqual(assignment_text(self.block), self.text)
+        self.assertEqual(native_power(self.text, reversed(self.chars)), self.template)
+        self.assertIsNone(native_power(self.text, self.chars[:-1]))
+        for changed in (dict(rotation=90), dict(text_render_mode=3), dict(origin=(22, 41)),
+                        dict(tight_bbox=None), dict(origin=(22, float("nan")))):
+            chars = copy.deepcopy(self.chars)
+            chars[1].update(changed)
+            self.assertIsNone(native_power(self.text, chars))
+        # Never replace a real factorial, normalize vector notation or consume prose.
+        self.chars[1]["origin"] = (22, 35)
+        self.assertEqual(native_power(self.text, self.chars), "P!=r^{3}")
+        for text in ("P! = r³", "𝐏!=𝐫³", "𝑃! = 𝑟³ extra", "𝑃!=𝑟=𝑠", "𝑃!=𝑟³."):
+            self.block.content[0].content = text
+            self.assertIsNone(assignment_text(self.block))
+        self.block.content[0].content = self.text
+        self.block.content[0].styles = ["bold"]
+        self.assertIsNone(assignment_text(self.block))
+
+    def test_recognition_can_fill_only_a_single_displaced_digit(self):
+        correct = "P^{7}=r^{3}"
+        with patch("pdf_pages.read_power", side_effect=[correct, correct]) as read:
+            self.assertEqual(checked_power(self.template, b"small", b"large"), correct)
+            self.assertEqual(read.call_count, 2)
+        for answers in ([correct, "P^{8}=r^{3}"], ["P^{7}=r^{5}"], ["X^{7}=r^{3}"],
+                        ["P^{9}=r^{3}\\input"], ["P^{12}=r^{3}"], [RuntimeError("unavailable")]):
+            with patch("pdf_pages.read_power", side_effect=answers):
+                self.assertEqual(checked_power(self.template, b"small", b"large"), "")
+        with patch("pdf_pages.read_power", return_value=correct) as read:
+            self.assertEqual(checked_power("P^{?}=r^{?}", b"small", b"large"), "")
+            self.assertEqual(checked_power(correct, b"small", b"large"), correct)
+            read.assert_not_called()
+            self.assertEqual(checked_power(self.template, b"same", b"same"), "")
+            read.assert_not_called()
+
+    def test_text_only_and_frozen_replay_keep_image_without_recognition(self):
+        from unittest.mock import MagicMock
+
+        pdf = MagicMock()
+        pdf.page_size.return_value = (100, 100)
+        pdf.page_char_count.return_value = len(self.chars)
+        pdf.get_page_chars_with_geometry.return_value = Struct(chars=self.chars)
+        opened = MagicMock()
+        opened.return_value.__enter__.return_value = pdf
+        document = Struct(pages=[self.page])
+        modules = {"docvortex.schema": Struct(EquationBlock=Struct),
+                   "docvortex.document.pdf": Struct(PDFDocument=opened)}
+        with patch.dict(sys.modules, modules), patch("pdf_pages.read_power") as read, \
+                patch("pdf_pages.equation_crop", return_value=b"crop") as crop:
+            plan, warnings = {"rotations": []}, {}
+            preserve_saved_equations(document, b"pdf", plan, {(3, 0)}, warnings)
+            opened.assert_not_called()
+            self.assertEqual(warnings, {})
+            neighbor = Struct(bbox=(.6, .3, .9, .9))
+            self.page.blocks.append(neighbor)
+            self.assertIsNone(native_equation(pdf, self.page, self.block,
+                                             Struct(chars=self.chars), (10, 20, 70, 40), True))
+            self.page.blocks.pop()
+            crop.assert_not_called()
+            preserve_saved_equations(document, b"pdf", plan, set(), warnings)
+            read.assert_not_called()
+            kept = self.page.blocks[0]
+            self.assertEqual((kept.type, kept.index, kept.bbox, kept.content),
+                             ("equation", 9, self.block.bbox, ""))
+            self.assertTrue(kept.image_base64.startswith("data:image/png;base64,"))
+            self.assertEqual(warnings, {"pdf_formula_fallback": {3}})
+            crop.assert_called_once_with(pdf, 3, (10, 20, 70, 40), 8)
+
+    def test_only_the_frozen_source_crop_takes_precedence_over_typesetting(self):
+        saved = Struct(type="equation", content="P^{7}=r^{3}", image_path="images/a.png")
+        regular = Struct(type="equation", content="x+y", image_path="images/b.png")
+        document = Struct(pages=[Struct(page_idx=0, blocks=[regular, saved])])
+        plan = {"nativeFormulas": [[0, 1]], "rotations": []}
+        warnings = {}
+        for pairs in (None, [0], [[0, False]], [[-1, 1]], [[0, 2]], [[0, 1], [0, 1]]):
+            with self.assertRaises(ValueError):
+                preserve_saved_equations(copy.deepcopy(document), b"pdf", dict(plan, nativeFormulas=pairs), set(), {})
+        with self.assertRaises(ValueError):
+            preserve_saved_equations(document, b"pdf", plan, {(0, 1)}, warnings)
+        preserve_saved_equations(document, b"pdf", plan, set(), warnings)
+        self.assertEqual(saved.content, "")
+        self.assertEqual(regular.content, "x+y")
+        self.assertEqual(warnings, {})
 
 
 class WrappingTest(unittest.TestCase):

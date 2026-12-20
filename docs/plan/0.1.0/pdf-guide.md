@@ -87,6 +87,16 @@ MinerU 4.0.10 在本机逐页检查文字方向、图像覆盖和不可见文字
 
 本地验证覆盖原创双栏长文、扫描与原生页混排、目录、旋转、倾斜、空白、裁切和缺失交叉引用表的样本。仍需人工核对密集图表、复杂数学式与极小字号。详见[复杂 PDF 实测](../0.1.x/evidence/mineru-complex-pdf-0.1.x.md)、[来源实施证据](../0.1.x/evidence/mineru-source-p05-p06.md)和[回放实施证据](../0.1.x/evidence/mineru-renderer-p09.md)。
 
+### 独立公式
+
+Word 导出的 PDF 有时看得见上标，复制文字却得到标点。新版 MinerU 插件会检查被当成标题或正文的单行短等式。仅当数学斜体拉丁字母、等号、数字或阶乘等符号与页面位置一致，且区域不与相邻块重叠时，才把它单独保留。它不会作为标题送去翻译。
+
+- **阅读 PDF**　有译文需要重建时，程序使用原页公式区域的高清图像，避免缺字和重新排版。该区域没有新增可搜索文字层。原文模式和没有任何修订的 PDF 仍保留原件字节。
+- **查看文字**　自动模式可在导入时用本机公式识别器核对一个映射异常的上标。两种分辨率的读数和其他原生字符都一致时，Markdown 与 JSON 才会写入对应数字，例如 `P^{7}=r^{3}`。未能确认的公式显示 `[equation]`。纯文字模式不额外启动公式识别。请根据「导入提示」或「排版提示」的页码核对原件。
+- **打开旧文档**　升级插件后，已有投影 3 至 5 中未改动、在原页可独立定位的同类等式可以从已保存的 PDF 恢复显示。原始文字、手工修订和旧快照都保留。若要更新旧文档的提取文字，请保留旧文档，另行导入原件。
+
+以上修复限于有原生字符位置的简单等式。扫描图、连排多行公式、矩阵和混排正文仍需人工检查。详见[公式与冻结导出验证](../0.1.x/evidence/mineru-native-equations-0.1.x.md)。
+
 ### 本地环境装配与操作命令
 
 先按[独立插件指南](installation-guide.md#offline-independent-source-plugins)准备本地包和运行环境。已有 MinerU 4.0.10 环境及模型时，也可在宿主关闭后将源码插件复制到数据目录的 `settings/node_modules/@ivoraige/mineru-source/`，保留 `package.json`、`index.mjs`、`runner.py`、`pdf_pages.py`、`pdf_content.py`、`pdf_recovery.py`、`pdf_render.py`、`pdf_tagged.py`、`cordis.patch.yml` 和 `LICENSE`。在 `settings/cordis.patch.yml` 的现有补丁列表追加下列条目，保留其他补丁。

@@ -2,18 +2,27 @@
 """Run with the optional MinerU runtime. This uses only locally generated pages."""
 import base64
 import hashlib
+import json
 import sys
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
+from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageChops
+from docvortex.document.pdf import PDFDocument
+from mineru.parser.base import ParseResult
+from mineru.parser.writer import FileBasedDataWriter
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, NameObject
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "mineru"))
 import runner
+from pdf_content import project
+from pdf_pages import equation_crop, recover_scripts
 from pdf_render import layout_warnings
 
 
@@ -44,6 +53,27 @@ def sample():
     return buffer.getvalue()
 
 
+def native_pdf():
+    """Draw P to the seventh power but give its raised digit a broken text map."""
+    stream = BytesIO()
+    canvas = Canvas(stream, pagesize=(200, 100), invariant=True)
+    for x, y, size, text in [(10, 80, 14, "Title"), (60, 40, 14, "P"), (70, 47, 9, "7"),
+                             (80, 40, 14, "=r"), (94, 47, 9, "3")]:
+        canvas.setFont("Helvetica", size)
+        canvas.drawString(x, y, text)
+    canvas.save()
+    writer = PdfWriter(clone_from=PdfReader(stream))
+    cmap = DecodedStreamObject()
+    pairs = [("P", "𝑃"), ("r", "𝑟"), ("7", "!")]
+    rows = "\n".join(f"<{ord(a):02x}><{b.encode('utf-16be').hex()}>" for a, b in pairs)
+    cmap.set_data(("begincmap\n1 begincodespacerange\n<00><ff>\nendcodespacerange\n3 beginbfchar\n"
+                   + rows + "\nendbfchar\nendcmap").encode())
+    writer.pages[0]["/Resources"]["/Font"]["/F1"][NameObject("/ToUnicode")] = writer._add_object(cmap)
+    result = BytesIO()
+    writer.write(result)
+    return result.getvalue()
+
+
 class PageChecks(TestCase):
     @classmethod
     def setUpClass(cls):
@@ -56,6 +86,63 @@ class PageChecks(TestCase):
         layout_warnings(self.data, found)
         self.assertEqual(found, {"pdf_layout_text_overlap": {1}, "pdf_layout_outside_page": {2},
                                  "pdf_layout_small_text": {3}, "pdf_layout_image_text": {4}})
+
+    def test_native_equation_pixels_survive_title_replacement_with_and_without_a_transcript(self):
+        def title(i, box, text):
+            return {"type": "paragraph_title", "index": i, "bbox": box, "level": 2,
+                    "content": [{"type": "text", "content": text}]}
+
+        def region(data):
+            with PDFDocument(data) as pdf:
+                crop = equation_crop(pdf, 0, (58, 42, 102, 65), 8)
+                return Image.open(BytesIO(crop)).convert("L")
+
+        source = native_pdf()
+        original = region(source)
+        self.assertLess(original.getextrema()[0], 100)
+        heading = title(0, [.05, .06, .5, .25], "Title")
+        math = title(1, [.29, .42, .51, .65], "𝑃! = 𝑟3")
+        for recognize in [True, False]:
+            with self.subTest(recognize=recognize), TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                path = root / "source.pdf"
+                path.write_bytes(source)
+                result = ParseResult.from_dict({
+                    "schema": "docvortex.middle", "schema_version": "2.0", "is_full_document": True,
+                    "metadata": {"file_suffix": "pdf", "producer": {"name": "mineru", "version": "4.0.10"}},
+                    "extensions": {"mineru": {"tier": "flash", "parse_mode": "txt"}, "docvortex_layout": {
+                        "version": 1, "pages": [{"page_idx": 0, "width_pt": 200, "height_pt": 100}]}},
+                    "pages": [{"page_idx": 0, "blocks": [heading, math]}]})
+                plan = {"ocr": [], "rotations": [], "repaired": False, "normalized": False}
+                with patch("pdf_pages.read_power", return_value="P^{7}=r^{3}") as read:
+                    recover_scripts(path, result, plan, recognize)
+                    self.assertEqual(read.call_count, 2 if recognize else 0)
+                self.assertEqual(plan["nativeFormulas"], [[0, 1]])
+                result.save(FileBasedDataWriter(str(root)))
+                middle = json.loads((root / "middle_json.json").read_bytes())
+                equation = middle["pages"][0]["blocks"][1]
+                self.assertEqual(equation["content"], "P^{7}=r^{3}" if recognize else "")
+                projection = dict(project(middle, layout=True), pagePlan=plan, figureLabels={})
+                self.assertEqual(list(projection["items"]), ["0/0"])
+                (root / "projection.json").write_text(json.dumps(projection), encoding="utf8")
+                files = []
+                for item in root.rglob("*"):
+                    if item.is_file():
+                        data = item.read_bytes()
+                        files.append(dict(path=item.relative_to(root).as_posix(), size=len(data),
+                                          sha256=hashlib.sha256(data).hexdigest()))
+                output = root / "out.pdf"
+                replacement = dict(pageIndex=0, blockIndex=0, index=0, bbox=heading["bbox"],
+                                   sourceText="Title", text="Edited")
+                with patch("pdf_pages.read_power") as read:
+                    replay = runner.rebuild(dict(bundlePath=str(root), outputPath=str(output),
+                                                 layout="original", files=files, replacements=[replacement],
+                                                 rotations=[], projectionVersion=5))
+                    read.assert_not_called()
+                self.assertEqual(replay.get("warningPages", {}).get("pdf_formula_fallback"), None if recognize else [0])
+                with PDFDocument(str(output)) as pdf:
+                    self.assertEqual("".join(c["char"] for c in pdf.get_page_chars(0)), "Edited")
+                self.assertIsNone(ImageChops.difference(original, region(output.read_bytes())).getbbox())
 
     def test_original_and_crop(self):
         with TemporaryDirectory() as directory:
