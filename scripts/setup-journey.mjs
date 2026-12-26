@@ -6,9 +6,10 @@ const stages = ['install', 'open', 'window', 'page', 'tray', 'close', 'reopen', 
 const trayActions = new Map([
   ['available', true], ['install', false], ['missing', false], ['disabled', false], ['busy', false], ['unknown', null],
 ])
+const variants = ['core', 'web', 'desktop']
 const repairResults = ['applied', 'close-required', 'permission', 'generic', 'other', 'unknown']
 const diagnostics = ['webView2', 'trayMatchesActive', 'pairingFailed', 'desktopProcessSeen',
-  'repairRevisionChanged', 'repairSlotChanged', 'oldTrayResident', 'ownerPermissionsUnverified']
+  'repairRevisionChanged', 'repairSlotChanged', 'repairFilesReady', 'oldTrayResident', 'ownerPermissionsUnverified']
 const checks = {
   desktopSelected: 'desktop-not-selected',
   traySelected: 'tray-not-selected',
@@ -32,11 +33,12 @@ export function assessSetupJourney(raw) {
   const failureStage = stages.includes(raw?.failureStage) ? raw.failureStage : null
   const stage = raw?.stage === 'done' || stages.includes(raw?.stage) ? raw.stage : null
   const observations = {
-    activeVariant: ['core', 'web', 'desktop'].includes(raw?.activeVariant) ? raw.activeVariant : null,
+    activeVariant: variants.includes(raw?.activeVariant) ? raw.activeVariant : null,
     hostGeneration: isHostUuid(raw?.hostGeneration) ? raw.hostGeneration : null,
     trayActionBefore: trayActions.has(raw?.trayActionBefore) ? raw.trayActionBefore : null,
     trayAction: trayActions.has(raw?.trayAction) ? raw.trayAction : null,
     repairResult: repairResults.includes(raw?.repairResult) ? raw.repairResult : null,
+    repairVariant: variants.includes(raw?.repairVariant) ? raw.repairVariant : null,
     cliExit: Number.isInteger(raw?.cliExit) ? raw.cliExit : null,
     probeLine: Number.isSafeInteger(raw?.probeLine) && raw.probeLine > 0 ? raw.probeLine : null,
   }
@@ -46,7 +48,10 @@ export function assessSetupJourney(raw) {
     observations[key] = typeof value === 'boolean' ? value : null
     if (observations[key] === null && (key in checks || value != null)) complete = false
   }
-  if (raw?.trayAction != null && trayActions.get(raw.trayAction) !== observations.trayOpenAvailable) complete = false
+  if (observations.windowVisible && !observations.desktopProcessSeen) complete = false
+  if (observations.trayOpenAvailable && observations.trayMatchesActive === null) complete = false
+  if ((raw?.trayAction != null || observations.trayOpenAvailable) &&
+    trayActions.get(observations.trayAction) !== observations.trayOpenAvailable) complete = false
 
   // Preserve all observed failures. A menu offering installation or a window
   // timeout alone cannot establish why the workbench failed to open.
@@ -73,10 +78,13 @@ export function assessSetupJourney(raw) {
   // The 08dcf20 candidate's Apply / repair commits a fresh revision and
   // release directory even for an unchanged selection (src/install-slots.mjs).
   if (observations.maintenance) {
+    const { repairVariant, repairFilesReady } = observations
     if (!repairResult || repairResult === 'unknown') complete = false
     else if (repairResult !== 'applied') signals.push('repair-not-applied')
-    else if (!repairRevisionChanged || !repairSlotChanged ||
-      ((trayMatchesActive || observations.trayOpenAvailable) && oldTrayResident === null)) complete = false
+    else if (!repairRevisionChanged || !repairSlotChanged || !repairVariant ||
+      repairFilesReady === null || oldTrayResident === null) complete = false
+    if (repairVariant && repairVariant !== 'desktop') signals.push('repair-variant-mismatch')
+    if (repairFilesReady === false) signals.push('repair-files-missing')
   }
   if (!complete) signals.push('unconfirmed')
   return { passed: signals.length === 0, reason: signals[0] ?? null, signals, stage, failureStage, observations }

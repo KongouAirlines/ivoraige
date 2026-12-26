@@ -14,6 +14,7 @@ $report = [ordered]@{
     desktopProcessSeen = $null; trayActionBefore = $null
     cliExit = $null; ownerPermissionsUnverified = $null
     repairResult = $null; repairRevisionChanged = $null; repairSlotChanged = $null; oldTrayResident = $null
+    repairVariant = $null; repairFilesReady = $null
     openClicked = $null; setupClosed = $null; windowVisible = $null; pageReady = $null
     hostGeneration = $null; pairingFailed = $null; windowClosed = $null
     trayMatchesActive = $null; trayOpenAvailable = $null; trayAction = $null
@@ -108,14 +109,57 @@ function Get-WebViewRuntime {
     } catch { return $null }
 }
 
-function Read-Generation {
-    # Only the guest's single resident discovery record. Never inspect capability files.
-    $records = @(Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\ivoraige-host" -Filter 'host-*.json' -File -ErrorAction SilentlyContinue)
-    if ($records.Count -ne 1) { return }
-    $hostRecord = Get-Content -LiteralPath $records[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($hostRecord.lifetime -eq 'resident' -and $hostRecord.generation -as [guid]) {
-        $report.hostGeneration = ([guid]$hostRecord.generation).ToString()
+function Test-PayloadFiles([string[]]$paths) {
+    $ready = $true
+    foreach ($path in $paths) {
+        try {
+            $file = Get-Item -LiteralPath $path -ErrorAction Stop
+            if ($file.PSIsContainer -or $file.Length -le 0) { return $false }
+        } catch [System.Management.Automation.ItemNotFoundException] { return $false }
+        catch { $ready = $null }
     }
+    return $ready
+}
+
+function Get-ActiveRelease($active) {
+    if ($active.id -isnot [string] -or $active.id -cnotmatch '^release-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') { return }
+    $slot = Join-Path $program $active.id
+    $web = "$slot\app\dist\web"
+    $desktop = "$slot\app\dist\native\ivoraige-desktop.exe"
+    $variant = if ($active.variant -is [string] -and $active.variant -cin 'desktop', 'web', 'core') { $active.variant }
+    [pscustomobject]@{
+        id = $active.id; variant = $variant; slot = $slot; desktop = $desktop
+        desktopExe = Test-PayloadFiles $desktop
+        trayExe = Test-PayloadFiles "$slot\ivoraige-tray.exe"
+        webFiles = Test-PayloadFiles @("$web\app.js", "$web\app.css", "$web\index.html")
+    }
+}
+
+function Test-OldTray($oldPath) {
+    # A new process can still run the previous release. Check every path, even after a match.
+    try {
+        $found = $false
+        foreach ($instance in Get-Process -Name 'ivoraige-tray*' -ErrorAction Stop) {
+            if (!$instance.ProcessName) { return $null }
+            if ($instance.ProcessName -ne 'ivoraige-tray') { continue }
+            $path = $instance.Path
+            if ([string]::IsNullOrWhiteSpace($path)) { return $null }
+            if ($path -eq $oldPath) { $found = $true }
+        }
+        return $found
+    } catch { return $null }
+}
+
+function Read-Generation {
+    # The guest's single resident discovery record can disappear during startup or shutdown.
+    try {
+        $records = @(Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\ivoraige-host" -Filter 'host-*.json' -File)
+        if ($records.Count -ne 1) { return }
+        $hostRecord = Get-Content -LiteralPath $records[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($hostRecord.lifetime -eq 'resident' -and $hostRecord.generation -as [guid]) {
+            $report.hostGeneration = ([guid]$hostRecord.generation).ToString()
+        }
+    } catch { return }
 }
 
 try {
@@ -142,19 +186,14 @@ try {
     $report.installed = Test-Path -LiteralPath $receipt -PathType Leaf
     if (!$report.installed) { throw 'Missing installation' }
     $initial = Get-Content -LiteralPath $receipt -Raw -Encoding UTF8 | ConvertFrom-Json
-    $active = $initial.active
-    if ($active.variant -in 'desktop', 'web', 'core') { $report.activeVariant = $active.variant }
-    if ($active.id -notmatch '^release-[a-f0-9-]{36}$') { throw 'Missing active release' }
-    $slot = Join-Path $program $active.id
-    $desktop = "$slot\app\dist\native\ivoraige-desktop.exe"
-    $report.desktopExe = [IO.File]::Exists($desktop)
-    $report.trayExe = [IO.File]::Exists("$slot\ivoraige-tray.exe")
-    $report.webFiles = $true
-    foreach ($asset in 'app.js', 'app.css', 'index.html') {
-        if ((Get-Item -LiteralPath "$slot\app\dist\web\$asset" -ErrorAction SilentlyContinue).Length -le 0) {
-            $report.webFiles = $false
-        }
-    }
+    $active = Get-ActiveRelease $initial.active
+    if (!$active) { throw 'Missing active release' }
+    $slot = $active.slot
+    $desktop = $active.desktop
+    $report.activeVariant = $active.variant
+    $report.desktopExe = $active.desktopExe
+    $report.trayExe = $active.trayExe
+    $report.webFiles = $active.webFiles
     $report.webView2 = Get-WebViewRuntime
 
     Save-Stage 'open'
@@ -178,6 +217,7 @@ try {
     if ($app) {
         Save-Stage 'page'
         $report.pageReady = Test-Page $app
+        if ($report.pageReady) { Read-Generation }
     }
 
     Save-Stage 'tray'
@@ -234,11 +274,17 @@ try {
         if (($initial.revision -as [guid]) -and ($updated.revision -as [guid])) {
             $report.repairRevisionChanged = $updated.revision -ne $initial.revision
         }
-        if ($updated.active.id -match '^release-[a-f0-9-]{36}$') {
-            $report.repairSlotChanged = $updated.active.id -ne $active.id
+        $repaired = Get-ActiveRelease $updated.active
+        if ($repaired) {
+            $report.repairSlotChanged = $repaired.id -ne $active.id
+            $report.repairVariant = $repaired.variant
+            $files = @($repaired.desktopExe, $repaired.trayExe, $repaired.webFiles)
+            if ($false -in $files) { $report.repairFilesReady = $false }
+            elseif ($null -notin $files) { $report.repairFilesReady = $true }
         }
-        if ($report.repairSlotChanged -and $report.trayMatchesActive) {
-            $report.oldTrayResident = !$tray.WaitForExit(5000)
+        if ($report.repairSlotChanged) {
+            Start-Sleep -Seconds 5
+            $report.oldTrayResident = Test-OldTray "$slot\ivoraige-tray.exe"
         }
     }
     if ($report.repairResult -ne 'unknown') { [void]$again.CloseMainWindow() }

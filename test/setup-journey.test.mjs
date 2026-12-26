@@ -11,10 +11,12 @@ const desktop = {
   stage: 'done', failureStage: null,
   desktopSelected: true, traySelected: true, installed: true, activeVariant: 'desktop',
   desktopExe: true, webFiles: true, trayExe: true, openClicked: true, setupClosed: true,
-  windowVisible: true, pageReady: true, trayOpenAvailable: true, windowClosed: true,
+  desktopProcessSeen: true, windowVisible: true, pageReady: true, windowClosed: true,
+  trayAction: 'available', trayOpenAvailable: true,
   reopenedVisible: true, reopenedReady: true, maintenance: true,
   webView2: null, trayMatchesActive: true, pairingFailed: null, hostGeneration: null,
   repairResult: 'applied', repairRevisionChanged: true, repairSlotChanged: true, oldTrayResident: false,
+  repairVariant: 'desktop', repairFilesReady: true,
 }
 
 test('offline setup requires a visible and usable desktop twice, including the tray route', () => {
@@ -35,6 +37,19 @@ test('offline setup requires a visible and usable desktop twice, including the t
       assert.equal(failed.reason, value === false ? signal : 'unconfirmed', key)
     }
   }
+})
+
+test('window and tray claims require a matching desktop process, active tray and actual menu action', () => {
+  for (const key of ['desktopProcessSeen', 'trayMatchesActive', 'trayAction']) {
+    const input = { ...desktop }
+    delete input[key]
+    assert.equal(assessSetupJourney(input).reason, 'unconfirmed', key)
+    assert.equal(assessSetupJourney({ ...desktop, [key]: null }).reason, 'unconfirmed', key)
+  }
+  assert.equal(assessSetupJourney({ ...desktop, desktopProcessSeen: false }).reason, 'unconfirmed')
+  assert.equal(assessSetupJourney({ ...desktop, trayMatchesActive: false }).reason, 'stale-tray-instance')
+  assert.deepEqual(assessSetupJourney({ ...desktop, trayOpenAvailable: false }).signals,
+    ['tray-open-unavailable', 'unconfirmed'])
 })
 
 test('injected selection, component and launch failures remain distinguishable', () => {
@@ -66,7 +81,7 @@ test('only a matching CLI error and exit status identify the owner-permission fa
 test('a specific diagnosis needs direct evidence in addition to the symptom', () => {
   for (const [symptom, symptomCode, evidence, diagnosis] of [
     [{ windowVisible: false }, 'window-not-visible', { webView2: false }, 'webview2-missing'],
-    [{ trayOpenAvailable: false }, 'tray-open-unavailable', { trayMatchesActive: false }, 'stale-tray-instance'],
+    [{ trayAction: 'missing', trayOpenAvailable: false }, 'tray-open-unavailable', { trayMatchesActive: false }, 'stale-tray-instance'],
     [{ pageReady: false }, 'page-not-ready', { pairingFailed: true }, 'pairing-failed'],
   ]) {
     const input = { ...desktop, ...symptom }
@@ -91,7 +106,7 @@ test('the tray install prompt is distinct from an inaccessible action and a stal
 
 test('a menu refresh can clear a busy state but cannot hide a previous install prompt', () => {
   for (const trayActionBefore of ['busy', 'disabled', 'install']) {
-    const result = assessSetupJourney({ ...desktop, trayActionBefore, trayAction: 'available', desktopProcessSeen: null })
+    const result = assessSetupJourney({ ...desktop, trayActionBefore })
     assert.equal(result.observations.trayActionBefore, trayActionBefore)
     assert.deepEqual(result.signals, trayActionBefore === 'install' ? ['tray-offers-install'] : [])
   }
@@ -113,16 +128,36 @@ test('the maintenance button alone does not establish a successful repair of the
   ]) {
     assert.equal(assessSetupJourney({ ...desktop, ...fault }).reason, 'unconfirmed')
   }
+  const absent = assessSetupJourney({ ...desktop, trayMatchesActive: null, trayAction: null,
+    trayOpenAvailable: false, oldTrayResident: null })
+  assert.deepEqual(absent.signals, ['tray-open-unavailable', 'unconfirmed'])
+})
+
+test('repair retains the desktop files and leaves no tray running from the previous release', () => {
+  for (const repairVariant of ['web', 'core']) {
+    assert.equal(assessSetupJourney({ ...desktop, repairVariant }).reason, 'repair-variant-mismatch')
+  }
+  for (const fault of [
+    { repairVariant: null }, { repairVariant: 'other' }, { repairFilesReady: null }, { repairFilesReady: 'true' },
+  ]) {
+    assert.equal(assessSetupJourney({ ...desktop, ...fault }).reason, 'unconfirmed')
+  }
+  const missing = assessSetupJourney({ ...desktop, repairFilesReady: false })
+  assert.deepEqual(missing.signals, ['repair-files-missing'])
+  const unreadable = assessSetupJourney({ ...desktop, repairFilesReady: null })
+  assert.equal(unreadable.observations.repairFilesReady, null)
+  assert.deepEqual(unreadable.signals, ['unconfirmed'])
+  // The guest scans the previous release path, even if the original PID has exited.
   const stale = assessSetupJourney({ ...desktop, oldTrayResident: true })
   assert.deepEqual(stale.signals, ['stale-tray-instance'])
-  const absent = assessSetupJourney({ ...desktop, trayMatchesActive: null, trayOpenAvailable: false, oldTrayResident: null })
-  assert.deepEqual(absent.signals, ['tray-open-unavailable'])
+  const pending = assessSetupJourney({ ...desktop, oldTrayResident: null, repairFilesReady: false })
+  assert.deepEqual(pending.signals, ['repair-files-missing', 'unconfirmed'])
 })
 
 test('the same run can expose several symptoms without identifying a cause', () => {
   const result = assessSetupJourney({
     ...desktop, setupClosed: false, windowVisible: false, pageReady: null,
-    trayOpenAvailable: false, windowClosed: null, reopenedVisible: null, reopenedReady: null,
+    trayAction: null, trayOpenAvailable: false, windowClosed: null, reopenedVisible: null, reopenedReady: null,
     trayMatchesActive: null, maintenance: false, repairResult: null, repairRevisionChanged: null,
     repairSlotChanged: null, oldTrayResident: null,
   })
@@ -152,6 +187,7 @@ test('guest paths, pairing URLs and arbitrary messages never enter the diagnosti
     hostGeneration: sensitive, webFiles: [sensitive], webView2: { detail: sensitive },
     probeLine: sensitive, trayAction: sensitive, trayActionBefore: sensitive, desktopProcessSeen: sensitive,
     repairResult: sensitive, repairRevisionChanged: sensitive, repairSlotChanged: sensitive, oldTrayResident: sensitive,
+    repairVariant: sensitive, repairFilesReady: sensitive,
   })
   assert.equal(result.passed, false)
   assert.equal(JSON.stringify(result).includes('test-token'), false)
