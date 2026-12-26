@@ -7,6 +7,10 @@
 
 int wmain(int argc, wchar_t** argv) {
   using namespace ivoraige::tray;
+  if (argc == 2 && std::wstring_view(argv[1]) == L"--tray-state") {
+    std::cout << winrt::to_string(ivoraige::observer::environment(L"IVORAIGE_TEST_CURRENT")) << std::endl;
+    return 0;
+  }
   if (argc != 6) return 2;
   Tray tray;
   tray.node = argv[1];
@@ -17,6 +21,17 @@ int wmain(int argc, wchar_t** argv) {
     tray.acknowledge = true;
     registered(tray);
     return tray.acknowledge ? 4 : 0;
+  }
+  if (action == L"before-watch") {
+    tray.launcher = argv[0];
+    std::string snapshot;
+    std::getline(std::cin, snapshot);
+    if (!applyReceipt(tray, std::wstring(snapshot.begin(), snapshot.end())) || !basicOnly(tray)) return 4;
+    tray.basicProcess = std::make_shared<Handle>();
+    ReceiptWatch watch;
+    if (!watch.start(tray) || !tray.receiptChanged || tray.revision != expected ||
+        tray.basicProcess || basicOnly(tray) || !hasDesktop(tray)) return 5;
+    return 0;
   }
   if (action == L"receipt") {
     tray.launcher = argv[1];

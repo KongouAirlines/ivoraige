@@ -143,14 +143,19 @@ pub fn run(entry: Entry) -> i32 {
     }
 
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let code = start(entry, &args).unwrap_or_else(|reason| {
-        eprintln!("Could not start ivoraige. {reason}. Check or repair the installation.");
-        1
-    });
+    let result = start(entry, &args);
     // An unreadable receipt or missing runtime can fail before Node starts.
     #[cfg(windows)]
     if entry == Entry::Gui {
-        super::tray::report(&args, code);
+        super::tray::report(&args, result);
     }
-    code
+    result.unwrap_or_else(|reason| {
+        #[cfg(windows)]
+        if reason == super::tray::BASIC_FAILED {
+            eprintln!("{reason}");
+            return 1;
+        }
+        eprintln!("Could not start ivoraige. {reason}. Check or repair the installation.");
+        1
+    })
 }

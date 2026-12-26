@@ -30,6 +30,10 @@ constexpr UINT preferencesMessage = WM_APP + 7;
 constexpr UINT updateDone = WM_APP + 8;
 constexpr UINT requestIntro = WM_APP + 9;
 constexpr UINT installedLaunch = WM_APP + 10;
+constexpr UINT installedSettings = WM_APP + 11;
+constexpr UINT settingsStatus = WM_APP + 12;
+constexpr UINT_PTR settingsTimer = 4;
+constexpr DWORD settingsTimeout = 6000;
 constexpr UINT_PTR updateTimer = 100;
 enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, mcpOff, web, webSettings,
                    exitAll = 11, preferWeb, trayOnly, autoHost, login, hide, minimize, desktopOnly,
@@ -72,6 +76,7 @@ struct Tray {
   bool scheduled = false, activating = false;
   bool introPending = false;
   std::shared_ptr<Handle> basicProcess;
+  ULONGLONG settingsDeadline = 0;
   bool download = false, next = false, reminders = true, notifications = false;
   std::wstring version, updateText, notified;
   std::string phase;
@@ -183,15 +188,17 @@ std::string callBridge(const Tray& config, const wchar_t* action) {
   return response.size() < 128 ? response : std::string{};
 }
 
-// The native launcher gives us a private pipe only for a direct icon launch.
-// Close it immediately after registration, before starting any other process.
-void registered(Tray& tray) {
+// A direct --settings launch needs its own visible window as well as an
+// icon. Close the private reply pipe on failure even if the tray stays alive.
+void registered(Tray& tray, bool success = true) {
   if (!tray.acknowledge) return;
   tray.acknowledge = false;
   const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
-  DWORD written{};
-  constexpr char ready[] = "tray-ready\n";
-  WriteFile(output, ready, sizeof(ready) - 1, &written, nullptr);
+  if (success) {
+    DWORD written{};
+    constexpr char ready[] = "tray-ready\n";
+    WriteFile(output, ready, sizeof(ready) - 1, &written, nullptr);
+  }
   SetStdHandle(STD_OUTPUT_HANDLE, nullptr);
   CloseHandle(output);
 }
@@ -229,7 +236,7 @@ void installIcon(HWND window, Tray& tray) {
   const bool added = registration.hIcon && Shell_NotifyIconW(NIM_ADD, &registration);
   tray.icon = icon.hIcon && (Shell_NotifyIconW(NIM_MODIFY, &icon) || added);
   if (tray.icon) {
-    registered(tray);
+    if (!tray.settingsDeadline) registered(tray);
     icon.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &icon);
     tray.retries = 0;
@@ -296,6 +303,9 @@ bool applyReceipt(Tray& tray, const std::wstring& text) try {
   const auto app = version / L"app";
   const auto bridge = app / L"tray" / L"bridge.mjs";
   if (tray.installId.empty() && _wcsicmp(bridge.c_str(), tray.bridge.c_str())) return false;
+  // Relinquish the old handle without closing the user's draft. The old
+  // window rechecks its own revision before every write.
+  if (tray.revision != revision) tray.basicProcess.reset();
   tray.installId = id;
   tray.revision = revision;
   tray.selectedVariant = true;
@@ -863,13 +873,32 @@ void quitTray(HWND window, Tray& tray) {
   } else if (!tray.busy) DestroyWindow(window);
 }
 
-BOOL CALLBACK restoreBasic(HWND window, LPARAM target) {
+struct BasicWindow { DWORD pid; HWND handle = nullptr; };
+BOOL CALLBACK findBasic(HWND window, LPARAM target) {
+  auto& search = *reinterpret_cast<BasicWindow*>(target);
   DWORD pid = 0;
   GetWindowThreadProcessId(window, &pid);
-  if (static_cast<LPARAM>(pid) != target || !IsWindowVisible(window) || GetWindow(window, GW_OWNER)) return TRUE;
-  if (IsIconic(window)) ShowWindowAsync(window, SW_RESTORE);
-  SetForegroundWindow(window);
+  if (pid != search.pid || !IsWindowVisible(window) || GetWindow(window, GW_OWNER)) return TRUE;
+  search.handle = window;
   return FALSE;
+}
+
+enum BasicReply : LRESULT { basicFailed = 0, basicPending, basicReady };
+
+// Never block the resident message loop. The settings process queries this
+// same tray for startup preferences before it can display its first window.
+BasicReply basicWindow(const Tray& tray) {
+  if (!tray.basicProcess || WaitForSingleObject(tray.basicProcess->value, 0) != WAIT_TIMEOUT)
+    return basicFailed;
+  BasicWindow found{GetProcessId(tray.basicProcess->value)};
+  EnumWindows(findBasic, reinterpret_cast<LPARAM>(&found));
+  if (!found.handle || IsHungAppWindow(found.handle)) return basicPending;
+  if (IsIconic(found.handle)) {
+    ShowWindowAsync(found.handle, SW_RESTORE);
+    return basicPending;
+  }
+  SetForegroundWindow(found.handle);
+  return basicReady;
 }
 
 // Only a user opening a managed installation can offer the introduction.
@@ -878,7 +907,7 @@ bool openBasic(HWND window, Tray& tray, bool first) {
   if (tray.launcher.empty() || !basicOnly(tray) || tray.closePending || tray.activating) return false;
   if (first && (tray.iconOnly || readPreference(tray, L"BasicPromptShown"))) return false;
   if (tray.basicProcess && WaitForSingleObject(tray.basicProcess->value, 0) == WAIT_TIMEOUT) {
-    if (!first) EnumWindows(restoreBasic, static_cast<LPARAM>(GetProcessId(tray.basicProcess->value)));
+    if (!first) basicWindow(tray);
     return true;
   }
   STARTUPINFOW startup{};
@@ -904,6 +933,26 @@ void offerBasic(HWND window, Tray& tray) {
   openBasic(window, tray, true);
 }
 
+bool refreshReceipt(Tray& tray) {
+  const auto state = query(tray.launcher, quote(tray.launcher) + L" --tray-state", 2500);
+  return !state.empty() && applyReceipt(tray, std::wstring(state.begin(), state.end()));
+}
+
+struct ReceiptWatch {
+  HANDLE value = INVALID_HANDLE_VALUE;
+  ~ReceiptWatch() { if (value != INVALID_HANDLE_VALUE) FindCloseChangeNotification(value); }
+
+  bool start(Tray& tray) {
+    const auto folder = std::filesystem::path(tray.launcher).parent_path() / L"maintenance";
+    value = FindFirstChangeNotificationW(folder.c_str(), FALSE,
+        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+    if (value != INVALID_HANDLE_VALUE) tray.receiptChanged = value;
+    // A commit between the launcher's snapshot and arming this watch would
+    // otherwise be invisible until a second commit. Reconcile once at startup.
+    return refreshReceipt(tray);
+  }
+};
+
 // Watch the containing directory, not a handle to the old receipt. Atomic
 // replacement must be visible even when a menu was open throughout the change.
 bool synchronize(HWND window, Tray& tray, bool changed = false) {
@@ -913,8 +962,7 @@ bool synchronize(HWND window, Tray& tray, bool changed = false) {
     if (!FindNextChangeNotification(tray.receiptChanged)) tray.receiptChanged = nullptr;
   }
   if (!changed && tray.receiptChanged) return true;
-  const auto state = query(tray.launcher, quote(tray.launcher) + L" --tray-state", 2500);
-  if (state.empty() || !applyReceipt(tray, std::wstring(state.begin(), state.end()))) {
+  if (!refreshReceipt(tray)) {
     // Removed, replaced by another installation, or no valid record. Do not
     // fall back to a previous version or retain its hide-to-tray flags.
     tray.closePending = true;
@@ -925,7 +973,7 @@ bool synchronize(HWND window, Tray& tray, bool changed = false) {
   }
   tray.quitDesktopOnly = hasDesktop(tray) && readPreference(tray, L"DesktopOnly");
   tray.queuedOpen = refresh;
-  tray.introPending = false;
+  if (!basicOnly(tray)) tray.introPending = false;
   tray.feedback.clear();
   updateIcon(window, tray);
   return true;
@@ -1074,20 +1122,25 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     return synchronize(window, *tray) ? preferences(*tray, wp, lp) : 0;
   }
   switch (message) {
-    case installedLaunch:
-      if (tray->installId.empty() ||
-          !synchronize(window, *tray, wp != std::hash<std::wstring>{}(tray->revision)) ||
-          wp != std::hash<std::wstring>{}(tray->revision)) return 0;
-      if (lp) {
-        if (static_cast<size_t>(lp) != std::hash<std::wstring>{}(tray->installId)) return 0;
-        if (!openBasic(window, *tray, false)) return 0;
-      }
-      return tray->icon ? 1 : 0;
     case requestIntro:
-      if (!tray->installId.empty()) return 0;
-      tray->introPending = true;
-      offerBasic(window, *tray);
-      return 0;
+      if (tray->installId.empty()) {
+        tray->introPending = true;
+        offerBasic(window, *tray);
+        return 0;
+      }
+      [[fallthrough]];
+    case installedLaunch:
+    case installedSettings:
+    case settingsStatus:
+      if (tray->installId.empty() || static_cast<size_t>(lp) != std::hash<std::wstring>{}(tray->installId) ||
+          !synchronize(window, *tray, wp != std::hash<std::wstring>{}(tray->revision)) ||
+          wp != std::hash<std::wstring>{}(tray->revision) || !tray->icon) return 0;
+      if (message == requestIntro) {
+        tray->introPending = true;
+        offerBasic(window, *tray);
+      }
+      if (message == installedSettings && !openBasic(window, *tray, false)) return basicFailed;
+      return message == installedSettings || message == settingsStatus ? basicWindow(*tray) : 1;
     case WM_DPICHANGED: case WM_SETTINGCHANGE: case WM_THEMECHANGED: case WM_DISPLAYCHANGE:
       SetTimer(window, iconLayout, 200, nullptr);
       return 0;
@@ -1128,6 +1181,14 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
       }
 
+      if (wp == settingsTimer) {
+        const auto status = basicWindow(*tray);
+        if (status == basicPending && GetTickCount64() < tray->settingsDeadline) return 0;
+        KillTimer(window, settingsTimer);
+        tray->settingsDeadline = 0;
+        if (status != basicReady || tray->icon) registered(*tray, status == basicReady);
+        return 0;
+      }
       if (wp == iconRetry) { installIcon(window, *tray); offerBasic(window, *tray); return 0; }
       if (wp == refreshHint && tray->dirty) {
         if (!tray->busy && !tray->inMenu) begin(window, *tray, refresh);
@@ -1159,6 +1220,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
       tray->closePending = true;
       signalWindow(*tray, L"reveal");
       KillTimer(window, updateTimer);
+      KillTimer(window, settingsTimer);
       KillTimer(window, iconRetry);
       KillTimer(window, iconLayout);
       KillTimer(window, refreshHint);
@@ -1300,17 +1362,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
       // Scalar hints only. An older tray reads from its own installation.
       DWORD_PTR ready = 0;
       const auto content = std::hash<std::wstring>{}(tray.revision);
-      const auto settingsId = basic ? std::hash<std::wstring>{}(tray.installId) : 0;
-      for (unsigned i = 0; i < 60; ++i) {
-        const auto existing = FindWindowW(L"ivoraige.Tray", (L"ivoraige-" + key).c_str());
-        if (existing && SendMessageTimeoutW(existing, installedLaunch, content, settingsId,
-            SMTO_ABORTIFHUNG | SMTO_BLOCK, 3500, &ready)) break;
-        if (existing) break;
-        Sleep(25);
+      const auto installation = std::hash<std::wstring>{}(tray.installId);
+      const auto message = basic ? installedSettings : tray.introPending ? requestIntro : installedLaunch;
+      HWND existing = nullptr;
+      for (unsigned i = 0; i < 60 && !existing; ++i) {
+        existing = FindWindowW(L"ivoraige.Tray", (L"ivoraige-" + key).c_str());
+        if (!existing) Sleep(25);
       }
-      if (!ready) return 1;
+      if (!existing || !SendMessageTimeoutW(existing, message, content, installation,
+          SMTO_ABORTIFHUNG | SMTO_BLOCK, 3500, &ready) || !ready) return 1;
+      if (basic) {
+        const auto deadline = GetTickCount64() + settingsTimeout;
+        while (ready == basicPending && GetTickCount64() < deadline) {
+          Sleep(50);
+          if (!SendMessageTimeoutW(existing, settingsStatus, content, installation,
+              SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, &ready)) return 1;
+        }
+        if (ready != basicReady) return 1;
+      }
       registered(tray);
-      // The existing process owns the first-use prompt. Never request it twice.
+      // Only the resident decides whether a manual launch needs an introduction.
       tray.introPending = false;
     }
     if (initial != refresh) callBridge(tray, initial == web ? L"web" : L"workbench");
@@ -1328,14 +1399,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const auto changedName = L"Local\\ivoraige-tray-changed-" + key;
   Handle changed(CreateEventW(nullptr, FALSE, FALSE, changedName.c_str()));
   tray.changed = changed.value;
-  struct ReceiptWatch {
-    HANDLE value = INVALID_HANDLE_VALUE;
-    ~ReceiptWatch() { if (value != INVALID_HANDLE_VALUE) FindCloseChangeNotification(value); }
-  } watch;
+  ReceiptWatch watch;
   if (!tray.installId.empty()) {
-    watch.value = FindFirstChangeNotificationW((std::filesystem::path(root) / L"maintenance").c_str(),
-        FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
-    if (watch.value != INVALID_HANDLE_VALUE) tray.receiptChanged = watch.value;
+    if (!watch.start(tray) || (basic && !basicOnly(tray))) return 1;
+    tray.introPending = mode == L"manual" && basicOnly(tray) && !tray.iconOnly &&
+                        intent.empty() && host == L"default";
+    tray.quitDesktopOnly = hasDesktop(tray) && readPreference(tray, L"DesktopOnly");
   }
   notification::GraphicsRuntime graphics;
   if (!graphics.token) return 1;
@@ -1352,11 +1421,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const auto window = CreateWindowExW(WS_EX_TOOLWINDOW, className, (L"ivoraige-" + key).c_str(), WS_POPUP,
                                      0, 0, 0, 0, nullptr, nullptr, instance, &tray);
   if (!window) return 1;
-  // An explicit settings request also needs an accepted window launch. A
-  // missing settings program must not receive the icon-only acknowledgment.
-  if (basic && !openBasic(window, tray, false)) {
-    DestroyWindow(window);
-    return 1;
+  if (basic) {
+    if (!openBasic(window, tray, false) || !SetTimer(window, settingsTimer, 50, nullptr)) {
+      DestroyWindow(window);
+      return 1;
+    }
+    tray.settingsDeadline = GetTickCount64() + settingsTimeout;
   }
   installIcon(window, tray);
   if (IsWindow(window) && !tray.smoke) {

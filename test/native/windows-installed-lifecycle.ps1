@@ -48,6 +48,82 @@ function Owned-Processes($names) {
     }
 }
 
+function Get-BasicWindow([int]$except = 0) {
+    Wait-For 8 {
+        Owned-Processes 'ivoraige-settings' | Where-Object {
+            $_.Path -eq $basicExe -and $_.Id -ne $except -and [SetupJourney]::Visible($_.MainWindowHandle)
+        }
+    }
+}
+
+function Get-HostOption($view) {
+    $item = Find-Control $view ([System.Windows.Automation.ControlType]::CheckBox) '^(启动托盘时同时启动后台|Start the host with the tray)$'
+    if ($item) { $item.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern) }
+}
+
+function Test-SettingsFailures {
+    # A real x64 process that never presents a window. Verify the launcher
+    # ran it with the public settings request before trusting either failure.
+    $folder = Split-Path $basicExe
+    $started = Join-Path $folder 'probe.started'
+    $stall = Join-Path $folder 'probe.wait'
+    $backup = Join-Path $folder 'unavailable.exe'
+    Rename-Item -LiteralPath $basicExe -NewName 'unavailable.exe'
+    try {
+        Record-Stage 'settings-missing'
+        $null = Open-Entry '--settings' 1
+        Record-Stage 'settings-early-exit'
+        $compiler = [Microsoft.CSharp.CSharpCodeProvider]::new()
+        $options = [System.CodeDom.Compiler.CompilerParameters]::new()
+        $options.GenerateExecutable = $true
+        $options.CompilerOptions = '/platform:x64'
+        $options.OutputAssembly = $basicExe
+        $null = $options.ReferencedAssemblies.Add('System.dll')
+        $source = @"
+using System;
+using System.IO;
+class InvisibleSettings {
+    static int Main(string[] args) {
+        if (!Environment.Is64BitProcess || args.Length != 1 || args[0] != "--basic-settings") return 2;
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        File.WriteAllText(Path.Combine(dir, "probe.started"), System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+        if (File.Exists(Path.Combine(dir, "probe.wait"))) System.Threading.Thread.Sleep(13000);
+        return 0;
+    }
+}
+"@
+        try { $build = $compiler.CompileAssemblyFromSource($options, [string[]]@($source)) }
+        finally { $compiler.Dispose() }
+        if ($build.Errors.HasErrors) { throw 'Cannot create the headless settings fixture' }
+        $report.earlyExitMs = Open-Entry '--settings' 1
+        if (!(Test-Path -LiteralPath $started) -or (Owned-Processes 'ivoraige-settings')) {
+            throw 'Settings did not run and exit'
+        }
+        Remove-Item -LiteralPath $started
+        Record-Stage 'settings-no-window'
+        [IO.File]::WriteAllText($stall, 'wait')
+        $report.noWindowMs = Open-Entry '--settings' 1
+        if (!(Test-Path -LiteralPath $started) -or $report.noWindowMs -lt 5000 -or $report.noWindowMs -ge 10000) {
+            throw 'Expected the tray window timeout before the launcher timeout'
+        }
+    } finally {
+        try {
+            if (Test-Path -LiteralPath $started) {
+                $fixtureId = [int][IO.File]::ReadAllText($started)
+                foreach ($child in (Owned-Processes 'ivoraige-settings')) {
+                    if ($child.Id -eq $fixtureId -and $child.Path -eq $basicExe -and !$child.WaitForExit(100)) {
+                        $child.Kill()
+                        if (!$child.WaitForExit(3000)) { throw 'Headless fixture remained' }
+                    }
+                }
+            }
+        } finally {
+            Remove-Item -LiteralPath $started, $stall, $basicExe -ErrorAction SilentlyContinue
+            Rename-Item -LiteralPath $backup -NewName 'ivoraige-settings.exe'
+        }
+    }
+}
+
 try {
     Record-Stage 'copy'
     robocopy.exe $Fixture $install /E /R:1 /W:1 /NFL /NP /NDL /NJH /NJS | Out-Null
@@ -70,20 +146,54 @@ try {
     $tray.Refresh()
     $report.iconPrivateBytes = $tray.PrivateMemorySize64
 
-    Record-Stage 'settings'
+    Record-Stage 'first-settings'
     $basicExe = Join-Path $appDir 'dist\tray\ivoraige-settings.exe'
-    Rename-Item -LiteralPath $basicExe -NewName 'unavailable.exe'
-    try { $null = Open-Entry '--settings' 1 }
-    finally { Rename-Item -LiteralPath (Join-Path (Split-Path $basicExe) 'unavailable.exe') -NewName 'ivoraige-settings.exe' }
+    $text = [System.Windows.Automation.ControlType]::Text
+    $report.firstBasicMs = Open-Entry ''
+    $first = Get-BasicWindow
+    if (!$first -or $tray.HasExited -or @(Owned-Processes 'ivoraige-settings').Count -ne 1 -or
+        !(Wait-For 6 { Find-Control $first $text '^(你好。欢迎使用 ivoraige|Hello\. Welcome to ivoraige\.)$' })) {
+        throw 'First manual open did not show the introduction on the existing tray'
+    }
+    if (!$first.CloseMainWindow() -or !$first.WaitForExit(8000)) { throw 'Introduction did not close' }
+    $null = Open-Entry ''
+    if ((Wait-For 2 { Owned-Processes 'ivoraige-settings' }) -or $tray.HasExited) { throw 'Introduction repeated' }
+    $report.firstBasicOnce = $true
+
+    Test-SettingsFailures
+    Record-Stage 'settings'
     $report.basicMs = Open-Entry '--settings'
-    $basic = Wait-For 8 { Owned-Processes 'ivoraige-settings' | Where-Object { [SetupJourney]::Visible($_.MainWindowHandle) } }
+    $basic = Get-BasicWindow
     if (!$basic) { throw 'Settings not visible' }
     $null = Open-Entry '--settings'
     if (@(Owned-Processes 'ivoraige-settings').Count -ne 1 -or $basic.HasExited) { throw 'Settings not reused' }
     if ((Owned-Processes @('node','ivoraige-desktop')) -or (Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue)) {
         throw 'Basic settings require the installed native program only'
     }
-    if (!$basic.CloseMainWindow() -or !$basic.WaitForExit(8000)) { throw 'Settings did not close' }
+
+    Record-Stage 'settings-revision'
+    $option = Wait-For 6 { Get-HostOption $basic }
+    if (!$option -or $option.Current.ToggleState -ne 'Off') { throw 'Unexpected host startup preference' }
+    $option.Toggle()
+    if (!(Wait-For 6 { (Get-HostOption $basic).Current.ToggleState -eq 'On' })) { throw 'Cannot edit startup option' }
+    # The same executable and data directory now have a new revision.
+    Commit-Entries $false $true
+    $save = Find-Control $basic ([System.Windows.Automation.ControlType]::Button) '^(保存启动选项|Save startup options)$'
+    if (!$save) { throw 'Missing startup options action' }
+    Invoke-Control $save
+    if (!(Wait-For 8 { Find-Control $basic $text '^(安装已变更或暂不可用|Installation changed or unavailable)' })) {
+        throw 'Old settings did not reject the stale save'
+    }
+    $null = Open-Entry '--settings'
+    $fresh = Get-BasicWindow $basic.Id
+    if (!$fresh -or $tray.HasExited -or @(Owned-Processes 'ivoraige-settings').Count -ne 2 -or
+        !(Wait-For 6 { (Get-HostOption $fresh).Current.ToggleState -eq 'Off' }) -or
+        (Get-HostOption $basic).Current.ToggleState -ne 'On') {
+        throw 'Revision switch reused old settings, applied stale options or lost the draft'
+    }
+    $report.basicDraftRetained = $true
+    if (!$basic.CloseMainWindow() -or !$basic.WaitForExit(8000)) { throw 'Old settings did not close' }
+    if (!$fresh.CloseMainWindow() -or !$fresh.WaitForExit(8000)) { throw 'New settings did not close' }
 
     Record-Stage 'damaged'
     Rename-Item -LiteralPath $desktop -NewName 'held.exe'

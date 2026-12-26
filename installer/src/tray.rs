@@ -165,7 +165,14 @@ fn workbench(entries: &Entries, request: &Request, view: u32) -> Option<&'static
     entries.web.then_some("web")
 }
 
-fn launch_icon(mut command: Command) -> Result<i32> {
+pub(super) const BASIC_FAILED: &str = "未能确认基础设置窗口已打开。请重试，或运行安装程序修复。";
+
+fn ack_timeout(basic: bool) -> Duration {
+    // A basic request waits for a visible settings window, not just the icon.
+    Duration::from_secs(if basic { 10 } else { 5 })
+}
+
+fn launch_icon(mut command: Command, basic: bool) -> Result<i32> {
     let mut child = command
         .creation_flags(launch::NO_WINDOW)
         .env("IVORAIGE_TRAY_ACK", "1")
@@ -174,17 +181,21 @@ fn launch_icon(mut command: Command) -> Result<i32> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Cannot start the installed tray")?;
-    let mut pipe = child
+    let pipe = child
         .stdout
         .take()
         .ok_or("Missing tray acknowledgment pipe")?;
+    wait_for_ack(pipe, ack_timeout(basic))
+}
+
+fn wait_for_ack(mut pipe: impl Read + Send + 'static, timeout: Duration) -> Result<i32> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         const READY: &[u8] = b"tray-ready\n";
         let mut reply = [0; READY.len()];
         let _ = tx.send(pipe.read_exact(&mut reply).is_ok() && reply == READY);
     });
-    match rx.recv_timeout(Duration::from_secs(5)) {
+    match rx.recv_timeout(timeout) {
         Ok(true) => Ok(0),
         Ok(false) => Err("The tray could not register its icon"),
         Err(_) => Err("Timed out waiting for the tray icon"),
@@ -210,6 +221,8 @@ pub(super) fn dispatch(
     let version = install.root.join("versions").join(&install.state.active.id);
     let app = version.join("app");
     let tray = app.join("dist").join("tray").join("ivoraige-tray.exe");
+    let basic = request.settings && !entries.web && !entries.desktop;
+    let error = |reason| if basic { BASIC_FAILED } else { reason };
     let domain = domain(&tray, request.data.as_deref().unwrap_or(data));
     let (dir, key) = match domain {
         Ok(domain) => domain,
@@ -220,7 +233,7 @@ pub(super) fn dispatch(
             }
             return Ok(None);
         }
-        Err(error) => return Err(error),
+        Err(reason) => return Err(error(reason)),
     };
     if let Some(view) = workbench(entries, &request, preference(&key, "StartupView")) {
         node.env("IVORAIGE_STARTUP_VIEW", view);
@@ -229,7 +242,7 @@ pub(super) fn dispatch(
         }
         return Ok(None);
     }
-    let mode = if request.settings {
+    let mode = if basic {
         "basic"
     } else if request.icon {
         "run"
@@ -239,12 +252,12 @@ pub(super) fn dispatch(
         "manual"
     };
     let mut command = Command::new(tray);
-    launch::configure(&mut command, install, &app, &dir)?;
+    launch::configure(&mut command, install, &app, &dir).map_err(error)?;
     set_icon_args(&mut command, &version, &dir, &key, mode);
     if entries.desktop || entries.web {
         command.arg("--tray-only").arg("default");
     }
-    launch_icon(command).map(Some)
+    launch_icon(command, basic).map(Some).map_err(error)
 }
 
 fn set_icon_args(command: &mut Command, version: &Path, dir: &Path, key: &str, mode: &str) {
@@ -259,26 +272,27 @@ fn set_icon_args(command: &mut Command, version: &Path, dir: &Path, key: &str, m
         .arg(mode);
 }
 
-fn failure(args: &[OsString], code: i32) -> Option<&'static str> {
-    if code == 0 || code == 13 {
+fn failure(args: &[OsString], result: Result<i32>) -> Option<&'static str> {
+    if matches!(result, Ok(0 | 13)) {
         return None;
     }
     let request = request(args)?;
     if request.icon || request.login {
         return None;
     }
-    Some(match code {
-        10 => "请安装或修复 Microsoft Edge WebView2 运行时，然后重试。",
-        11 => "无法访问数据目录。请检查当前用户的目录权限。",
-        12 => "尚未确认桌面窗口已打开。请稍后再试。",
-        14 => "无法打开浏览器。请检查默认浏览器设置。",
+    Some(match result {
+        Err(BASIC_FAILED) => BASIC_FAILED,
+        Ok(10) => "请安装或修复 Microsoft Edge WebView2 运行时，然后重试。",
+        Ok(11) => "无法访问数据目录。请检查当前用户的目录权限。",
+        Ok(12) => "尚未确认桌面窗口已打开。请稍后再试。",
+        Ok(14) => "无法打开浏览器。请检查默认浏览器设置。",
         _ => "无法打开工作台。请检查是否已安装所选入口，或运行安装程序修复。",
     })
 }
 
-// Only an interactive workbench launch without a diagnostic stream may
+// Only an interactive window launch without a diagnostic stream may
 // report a failure in a native dialog. Never prompt from a tray or login.
-pub(super) fn report(args: &[OsString], code: i32) {
+pub(super) fn report(args: &[OsString], result: Result<i32>) {
     use windows_sys::{
         Win32::{
             System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE},
@@ -286,7 +300,7 @@ pub(super) fn report(args: &[OsString], code: i32) {
         },
         core::w,
     };
-    let Some(message) = failure(args, code) else {
+    let Some(message) = failure(args, result) else {
         return;
     };
     if [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
@@ -361,12 +375,56 @@ mod tests {
     }
 
     #[test]
+    fn settings_needs_a_full_ack_and_distinguishes_workbench_failures() {
+        assert_eq!(ack_timeout(true), Duration::from_secs(10));
+        assert_eq!(ack_timeout(false), Duration::from_secs(5));
+        assert_eq!(wait_for_ack(&b"tray-ready\n"[..], ack_timeout(true)), Ok(0));
+        for reply in [&b""[..], b"tray-ready", b"tray-error\n"] {
+            assert!(wait_for_ack(reply, ack_timeout(true)).is_err());
+        }
+        let (reader, writer) = std::io::pipe().unwrap();
+        assert!(wait_for_ack(reader, Duration::ZERO).is_err());
+        drop(writer);
+        let args = ["--settings".into()];
+        assert_eq!(failure(&args, Err(BASIC_FAILED)), Some(BASIC_FAILED));
+        assert!(failure(&args, Ok(1)).unwrap().contains("工作台"));
+    }
+
+    #[test]
+    fn only_tray_only_settings_report_a_native_start_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut install = Installation {
+            root: tmp.path().into(),
+            state: serde_json::from_value(serde_json::json!({
+                "product": "ivoraige", "format": 2, "scope": "user",
+                "installId": "id", "revision": "revision",
+                "active": { "id": "missing", "version": "0.1.0",
+                    "entries": { "web": false, "desktop": false, "tray": true } }
+            }))
+            .unwrap(),
+        };
+        let mut node = Command::new("unused");
+        let args = ["--settings".into()];
+        assert_eq!(
+            dispatch(&install, tmp.path(), &args, &mut node),
+            Err(BASIC_FAILED)
+        );
+        assert_ne!(
+            dispatch(&install, tmp.path(), &[], &mut node),
+            Err(BASIC_FAILED)
+        );
+        install.state.active.entries.web = true;
+        assert_eq!(dispatch(&install, tmp.path(), &args, &mut node), Ok(None));
+    }
+
+    #[test]
     fn silent_and_cancelled_requests_never_report_a_dialog() {
         for flag in ["--login", "--tray-only", "--tray-state", "--probe"] {
-            assert_eq!(failure(&[flag.into()], 1), None);
+            assert_eq!(failure(&[flag.into()], Ok(1)), None);
+            assert_eq!(failure(&[flag.into()], Err(BASIC_FAILED)), None);
         }
-        assert_eq!(failure(&[], 13), None);
-        assert_eq!(failure(&[], 0), None);
+        assert_eq!(failure(&[], Ok(13)), None);
+        assert_eq!(failure(&[], Ok(0)), None);
         for (code, reason) in [
             (10, "WebView2"),
             (11, "权限"),
@@ -374,7 +432,7 @@ mod tests {
             (14, "浏览器"),
         ] {
             assert!(
-                failure(&["--settings".into()], code)
+                failure(&["--settings".into()], Ok(code))
                     .unwrap()
                     .contains(reason)
             );

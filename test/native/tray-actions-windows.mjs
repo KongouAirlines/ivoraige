@@ -68,6 +68,17 @@ test('installed tray separates shared pages from selected entries and switches o
   const output = execFileSync(probe, [join(home, 'ivoraige.exe'), join(app(first), 'tray/bridge.mjs'),
     home, 'receipt', ''], { encoding: 'utf8', input: input.join('\n'), windowsHide: true, timeout: 10000 })
   assert.deepEqual(output.trim().split(/\r?\n/), expected)
+
+  // Simulate a commit after the launcher read the old revision, before
+  // the tray attached its change notification. No second commit follows.
+  const launcher = join(home, 'ivoraige.exe')
+  await mkdir(join(home, 'maintenance'))
+  await copyFile(probe, launcher)
+  execFileSync(launcher, [runtime, join(app(first), 'tray/bridge.mjs'), home,
+    'before-watch', JSON.parse(input[1]).revision], {
+    env: { ...process.env, IVORAIGE_TEST_CURRENT: input[1] },
+    input: input[0], windowsHide: true, timeout: 10000,
+  })
 })
 
 test('the native tray requires nonempty Web assets before offering a workbench', async t => {
