@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertSupportedNode, SUPPORTED_NODE_RANGE } from '../src/runtime.mjs'
+import { nodeSha256Required, nodeVersionRequired } from '../scripts/windows-node.mjs'
 import packageInfo from '../package.json' with { type: 'json' }
 import lockInfo from '../package-lock.json' with { type: 'json' }
 
@@ -18,11 +19,14 @@ test('development, CI and portable defaults stay on the validated Node 26 releas
   const workflow = await readFile(new URL('../.github/workflows/kernel-smoke.yml', import.meta.url), 'utf8')
   const setup = parse(workflow).jobs['package-smoke'].steps.find(step => step.uses?.startsWith('actions/setup-node@'))
   assert.equal(setup.with['node-version'], version)
-  for (const script of ['build-distribution', 'smoke-distribution']) {
+  assert.equal(nodeVersionRequired, version)
+  assert.equal(nodeSha256Required, 'b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e')
+  for (const script of ['build-distribution', 'build-managed-update']) {
     const source = await readFile(new URL(`../scripts/${script}.mjs`, import.meta.url), 'utf8')
-    assert.ok(source.includes(`'${version}'`), script)
-    assert.ok(source.includes('b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e'), script)
+    assert.ok(source.includes("from './windows-node.mjs'"), script)
   }
+  const smoke = await readFile(new URL('../scripts/smoke-distribution.mjs', import.meta.url), 'utf8')
+  assert.ok(smoke.includes(`'${version}'`) && smoke.includes(nodeSha256Required))
   const license = await readFile(new URL(`../scripts/NODE-LICENSE-v${version}.txt`, import.meta.url), 'utf8')
   assert.match(license, /Node.js is licensed for use/)
 })

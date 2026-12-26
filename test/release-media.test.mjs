@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { createReadStream } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -30,11 +30,16 @@ async function put(directory, name, content = name) {
   await writeFile(path, content)
 }
 const version = '0.1.0'
+// Pin the known stand-in separately from the default build's official x64 Node.
+const fixtureNode = createHash('sha256').update('runtime/node.exe').digest('hex')
+const buildFixture = options => buildSetup(options, fixtureNode)
+
 async function componentFixture(t) {
   const root = await work(t), stage = join(root, 'program'), output = join(root, 'inputs')
   const app = join(stage, 'app')
   const required = windowsComponentFiles()
   for (const file of [...required.runtime, ...required.cli, ...required.pages]) await put(stage, file)
+  await cp(join(import.meta.dirname, '../src'), join(app, 'src'), { recursive: true })
   for (const file of [...rootNames, ...guideFiles.map(guide => guide.source), 'docs/assets/0.1.0/workbench.jpg',
     'dist/web/THIRD_PARTY_LICENSES.txt', ...guideFiles.map(guide => 'dist/web/' + guide.html),
     ...(await webAssetFiles(join(import.meta.dirname, '..'))).map(name => 'dist/web/assets/' + name)]) await put(app, file)
@@ -61,7 +66,7 @@ const list = async directory => (await readdir(directory)).sort()
 test('signed component inputs share each payload once across all eight entry selections', async t => {
   const options = await componentFixture(t)
   const { output, signing: { publicKey } } = options
-  await buildSetup(options)
+  await buildFixture(options)
   const online = join(output, 'online'), offline = join(output, 'offline'), channel = join(output, 'channel')
   assert.deepEqual(await list(online), ['setup.json'])
   const config = await readJson(join(online, 'setup.json'))
@@ -114,13 +119,13 @@ test('a reduced build needs no tray, pages, desktop or WebView2 inputs', async t
   const options = await componentFixture(t)
   const app = join(options.stage, 'app')
   await clearReleaseWeb(app)
-  const { online, offline } = await buildSetup({ ...options, web: false, desktop: false, tray: false })
+  const { online, offline } = await buildFixture({ ...options, web: false, desktop: false, tray: false })
   for (const manifest of [online, offline]) {
     assert.deepEqual(Object.keys(manifest.assets), ['runtime', 'cli'])
     assert.deepEqual(planInstallation({ manifest }).selection, { web: false, desktop: false, tray: false })
   }
   await put(options.output, 'unrelated.txt', 'preserve')
-  await assert.rejects(buildSetup(options), /new directory/)
+  await assert.rejects(buildFixture(options), /new directory/)
   assert.equal(await readFile(join(options.output, 'unrelated.txt'), 'utf8'), 'preserve')
 })
 
@@ -128,16 +133,31 @@ test('missing files, mixed versions and missing default WebView2 never create a 
   const options = await componentFixture(t)
   const app = join(options.stage, 'app')
   const before = await list(dirname(options.output))
-  await assert.rejects(buildSetup({ ...options, webview2: undefined }), /WebView2/)
-  await assert.rejects(buildSetup({ ...options, version: '0.1.1' }), /identity/)
+  await assert.rejects(buildFixture({ ...options, webview2: undefined }), /WebView2/)
+  await assert.rejects(buildFixture({ ...options, version: '0.1.1' }), /identity/)
   await put(app, 'dist/web/release-info.json', '{"version":"0.1.2"}')
-  await assert.rejects(buildSetup(options), /different release/)
+  await assert.rejects(buildFixture(options), /different release/)
   await put(app, 'dist/web/release-info.json', JSON.stringify({ version }))
   await rm(join(app, 'dist/web/app.css'))
-  await assert.rejects(buildSetup(options), /ENOENT|missing/)
+  await assert.rejects(buildFixture(options), /ENOENT|missing/)
   await put(app, 'node_modules/example/package.json', '{"version":"2.0.0"}')
-  await assert.rejects(buildSetup(options), /dependency/)
+  await assert.rejects(buildFixture(options), /dependency/)
   assert.deepEqual(await list(dirname(options.output)), before)
+})
+
+test('the default build rejects a non-official runtime before signing either catalog', async t => {
+  const options = await componentFixture(t)
+  const prior = await list(dirname(options.output))
+  await assert.rejects(buildSetup(options), /Incorrect Windows x64 Node/)
+  assert.deepEqual(await list(dirname(options.output)), prior)
+})
+
+test('a real CLI with a missing imported module leaves no signed output', async t => {
+  const options = await componentFixture(t)
+  const prior = await list(dirname(options.output))
+  await rm(join(options.stage, 'app/src/host-client.mjs'))
+  await assert.rejects(buildFixture(options), /Missing application module: app\/src\/host-client\.mjs/)
+  assert.deepEqual(await list(dirname(options.output)), prior)
 })
 
 test('redirected source directories cannot enter a signed component or leave a partial site', async t => {
@@ -148,7 +168,7 @@ test('redirected source directories cannot enter a signed component or leave a p
   await symlink(outside, join(app, 'src', 'redirect'), process.platform === 'win32' ? 'junction' : 'dir')
   const prior = await list(dirname(options.output))
   await assert.rejects(buildComponents({ ...options, app, runtime: join(options.stage, 'runtime'),
-    web: true, expires: Date.now() + 60000, privateKey: options.signing.privateKey }), /regular component input/)
+    web: true, expires: Date.now() + 60000, privateKey: options.signing.privateKey }, fixtureNode), /regular component input/)
   assert.deepEqual(await list(dirname(options.output)), prior)
   assert.equal(await readFile(join(outside, 'keep.txt'), 'utf8'), 'user file')
 })
@@ -156,7 +176,7 @@ test('redirected source directories cannot enter a signed component or leave a p
 test('stage only authenticated selections, never expose a partial or corrupted download', async t => {
   const options = await componentFixture(t)
   const { signing: { publicKey }, output } = options
-  const { online } = await buildSetup(options)
+  const { online } = await buildFixture(options)
   const site = join(output, 'channel')
   const envelope = await readJson(join(site, 'current.json'))
   const destination = join(output, 'download')

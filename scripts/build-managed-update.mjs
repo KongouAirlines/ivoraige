@@ -2,15 +2,16 @@
 // Only the build uses Node. No installer process needs it to choose or fetch files.
 import { createHash, sign } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { lstat, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import * as tar from 'tar'
 import { windowsComponentFiles } from '../src/host-artifacts.mjs'
 import { planInstallation, validateManifest } from '../src/install-plan.mjs'
 import { guideFiles, rootNames } from './release-docs.mjs'
 import { webAssetFiles } from './release-web-output.mjs'
-import { authenticatedPayload } from './release-signing.mjs'
+import { authenticatedPayload, digestFile } from './release-signing.mjs'
+import { nodeSha256Required } from './windows-node.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const required = windowsComponentFiles()
@@ -104,12 +105,25 @@ async function pack(directory, version, id, cwd, prefix, sources) {
   return { file, ...digest, files }
 }
 
-export function buildManagedUpdate(options) {
-  return assembleDirectory(options.output, output => writeUpdate({ ...options, output }))
+// Compare the actual archive with the checkout, including lazy imports. Checking
+// the presence of cli.mjs alone misses a partially copied source tree.
+async function checkModules(files) {
+  const modules = await readdir(join(root, 'src'), { recursive: true, withFileTypes: true })
+  const expected = new Set(modules.filter(entry => entry.isFile()).map(entry =>
+    'app/' + relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/')))
+  for (const { path, bytes } of files) {
+    if (!path.startsWith('app/src/')) continue
+    if (!expected.delete(path) || !bytes) throw new Error('Unexpected or empty application module: ' + path)
+  }
+  if (expected.size) throw new Error('Missing application module: ' + expected.values().next().value)
+}
+
+export function buildManagedUpdate(options, expectedNode = nodeSha256Required) {
+  return assembleDirectory(options.output, output => writeUpdate({ ...options, output }, expectedNode))
 }
 
 async function writeUpdate({ app, runtime, version, output, web, desktop, tray,
-  bootstrapper, privateKey, expires }) {
+  bootstrapper, privateKey, expires }, expectedNode) {
   const pkg = await json(join(app, 'package.json'))
   const lock = await json(join(app, 'package-lock.json'))
   if (pkg.name !== 'ivoraige' || pkg.version !== version || lock.name !== pkg.name ||
@@ -122,6 +136,8 @@ async function writeUpdate({ app, runtime, version, output, web, desktop, tray,
         (await json(join(app, key, 'package.json'))).version !== pinned)
       throw new Error('Missing or incompatible runtime dependency: ' + name)
   }
+  const node = await digestFile(join(runtime, 'node.exe'))
+  if (node.sha256 !== expectedNode) throw new Error('Incorrect Windows x64 Node.js runtime')
   const entries = { web, desktop: Boolean(desktop), tray: Boolean(tray) }
   const assets = {}
   const manifest = { product: 'ivoraige', format: 2, version, platform: 'win32', arch: 'x64',
@@ -131,6 +147,7 @@ async function writeUpdate({ app, runtime, version, output, web, desktop, tray,
   const cli = required.cli.filter(name => !name.startsWith('app/src/')).map(name => name.slice(4))
   assets.cli = await archive('cli', app, 'app', [...cli, 'src', 'node_modules',
     ...rootNames, ...guideFiles.map(guide => guide.source), 'docs/assets/0.1.0/workbench.jpg'])
+  await checkModules(assets.cli.files)
   if (web || desktop) {
     const page = await json(join(app, 'dist/web/release-info.json'))
     if (page.version !== version) throw new Error('Web pages belong to a different release')

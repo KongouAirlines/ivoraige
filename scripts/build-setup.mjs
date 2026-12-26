@@ -24,7 +24,7 @@ async function embedWebView2(source, directory, kind) {
 }
 
 export async function buildSetup({ stage, output, version, web = true, desktop, tray, webview2,
-  signing, expires = Date.now() + 3600000 }) {
+  signing, expires = Date.now() + 3600000 }, expectedNode) {
   const { publicKey, privateKey, channel } = signing
   const bootstrap = JSON.stringify({ format: 2, product: 'ivoraige', version, channel: {
     manifest: channel, publicKey: publicKey.export({ type: 'spki', format: 'pem' }),
@@ -37,7 +37,7 @@ export async function buildSetup({ stage, output, version, web = true, desktop, 
     const manifest = await buildManagedUpdate({
       app: join(stage, 'app'), runtime: join(stage, 'runtime'), output: site,
       version, web, desktop, tray, bootstrapper, expires, privateKey,
-    })
+    }, expectedNode)
     // Materialize all program components from exactly the signed site bytes.
     // The Microsoft dependency is embedded separately in each setup EXE.
     const envelope = JSON.parse(await readFile(join(site, 'current.json'), 'utf8'))
