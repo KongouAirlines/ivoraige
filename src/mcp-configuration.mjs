@@ -4,6 +4,7 @@ import { constants } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KernelError } from './errors.mjs'
+import { installedWindowsApp } from './windows-installation.mjs'
 import { defaultHostRegistryRoot } from './host-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -24,7 +25,8 @@ export async function mcpConfiguration(store, {
 } = {}) {
   try {
     if (!isAbsolute(store) || !isAbsolute(folder) || !isAbsolute(registryRoot)) throw new Error('Invalid location')
-    const config = await channel(folder)
+    const installation = await installedWindowsApp(folder, { fresh: true })
+    const config = installation ? null : await channel(folder)
     const slot = dirname(folder)
     const cli = join(folder, 'src', 'cli.mjs')
     await file(cli, constants.R_OK)
@@ -33,7 +35,10 @@ export async function mcpConfiguration(store, {
     // A client started by a different application need not inherit the
     // host's registry environment, including a custom --registry-root.
     const args = ['mcp', '--stdio', '--store', store, '--registry-root', resolve(registryRoot)]
-    if (managedOnly || config?.managed || /^release-[\da-f-]{36}$/.test(basename(slot))) {
+    if (installation) {
+      await file(installation.runtime, constants.X_OK)
+      command = installation.cli
+    } else if (managedOnly || config?.managed || /^release-[\da-f-]{36}$/.test(basename(slot))) {
       if (!config?.managed || config.mcp !== true) throw new Error('MCP not selected')
       const kit = dirname(slot)
       const receipt = JSON.parse(await readFile(join(kit, 'installation.json'), 'utf8'))

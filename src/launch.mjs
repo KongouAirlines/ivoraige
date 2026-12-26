@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { isSea } from 'node:sea'
 import { runCli } from './cli.mjs'
-import { launch } from './web-launch.mjs'
+import { launch, waitForWeb } from './web-launch.mjs'
 
 export { createBrowserPairingPage, launch, openBrowser } from './web-launch.mjs'
 
@@ -21,16 +21,7 @@ export async function runLauncher(argv = process.argv.slice(2)) {
   }
   const running = await launch(options)
   process.stdout.write(`${running.url}\n`)
-  if (running.reused) return 0
-  let onSignal
-  try { await Promise.race([running.whenClosed, new Promise(done => {
-    onSignal = done; process.once('SIGINT', done); process.once('SIGTERM', done)
-  })]) }
-  finally {
-    if (onSignal) { process.off('SIGINT', onSignal); process.off('SIGTERM', onSignal) }
-    await running.close()
-  }
-  return 0
+  return waitForWeb(running)
 }
 
 const direct = isSea() || (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

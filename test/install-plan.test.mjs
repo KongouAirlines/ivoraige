@@ -30,6 +30,7 @@ test('Windows archives preserve the native host, CLI, workbench and shell entry 
   const { runtime, cli, pages, desktop, tray } = windowsComponentFiles()
   assert.deepEqual(runtime, ['runtime/node.exe', 'runtime/NODE-LICENSE.txt'])
   for (const file of [...applicationEntryFiles(), ...shellLauncherFiles(), 'src/app.mjs', 'src/mcp.mjs',
+    'src/windows-launch.mjs', 'src/windows-installation.mjs',
     'dist/host/win32-x64/ivoraige.node', 'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
     'package.json', 'package-lock.json', 'LICENSE', 'COPYING', 'COPYING.LESSER'])
     assert.ok(cli.includes('app/' + file), file)

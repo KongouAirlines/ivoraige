@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - 'desktop/**'
+      - 'installer/**'
       - 'scripts/desktop*.mjs'
       - 'scripts/build*.mjs'
       - 'scripts/setup-dsh.mjs'
@@ -54,6 +55,12 @@ jobs:
       - run: npm ci
       - run: npm run setup:dsh
       - run: npm run build
+      - name: Test installed entry selection and per-scope discovery
+        run: cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --lib
+      - name: Build the installed GUI and console without the preview installer
+        run: cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --bin ivoraige --bin ivoraige-cli
+      - name: Check native arguments, pipes, exit status and MCP across versions
+        run: node test/native/windows-installed-entries.mjs installer/target/release
       - run: cargo build --locked --manifest-path desktop/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:

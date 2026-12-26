@@ -108,9 +108,9 @@ try {
   const cargoEnv = { ...process.env }
   for (const name of ['IVORAIGE_RELEASE_KEY_FILE', 'IVORAIGE_RELEASE_PUBLIC_KEY_FILE']) delete cargoEnv[name]
   const buildBin = name => ['build', '--locked', '--release', '--manifest-path', join(root, 'installer/Cargo.toml'), '--bin', name]
-  execFileSync('cargo', buildBin('ivoraige-cli'), { stdio: 'inherit', windowsHide: true, env: cargoEnv })
+  execFileSync('cargo', buildBin('ivoraige-preview-cli'), { stdio: 'inherit', windowsHide: true, env: cargoEnv })
   const cli = 'ivoraige-cli.exe'
-  await copy(join(target, 'release', cli), join(destination, cli))
+  await copy(join(target, 'release', 'ivoraige-preview-cli.exe'), join(destination, cli))
   const files = { [cli]: hash(await readFile(join(destination, cli))) }
   for (const name of ['src/controller.mjs', 'dist/dsh.mjs', 'dist/host/win32-x64/ivoraige.node',
     'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', 'LICENSE', 'COPYING', 'COPYING.LESSER']) {

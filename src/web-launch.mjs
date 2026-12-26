@@ -4,6 +4,8 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { defaultDataDirectory } from './data-directory.mjs'
 import { KernelError } from './errors.mjs'
+import { installedWindowsApp, windowsEntry } from './windows-installation.mjs'
+import { webDirectory } from './web-assets.mjs'
 import { isSea } from 'node:sea'
 import { residentHttp } from './host-client.mjs'
 import { assertPrivateDirectory, createPrivateFile, ensurePrivateDirectory } from './host-permissions.mjs'
@@ -76,6 +78,19 @@ export async function openBrowser(url) {
   })
 }
 
+export async function waitForWeb(running) {
+  if (running.reused) return 0
+  let onSignal
+  try { await Promise.race([running.whenClosed, new Promise(done => {
+    onSignal = done; process.once('SIGINT', done); process.once('SIGTERM', done)
+  })]) }
+  finally {
+    if (onSignal) { process.off('SIGINT', onSignal); process.off('SIGTERM', onSignal) }
+    await running.close()
+  }
+  return 0
+}
+
 export async function launch({ dataDir = defaultDataDirectory(), store, open = true, port = 0,
   appRoot = process.env.IVORAIGE_APP_ROOT ?? (isSea() ? dirname(process.execPath) : resolve(import.meta.dirname, '..')),
   components = {}, settingsOnly = false, shell = false, opener = openBrowser, pairWindow, stderr = process.stderr, registryRoot,
@@ -83,6 +98,11 @@ export async function launch({ dataDir = defaultDataDirectory(), store, open = t
     command: process.env.IVORAIGE_PDF_TOOLS_PYTHON,
     ...(process.env.IVORAIGE_PDF_TOOLS_RUNNER ? { args: [process.env.IVORAIGE_PDF_TOOLS_RUNNER] } : {}),
   } : undefined } = {}) {
+  const installed = await installedWindowsApp(appRoot)
+  if (open || shell) windowsEntry(installed, typeof pairWindow === 'function' ? 'desktop' : 'web')
+  if (shell && open && !pairWindow && !await webDirectory(appRoot))
+    throw new KernelError('COMPONENT_MISSING',
+      'Web workbench unavailable. Install the Web component or the full npm package, then run ivoraige web again.')
   await mkdir(dataDir, { recursive: true })
   dataDir = await realpath(dataDir)
   const { startHost } = await import('./app.mjs')
@@ -99,14 +119,16 @@ export async function launch({ dataDir = defaultDataDirectory(), store, open = t
     } else {
       const { serve } = await import('./http.mjs')
       let updates
-      if (process.env.IVORAIGE_CHANNEL_ROOT) {
+      if (!installed && process.env.IVORAIGE_CHANNEL_ROOT) {
         try {
           const { openUpdates } = await import('./shell-updates.mjs')
           updates = await openUpdates({ base: process.env.IVORAIGE_CHANNEL_ROOT, dataDir,
             variant: process.env.IVORAIGE_CHANNEL_VARIANT })
         } catch { stderr.write('Managed updates unavailable. Check the installation channel.\n') }
       }
-      const server = await serve(app, { port, staticDir: join(appRoot, 'dist', 'web'), mcp: false, updates })
+      // Desktop pairing also consumes these pages. Only a browser launch needs the Web entry.
+      const staticDir = !installed || installed.entries.web || installed.entries.desktop ? join(appRoot, 'dist', 'web') : undefined
+      const server = await serve(app, { port, staticDir, mcp: false, updates })
       url = server.url
     }
     if (open) {

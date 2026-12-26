@@ -3,13 +3,16 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { webDirectory } from '../src/web-assets.mjs'
-import { shellDomain, shellExecutable } from './shell-domain.mjs'
+import { installedWindowsApp, windowsEntry } from '../src/windows-installation.mjs'
+import { shellDomain, shellExecutable, startDetached } from './shell-domain.mjs'
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
 const manifest = resolve(appRoot, 'desktop/Cargo.toml')
 
-export async function runDesktop(args, { source = false, stdout = process.stdout, signal } = {}) {
+export async function runDesktop(args, { source = false, stdout = process.stdout, signal, detached = false } = {}) {
+  const installed = await installedWindowsApp(appRoot)
   const usage = source ? 'Usage: node scripts/desktop.mjs [--binary <desktop.exe>] [--settings] [--data-dir <directory>]'
+    : installed ? 'Usage: ivoraige desktop [--settings] [--data-dir <directory>] (Windows x64)'
     : 'Usage: ivoraige desktop --binary <desktop.exe> [--settings] [--data-dir <directory>] (Windows x64)'
   if (args.length === 1 && args[0] === '--help') { stdout.write(usage + '\n'); return 0 }
   const options = Object.create(null)
@@ -26,10 +29,13 @@ export async function runDesktop(args, { source = false, stdout = process.stdout
     options[name] = value
   }
 
-  const useBinary = !source || options['--binary'] !== undefined
-  const command = source ? (useBinary ? resolve(options['--binary']) : 'cargo') : await shellExecutable(options['--binary'])
-  if (!source && !await webDirectory(appRoot))
-    throw new Error('Install the matching Web workbench before starting the desktop.')
+  const binary = windowsEntry(installed, 'desktop', options['--binary'])
+  const useBinary = !source || binary !== undefined
+  const command = source && !installed ? (useBinary ? resolve(binary) : 'cargo')
+    : await shellExecutable(binary, '--binary', !!installed)
+  if ((!source || installed) && !await webDirectory(appRoot))
+    throw new Error(installed ? 'Repair the shared desktop pages in installation maintenance.'
+      : 'Install the matching Web workbench before starting the desktop.')
   const { dataDir, key } = await shellDomain(options['--data-dir'])
   // The native entry recognizes --settings only as the first argument.
   const nativeArgs = [...(options['--settings'] ? ['--settings'] : []), '--data-dir', dataDir]
@@ -38,6 +44,10 @@ export async function runDesktop(args, { source = false, stdout = process.stdout
     IVORAIGE_DESKTOP_NODE: process.execPath, IVORAIGE_DESKTOP_APP_ROOT: appRoot }
   if (options['--minimized'] && !options['--settings']) env.IVORAIGE_DESKTOP_MINIMIZED = '1'
   else delete env.IVORAIGE_DESKTOP_MINIMIZED
+  if (detached && installed) {
+    await startDetached(command, nativeArgs, appRoot, env)
+    return 0
+  }
   const result = spawnSync(command, useBinary ? nativeArgs : ['run', '--locked', '--manifest-path', manifest, '--', ...nativeArgs], {
     stdio: 'inherit',
     env,
