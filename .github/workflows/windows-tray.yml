@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v5
         with:
-          node-version: '26.13.0'
+          node-version: '26.15.1'
       - run: node --test tray/bridge.test.mjs
       - name: Compile independent Win32 tray using the installed Windows SDK
         run: node scripts/build-windows-host.mjs --tray

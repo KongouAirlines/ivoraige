@@ -6,7 +6,7 @@
 
 ### 环境要求
 
-- **Node.js 与 npm**：默认使用 Node.js **26.13.0**（`.node-version`）和 npm。Node 24 仅保留兼容，运行时支持范围仍为 `>=24.22.1 <25 || >=26.12.1 <27`。源码运行可使用这两个受支持主版本内更新的稳定补丁版；Node 25 和未来主版本暂不在支持范围内。
+- **Node.js 与 npm**：默认使用 Node.js **26.15.1**（`.node-version`）和 npm。Node 24 仅保留兼容，运行时支持范围仍为 `>=24.24.0 <25 || >=26.15.1 <27`。源码运行可使用这两个受支持主版本内更新的稳定补丁版；Node 25 和未来主版本暂不在支持范围内。
 - **Git**：用于取得固定版本的 DSH 运行时源码。
 - **Windows x64 源码检出**：`npm run build` 需要 MSVC C++ x64 工具和 Windows SDK。具体工具链、固定 Node 构建输入和缓存见[开发指南](development-guide.md)。
 - **Python**：TXT／Markdown 工作流**不需要** Python。

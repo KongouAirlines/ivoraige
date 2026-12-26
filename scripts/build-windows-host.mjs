@@ -7,13 +7,13 @@ import { hostNativeFiles } from '../src/host-artifacts.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const cache = path.join(root, 'evaluation', 'runs', 'tooling-0.1.x')
-const nodeVersion = '26.13.0'
+const nodeVersion = '26.15.1'
 const headers = `node-v${nodeVersion}-headers.tar.gz`
 const nodeDist = `https://nodejs.org/dist/v${nodeVersion}/`
 const assets = {
   [headers]: {
     url: nodeDist + headers,
-    sha256: '9b3fad89be6bb3ffc5057afcbceaf58a9489d67846fdb243eaf44947167a1a1b',
+    sha256: '3f60c4c9207036010691b8506556dca58b8e7857958bdf0cb09e408692d206d2',
   },
   'node.lib': {
     url: nodeDist + 'win-x64/node.lib',

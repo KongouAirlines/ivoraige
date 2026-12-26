@@ -17,7 +17,7 @@
 | 使用入口 | 浏览器工作台、Windows 桌面源码预览、CLI、HTTP/SSE、MCP stdio／Streamable HTTP 共享内核 | HTTP 本机回环监听；同一 SQLite 由单个内核进程持有；MCP 客户端具有该内核的编辑、设置和组件管理权限 |
 | 模型与组件 | DSH 设置、凭据及模型访问；按需安装或挂载 BabelDOC | 公开组件源可匿名读取，私有源仍需显式令牌；在线模型会收到待译内容并可能计费；免费 Index-Translate 尚未专门接入 |
 | 逐单位翻译提示词 | 本地模板、按模型连接与功能绑定、文档及单次覆盖、修订追溯 | 仅 CLI／共享 operation 管理；无工作台编辑页、项目设置或其他模型功能；首次保存会将记录存储单元升至版本 3；见[提示词库](prompt-library-guide.md) |
-| 平台支持 | Node.js 26.13.0 内核在 Linux、macOS、Windows 运行三平台 CI（Node 24 保留运行时兼容）；旧 `v0.1.0-dev.0` Windows x64 便携包与 PDF 组件曾在 Windows Sandbox 实测 | 新版 `0.1.0` Windows 包尚未构建或验收；Linux/macOS 独立 PDF 包、完整桌面安装器仍未交付 |
+| 平台支持 | Node.js 26.15.1 内核在 Linux、macOS、Windows 运行三平台 CI（Node 24 保留运行时兼容）；旧 `v0.1.0-dev.0` Windows x64 便携包与 PDF 组件曾在 Windows Sandbox 实测 | 新版 `0.1.0` Windows 包尚未构建或验收；Linux/macOS 独立 PDF 包、完整桌面安装器仍未交付 |
 
 ## 0.1.x 分支验证
 

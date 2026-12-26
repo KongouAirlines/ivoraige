@@ -13,9 +13,9 @@ import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const version = packageJson.version
-const nodeVersionRequired = '26.13.0'
-// Official https://nodejs.org/dist/v26.13.0/SHASUMS256.txt, win-x64/node.exe.
-const nodeSha256Required = '14319838b3f355e0398c13569a90270bce4fc68f25189f58c59b03dadae0e6d5'
+const nodeVersionRequired = '26.15.1'
+// Official https://nodejs.org/dist/v26.15.1/SHASUMS256.txt, win-x64/node.exe.
+const nodeSha256Required = 'b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e'
 if (process.platform !== 'win32' || process.arch !== 'x64') {
   throw new Error('Windows distribution builds must run on Windows x64')
 }

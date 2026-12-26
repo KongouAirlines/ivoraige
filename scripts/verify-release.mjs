@@ -25,7 +25,7 @@ async function rebuildHost(root) {
 async function verifyNpmArchive(root, info, archive) {
   const files = new Map(), names = new Set()
   let invalid
-  await listTar({ file: archive, strict: true, onReadEntry(entry) {
+  await listTar({ file: archive, strict: true, async onEntry(entry) {
     const name = entry.path.replaceAll('\\', '/')
     const normalized = posix.normalize(name).replace(/\/$/, '')
     if (name !== normalized && name !== `${normalized}/` || name.split('/').includes('..') ||
@@ -39,9 +39,9 @@ async function verifyNpmArchive(root, info, archive) {
       invalid ??= new Error(`Unsupported npm archive member: ${name}`)
       return
     }
-    const chunks = []
-    entry.on('data', chunk => chunks.push(chunk))
-    entry.on('end', () => files.set(normalized.slice('package/'.length), Buffer.concat(chunks)))
+    // tar 8 exposes response-like bodies. The awaited callback consumes each
+    // accepted entry before the iterator can advance to the next header.
+    files.set(normalized.slice('package/'.length), Buffer.from(await entry.arrayBuffer()))
   } })
   if (invalid) throw invalid
   for (const name of files.keys()) {

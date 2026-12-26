@@ -43,7 +43,7 @@
     "COPYING.LESSER"
   ],
   "engines": {
-    "node": ">=24.22.1 <25 || >=26.12.1 <27"
+    "node": ">=24.24.0 <25 || >=26.15.1 <27"
   },
   "scripts": {
     "start": "node src/launch.mjs",
@@ -74,8 +74,8 @@
     "react-dom": "18.3.1",
     "resolve.exports": "2.0.3",
     "semver": "7.8.6",
-    "tar": "7.5.22",
-    "undici": "7.28.0",
+    "tar": "8.2.1",
+    "undici": "7.30.4",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },

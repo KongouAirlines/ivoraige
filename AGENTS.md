@@ -58,7 +58,7 @@ node --import ./test/fixtures/host-test-env.mjs --test test/*.test.mjs          
 npm run smoke:package                   # after build: isolated tarball install and persistence/export smoke
 ```
 
-Use Node 26.13.0 by default (`.node-version`); the DSH bundle targets Node 26 and portable builds pin 26.13.0. CI runs only Node 26.13.0 on Linux/macOS/Windows. Node >=24.22.1 <25 is compatibility-only; the runtime range remains >=24.22.1 <25 or >=26.12.1 <27, without a Node 24 CI job. Type "module" (ESM). Do not broaden the engines field without verifying the dependency closure and security baseline.
+Use Node 26.15.1 by default (`.node-version`); the DSH bundle targets Node 26 and portable builds pin 26.15.1. CI runs only Node 26.15.1 on Linux/macOS/Windows. Node >=24.24.0 <25 is compatibility-only; the runtime range remains >=24.24.0 <25 or >=26.15.1 <27, without a Node 24 CI job. Type "module" (ESM). Do not broaden the engines field without verifying the dependency closure and security baseline.
 
 ## Conventions
 
