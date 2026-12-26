@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
+import { assertProductionSecurityBaseline } from './dependency-security-baseline.mjs'
 
 const root = resolve('node_modules/ivoraige')
 const require = createRequire(import.meta.url)
+await assertProductionSecurityBaseline(resolve('node_modules'))
 for (const name of ['react', 'react-dom', 'esbuild', '@earendil-works/pi-ai',
   '@eslint-community/regexpp', '@standard-schema/spec', 'chokidar', 'execa', 'js-yaml', 'resolve.exports']) {
   assert.throws(() => require.resolve(name), { code: 'MODULE_NOT_FOUND' }, name)

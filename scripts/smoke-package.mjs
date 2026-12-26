@@ -175,6 +175,7 @@ try {
   // Exercise the actual installed production closure before any development modules can enter it.
   const runtimeProbe = join(work, 'runtime-dependency-probe.mjs')
   await cp(join(root, 'test/fixtures/runtime-dependency-probe.mjs'), runtimeProbe)
+  await cp(join(root, 'test/fixtures/dependency-security-baseline.mjs'), join(work, 'dependency-security-baseline.mjs'))
   run(process.execPath, ['--no-global-search-paths', runtimeProbe], work)
   console.log('[package smoke] isolated production model stream, settings, job, HTTP and MCP passed')
   const cli = join(work, 'node_modules', packed[0].name, 'src', 'cli.mjs')
