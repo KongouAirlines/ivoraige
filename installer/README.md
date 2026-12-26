@@ -167,3 +167,120 @@ licenses and corresponding source, include SHA-256 checksums and release notes,
 and choose the intended update channel and install combinations. Test the
 public download and cross-version update only after the relevant release
 operator has approved the channel and uploaded the matching signed files.
+
+## GitHub release and Pages update-channel operation
+
+The proposed public update catalog lives at:
+
+    https://kongouairlines.github.io/ivoraige/updates/windows-x64/current.json
+
+The channel URL and Ed25519 public key are embedded in installed setup media.
+Keep the URL directly reachable and the same release identity for later
+versions. GitHub Releases hosts the downloadable versioned ZIPs and npm hosts
+the registry package; Pages hosts only the online signed current catalog and
+its referenced component files. GitHub release download redirects are acceptable
+for the deployment workflow fetching an asset, not for the installed updater,
+which requires direct HTTPS responses and verifies signed byte lengths and hashes.
+
+Before the first public deployment (manual maintainer decisions):
+
+- Merge the reviewed preparation workflow and choose the exact release source
+  commit. In repository Settings / Pages choose GitHub Actions as the source.
+  Configure the github-pages deployment environment before its first run: restrict
+  to main and set an authorized required reviewer. The workflow runs only on
+  manual dispatch and the deploy job requires the environment's approval. An
+  environment created automatically on first use may not have approval rules.
+- Create the long-term Ed25519 release identity under the operator's control,
+  outside the repository, and make a protected backup separately. Do not commit
+  or upload the private key; keep the public key and fingerprint independently
+  verified. For example, the operator can use local OpenSSL to create an Ed25519
+  PEM private key and export its public PEM:
+
+  ~~~powershell
+  openssl genpkey -algorithm ED25519 -out $privateKeyPath
+  openssl pkey -in $privateKeyPath -pubout -out $publicKeyPath
+  node --input-type=module -e "import { createHash, createPublicKey } from 'node:crypto'; import { readFileSync } from 'node:fs'; console.log(createHash('sha256').update(createPublicKey(readFileSync(process.argv[1])).export({type:'spki',format:'der'})).digest('hex'))" $publicKeyPath
+  ~~~
+
+  The creation command is for the operator, not an automated CI step. Use a
+  new private file on an encrypted, access-controlled location and verify the
+  backup can be restored. The current builder takes a readable PEM file; do not
+  put it in the checkout or a temporary upload directory. A future CI secret
+  could be considered only in a separately approved protected signing workflow;
+  the recommended first release keeps the private key offline. Set the
+  repository Actions variable IVORAIGE_RELEASE_PUBLIC_KEY_PEM to the independently
+  verified **public PEM only**, not the private key or package registry token.
+- Build and independently verify production candidates with this key and exact
+  channel. The offline ZIP and both detached archive evidence files must be
+  immutable for that version. In addition to normal release assets, upload the
+  archive evidence JSON and signature under the unambiguous asset names
+  setup-archives-build-evidence.json and setup-archives-build-evidence.sig.
+  They are copied from the archive output directory, not from the extracted kit's
+  different build-evidence files. Preserve original names locally for verification.
+- After explicit release authorization, create the version tag pointing at the
+  verified commit and prepare the corresponding GitHub Release. The manual
+  workflow Publish signed update channel (manual) accepts that release tag on
+  main. It downloads the signed offline ZIP and its detached archive evidence,
+  verifies the precise source and independently established key, creates the
+  static Pages artifact (current.json and the signed assets only), and submits a
+  protected deployment. No binaries are committed to the code branch. If the
+  repository token cannot read draft release assets, do not broaden permissions
+  automatically: publish the approved Release first, deploy Pages immediately
+  afterward, and publish the npm candidate after the live channel verifies in
+  the same release window. These separate services cannot publish atomically.
+
+The workflow's read-only final job checks the live catalog bytes against the
+staged hash, validates its signature and version, and downloads each declared
+payload via direct HTTPS 200 to verify signed byte lengths and digests. A failed
+job may reflect a stale Pages cache rather than a corrupt stored package. Repeat
+the read-only check after the deployment stabilizes; never bypass a hash mismatch
+or switch to following redirects. The same verification can be run manually:
+
+~~~powershell
+node scripts/verify-pages-channel.mjs --channel $releaseChannel --key $approvedPublicKeyPath --version $releaseVersion
+~~~
+
+To prepare a local static site without publishing (from the clean release
+checkout, with the offline ZIP and its original archive evidence alongside it):
+
+~~~powershell
+node scripts/stage-pages.mjs --archive $offlineZip --key $approvedPublicKeyPath --channel $releaseChannel --output $newSiteDirectory
+~~~
+
+A catalog expires after 30 days for **online** delivery. The immutable signed
+offline kit remains verifiable and usable after that date; its online catalog
+is authenticated as historical data, not treated as valid online. Keep the
+released ZIP and signed evidence unchanged. Before expiry, renew only the
+public current.json envelope using the original released media and the same
+independently protected release key:
+
+~~~powershell
+node scripts/renew-update-manifest.mjs --media $releasedKitMedia --channel $releaseChannel --output $newCurrentFile
+~~~
+
+Supply the existing private and public key file paths as for build-release.
+This command verifies the original signed media, changes only expires, and
+writes a new signed current envelope to a new file. Dispatch the same release
+tag again with renewed_manifest set to the single-line JSON from that public
+envelope; it must describe exactly the matching immutable assets, not a newly
+built binary. No private key or npm token is sent to the Pages workflow. Renew
+several days before expiry rather than disabling the freshness check.
+
+Pages is appropriate for an initial open-source release, not an unlimited
+binary CDN. Official [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+include a 1 GB published site ceiling and a 100 GB/month soft bandwidth limit.
+The current full static media set is approximately 125 MB, including the
+bundled Node runtime. Keep versioned complete archives on Releases for
+reinstallation and rollback; the installation's local previous slot also
+supports rollback. Pages serves the current set, so a deployment replaces the
+old catalog and files. Some names (Node and tray binaries) are not versioned;
+a cached old catalog racing a newer deployment may cause a safe digest failure
+and retry. Do not overwrite a version's signed artifacts in Releases or weaken
+client verification to hide that transition. Monitor usage and plan an
+alternative CDN/storage service if needed. Preserve the existing direct
+channel URL and key for installed clients (for example, continue serving the
+old path until a reviewed client migration); redirecting it alone is not a
+compatible migration.
+
+See [Pages workflow configuration](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
+and [deployment environment protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
