@@ -315,7 +315,6 @@ interface RagChunk {
 | PATCH | `/api/settings/modelconfig` | `{ provider, model, api?, baseURL?, credentialRef?, contextWindow?, maxTokens?, reasoning?, compat?, reasoningEfforts?, timeoutMs?, select?, selectOnly?, newConnection?, allowCredentialDestinationChange?, routesRevision?, selectedRevision? }` | `{ settings: ... }`；`select: false` 只保存到模型列表，默认 `select: true` 保持旧版保存并选择行为；`selectOnly: true` 仅切换已保存模型，此时只接受 provider、model、selectOnly 和两个 revision 字段；`newConnection: true` 时须提供非空的 `api`、`baseURL` 及当前 `routesRevision`、`selectedRevision`，成功时 `settings.createdConnectionId` 返回系统分配的新连接 ID；DSH schema 校验，显式 revision 过期返回 409。修改路由及模型选择分两次 DSH 写入；若路由已持久化而第二次失败，错误 `details.partialSave` 为 `{ persisted: "routes", failed: "selected", revisions: { routes: number \| null }, connectionId?: string }`；其中 `selected` 指第二次 DSH 写入（保存模型列表及可选的当前选择）。新增连接发生此类部分保存时，`details.partialSave.connectionId` 是已持久化的新连接 ID，可在重新 GET 后用它定位连接。`savedModels` 读取时也会从已保存路由推导模型，因此失败后仍可能显示新模型，不能把列表显示视为第二次写入成功。已知内核错误码及冲突详情保留，其他第二次写入错误映射为 `UPSTREAM_FAILURE`。客户端须重新 GET 后核对，不能假设事务或自动重试旧 revision |
 | POST | `/api/settings/modelconfig/preset` | `{ presetId, confirmed: true, routesRevision, selectedRevision }` | `{ settings }`。用户明确同意后选择 `publicPresets` 中的默认翻译服务。只复用同一预设、地址、模型和协议的免密连接，否则新建独立连接。无探测或生成。沿用上述冲突、在途任务保护和 `partialSave` 语义。若宿主未提供该操作则隐藏相应选项 |
 | POST | `/api/operations/trialTranslation` | `{ modelRef: { connectionId, model }, sampleId, confirmed: true, routesRevision, selectedRevision }` | 宿主按能力公开，`ownerOnly`、`cancellable: request`，不注册 MCP 工具。仅接受[内置例句](../../../src/setup-samples.mjs)的 ID（`sunrise`、`weather`、`greeting`、`train`）。显式选择已保存的连接与模型，校验版本后经 DSH 发送固定指令、语言对和该例句。返回 `{ text, tokens: { input, output } }`，未报告的用量为 `null`。过期返回 `CONFLICT`，缺失引用返回 `PRECONDITION_FAILED`，生成失败返回 `UPSTREAM_FAILURE`。不创建任务、修改设置或自动重试。停止等待不能撤回已送达的请求 |
-| PATCH | `/api/settings/modelconfig/preview` | `{ reference: { connectionId, model } \| null, selectedRevision, routesRevision? }` | `{ settings }`；兼容旧客户端而保留的引用元数据；不选择当前预览模型、不触发预览，也不阻止移除模型或连接 |
 | GET | /api/desktop-preferences | — | 已配对的本机常驻宿主返回 {preferences}。同一用户会话与数据目录无可用托盘时值为 null。可用时包含 desktop、web 能力，startup 选择与下列布尔开关。login 表示 Windows 用户启动文件夹中存在该域的快捷方式 |
 | POST | /api/desktop-preferences | 同源、会话与 CSRF 校验后仅接受一个字段。startup 取 desktop、web 或 tray，其余 login、autoHost、startMinimized、hide、minimize、desktopOnly 只接受布尔值 | 设置绝对值并返回托盘读回的 {preferences}。无托盘时返回 COMPONENT_MISSING，参数错误为 INVALID_ARGUMENT，保存失败或超时为 CONFLICT。拒绝自定义路径和宿主操作。超时后重新读取，不自动重放写操作 |
 | GET | `/api/settings/locale` | — | `{preference}`，从 DSH 的 `locale.preference` 读取界面语言。原值为语言标签，缺省返回 `null` |
@@ -359,9 +358,7 @@ capabilities 的 `dataDirectory` 为可选的本机数据根目录，供首次�
 
 | 方法 | 路径 | 请求／返回 |
 |---|---|---|
-| GET | `/api/components` | `{ installed, unavailable, credentialConfigured, repository, releaseTag, restartRequired, task }`；不返回令牌。installed 为安装元数据及本机路径，未安装为 null；task 为本进程最近一次安装任务或 null |
-| POST | `/api/components/credential` | `{ token }` → DSH 凭据描述；只保存用户显式提供的 GitHub 凭据，私有源需具备 Contents read 权限 |
-| DELETE | `/api/components/credential` | `{}` → DSH 凭据描述；显式移除保存的组件令牌以切换匿名访问。若环境仍提供该凭据，返回 `PRECONDITION_FAILED` |
+| GET | `/api/components` | `{ installed, unavailable, repository, releaseTag, restartRequired, task }`。installed 为安装元数据及本机路径，未安装为 null；task 为本进程最近一次安装任务或 null |
 | POST | `/api/components/catalog` | `{}` → `{ catalog: { repository, releaseTag, components: [{ id, version, platform, arch, protocolVersion, size, assetsIncluded }] } }`；size 为压缩包及资源总字节数 |
 | POST | `/api/components/install` | `{ id: "babeldoc" }` → `{ taskId }`；固定 Release tag，按当前平台架构选择官方组件 |
 | POST | `/api/components/local` | `{ path }` → `{ taskId }`；path 为服务端 `components-manifest.json` 路径，归档位于同目录，复用在线安装校验与激活流程 |
@@ -370,9 +367,9 @@ capabilities 的 `dataDirectory` 为可选的本机数据根目录，供首次�
 
 任务状态采用 DSH jobs 的 running／stopping／completed／failed／killed；queued 仅为前端收到 taskId 时的临时展示。通过上述端点轮询。发布版本目录及保存配置属于最终激活边界，进入后取消返回 CONFLICT；退出时取消尚未激活的任务并等待清理，已进入激活边界则等待完成。重启后不续传下载；已激活版本通过 DSH settings 持久保存。安装失败不替换已有版本；完成后需手动重启服务使 PDF 装配生效。首次实际 PDF 操作才执行 sidecar 握手，安装成功不等于解析质量已验证。
 
-在线目录和安装允许匿名访问公开 Release；已保存凭据时继续由 DSH 解析并仅发送给 GitHub API，请求无凭据时完全省略 Authorization，Release 附件重定向不转发凭据。已存令牌失效时可由用户显式移除，再匿名重试；不会自动降级，也不会自动使用本机 `gh` 登录。401 提示凭据失效或需要授权；404 提示源或版本不存在或不可访问；403 区分权限与可识别限流，429 提示限流后重试。失败信息不回显凭据或签名下载地址。
+远程目录和安装使用公开的 GitHub Release，所有请求均不发送 Authorization；本地清单可用于离线安装。401 表示需要公开发行物或本地安装包，404 应检查仓库、发版及公开状态，403/429 限流时提示稍后重试；下载链接失效时可重新获取或本地安装。错误不泄露签名下载地址。
 
-CLI 对应 `components status|catalog|credential --token-env NAME|credential-clear|install|local --path MANIFEST|task ID|cancel ID`，共同参数沿用 §5。`install`／`local` 默认等待，完成退出 0、失败 4、取消 5；服务模式 `--url` 可使用 `--no-wait`。安装过程不支持 `--json-events`。令牌从指定环境变量读取，不要求在命令行明文传递。
+CLI 对应 `components status|catalog|install|local --path MANIFEST|task ID|cancel ID`，共同参数沿用 §5。`install`／`local` 默认等待，完成退出 0、失败 4、取消 5；服务模式 `--url` 可使用 `--no-wait`。安装过程不支持 `--json-events`。公开源匿名访问；不提供仓库凭据操作。 0.1.0 首次正式交付不再提供旧私有组件令牌写入和状态字段，也不再提供独立即时预览模型的写入接口；即时预览使用当前编辑器服务。历史记录和模型凭据本身不被删除。
 
 0.1.0 清单契约：`version` 必须是严格 SemVer（允许 prerelease 与 build metadata，不接受 `v` 前缀、范围或不完整版本），每个 `(id, platform, arch)` 只允许一个候选版本；不同平台可并列。catalog 和本地／远程安装均在读取清单时拒绝重复候选，不由数组顺序隐式选版本。入口仍不提供版本选择参数。普通安装在下载／激活前按 SemVer 优先级比较当前有效已选组件，拒绝更旧版本并保留原选择；允许升级和同版本修复。build metadata 不改变优先级。未提供显式降级／rollback 操作。
 
@@ -453,9 +450,8 @@ MCP 是可选入口服务 `ivoraige.mcp`，不拥有文档或 PDF 业务逻辑�
 | `settings_get` / `settings_update` / `credential_set` | `getSettings` / `updateSettings` / `setCredential` | 仅在设置服务装配时注册；写设置和凭据须有用户明确授权 |
 | `settings_select_preset` | `selectModelPreset` | 用户明确确认后，以 `settings_get` 返回的预设和版本选择免密默认服务 |
 | `runtime_settings_get` / `runtime_settings_update` | `getRuntimeSettings` / `updateRuntimeSettings` | 正式翻译的全局请求超时；与 HTTP 复用设置和修订 |
-| `settings_preview_update` | `updatePreviewSettings` | 旧版预览设置元数据，写入不会选择或启用预览 |
 | `settings_model_impact` / `settings_connection_update` / `settings_model_remove` / `settings_model_clear_selection` | `getModelReferenceImpact` / `updateModelConnection` / `removeModelReference` / `clearTranslationModel` | 与 HTTP 共享操作；改动前先核对影响，不发起模型调用 |
-| `component_status` / `component_catalog` / `component_credential` / `component_credential_clear` / `component_install` / `component_local` / `component_task` / `component_cancel` | 对应 `component*` 操作 | 仅在组件服务装配时注册；安装、令牌写入或移除须有用户明确授权 |
+| `component_status` / `component_catalog` / `component_install` / `component_local` / `component_task` / `component_cancel` | 对应 `component*` 操作 | 组件服务安装时注册；安装需用户明确授权 |
 
 resources：`ivoraige://docs/{docId}`、`ivoraige://docs/{docId}/units/{unitId}?targetLang={language}`、`ivoraige://tasks/{taskId}` 返回包含对应 JSON 的 Markdown；`ivoraige://artifacts/{artifactId}` 返回已存产物的 MIME 类型与 base64 二进制内容，读取不会重建或翻译。资源模板不提供枚举，先用列表工具取得 ID。
 
@@ -535,7 +531,7 @@ stdout 与 stderr 独立，无法以写入顺序推断接收顺序。成功和�
 
 `dsh-attachment` + `dsh-attachment-local` 可复用文件存储能力，但固定版本未提供 HTTP 下载／Range 续传管理器，也不自动产出工具需要的权重目录树。下载优先选已有实现，目录装配作为具体工具适配；本节是待验证方案，不声称已能直接照搬完整能力。
 
-0.1.0 独立发行走 §3.8 的官方组件安装：Release 中的 `components-manifest.json` 固定组件版本、平台架构、协议版本和两个 `.tar.gz` 资产的名称／字节数／SHA-256。运行时与字体模型资产分包，在用户选择 PDF 时安装到同一版本根目录；每个平台每个 tag 发布一个官方 BabelDOC 版本。下载使用 GitHub Release asset API，公开源允许匿名访问，私有源可用显式保存的凭据；安装阶段校验一次，运行时不重扫资产摘要。首期可取消、失败后重试，但不支持 Range 续传。下面的跨引擎细粒度 `assets pull/remove` 仍为后续设计，不是现有命令。源码开发者可运行 `node scripts/setup-pdf.mjs`，由脚本调用 BabelDOC `--warmup` 准备本地缓存。
+0.1.0 独立发行走 §3.8 的官方组件安装：Release 中的 `components-manifest.json` 固定组件版本、平台架构、协议版本和两个 `.tar.gz` 资产的名称／字节数／SHA-256。运行时与字体模型资产分包，在用户选择 PDF 时安装到同一版本根目录；每个平台每个 tag 发布一个官方 BabelDOC 版本。下载使用 GitHub Release asset API，公开源匿名访问，另可通过本地清单安装；安装阶段校验一次，运行时不重扫资产摘要。首期可取消、失败后重试，但不支持 Range 续传。下面的跨引擎细粒度 `assets pull/remove` 仍为后续设计，不是现有命令。源码开发者可运行 `node scripts/setup-pdf.mjs`，由脚本调用 BabelDOC `--warmup` 准备本地缓存。
 
 1. **资产清单**：内核内置 `assets.json`（随版本发布），每项 `{ name, urls[], sha256, sizeBytes, requiredFor }`（如 `mineru-layout`、`mineru-ocr`、`doclayout-yolo`）。
 2. **下载**：`POST /api/assets/{name}/pull` 建任务（复用任务系统，进度=字节数），由所选下载实现处理 HTTP／Range，完成时校验 digest 后标记可用；不一致清理该次残留并 failed。内容寻址入库可复用附件组件，不将下载能力归给它。

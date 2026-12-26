@@ -1,10 +1,11 @@
 import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { PiAiCatalogError } from '../dist/dsh.mjs'
 import { bootModelSettings } from '../src/model-settings.mjs'
@@ -551,25 +552,13 @@ test('independent connections in one provider family keep actual requests and cr
   assert.equal(shared.routes[id].apiKeyEnv, 'IVORAIGE_B_KEY')
   await app.settings.setCredential({ ref: 'IVORAIGE_A_KEY', value: 'fixture-a-key' })
   await app.settings.setCredential({ ref: 'IVORAIGE_B_KEY', value: 'fixture-b-key' })
-  const reference = { connectionId: id, model: 'same-model' }
   const initial = await app.settings.get()
-  assert.equal(initial.previewDefault, null)
+  assert.equal(Object.hasOwn(initial, 'previewDefault'), false)
   assert.ok(initial.previewOptions.some(item => item.connectionId === 'local-family' && item.model === 'same-model'))
-  const { settings: withPreview } = await app.operations.invoke('updatePreviewSettings', {
-    reference, selectedRevision: initial.revisions.selected, routesRevision: initial.revisions.routes,
-  })
-  assert.deepEqual(withPreview.previewDefault, { ...reference, unavailableReason: null })
-  assert.deepEqual(withPreview.selected, initial.selected)
-  assert.deepEqual(withPreview.routes, initial.routes)
-  assert.deepEqual(withPreview.savedModels, initial.savedModels)
-  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
-    reference: null, selectedRevision: initial.revisions.selected,
-  }), { code: 'CONFLICT' })
   assert.deepEqual(requests, [])
   await app.dispose()
   app = await createApp({ store, settingsDir })
   assert.deepEqual((await app.settings.get()).connections, shared.connections)
-  assert.deepEqual((await app.settings.get()).previewDefault, { ...reference, unavailableReason: null })
   assert.deepEqual(app.settings.resolve(), legacy.selected)
   const basis = { sourceText: 'A test.', sourceLang: 'en', targetLang: 'zh-CN', effectiveContext: {},
     effectiveTarget: {}, termConstraintSetId: 'none' }
@@ -581,7 +570,6 @@ test('independent connections in one provider family keep actual requests and cr
   await assert.rejects(model.translate({ basis, pinned }), { code: 'PRECONDITION_FAILED' })
   assert.equal((await model.translate({ basis })).text, 'other')
   await app.settings.update({ provider: id, model: 'extra-model', selectOnly: true })
-  assert.deepEqual((await app.settings.get()).previewDefault, { ...reference, unavailableReason: null })
   assert.equal((await model.translate({ basis })).text, 'other')
   assert.deepEqual(requests, [
     ['legacy', 'Bearer fixture-a-key', 'same-model'],
@@ -589,29 +577,47 @@ test('independent connections in one provider family keep actual requests and cr
     ['other', 'Bearer fixture-b-key', 'extra-model'],
   ])
 
-  const beforeRemoval = await app.settings.get()
   await app.settings.update({ provider: 'local-family', model: 'same-model', selectOnly: true })
   const form = app.ctx.settings.describe().find(item => item.ns === 'llm-pi-ai')
   const { [id]: removed, ...remaining } = form.value.providers
   await app.ctx.settings.mutate('llm-pi-ai', [{ op: 'set', path: ['providers'], value: remaining }], form.revision)
   const unavailable = await app.settings.get()
-  assert.deepEqual(unavailable.previewDefault, { ...reference, unavailableReason: 'connection-missing' })
   assert.ok(!unavailable.previewOptions.some(item => item.connectionId === id))
-  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
-    reference, selectedRevision: unavailable.revisions.selected, routesRevision: beforeRemoval.revisions.routes,
-  }), { code: 'CONFLICT' })
-  await assert.rejects(app.operations.invoke('updatePreviewSettings', {
-    reference, selectedRevision: unavailable.revisions.selected, routesRevision: unavailable.revisions.routes,
-  }), { code: 'PRECONDITION_FAILED' })
-  const { settings: cleared } = await app.operations.invoke('updatePreviewSettings', {
-    reference: null, selectedRevision: unavailable.revisions.selected,
-  })
-  assert.equal(cleared.previewDefault, null)
-  assert.deepEqual(cleared.selected, unavailable.selected)
+  assert.deepEqual(unavailable.selected, legacy.selected)
   assert.equal(requests.length, 3)
   await app.dispose()
   app = await createApp({ store, settingsDir })
-  assert.equal((await app.settings.get()).previewDefault, null)
+  assert.equal(Object.hasOwn(await app.settings.get(), 'previewDefault'), false)
+})
+
+test('retired preview metadata does not block reopening or pin a model', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-retired-preview-'))
+  let app = await bootModelSettings({ directory })
+  t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
+  await app.settings.update({ provider: 'local', model: 'science',
+    api: 'openai-completions', baseURL: 'http://127.0.0.1:9999/v1', contextWindow: 8192, maxTokens: 512 })
+  const current = await app.settings.update({ provider: 'local', model: 'other', select: false,
+    contextWindow: 8192, maxTokens: 512 })
+  await app.dispose()
+  // The profile may contain a reference written by a retired development build.
+  const patchPath = join(directory, 'cordis.patch.yml')
+  const patches = parseYaml(await readFile(patchPath, 'utf8'))
+  const modelPatch = patches.findLast(row => row.id === 'ivoraige-model' && row.config)
+  assert.ok(modelPatch)
+  modelPatch.config.previewDefault = { connectionId: 'local', model: 'other' }
+  await writeFile(patchPath, stringifyYaml(patches))
+  app = await bootModelSettings({ directory })
+  const reopened = await app.settings.get()
+  assert.equal(Object.hasOwn(reopened, 'previewDefault'), false)
+  assert.deepEqual(reopened.selected, current.selected)
+  assert.deepEqual(reopened.savedModels, current.savedModels)
+  const impact = await app.settings.referenceImpact({ connectionId: 'local', model: 'other' })
+  assert.deepEqual(impact.blockers, [])
+  assert.equal(Object.hasOwn(impact, 'previewModel'), false)
+  const removed = await app.settings.removeReference({ connectionId: 'local', model: 'other',
+    routesRevision: impact.revisions.routes, selectedRevision: impact.revisions.selected })
+  assert.deepEqual(removed.selected, current.selected)
+  assert.ok(!removed.savedModels.some(item => item.model === 'other'))
 })
 
 test('first built-in override and existing provider auth require explicit cross-origin confirmation', async t => {

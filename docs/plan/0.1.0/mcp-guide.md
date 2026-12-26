@@ -78,7 +78,7 @@ ivoraige 的 MCP 入口将已装插件贡献的内核能力提供给本机 AI �
 
 ### 权限边界、响应格式与动态通知
 
-- **写权限控制**：当前还提供快照列表／读取／删除与任务列表工具；设置服务挂载时暴露 `ivoraige_settings_get`、`ivoraige_settings_update`、`ivoraige_credential_set`，组件安装服务挂载时暴露 `ivoraige_component_*` 工具。修改设置、保存凭据／仓库令牌和安装组件拥有本机内核完整写权限，应在用户明确要求后调用。这些工具通过受保护的 stdio 桥接或已配对的 HTTP 会话访问。当前没有 RAG、术语库或独立文本翻译工具。
+- **写权限控制**：当前还提供快照列表／读取／删除与任务列表工具；设置服务挂载时暴露 `ivoraige_settings_get`、`ivoraige_settings_update`、`ivoraige_credential_set`，组件安装服务挂载时暴露 `ivoraige_component_*` 工具。修改设置、保存模型凭据和安装组件拥有本机内核完整写权限，应在用户明确要求后调用。这些工具通过受保护的 stdio 桥接或已配对的 HTTP 会话访问。当前没有 RAG、术语库或独立文本翻译工具。
 - **返回结构与错误**：成功工具响应的 `structuredContent` 为带 `apiVersion` 的内核业务对象，文本 `content` 为同一对象的 JSON 字符串。业务错误标记 `isError: true`，并在 `structuredContent` 中返回 `{ apiVersion, error: { code, message, details } }`；违反输入 schema 的参数由 MCP SDK 直接返回协议级校验错误；资源读取失败返回 MCP 协议错误。
 - **列表变化通知**：插件装卸后，支持现代协议订阅的 HTTP 客户端会收到工具／资源列表变化通知（使用官方 JS SDK 2.x 时配置 `versionNegotiation: { mode: "auto" }` 和 `listChanged` 回调）；旧协议无状态 HTTP 不推送变化（`listChanged: false`），需重新查询列表；附加式 `stdio` 请重新查询或重连。
 

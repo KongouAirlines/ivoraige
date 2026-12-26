@@ -1,5 +1,3 @@
-import { parameters } from './protocol.mjs'
-
 // Existing public tool names remain stable. Newly contributed operations get
 // a namespaced fallback name; no second plugin registers either set.
 const aliases = {
@@ -34,11 +32,10 @@ const aliases = {
   getSettings: ['settings_get', 'Read model settings without credential values.'],
   selectModelPreset: ['settings_select_preset', 'Set a public translation service as the default only with explicit user confirmation. Use publicPresets and revisions from settings_get. Does not generate.'],
   updateSettings: ['settings_update', 'Update model settings using optimistic lock fields.'],
-  updatePreviewSettings: ['settings_preview_update', 'Set or clear legacy preview reference metadata for compatibility. Current preview routing does not use it; does not start generation.'],
   getModelReferenceImpact: ['settings_model_impact', 'Inspect affected model references and recorded task references without making a model call.'],
   updateModelConnection: ['settings_connection_update', 'Update a configured shared connection after reviewing its reference impact. Does not change the formal model identity or send content.'],
   removeModelReference: ['settings_model_remove', 'Remove the stated model or provider connection using the revisions returned by impact inspection. Explicit removal approval is required; credentials and historical records are retained.'],
-  clearTranslationModel: ['settings_model_clear_selection', 'Explicitly clear the formal translation model selection, without deleting legacy preview metadata.'],
+  clearTranslationModel: ['settings_model_clear_selection', 'Explicitly clear the formal translation model selection.'],
   setCredential: ['credential_set', 'Store a user-authorized model credential through DSH.'],
   componentStatus: ['component_status', 'Read optional component status.'],
   componentCatalog: ['component_catalog', 'Query the configured release catalog.'],
@@ -78,14 +75,4 @@ export const OperationTools = {
     })
     sync()
   },
-}
-
-// Operation bridge shared by capability plugins; definitions remain with their owners.
-export function registerTools(ctx, definitions) {
-  const registry = ctx.get('ivoraige.mcp')
-  const operations = ctx.get('ivoraige.operations')
-  for (const [name, [operation, description]] of Object.entries(definitions)) {
-    ctx.effect(() => registry.registerTool(`ivoraige_${name}`, { description, inputSchema: parameters[operation],
-      invoke: (input, context) => operations.invoke(operation, input, { signal: context.signal }) }))
-  }
 }

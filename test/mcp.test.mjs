@@ -427,7 +427,7 @@ test('MCP advertises component status but no retired credential tools', async t 
   const names = (await connection.listTools()).tools.map(tool => tool.name)
   assert.ok(names.includes('ivoraige_component_status'))
   assert.ok(!names.some(name => name.includes('component_credential')))
-  assert.equal((await call(connection, 'component_status')).credentialConfigured, false)
+  assert.equal(Object.hasOwn((await call(connection, 'component_status')), 'credentialConfigured'), false)
 })
 
 test('MCP translation uses a local mock model and frozen replay never invokes it', async t => {
@@ -724,28 +724,21 @@ test('stdio stops when the SDK closes a broken output transport', async t => {
 })
 
 
-test('preview reference is written through the model settings API and cleared through the same kernel operation', async t => {
+test('retired independent preview API is absent from HTTP and MCP', async t => {
   const f = await fixture(t, { settingsDir: true })
   const connection = await f.connect()
   const initial = await f.app.settings.update({ provider: 'local', model: 'science', select: false,
     api: 'openai-completions', baseURL: 'http://127.0.0.1:9999/v1', contextWindow: 8192, maxTokens: 512 })
-  const reference = { connectionId: 'local', model: 'science' }
   const response = await fetch(f.server.url + '/api/settings/modelconfig/preview', {
     method: 'PATCH', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ reference, selectedRevision: initial.revisions.selected }),
+    body: JSON.stringify({ reference: { connectionId: 'local', model: 'science' },
+      selectedRevision: initial.revisions.selected }),
   })
-  assert.equal(response.status, 200)
-  const { settings } = await response.json()
-  assert.deepEqual(settings.previewDefault, { ...reference, unavailableReason: null })
-  assert.equal(settings.selected, null)
-  await failure(connection, 'settings_preview_update', {
-    reference: null, selectedRevision: initial.revisions.selected,
-  }, 'CONFLICT')
-  const { settings: cleared } = await call(connection, 'settings_preview_update', {
-    reference: null, selectedRevision: settings.revisions.selected,
-  })
-  assert.equal(cleared.previewDefault, null)
-  assert.equal(cleared.selected, null)
+  assert.equal(response.status, 404)
+  assert.ok(!(await connection.listTools()).tools.some(tool => tool.name.includes('settings_preview_update')))
+  const current = await f.app.settings.get()
+  assert.deepEqual(current, initial)
+  assert.equal(Object.hasOwn(current, 'previewDefault'), false)
 })
 
 test('connection impact and removal retain recorded references and shared credentials', async t => {
@@ -759,7 +752,6 @@ test('connection impact and removal retain recorded references and shared creden
     contextWindow: 8192, maxTokens: 512 })
   settings = await f.app.settings.update({ ...route, provider: 'other', model: 'common', select: false })
   const reference = { connectionId: 'local', model: 'common' }
-  settings = await f.app.settings.updatePreview({ reference, selectedRevision: settings.revisions.selected })
   const { document } = await f.app.records.importDocument({ format: 'txt', content: 'Evidence.' },
     { sourceId: 'settings:impact', language: 'en' })
   const pending = await f.app.records.createTranslationTask(document.id, { targetLang: 'zh-CN' })
@@ -792,20 +784,15 @@ test('connection impact and removal retain recorded references and shared creden
   assert.deepEqual(edited.settings.routes.local.models.map(item => item.id).toSorted(), ['another', 'common'])
   assert.equal(edited.settings.routes.other.baseURL, route.baseURL)
   assert.equal(edited.settings.selected.provider, 'local')
-  assert.equal(edited.settings.previewDefault.connectionId, 'local')
   assert.deepEqual(f.app.records.getTask(history.id), history)
   const clear = await call(connection, 'settings_model_clear_selection',
     { selectedRevision: edited.settings.revisions.selected })
   assert.equal(clear.settings.selected, null)
-  assert.equal(clear.settings.previewDefault.connectionId, 'local')
   await failure(connection, 'settings_model_remove', remove(reference), 'CONFLICT')
-  // The retained legacy metadata doesn't have to be cleared to remove the
-  // model. It is no longer a source of live preview routing or a deletion pin.
   const { impact: afterClear } = await call(connection, 'settings_model_impact', reference)
   assert.deepEqual(afterClear.blockers, [])
   const { settings: oneRemoved } = await call(connection, 'settings_model_remove', remove(reference, afterClear))
   assert.deepEqual(oneRemoved.routes.local.models.map(item => item.id), ['another'])
-  assert.deepEqual(oneRemoved.previewDefault, { ...reference, unavailableReason: 'model-missing' })
   assert.ok(oneRemoved.savedModels.some(row => row.provider === 'other' && row.model === 'common'))
   assert.equal(oneRemoved.credentials.local.configured, true)
   assert.deepEqual(f.app.records.getTask(history.id), history)

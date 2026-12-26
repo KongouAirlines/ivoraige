@@ -22,7 +22,6 @@ import { acquireHostProfile, ownsProfile, recoverProfile } from './plugin-profil
 const MODEL_NS = 'ivoraige-model'
 const ROUTES_NS = 'llm-pi-ai'
 const PROFILE_BUNDLE = 'ivoraige-model-settings'
-const UNSET_PREVIEW = { connectionId: '', model: '' }
 const CONNECTION_KEY = /^ivoraige-connection-([a-f0-9-]{36})--([A-Za-z0-9_-]+)$/
 
 // DSH remains the sole owner of routes and credentials. New connection keys
@@ -145,8 +144,6 @@ export class ModelSettings extends Service {
     model: z.string().default('').volatile(),
     timeoutMs: z.number().min(1).default(DEFAULT_TIMEOUT_MS).volatile(),
     inheritTimeout: z.boolean().default(false).volatile(),
-    previewDefault: z.object({ connectionId: z.string(), model: z.string() })
-      .default(UNSET_PREVIEW).volatile(),
     savedModels: z.array(z.object({
       provider: z.string(), model: z.string(), timeoutMs: z.number().min(1),
       inheritTimeout: z.boolean().default(false),
@@ -213,27 +210,6 @@ export class ModelSettings extends Service {
     })
   }
 
-  async updatePreview({ reference, selectedRevision, routesRevision }) {
-    const forms = this.ctx.settings.describe({ redactSecrets: true })
-    const routes = forms.find(row => row.ns === ROUTES_NS)
-    const model = forms.find(row => row.ns === MODEL_NS)
-    if (!routes || !model) throw new KernelError('COMPONENT_MISSING', 'DSH model settings forms are unavailable')
-    if (reference !== null) {
-      if (routesRevision !== undefined && routes.revision !== routesRevision) {
-        throw new KernelError('CONFLICT', 'Model connections changed',
-          { expected: routesRevision, actual: routes.revision })
-      }
-      const providers = routes.value?.providers ?? {}
-      if (!this.previewOptions(providers, this.savedModels(providers)).some(item =>
-        item.connectionId === reference.connectionId && item.model === reference.model)) {
-        throw new KernelError('PRECONDITION_FAILED', 'The saved preview model or its connection is unavailable')
-      }
-    }
-    await mutateSettings(this.ctx.settings, MODEL_NS,
-      [{ op: 'set', path: ['previewDefault'], value: reference ?? UNSET_PREVIEW }], selectedRevision)
-    return this.get()
-  }
-
   async get() {
     const descriptors = this.ctx.settings.describe({ redactSecrets: true })
     const routeForm = descriptors.find(row => row.ns === ROUTES_NS)
@@ -243,12 +219,6 @@ export class ModelSettings extends Service {
     const selected = this.resolve()
     const savedModels = this.savedModels(providers)
     const previewOptions = this.previewOptions(providers, savedModels)
-    const storedPreview = this.config.previewDefault.get()
-    const reference = storedPreview?.connectionId && storedPreview?.model ? storedPreview : null
-    const previewReason = reference && !previewOptions.some(item =>
-      item.connectionId === reference.connectionId && item.model === reference.model)
-      ? Object.hasOwn(providers, reference.connectionId) ? 'model-missing' : 'connection-missing'
-      : null
     const credentials = {}
     for (const [provider, route] of Object.entries(providers)) {
       if (route && typeof route.apiKeyEnv === 'string') {
@@ -260,7 +230,6 @@ export class ModelSettings extends Service {
       savedModels: savedModels.map(item => this.publicRequest(item.provider, item.model)
         ? { ...item, credentialRequired: false } : item),
       runtimeTimeout: this.runtimeTimeout(),
-      previewDefault: reference ? { ...reference, unavailableReason: previewReason } : null,
       previewOptions,
       presets: structuredClone(modelPresets),
       publicPresets: this.ctx.get('ivoraige.publicModels')?.list() ?? [],
@@ -299,9 +268,7 @@ export class ModelSettings extends Service {
       (model === undefined || row.model === model)).map(row => row.model)
     const matches = (provider, id) => provider === connectionId && (model === undefined || model === id)
     const selected = this.resolve()
-    const preview = this.config.previewDefault.get()
     const usesSelected = !!selected && matches(selected.provider, selected.model)
-    const usesPreview = !!preview?.model && matches(preview.connectionId, preview.model)
     const records = this.ctx.get('ivoraige.records')
     const translations = (records?.listTasks() ?? []).filter(task => task.kind === 'translate')
     const references = new Map(translations.map(task => [task.id, task.modelAdmission ?? task.promptSelection]))
@@ -320,8 +287,6 @@ export class ModelSettings extends Service {
     const blockers = []
     if (model === undefined ? !route : !models.length) blockers.push('not-configured')
     if (usesSelected) blockers.push('formal-default')
-    // Older clients may still store this metadata. Current previews follow the
-    // editor's formal model, so the retired reference does not pin a model/route.
     const inheritedRoute = routeForm.base?.providers?.[connectionId]
     const destination = candidateBaseURL === undefined ? null : destinationImpact(route,
       { ...route, baseURL: candidateBaseURL === null ? inheritedRoute?.baseURL : nonempty(candidateBaseURL, 'baseURL') },
@@ -333,7 +298,7 @@ export class ModelSettings extends Service {
         route.models[0].id === model) blockers.push('last-declared-model')
     return {
       connectionId, ...(model === undefined ? {} : { model }), models,
-      formalModel: usesSelected ? selected.model : null, previewModel: usesPreview ? preview.model : null,
+      formalModel: usesSelected ? selected.model : null,
       taskCount, resumableCount,
       tasks: tasks.slice(0, 25),
       taskReferencesAvailable: !!records, blockers, ...(candidateBaseURL === undefined ? {} : { destination }),
@@ -421,8 +386,7 @@ export class ModelSettings extends Service {
       (model !== undefined && row.model !== model))
     const changedSaved = kept.length !== oldSaved.length
     const settings = this.ctx.settings
-    // The current formal reference has already been checked. A retired preview
-    // reference can become unavailable. If the second write fails, the route still owns its
+    // The current formal reference has already been checked. If the second write fails, the route still owns its
     // declarations, so those models remain discoverable rather than dangling.
     if (changedSaved) await mutateSettings(settings, MODEL_NS,
       [{ op: 'set', path: ['savedModels'], value: kept }], selectedRevision)
