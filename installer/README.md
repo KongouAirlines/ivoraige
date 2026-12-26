@@ -124,27 +124,38 @@ upload, or change a dist-tag.
 
 The production builder also prints a separate setup archive directory. It
 contains the full offline ZIP, an online bootstrap ZIP (setup executables,
-setup.json, and tools only, without application components or media), and an
-archive evidence JSON with SHA-256, length, and source commit. The online ZIP
-depends on the authorized channel to obtain the selected components; it is
-not a standalone offline installer. Unpack the offline ZIP and verify its
-included kit evidence before installation.
+setup.json, tools and signed evidence only, without application components or
+media), and detached Ed25519-signed archive evidence (build-evidence.json and
+build-evidence.sig). Verify either ZIP independently before extraction, with
+both evidence files next to the ZIP and the trusted public key obtained
+separately. The online ZIP depends on the authorized channel; it is not an
+offline installer.
 
-The setup builder prints the `Ready` directory. Verify exactly that directory
-against the trusted public key and clean source, then exercise the offline
-installed entries. Use a disposable Windows user/VM and private temporary
-directory for the native test.
+The setup builder prints the Ready directory. Verify the full kit there, or
+the extracted offline kit, and explicitly select online verification when
+checking an extracted online ZIP. Use a disposable Windows user/VM and private
+temporary directory for native offline tests.
 
-```powershell
+~~~powershell
+node scripts/verify-setup-kit.mjs $offlineZip $approvedPublicKeyPath --archive-offline
+node scripts/verify-setup-kit.mjs $onlineZip $approvedPublicKeyPath --archive-online
 node scripts/verify-setup-kit.mjs $kit $approvedPublicKeyPath
+node scripts/verify-setup-kit.mjs $extractedOnlineKit $approvedPublicKeyPath --online
+$env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
 node test/native/setup-kit.mjs $kit --production --headless
 node scripts/verify-candidate.mjs $commit $portableEvidence $npmEvidence
-```
+~~~
 
-The setup evidence records source commit, public-key fingerprint, and SHA-256
-and length of every kit member; the independent verifier checks these records
-and both signed media envelopes. It does not authenticate the installer EXE
-against a Windows trusted publisher. The npm and portable evidence retain
+The signed kit evidence authenticates exact serialized bytes under the trusted
+release public key, including source commit, channel, setup.json, both EXEs,
+tools and media; it cannot be replaced along with a malicious executable.
+The detached signature and evidence themselves are excluded from their file
+inventory. The online verifier checks the exact signed bootstrap subset; the
+default offline verifier requires the complete kit and both signed media
+envelopes. The production native test verifies the complete kit again before
+running the installer. This verifies the Ivoraige release identity, not
+Authenticode or Windows publisher trust.
+The npm and portable evidence retain
 their existing format and exact-source verification. Run installed-package
 smoke for both after final assembly; exercise real clean Windows installation
 without VC redistributable, and check missing WebView2 behavior. The existing

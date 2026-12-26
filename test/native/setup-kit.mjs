@@ -1,6 +1,9 @@
 // Windows x64 integration. Pass the "Ready" path printed by build-setup.mjs.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createPublicKey } from 'node:crypto'
+import { verifySetupKit } from '../../scripts/verify-setup-kit.mjs'
+import { releaseInfo } from '../../scripts/release-docs.mjs'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { shellKey } from '../../src/host-notification.mjs'
@@ -12,13 +15,18 @@ const kit = resolve(process.argv[2])
 const production = process.argv.includes('--production')
 if (production && (!process.argv.includes('--headless') || process.argv.includes('--startup') || process.argv.includes('--ui')))
   throw new Error('Production kit checks must use --headless; use test media for interactive/invalid-channel probes')
-const evidencePath = join(kit, 'build-evidence.json')
-const evidence = existsSync(evidencePath) ? JSON.parse(await readFile(evidencePath, 'utf8')) : null
-if (evidence?.production && !production) throw new Error('Production kit requires --production --headless')
-if (production && (!evidence?.production || evidence.format !== 'windows-setup-kit')) throw new Error('Expected verified production kit evidence')
-const hasMineru = !production || Object.keys(evidence.artifacts).some(name => /^media\/ivoraige-mineru-.*\.tgz$/.test(name))
 const setup = join(kit, 'ivoraige-setup.exe')
 const media = join(kit, 'media')
+if (production) {
+  const keyPath = process.env.IVORAIGE_RELEASE_PUBLIC_KEY_FILE
+  if (!keyPath) throw new Error('Production kit checks require IVORAIGE_RELEASE_PUBLIC_KEY_FILE')
+  const key = createPublicKey(await readFile(keyPath))
+  const source = await releaseInfo(resolve(import.meta.dirname, '../..'))
+  await verifySetupKit(kit, key, source)
+} else if (existsSync(join(kit, 'build-evidence.json')) || existsSync(join(kit, 'build-evidence.sig'))) {
+  throw new Error('Production kit requires --production --headless')
+}
+const hasMineru = !production || (await readdir(media)).some(name => /^ivoraige-mineru-.*\.tgz$/.test(name))
 const root = await mkdtemp(join(tmpdir(), 'ivoraige-setup-'))
 const destination = join(root, '安装 127')
 const dataDir = join(root, '用户数据')

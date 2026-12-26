@@ -7,7 +7,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { buildManagedUpdate } from './build-managed-update.mjs'
 import { releaseInfo } from './release-docs.mjs'
-import { digestFile, parseSetupArgs, setupSigning, verifyMedia } from './release-signing.mjs'
+import { digestFile, parseSetupArgs, setupSigning, verifyMedia, writeSignedEvidence } from './release-signing.mjs'
 import { writeSetupArchives } from './setup-archives.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -141,13 +141,13 @@ try {
       }
     }
     await inventory(destination)
-    await writeFile(join(destination, 'build-evidence.json'), JSON.stringify({
+    await writeSignedEvidence(destination, {
       format: 'windows-setup-kit', version, source, production: true, channel,
       publicKeySha256: hash(publicKey.export({ type: 'spki', format: 'der' })), artifacts,
       checks: ['signed online/offline manifest and media digests', 'MSVC launcher imports', 'kit member SHA-256'],
-    }, null, 2) + '\n', { flag: 'wx' })
+    }, privateKey)
     const archives = await mkdtemp(join(runs, 'setup-archives-' + version + '-'))
-    await writeSetupArchives(destination, archives, source)
+    await writeSetupArchives(destination, archives, source, privateKey)
     console.log('Setup archives:', archives)
   }
   console.log('Ready:', destination)

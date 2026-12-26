@@ -9,10 +9,10 @@ import * as tar from 'tar'
 import { buildManagedUpdate } from '../scripts/build-managed-update.mjs'
 import { stageNpmPackage } from '../scripts/pack-npm.mjs'
 import { guideFiles, licenseNames, rootNames } from '../scripts/release-docs.mjs'
-import { digestFile, verifyMedia } from '../scripts/release-signing.mjs'
+import { digestFile, verifyMedia, writeSignedEvidence } from '../scripts/release-signing.mjs'
 import { writeSetupArchives } from '../scripts/setup-archives.mjs'
 import { clearReleaseWeb } from '../scripts/release-web-output.mjs'
-import { verifySetupKit } from '../scripts/verify-setup-kit.mjs'
+import { verifySetupKit, verifySetupArchive } from '../scripts/verify-setup-kit.mjs'
 import { applicationEntryFiles, hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 async function work(t) {
@@ -86,16 +86,16 @@ test('real managed archives supply chosen variants and a common signed online/of
     await mkdir(kit)
     // Reassemble the actual media members, not the source staging directory.
     for (const name of Object.keys(artifacts)) await put(kit, name, await readFile(join(root, name)))
-    await put(kit, 'build-evidence.json', JSON.stringify({ format: 'windows-setup-kit',
+    await writeSignedEvidence(kit, { format: 'windows-setup-kit',
       version, source, production: true, channel,
       publicKeySha256: createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex'),
       artifacts,
-    }))
+    }, privateKey)
     const checked = await verifySetupKit(kit, publicKey, source)
     assert.equal(checked.files, Object.keys(artifacts).length)
     const archiveDir = join(root, 'zip-archives')
     await mkdir(archiveDir)
-    const archives = await writeSetupArchives(kit, archiveDir, source)
+    const archives = await writeSetupArchives(kit, archiveDir, source, privateKey)
     const command = join(process.env.SystemRoot, 'System32', 'tar.exe')
     const zipMembers = file => execFileSync(command, ['-tf', join(archiveDir, file)], {
       encoding: 'utf8', windowsHide: true,
@@ -104,15 +104,65 @@ test('real managed archives supply chosen variants and a common signed online/of
     const offline = zipMembers(archives.offline.file)
     for (const file of ['ivoraige-setup.exe', 'ivoraige-cli.exe', 'setup.json', 'tools/node.exe'])
       assert.ok(online.includes(file) && offline.includes(file))
-    assert.ok(!online.some(name => name.startsWith('media') || name === 'build-evidence.json'))
+    assert.ok(!online.some(name => name.startsWith('media')))
     assert.ok(offline.includes('media/offline.json') && offline.includes('media/current.json'))
-    assert.ok(offline.includes('build-evidence.json'))
-    for (const { file, bytes, sha256 } of Object.values(archives))
-      assert.deepEqual(await digestFile(join(archiveDir, file)), { bytes, sha256 })
-    await assert.rejects(verifySetupKit(kit, generateKeyPairSync('ed25519').publicKey, source), /trusted release identity/)
+    for (const name of ['build-evidence.json', 'build-evidence.sig'])
+      assert.ok(online.includes(name) && offline.includes(name))
+    for (const mode of ['online', 'offline']) {
+      const { file, bytes, sha256 } = archives[mode]
+      const isolated = join(root, mode + '-download')
+      for (const name of [file, 'build-evidence.json', 'build-evidence.sig'])
+        await put(isolated, name, await readFile(join(archiveDir, name)))
+      const archive = join(isolated, file)
+      assert.deepEqual(await digestFile(archive), { bytes, sha256 })
+      assert.equal((await verifySetupArchive(archive, publicKey, source, mode)).mode, mode)
+      const extracted = join(root, mode + '-extracted')
+      await mkdir(extracted)
+      execFileSync(command, ['-xf', archive, '-C', extracted], { windowsHide: true })
+      assert.equal((await verifySetupKit(extracted, publicKey, source, { online: mode === 'online' })).mode, mode)
+      if (mode === 'online') await assert.rejects(verifySetupKit(extracted, publicKey, source), /members differ/)
+      // A download can be verified without possessing the other ZIP, and the
+      // detached signed bytes do not let an attacker replace the archive + hash.
+      await assert.rejects(verifySetupArchive(archive, generateKeyPairSync('ed25519').publicKey, source, mode), /signature mismatch/)
+      await put(isolated, file, 'modified archive')
+      const archiveEvidence = JSON.parse(await readFile(join(isolated, 'build-evidence.json'), 'utf8'))
+      Object.assign(archiveEvidence.artifacts[mode], await digestFile(archive))
+      await put(isolated, 'build-evidence.json', JSON.stringify(archiveEvidence))
+      await assert.rejects(verifySetupArchive(archive, publicKey, source, mode), /signature mismatch/)
+    }
+    await assert.rejects(verifySetupKit(kit, generateKeyPairSync('ed25519').publicKey, source), /signature mismatch/)
     await assert.rejects(verifySetupKit(kit, publicKey, { ...source, sourceTree: 'modified' }), /clean source checkout/)
-    await put(kit, 'setup.json', '{}')
-    await assert.rejects(verifySetupKit(kit, publicKey, source))
+    const evidenceBytes = await readFile(join(kit, 'build-evidence.json'))
+    const signature = await readFile(join(kit, 'build-evidence.sig'))
+    const setupBytes = await readFile(join(kit, 'setup.json'))
+    const setupExe = await readFile(join(kit, 'ivoraige-setup.exe'))
+    await put(kit, 'build-evidence.sig', Buffer.alloc(64))
+    await assert.rejects(verifySetupKit(kit, publicKey, source), /signature mismatch/)
+    await put(kit, 'build-evidence.sig', signature)
+    await put(kit, 'build-evidence.json', Buffer.concat([evidenceBytes, Buffer.from(' ')]))
+    await assert.rejects(verifySetupKit(kit, publicKey, source), /signature mismatch/)
+    await put(kit, 'build-evidence.json', evidenceBytes)
+    // Reproduce both review attacks: rewrite an EXE or the channel as well as
+    // the corresponding unsigned digest. The original release key must reject.
+    await put(kit, 'ivoraige-setup.exe', 'replaced launcher')
+    await assert.rejects(verifySetupKit(kit, publicKey, source), /members differ/)
+    let forgedEvidence = JSON.parse(evidenceBytes)
+    forgedEvidence.artifacts['ivoraige-setup.exe'] = await digestFile(join(kit, 'ivoraige-setup.exe'))
+    await put(kit, 'build-evidence.json', JSON.stringify(forgedEvidence))
+    await assert.rejects(verifySetupKit(kit, publicKey, source), /signature mismatch/)
+    await put(kit, 'ivoraige-setup.exe', setupExe)
+    await put(kit, 'build-evidence.json', evidenceBytes)
+    const alteredSetup = JSON.parse(setupBytes)
+    alteredSetup.channel.manifest = 'https://alternate.ivoraige.dev/current.json'
+    await put(kit, 'setup.json', JSON.stringify(alteredSetup))
+    forgedEvidence = JSON.parse(evidenceBytes)
+    forgedEvidence.channel = alteredSetup.channel.manifest
+    forgedEvidence.artifacts['setup.json'] = await digestFile(join(kit, 'setup.json'))
+    await put(kit, 'build-evidence.json', JSON.stringify(forgedEvidence))
+    await assert.rejects(verifySetupKit(kit, publicKey, source), /signature mismatch/)
+    await put(kit, 'setup.json', setupBytes)
+    await put(kit, 'build-evidence.json', evidenceBytes)
+    assert.equal((await verifySetupKit(kit, publicKey, source)).mode, 'offline')
   }
 })
 

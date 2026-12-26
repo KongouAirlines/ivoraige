@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { digestFile, parseSetupArgs, productionChannel, setupSigning, verifyMedia } from '../scripts/release-signing.mjs'
+import { digestFile, parseSetupArgs, productionChannel, setupSigning, verifyMedia, writeSignedEvidence, readSignedEvidence } from '../scripts/release-signing.mjs'
 
 const channel = 'https://downloads.ivoraige.dev/releases/current.json'
 async function work(t) {
@@ -88,4 +88,22 @@ test('signed online/offline kit verification checks trust, content, scope and ex
   await assert.rejects(verifyMedia(directory, publicKey, identity), /identity or validity mismatch/)
   await envelope('current.json', offline)
   await assert.rejects(verifyMedia(directory, publicKey, identity), /identity or validity mismatch/)
+})
+
+test('detached evidence authenticates exact bytes before parsing or trusting metadata', async t => {
+  const dir = await work(t)
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const evidence = { format: 'windows-setup-kit', channel, artifacts: { 'ivoraige-setup.exe': { bytes: 1 } } }
+  await writeSignedEvidence(dir, evidence, privateKey)
+  assert.deepEqual(await readSignedEvidence(dir, publicKey), evidence)
+  await assert.rejects(readSignedEvidence(dir, generateKeyPairSync('ed25519').publicKey), /signature mismatch/)
+  const path = join(dir, 'build-evidence.json')
+  const original = await readFile(path)
+  await writeFile(path, 'not JSON')
+  await assert.rejects(readSignedEvidence(dir, publicKey), /signature mismatch/)
+  await writeFile(path, Buffer.concat([original, Buffer.from('\n')]))
+  await assert.rejects(readSignedEvidence(dir, publicKey), /signature mismatch/)
+  await writeFile(path, original)
+  await writeFile(join(dir, 'build-evidence.sig'), Buffer.alloc(64))
+  await assert.rejects(readSignedEvidence(dir, publicKey), /signature mismatch/)
 })

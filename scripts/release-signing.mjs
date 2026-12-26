@@ -1,6 +1,6 @@
 // Production release configuration. Secrets are read only from caller-provided files.
-import { createPrivateKey, createPublicKey, generateKeyPairSync, createHash, verify } from 'node:crypto'
-import { readFile, lstat, readdir } from 'node:fs/promises'
+import { createPrivateKey, createPublicKey, generateKeyPairSync, createHash, sign, verify } from 'node:crypto'
+import { readFile, lstat, readdir, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -93,4 +93,28 @@ export async function verifyMedia(directory, key, identity) {
   if (members.length !== expected.size || members.some(name => !expected.has(name)))
     throw new Error('Unexpected file in release media')
   return offline
+}
+
+// Sign the exact serialized evidence bytes, not a hash supplied by the kit.
+// The detached signature is excluded from the inventory to avoid a cycle.
+export async function writeSignedEvidence(directory, evidence, privateKey) {
+  if (privateKey.type !== 'private' || privateKey.asymmetricKeyType !== 'ed25519')
+    throw new Error('Expected Ed25519 signing key')
+  const bytes = Buffer.from(JSON.stringify(evidence, null, 2) + '\n')
+  await writeFile(join(directory, 'build-evidence.json'), bytes, { flag: 'wx' })
+  await writeFile(join(directory, 'build-evidence.sig'), sign(null, bytes, privateKey), { flag: 'wx' })
+}
+
+export async function readSignedEvidence(directory, publicKey) {
+  if (publicKey.type !== 'public' || publicKey.asymmetricKeyType !== 'ed25519')
+    throw new Error('Expected Ed25519 public key')
+  const evidencePath = join(directory, 'build-evidence.json')
+  const signaturePath = join(directory, 'build-evidence.sig')
+  for (const path of [evidencePath, signaturePath])
+    if (!(await lstat(path)).isFile()) throw new Error('Invalid build evidence member')
+  const bytes = await readFile(evidencePath)
+  const signature = await readFile(signaturePath)
+  if (signature.length !== 64 || !verify(null, bytes, publicKey, signature))
+    throw new Error('Release build evidence signature mismatch')
+  return JSON.parse(bytes)
 }
