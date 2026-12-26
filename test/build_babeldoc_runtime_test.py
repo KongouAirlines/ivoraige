@@ -1,5 +1,7 @@
 """Build source isolation, without Rust, downloads, models or a real upstream clone."""
 import importlib.util
+import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -158,6 +160,94 @@ class FrozenDependencyTests(unittest.TestCase):
 
 
 class SourceIsolationTests(unittest.TestCase):
+    def test_archive_uses_only_patched_index_and_survives_a_failed_rebuild(self):
+        import hashlib
+        import json
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            source = work / "source"
+            source.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=source, check=True)
+            subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=source, check=True)
+            names = {"LICENSE", "README.md", "pyproject.toml", "babeldoc/main.py",
+                     "rust/Cargo.lock", "scripts/generate.py"}
+            for name in names | {"examples/demo.pdf", ".github/check.yml", "extra.txt"}:
+                path = source / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(b"original\n")
+            subprocess.run(["git", "add", "-f", "."], cwd=source, check=True)
+            patch_file = work / "bridge.patch"
+            patch_file.write_bytes(b"--- a/babeldoc/main.py\n+++ b/babeldoc/main.py\n@@ -1 +1 @@\n-original\n+patched\n")
+            subprocess.run(["git", "apply", "--index", str(patch_file)], cwd=source, check=True)
+            (source / "babeldoc/main.py").write_bytes(b"unstaged")
+            (source / "babeldoc/cache.pyc").write_bytes(b"untracked")
+
+            output, run = builder.output, builder.run
+            def command_output(args, **kwargs):
+                return "rustc 1.99.1 (fixture)" if args[0] == "rustc" else output(args, **kwargs)
+
+            def build(args, **kwargs):
+                if args[0] == "git":
+                    return run(args, **kwargs)
+                self.assertEqual(args[1:4], ["-m", "maturin", "build"])
+                wheel = Path(args[args.index("--out") + 1]) / f"babeldoc-{builder.VERSION}-fixture.whl"
+                wheel.write_bytes(payload)
+                if payload == b"partial":
+                    raise RuntimeError("simulated build failure")
+
+            with patch.object(sys, "argv", ["build", "--work", str(work)]), \
+                    patch.object(builder.importlib.metadata, "version", return_value="1.15.0"), \
+                    patch.object(builder, "PATCH", patch_file), patch.object(builder, "windows_build_env"), \
+                    patch.object(builder, "isolated_source", return_value=source), \
+                    patch.object(builder, "output", command_output), patch.object(builder, "run", build):
+                payload = b"wheel"
+                builder.main()
+                wheels = work / "wheels"
+                saved = {file.name: file.read_bytes() for file in wheels.iterdir()}
+                evidence = json.loads(saved["build-provenance.json"])
+                self.assertEqual(evidence["sourceArchive"], "babeldoc-source.zip")
+                self.assertEqual(evidence["sourceSha256"], hashlib.sha256(saved["babeldoc-source.zip"]).hexdigest())
+                self.assertEqual(evidence["wheelSha256"], hashlib.sha256(payload).hexdigest())
+                self.assertEqual(evidence["patchSha256"], hashlib.sha256(patch_file.read_bytes()).hexdigest())
+                with zipfile.ZipFile(wheels / "babeldoc-source.zip") as archive:
+                    self.assertEqual({name for name in archive.namelist() if not name.endswith("/")}, names)
+                    self.assertEqual(archive.read("babeldoc/main.py"), b"patched\n")
+                subprocess.run(["git", "add", "babeldoc/main.py"], cwd=source, check=True)
+                payload = b"partial"
+                with self.assertRaisesRegex(RuntimeError, "simulated build failure"):
+                    builder.main()
+                self.assertEqual(saved, {file.name: file.read_bytes() for file in wheels.iterdir()})
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows Python launcher")
+    def test_windows_generators_use_temporary_python_and_locked_zlib(self):
+        import json
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            source = work / "source"
+            source.mkdir()
+            package = work / "crates/libz-sys"
+            header = package / "src/zlib/zlib.h"
+            header.parent.mkdir(parents=True)
+            header.touch()
+            packages = [{"name": "libz-sys", "manifest_path": str(package / "Cargo.toml")}]
+            env = dict(os.environ, INCLUDE="sdk", CARGO_ENCODED_RUSTFLAGS="--cfg=fixture")
+            with patch.object(builder, "output", return_value=json.dumps({"packages": packages})) as metadata:
+                builder.windows_build_env(source, work, env)
+            self.assertIn("--locked", metadata.call_args.args[0])
+            self.assertEqual(metadata.call_args.kwargs["cwd"], source)
+            self.assertEqual(env["INCLUDE"].split(os.pathsep), [str(header.parent), "sdk"])
+            self.assertEqual(env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f"), [
+                "--cfg=fixture", f"--remap-path-prefix={work.parent}=/babeldoc-build",
+                f"--remap-path-prefix={package.parent}=/cargo-registry",
+            ])
+            launcher = Path(env["PATH"].split(os.pathsep)[0]) / "python3.exe"
+            self.assertTrue(launcher.is_relative_to(work))
+            version = subprocess.check_output([str(launcher), "-c", "import sys; print(sys.version)"],
+                                              env=env, text=True)
+            self.assertEqual(version.strip(), sys.version.strip())
+
     def test_cache_untracked_ignored_and_dirty_files_do_not_enter_build(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -169,13 +259,13 @@ class SourceIsolationTests(unittest.TestCase):
             git("config", "user.name", "Fixture")
             git("config", "user.email", "fixture@example.invalid")
             git("config", "core.autocrlf", "false")
-            (cache / "source.py").write_text("original\n", encoding="utf-8")
+            (cache / "source.py").write_text("original\n", encoding="utf-8", newline="\n")
             (cache / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
             git("add", ".")
             git("-c", "commit.gpgsign=false", "commit", "-m", "original fixture")
             revision = git("rev-parse", "HEAD")
-            (cache / "source.py").write_text("patched\n", encoding="utf-8")
-            (cache / "added_test.py").write_text("new regression from recorded patch\n", encoding="utf-8")
+            (cache / "source.py").write_text("patched\n", encoding="utf-8", newline="\n")
+            (cache / "added_test.py").write_text("new regression from recorded patch\n", encoding="utf-8", newline="\n")
             git("add", "-N", "added_test.py")
             patch_file = root / "bridge.patch"
             patch_file.write_bytes(subprocess.check_output(["git", "diff", "--binary", "HEAD"], cwd=cache))
@@ -187,8 +277,12 @@ class SourceIsolationTests(unittest.TestCase):
             (cache / "babeldoc/extra.py").write_text("untracked package input\n", encoding="utf-8")
             (cache / "ignored.py").write_text("ignored package input\n", encoding="utf-8")
             clean = root / "isolated"
-            with patch.object(builder, "REVISION", revision), patch.object(builder, "PATCH", patch_file):
+            config = root / "gitconfig"
+            config.write_text("[core]\n    autocrlf = true\n", encoding="utf-8")
+            with patch.object(builder, "REVISION", revision), patch.object(builder, "PATCH", patch_file), \
+                    patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config)):
                 builder.isolated_source(cache, clean)
+            self.assertEqual((clean / "source.py").read_bytes(), b"patched\n")
             self.assertEqual((clean / "source.py").read_text(), "patched\n")
             self.assertEqual((clean / "added_test.py").read_text(), "new regression from recorded patch\n")
             for name in (".cargo/config.toml", "babeldoc/extra.py", "ignored.py"):

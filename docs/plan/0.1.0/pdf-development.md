@@ -23,7 +23,7 @@
 
 本节适用于 **Windows x64 开发环境**。当前仓库尚未提供并验证 Linux/macOS 对应的 PDF 准备脚本或发行流程；三平台 Node 内核支持不代表三平台 PDF 组件均已验证。
 
-需要 Node.js `>=24.24.0 <25 || >=26.15.1 <27`（源码运行可使用这两个受支持主版本内更新的稳定补丁版）和 [uv](https://docs.astral.sh/uv/)。先按 [0.7.1 源码构建与迁移指南](../0.1.x/babeldoc-0.7.1.md)准备派生 wheel（官方原样 wheel 不支持本 sidecar 的位置桥；Windows/macOS 派生成包尚未验收），然后在仓库根目录执行。
+需要 Node.js `>=24.24.0 <25 || >=26.15.1 <27`（源码运行可使用这两个受支持主版本内更新的稳定补丁版）和 [uv](https://docs.astral.sh/uv/)。先按 [0.7.1 源码构建与迁移指南](../0.1.x/babeldoc-0.7.1.md)准备派生 wheel。官方原样 wheel 不支持本 sidecar 的位置桥。[Windows 独立成包](../0.1.x/babeldoc-0.7.1.md#windows-component-build)使用单独的资源根目录，按下面的开发流程会预热当前用户缓存。在仓库根目录执行以下命令。
 
 ```cmd
 npm ci

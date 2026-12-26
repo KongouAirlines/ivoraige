@@ -2,6 +2,10 @@
 
 [P08](packages/pdf.md#p08) · [F-B/P2 历史门禁](../0.1.0/pdf-license-audit.md)
 
+## Windows x64 独立归档
+
+[0.7.1+ivoraige.3 实物记录](evidence/windows-pdf-component.md)覆盖 Windows 引擎包、资源包和断网解析回放。P08 仍需核对原生依赖的构建来源与通知、第三方对应源码和最终主体归档。
+
 ## 本次结论与边界
 
 2026-11-09 对本地 PR #92 npm tar、MinerU 4.0.10 已安装 Linux 环境及 BabelDOC 0.7.1 派生 Linux 环境做离线清单检查。没有安装、下载或发布；未读取文档样本和提取文本。P08/F-B/P2 **未关闭**：没有新的最终 PDF runtime 发行归档，已安装环境不是归档验收。
