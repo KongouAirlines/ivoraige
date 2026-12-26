@@ -65,9 +65,9 @@ Windows 目录包由 `scripts/build-distribution.mjs` 复制双语 README、用�
 node scripts/verify-candidate.mjs <完整提交号> <npm构建证据.json> <ZIP构建证据.json>
 ```
 
-正式发布时先确定新的软件版本并完成源码提交，在该提交上创建与 `package.json` 一致的 `v<version>` tag；不要移动旧 tag。此前 `0.1.0` 的源码／npm 发布已撤下，Windows 新包仍待构建和验收；恢复分发时重新确定发行版本与实际验收范围，不重新标记旧预发行附件。
+正式发布时完成源码提交并验收候选介质，在该提交上创建与 `package.json` 一致的正式 `v<version>` tag；此轮首发采用 0.1.0，旧标签的历史来源见下文。此前的旧预览 Release 和附件已撤下，不重新标记旧预发行附件。
 
-含 Windows 支持的正式 npm tarball 必须在 Windows x64 的干净 tag 工作树构建和验证。macOS 和 Linux 打出的本地 tarball 在清单中明确限定这两个平台。Windows x64 的构建和校验命令如下。
+含 Windows 支持的正式 npm tarball 必须从 Windows x64 的干净待发布源码构建，并核对候选源码；正式 tag 创建后再复核版本和提交一致性。macOS 和 Linux 打出的本地 tarball 在清单中明确限定这两个平台。Windows x64 的构建和校验命令如下。
 
 ```sh
 npm run pack:npm -- evaluation/runs/release-0.1.0
@@ -83,3 +83,33 @@ npm run verify:release -- v<version> evaluation/runs/distribution-<version>/buil
 ```
 
 校验要求 tag 指向构建提交、指南元数据匹配版本与提交、构建证据中的源码一致，ZIP 大小及 SHA-256 与证据一致，并从源码 Markdown 重新生成预期页面，逐一对比 ZIP 内的元数据、HTML 与用户文档，检查相对链接及基础运行载荷是否存在。此校验不执行 Windows 程序；运行验收仍按前述 Sandbox 步骤进行。Release 正文按 [发行说明模板](release-template.md)填写精确 tag、提交、附件摘要及实际验收范围；不要把附件源码和 GitHub 自动生成的 tag 源码指向不同提交。旧 `v0.1.0-dev.0` 的版本身份与验收只作为历史事实保留；已撤下的 Release 附件不是当前下载入口，本机制不追认旧包。
+
+### npm 首次正式发布与后续 Trusted Publishing
+
+本节仅是维护者流程，构建和校验不会发布包。正式首发仍采用 0.1.0；2026-12-26 已清理旧历史 tag，不保留归档 tag，原有历史提交和验收记录保留（旧 v0.0.0 对应 27eec146，旧 v0.1.0 对应 cb7e4a4c，旧 v0.1.0-dev.0 对应 a6dcc2be）。在最终确认发布之前不创建新的 v0.1.0；正式 tag、npm 和 GitHub Release 必须使用同一验收通过的源码提交，绝不将历史预览附件作为新发行产物。npm 公开登记对名称和版本分别查询；查询不到不代表账户有写入权限，也不能保证名称在发布时仍可用。
+
+首次发布由维护者登录 npm 官方网站、确认邮箱及启用账户双重认证（如 WebAuthn 安全密钥），在终端运行：
+
+```sh
+npm login --registry=https://registry.npmjs.org --auth-type=web
+npm whoami --registry=https://registry.npmjs.org
+npm view ivoraige versions --json --registry=https://registry.npmjs.org
+```
+
+登录和双重认证由维护者本人完成。不要复制账户令牌到仓库、日志或 CI，不使用绕过 2FA 的长期写入令牌。先在 Windows x64 的干净候选源码构建并验证；获得正式发布确认、创建正确 tag 后复核同一 tarball：
+
+```sh
+npm run pack:npm -- evaluation/runs/release-<version> --registry
+node scripts/verify-candidate.mjs <完整提交号> evaluation/runs/release-<version>/ivoraige-<version>.build-evidence.json
+# 正式发布确认并创建对应 tag 后，再核对同一介质
+npm run verify:release -- v<version> evaluation/runs/release-<version>/ivoraige-<version>.build-evidence.json
+npm publish evaluation/runs/release-<version>/ivoraige-<version>.tgz --registry=https://registry.npmjs.org --access=public --tag=latest --ignore-scripts --dry-run
+```
+
+上述 npm dry-run 不发布包；应另外核对实际 tarball 的 SHA-256、构建证据的来源提交、全部安装验收及发行附件摘要。发布时只移除 dry-run 标志，使用相同的已经验证的 tarball，不从源码目录重新打包。npm 的名称与版本组合发布后不能重复使用，即使后续撤下；如果发布后的返回摘要不一致，不要尝试覆盖同版。用 npm view 核对正式版本及 dist.integrity、dist.shasum 和 dist-tags，然后验证用户可从公开 registry 安装和 GitHub Releases/Pages 下载到已验收的同版介质。GitHub 与 npm 发布都是外部操作，分别核对最终确认，不能把两者视为原子事务。GitHub Pages 更新渠道的签名介质、手动保护部署和上线验收参见 [安装维护者指南](../../../installer/README.md#github-release-and-pages-update-channel-operation)。
+
+后续可通过 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) 接入 GitHub Actions OIDC。正式 npm 包创建并确认所有者后，在其 Settings 添加固定的 KongouAirlines/ivoraige GitHub Actions 工作流名及专用受保护的 environment；使用 GitHub-hosted runner、Node 26.15.1 和 npm >=11.5.1（如需通过 OIDC 管理 dist-tag，使用 npm >=11.21.0），发布 job 单独授予 id-token: write 与最少的读取权限。先把工作流放入仓库、明确仅指定版本的手动批准发行触发，不因 PR、普通分支推送自动发布，构建和验证 job 不应持有发布权限。npm 当前配置在创建后两天内必须首次成功发布验证，否则需重建；因此等下一次发行就绪再配置。不要提前开启不准备实际发行的可信发布连接，不把首次发布验收混入现有 CI。OIDC 验证后可在 npm 设置限制传统访问令牌，公开仓库的公开包通过该流程获得 npm provenance；手工首发无 OIDC provenance 不等同于没有源码或完整性证据。
+
+参考：[npm 公共包发布](https://docs.npmjs.com/creating-and-publishing-unscoped-public-packages/) · [npm 2FA](https://docs.npmjs.com/configuring-two-factor-authentication/) · [npm publish 参数及版本不可复用](https://docs.npmjs.com/cli/publish/)。
+
+确认正式发行真实可访问以后，再同步双语 README、installation-guide、MCP 指南及 THIRD_PARTY 中的当前可用性描述。保留 2026-10-19 撤下历史 Release 的事实，不把历史预览标成这次发行。Windows 安装介质、npm CLI/Web/MCP 以及各客户端须按实际验收范围介绍，暂未验收的 PDF 引擎或 Authenticode 不宣称已交付。维护者不应在 npm 包、GitHub Releases 和 Pages 仍不可访问时预先写成发布成功。

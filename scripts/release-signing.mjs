@@ -68,10 +68,11 @@ export function verifyEnvelope(envelope, key, { offline, version, platform, arch
 
 // Check both signed media envelopes against their externally established key,
 // including every declared file. An extra file is not part of the release kit.
-export async function verifyMedia(directory, key, identity) {
+export async function verifyMedia(directory, key, identity, { onlineEnvelope } = {}) {
   const load = async name => JSON.parse(await readFile(join(directory, name), 'utf8'))
   const offline = verifyEnvelope(await load('offline.json'), key, { ...identity, offline: true })
-  const online = verifyEnvelope(await load('current.json'), key, { ...identity, offline: false })
+  // The signing caller can supply its already-read snapshot so validation and signing use identical bytes.
+  const online = verifyEnvelope(onlineEnvelope ?? await load('current.json'), key, { ...identity, offline: false })
   const expected = new Set(['offline.json', 'current.json'])
   const bootstrap = ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe']
   const required = ['core', 'web', ...bootstrap]

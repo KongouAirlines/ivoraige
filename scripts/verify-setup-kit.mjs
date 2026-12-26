@@ -38,8 +38,11 @@ export async function verifySetupKit(kitPath, key, source, { online = false } = 
     if (actual[name]?.sha256 !== hash) throw new Error('Setup pinned tool differs from configuration')
   for (const file of ['setup.json', 'ivoraige-setup.exe', 'ivoraige-cli.exe'])
     if (!actual[file]) throw new Error('Setup entry is missing')
+  // Offline kit verification authenticates the historical online catalog too,
+  // but its expiry governs network use, not the immutable offline media.
+  // Production builds and online channel staging still use real-time freshness.
   if (!online) await verifyMedia(join(kit, 'media'), key, {
-    version: source.version, platform: 'win32', arch: 'x64',
+    version: source.version, platform: 'win32', arch: 'x64', now: 0,
     desktop: Object.keys(actual).some(name => /^media\/ivoraige-.*-desktop\.tgz$/.test(name)),
     mineru: Object.keys(actual).some(name => /^media\/ivoraige-mineru-.*\.tgz$/.test(name)),
   })
