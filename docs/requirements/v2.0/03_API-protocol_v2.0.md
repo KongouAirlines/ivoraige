@@ -367,7 +367,7 @@ capabilities 的 `dataDirectory` 为可选的本机数据根目录，供首次�
 
 任务状态采用 DSH jobs 的 running／stopping／completed／failed／killed；queued 仅为前端收到 taskId 时的临时展示。通过上述端点轮询。发布版本目录及保存配置属于最终激活边界，进入后取消返回 CONFLICT；退出时取消尚未激活的任务并等待清理，已进入激活边界则等待完成。重启后不续传下载；已激活版本通过 DSH settings 持久保存。安装失败不替换已有版本；完成后需手动重启服务使 PDF 装配生效。首次实际 PDF 操作才执行 sidecar 握手，安装成功不等于解析质量已验证。
 
-在线目录和安装允许匿名访问公开 Release；已保存凭据时继续由 DSH 解析并仅发送给 GitHub API，请求无凭据时完全省略 Authorization，Release 附件重定向不转发凭据。已存令牌失效时可由用户显式移除，再匿名重试；不会自动降级，也不会自动使用本机 `gh` 登录。401 提示凭据失效或需要授权；404 提示源或版本不存在或不可访问；403 区分权限与可识别限流，429 提示限流后重试。失败信息不回显凭据或签名下载地址。
+远程目录和安装使用公开的 GitHub Release，所有请求均不发送 Authorization；本地清单可用于离线安装。401 表示需要公开发行物或本地安装包，404 应检查仓库、发版及公开状态，403/429 限流时提示稍后重试；下载链接失效时可重新获取或本地安装。错误不泄露签名下载地址。
 
 CLI 对应 `components status|catalog|install|local --path MANIFEST|task ID|cancel ID`，共同参数沿用 §5。`install`／`local` 默认等待，完成退出 0、失败 4、取消 5；服务模式 `--url` 可使用 `--no-wait`。安装过程不支持 `--json-events`。公开源匿名访问；不提供仓库凭据操作。 0.1.0 首次正式交付不再提供旧私有组件令牌写入和状态字段，也不再提供独立即时预览模型的写入接口；即时预览使用当前编辑器服务。历史记录和模型凭据本身不被删除。
 
@@ -451,7 +451,7 @@ MCP 是可选入口服务 `ivoraige.mcp`，不拥有文档或 PDF 业务逻辑�
 | `settings_select_preset` | `selectModelPreset` | 用户明确确认后，以 `settings_get` 返回的预设和版本选择免密默认服务 |
 | `runtime_settings_get` / `runtime_settings_update` | `getRuntimeSettings` / `updateRuntimeSettings` | 正式翻译的全局请求超时；与 HTTP 复用设置和修订 |
 | `settings_model_impact` / `settings_connection_update` / `settings_model_remove` / `settings_model_clear_selection` | `getModelReferenceImpact` / `updateModelConnection` / `removeModelReference` / `clearTranslationModel` | 与 HTTP 共享操作；改动前先核对影响，不发起模型调用 |
-| `component_status` / `component_catalog` / `component_credential` / `component_credential_clear` / `component_install` / `component_local` / `component_task` / `component_cancel` | 对应 `component*` 操作 | 仅在组件服务装配时注册；安装、令牌写入或移除须有用户明确授权 |
+| `component_status` / `component_catalog` / `component_install` / `component_local` / `component_task` / `component_cancel` | 对应 `component*` 操作 | 组件服务安装时注册；安装需用户明确授权 |
 
 resources：`ivoraige://docs/{docId}`、`ivoraige://docs/{docId}/units/{unitId}?targetLang={language}`、`ivoraige://tasks/{taskId}` 返回包含对应 JSON 的 Markdown；`ivoraige://artifacts/{artifactId}` 返回已存产物的 MIME 类型与 base64 二进制内容，读取不会重建或翻译。资源模板不提供枚举，先用列表工具取得 ID。
 
