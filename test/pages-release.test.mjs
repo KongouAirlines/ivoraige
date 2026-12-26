@@ -114,3 +114,43 @@ test('expired online dates do not invalidate permanent offline kit; renewal need
   await assert.rejects(stagePages({ archive: f.archive, key: f.publicKey, source, channel,
     output: join(f.root, 'bad'), renewed: wrong }), /descriptor mismatch/)
 })
+
+test('catalog renewal signs only the same authenticated snapshot even if the input is replaced', async t => {
+  const f = await fixture(t)
+  const path = join(f.media, 'current.json')
+  const original = await readFile(path, 'utf8')
+  const forged = JSON.parse(original)
+  const originalPayload = JSON.parse(Buffer.from(forged.payload, 'base64'))
+  const modified = structuredClone(originalPayload)
+  modified.assets.core.sha256 = '0'.repeat(64)
+  forged.payload = Buffer.from(JSON.stringify(modified)).toString('base64')
+  const forgedBytes = JSON.stringify(forged) // deliberately retains the now-invalid signature
+  let reads = 0
+  const output = join(f.root, 'verified-renewal.json')
+  const time = Date.now()
+  await renewCurrent({ media: f.media, privateKey: f.privateKey, publicKey: f.publicKey, version: source.version,
+    output, now: time, readCurrent: async (filename, encoding) => {
+      reads++
+      const snapshot = await readFile(filename, encoding)
+      // Replace the input after the initial read, before offline asset comparison.
+      await writeFile(path, forgedBytes)
+      return snapshot
+    },
+  })
+  assert.equal(reads, 1)
+  const renewed = JSON.parse(await readFile(output, 'utf8'))
+  assert.deepEqual(JSON.parse(Buffer.from(renewed.payload, 'base64')),
+    { ...originalPayload, expires: time + 30 * 86400000 })
+  const site = join(f.root, 'verified-site')
+  await stagePages({ archive: f.archive, key: f.publicKey, source, channel, output: site, renewed: output })
+  const rejected = join(f.root, 'must-not-sign.json')
+  await assert.rejects(renewCurrent({ media: f.media, privateKey: f.privateKey, publicKey: f.publicKey,
+    version: source.version, output: rejected, readCurrent: async (filename, encoding) => {
+      const snapshot = await readFile(filename, encoding)
+      // A valid file appearing later must not legitimize an unverified snapshot.
+      await writeFile(path, original)
+      return snapshot
+    },
+  }), /signature mismatch/)
+  await assert.rejects(readFile(rejected), { code: 'ENOENT' })
+})

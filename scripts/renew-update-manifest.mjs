@@ -6,18 +6,18 @@ import { releaseInfo } from './release-docs.mjs'
 import { setupSigning, verifyMedia } from './release-signing.mjs'
 
 // Renew the online catalog only. Never alter the original signed release kit.
-export async function renewCurrent({ media, privateKey, publicKey, version, output, now = Date.now() }) {
+export async function renewCurrent({ media, privateKey, publicKey, version, output, now = Date.now(), readCurrent = readFile }) {
   if (privateKey.asymmetricKeyType !== 'ed25519' || publicKey.asymmetricKeyType !== 'ed25519' ||
       !createPublicKey(privateKey).equals(publicKey)) throw new Error('Release Ed25519 keys do not match')
   const files = await readdir(media)
+  const current = JSON.parse(await readCurrent(join(media, 'current.json'), 'utf8'))
   // Authenticate a previously issued catalog even if its online lifetime has
   // passed; verification of all installed media still uses its original hashes.
   // This exception is local signing preparation, never used by the updater.
   await verifyMedia(media, publicKey, { version, platform: 'win32', arch: 'x64', now: 0,
     desktop: files.some(name => /^ivoraige-.*-desktop\.tgz$/.test(name)),
     mineru: files.some(name => /^ivoraige-mineru-.*\.tgz$/.test(name)),
-  })
-  const current = JSON.parse(await readFile(join(media, 'current.json'), 'utf8'))
+  }, { onlineEnvelope: current })
   const payload = JSON.parse(Buffer.from(current.payload, 'base64'))
   payload.expires = now + 30 * 86400000
   const bytes = Buffer.from(JSON.stringify(payload))
