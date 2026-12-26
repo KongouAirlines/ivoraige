@@ -11,7 +11,10 @@ const minimumVersions = new Map([
 ])
 
 test('lockfile and installed packages retain the dependency security baseline', async () => {
-  for (const [name, minimum] of minimumVersions) {
+  for (const [name, minimum] of [...minimumVersions,
+    ['tar', '8.0.2'], ['undici', '7.30.1'], ['ws', '8.23.0'],
+    ['cross-spawn', '7.1.1'], ['parse5', '8.1.1'],
+  ]) {
     const suffix = `node_modules/${name}`
     const entries = Object.entries(lockInfo.packages).filter(([path]) => path === suffix || path.endsWith(`/${suffix}`))
     assert.ok(entries.length, `Missing locked dependency: ${name}`)
