@@ -66,3 +66,104 @@ The GUI and `ivoraige-setup.exe --request FILE.json` use the same controller. Re
 The earlier CLI layout has no per-file digest record for a previous release. It checks the application's version, required dependencies and nonempty entry files under the maintenance lock before switching. A missing Web script leaves the active installation and rollback choice intact. Restore the previous files from trusted media before retrying.
 
 See [test evidence and remaining release criteria](../docs/plan/0.1.x/evidence/managed-update-0.1.x.md).
+
+
+## Preparing a production release candidate
+
+The fixture commands above remain unchanged. They are not production media.
+For a release candidate, use a fresh clean checkout at the reviewed commit on
+Windows x64, the official Node.js executable pinned in .node-version (with npm), the MSVC and Rust
+toolchains, and run `npm ci`. Use a clean build directory, not an earlier dist
+tree. The orchestrator clears generated dist/web before building; it leaves other
+outputs alone. Do not invoke build-setup.mjs --production directly on a retained
+stage; matching metadata alone does not establish artifact provenance. No command
+below creates a tag, uploads a Release or publishes to npm.
+
+The production builder requires an externally managed Ed25519 signing key and
+the separately established matching public key. Use an authorized key for the
+chosen channel; test keys must stay on test channels. Keep the private key
+outside the checkout, generated kit, CI artifact, and logs. The application
+ships only the public key. The release manifest's signature is not Windows
+Authenticode signing and does not establish SmartScreen reputation.
+
+Set the two file paths in the signing environment, and set the actual HTTPS
+manifest address in `$releaseChannel` before running:
+
+```powershell
+$env:IVORAIGE_RELEASE_KEY_FILE = $approvedPrivateKeyPath
+$env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
+node scripts/build-release.mjs --channel $releaseChannel --desktop
+```
+
+The entry point builds the pinned application, Web assets, native host, tray,
+portable ZIP, npm tarball and setup kit from the same clean source commit.
+Omit `--desktop` for core and Web media. Desktop builds remain a preview; this
+is not a declaration of Tauri 3 stability. MinerU bridge media is opt-in with
+`--mineru` only after that component's distribution approval; the engine,
+its Python environment, model weights, and font assets are not provided by
+this switch.
+
+The produced `media/offline.json` is a signed offline inventory for the entire
+kit. Copy the entire setup directory for offline use: do not distribute the
+launcher by itself. `media/current.json` is the separate signed online
+inventory, valid for 30 days from assembly. The files named by it must be
+served beside the manifest when the chosen channel is published. Refresh it
+with the same approved signing identity before expiry; do not relax expiry
+checks or point production to fixture URLs. The builder verifies local
+signatures and content but does not contact the channel or verify hosting.
+The current updater rejects redirects: the manifest and sibling assets must be
+served by direct HTTPS 200 responses. Do not assume GitHub Release download URLs
+work without confirming the actual channel behavior.
+
+Append `--registry` only when preparing an npm registry candidate. It removes
+the private flag from the staged tarball manifest, never from the checkout.
+Otherwise the tarball remains a local installation candidate. Validate the
+name/version, maintainers' publishing access and registry choice separately
+before release. Registry candidate assembly does not reserve the name, login,
+upload, or change a dist-tag.
+
+The production builder also prints a separate setup archive directory. It
+contains the full offline ZIP, an online bootstrap ZIP (setup executables,
+setup.json, tools and signed evidence only, without application components or
+media), and detached Ed25519-signed archive evidence (build-evidence.json and
+build-evidence.sig). Verify either ZIP independently before extraction, with
+both evidence files next to the ZIP and the trusted public key obtained
+separately. The online ZIP depends on the authorized channel; it is not an
+offline installer.
+
+The setup builder prints the Ready directory. Verify the full kit there, or
+the extracted offline kit, and explicitly select online verification when
+checking an extracted online ZIP. Use a disposable Windows user/VM and private
+temporary directory for native offline tests.
+
+~~~powershell
+node scripts/verify-setup-kit.mjs $offlineZip $approvedPublicKeyPath --archive-offline
+node scripts/verify-setup-kit.mjs $onlineZip $approvedPublicKeyPath --archive-online
+node scripts/verify-setup-kit.mjs $kit $approvedPublicKeyPath
+node scripts/verify-setup-kit.mjs $extractedOnlineKit $approvedPublicKeyPath --online
+$env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
+node test/native/setup-kit.mjs $kit --production --headless
+node scripts/verify-candidate.mjs $commit $portableEvidence $npmEvidence
+~~~
+
+The signed kit evidence authenticates exact serialized bytes under the trusted
+release public key, including source commit, channel, setup.json, both EXEs,
+tools and media; it cannot be replaced along with a malicious executable.
+The detached signature and evidence themselves are excluded from their file
+inventory. The online verifier checks the exact signed bootstrap subset; the
+default offline verifier requires the complete kit and both signed media
+envelopes. The production native test verifies the complete kit again before
+running the installer. This verifies the Ivoraige release identity, not
+Authenticode or Windows publisher trust.
+The npm and portable evidence retain
+their existing format and exact-source verification. Run installed-package
+smoke for both after final assembly; exercise real clean Windows installation
+without VC redistributable, and check missing WebView2 behavior. The existing
+fixture tests still cover runtime replacement and invalid media. Production
+headless tests do not contact the real channel or alter user startup settings.
+
+Before public distribution, review the actual artifact inventories, component
+licenses and corresponding source, include SHA-256 checksums and release notes,
+and choose the intended update channel and install combinations. Test the
+public download and cross-version update only after the relevant release
+operator has approved the channel and uploaded the matching signed files.

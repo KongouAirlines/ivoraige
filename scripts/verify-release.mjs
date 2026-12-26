@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
 import { guideFiles, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
+import { clearReleaseWeb } from './release-web-output.mjs'
 import { readPortablePluginFiles } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
 import { applicationEntryFiles, hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
@@ -22,7 +23,7 @@ async function rebuildHost(root) {
   return readFile(join(root, nativeHost))
 }
 
-async function verifyNpmArchive(root, info, archive) {
+async function verifyNpmArchive(root, info, archive, registry) {
   const files = new Map(), names = new Set()
   let invalid
   await listTar({ file: archive, strict: true, async onEntry(entry) {
@@ -56,11 +57,12 @@ async function verifyNpmArchive(root, info, archive) {
   try {
     // dist is ignored by Git. Rebuild it from the checked tag before comparing
     // package bytes, so a modified local bundle cannot certify itself.
+    await clearReleaseWeb(root)
     await rebuildHost(root)
     for (const script of ['build.mjs', 'build-web.mjs']) {
       execFileSync(process.execPath, [join(root, 'scripts', script)], { cwd: root, stdio: 'pipe' })
     }
-    await stageNpmPackage(root, work)
+    await stageNpmPackage(root, work, { registry })
     async function compare(directory, prefix = '') {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
         const name = `${prefix}${entry.name}`
@@ -214,7 +216,7 @@ async function verifyArtifact(root, info, evidencePath) {
     artifact: archive, bytes: evidence.bytes, sha256 }
   if (evidence.format === 'npm-tarball') {
     if (!bytes.subarray(0, 2).equals(Buffer.from([0x1f, 0x8b]))) throw new Error('Artifact is not a gzip npm tarball')
-    await verifyNpmArchive(root, info, archive)
+    await verifyNpmArchive(root, info, archive, evidence.registry === true)
     return { ...result, format: 'npm-tarball' }
   }
   if (evidence.format && evidence.format !== 'portable-folder-zip') throw new Error(`Unsupported release format: ${evidence.format}`)

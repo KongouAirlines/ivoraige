@@ -30,7 +30,7 @@ async function fixture(root) {
   await mkdir(join(root, guideDir), { recursive: true })
   await mkdir(join(root, 'docs/assets/0.1.0'), { recursive: true })
   await writeFile(join(root, 'docs/assets/0.1.0/workbench.jpg'), 'test image')
-  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'ivoraige', version: '1.2.3', type: 'module', bin: bins,
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'ivoraige', version: '1.2.3', private: true, type: 'module', bin: bins,
     files: ['src/', ...shellLauncherFiles(), 'dist/web/', 'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
       ...rootNames, ...licenseNames, ...guideFiles.map(({ source }) => source), 'docs/assets/0.1.0/workbench.jpg'] }))
   await writeFile(join(root, '.gitignore'), 'dist/\nstage/\narchive.zip\narchive.tgz\nbuild-evidence.json\n')
@@ -58,10 +58,13 @@ await mkdir('dist', { recursive: true })
 for (const name of ['dsh.mjs', 'DSH-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt'])
   await writeFile('dist/' + name, 'fixture build: ' + name + '\\n')
 `)
+  // Match the real Web builder: guides must be generated even from empty dist/web.
   await writeFile(join(root, 'scripts/build-web.mjs'), `import { mkdir, writeFile } from 'node:fs/promises'
+import { buildWebGuides } from ${JSON.stringify(new URL('../scripts/release-docs.mjs', import.meta.url).href)}
 await mkdir('dist/web', { recursive: true })
 for (const name of ['index.html', 'app.js', 'app.css'])
   await writeFile('dist/web/' + name, 'fixture build: ' + name + '\\n')
+await buildWebGuides(process.cwd(), 'dist/web')
 `)
   for (const name of rootNames) await writeFile(join(root, name), '# Document\n\n[Guide](docs/plan/0.1.0/pdf-guide.md) · [License](LICENSE)\n')
   for (const name of licenseNames) await writeFile(join(root, name), Buffer.from(`${name}: exact UTF-8 bytes \r\n`, 'utf8'))
@@ -235,14 +238,19 @@ test('npm release validation binds actual tarball files to the clean tagged sour
     for (const name of ['server.py', 'requirements.lock', 'README.md', 'LICENSE', 'COPYING'])
       await assert.rejects(readFile(join(stage, 'sidecars/babeldoc', name)), { code: 'ENOENT' })
     const archive = join(root, 'archive.tgz'), evidencePath = join(root, 'build-evidence.json')
-    const repack = async () => {
+    const repack = async (registry = false) => {
       await createTar({ file: archive, cwd: join(root, 'stage'), gzip: true }, ['package'])
       const bytes = await readFile(archive)
       await writeFile(evidencePath, JSON.stringify({ format: 'npm-tarball', version: info.version, source: info,
-        output: 'archive.tgz', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }))
+        output: 'archive.tgz', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+        ...(registry ? { registry: true } : {}) }))
     }
     await repack()
+    // A retained ignored file must neither invalidate a clean archive nor certify an extra member.
+    const staleWeb = join(root, 'dist/web/stale-private-page.html')
+    await writeFile(staleWeb, 'stale generated file')
     const checked = await verifyRelease(root, 'v1.2.3', evidencePath)
+    await assert.rejects(readFile(staleWeb), { code: 'ENOENT' })
     assert.equal(checked.format, 'npm-tarball')
     assert.equal(checked.sourceCommit, info.sourceCommit)
     assert.equal(checked.tag, 'v1.2.3')
@@ -253,6 +261,24 @@ test('npm release validation binds actual tarball files to the clean tagged sour
     await assert.rejects(verifyCandidate(root, 'HEAD', evidencePath), /full source commit/)
     await assert.rejects(verifyCandidate(root, '0'.repeat(40), evidencePath), /differs from the source checkout/)
     await assert.rejects(verifyRelease(root, info.sourceCommit, evidencePath), /differs from package version/)
+    // Registry preparation is explicit and the verifier must honor that mode,
+    // without ever changing the source manifest or publishing.
+    await stageNpmPackage(root, stage, { registry: true })
+    assert.equal(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).private, true)
+    assert.equal(JSON.parse(await readFile(join(stage, 'package.json'), 'utf8')).private, undefined)
+    await repack(true)
+    assert.equal((await verifyCandidate(root, info.sourceCommit, evidencePath)).scope, 'build-candidate')
+    await repack()
+    await assert.rejects(verifyCandidate(root, info.sourceCommit, evidencePath), /differs from release source\/build: package\.json/)
+    await stageNpmPackage(root, stage)
+    await repack()
+    const stagedStaleWeb = join(stage, 'dist/web/stale-private-page.html')
+    await writeFile(staleWeb, 'stale generated file')
+    await writeFile(stagedStaleWeb, 'stale generated file')
+    await repack()
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /unexpected files: dist\/web\/stale-private-page\.html/)
+    await rm(stagedStaleWeb)
+    await repack()
     const bridge = join(stage, 'tray/bridge.mjs')
     await rm(bridge)
     await repack()
@@ -291,7 +317,7 @@ test('npm release validation binds actual tarball files to the clean tagged sour
     const originalHtml = await readFile(localHtml)
     await writeFile(html, 'stale guide'); await writeFile(localHtml, 'stale guide')
     await repack()
-    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /Generated prompt-library-guide\.html differs from source Markdown/)
+    await assert.rejects(verifyRelease(root, 'v1.2.3', evidencePath), /differs from release source\/build: dist\/web\/prompt-library-guide\.html/)
     await writeFile(html, originalHtml); await writeFile(localHtml, originalHtml)
     await writeFile(join(stage, 'unexpected-secret.txt'), 'fixture only')
     await repack()

@@ -1,6 +1,9 @@
 // Windows x64 integration. Pass the "Ready" path printed by build-setup.mjs.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createPublicKey } from 'node:crypto'
+import { verifySetupKit } from '../../scripts/verify-setup-kit.mjs'
+import { releaseInfo } from '../../scripts/release-docs.mjs'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { shellKey } from '../../src/host-notification.mjs'
@@ -9,8 +12,21 @@ import { join, resolve } from 'node:path'
 
 assert.equal(process.platform, 'win32')
 const kit = resolve(process.argv[2])
+const production = process.argv.includes('--production')
+if (production && (!process.argv.includes('--headless') || process.argv.includes('--startup') || process.argv.includes('--ui')))
+  throw new Error('Production kit checks must use --headless; use test media for interactive/invalid-channel probes')
 const setup = join(kit, 'ivoraige-setup.exe')
 const media = join(kit, 'media')
+if (production) {
+  const keyPath = process.env.IVORAIGE_RELEASE_PUBLIC_KEY_FILE
+  if (!keyPath) throw new Error('Production kit checks require IVORAIGE_RELEASE_PUBLIC_KEY_FILE')
+  const key = createPublicKey(await readFile(keyPath))
+  const source = await releaseInfo(resolve(import.meta.dirname, '../..'))
+  await verifySetupKit(kit, key, source)
+} else if (existsSync(join(kit, 'build-evidence.json')) || existsSync(join(kit, 'build-evidence.sig'))) {
+  throw new Error('Production kit requires --production --headless')
+}
+const hasMineru = !production || (await readdir(media)).some(name => /^ivoraige-mineru-.*\.tgz$/.test(name))
 const root = await mkdtemp(join(tmpdir(), 'ivoraige-setup-'))
 const destination = join(root, '安装 127')
 const dataDir = join(root, '用户数据')
@@ -51,7 +67,7 @@ try {
   await assert.rejects(invoke('install', { quote: { version: available[0].version, download: 1 } }), /catalog changed/)
   assert.equal(existsSync(destination), false)
   assert.equal(available[0].variant, 'core')
-  assert.ok(available.every(item => !item.download && item.mineru))
+  assert.ok(available.every(item => !item.download && Boolean(item.mineru) === hasMineru))
   const headless = process.argv.includes('--headless')
   if (headless && (process.argv.includes('--startup') || process.argv.includes('--ui')))
     throw new Error('Choose either headless or interactive checks')
@@ -196,7 +212,7 @@ try {
   assert.throws(() => run(cli, ['web']), error => error.status !== 0 && /Web workbench unavailable/.test(error.stderr))
   console.log('Installed core and checked stable CLI with System32-only PATH', base.runtime)
   const bundled = join(kit, 'fixtures', 'alternate')
-  const extended = { ...selection, variant: 'web', mineru: true, mcp: true }
+  const extended = { ...selection, variant: 'web', mineru: hasMineru, mcp: true }
   if (existsSync(bundled)) {
     await assert.rejects(invoke('modify', { bundle: join(kit, 'fixtures', 'broken') }))
     assert.deepEqual(await status(), base)
@@ -209,13 +225,15 @@ try {
   checkTranslation()
   console.log(run(join(dir(web), 'node.exe'), [join(import.meta.dirname, 'mcp-settings-kit.mjs')], join(dir(web), 'app')))
   const plugin = join(dir(web), 'app/plugins/mineru')
-  const source = resolve(import.meta.dirname, '../../plugins/mineru')
-  const pkg = JSON.parse(await readFile(join(source, 'package.json')))
-  assert.equal((await readdir(plugin)).length, pkg.files.length + 1)
-  for (const name of ['package.json', ...pkg.files])
-    assert.deepEqual(await readFile(join(plugin, name)), await readFile(join(source, name)), name)
-  assert.deepEqual(host(web), { adapters: ['txt', 'markdown', 'mineru'], mcp: true })
-  console.log('Changed runtime, Web, MCP and all MinerU source files', web.runtime)
+  if (hasMineru) {
+    const source = resolve(import.meta.dirname, '../../plugins/mineru')
+    const pkg = JSON.parse(await readFile(join(source, 'package.json')))
+    assert.equal((await readdir(plugin)).length, pkg.files.length + 1)
+    for (const name of ['package.json', ...pkg.files])
+      assert.deepEqual(await readFile(join(plugin, name)), await readFile(join(source, name)), name)
+  } else assert.equal(existsSync(plugin), false)
+  assert.deepEqual(host(web), { adapters: hasMineru ? ['txt', 'markdown', 'mineru'] : ['txt', 'markdown'], mcp: true })
+  console.log('Changed runtime, Web, MCP and selected components', web.runtime)
   const module = join(dir(base), 'app/src/web-assets.mjs')
   const backup = join(root, 'core-module.mjs')
   await rename(module, backup)
