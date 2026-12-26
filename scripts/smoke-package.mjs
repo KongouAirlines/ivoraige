@@ -172,6 +172,11 @@ try {
   const tarball = join(work, packed[0].filename)
   await writeFile(join(work, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
   run(process.execPath, [npmCli, 'install', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=http', tarball], work)
+  // Exercise the actual installed production closure before any development modules can enter it.
+  const runtimeProbe = join(work, 'runtime-dependency-probe.mjs')
+  await cp(join(root, 'test/fixtures/runtime-dependency-probe.mjs'), runtimeProbe)
+  run(process.execPath, ['--no-global-search-paths', runtimeProbe], work)
+  console.log('[package smoke] isolated production model stream, settings, job, HTTP and MCP passed')
   const cli = join(work, 'node_modules', packed[0].name, 'src', 'cli.mjs')
   await smokeShellLaunchers(cli)
   await validatePackagedLinks(join(work, 'node_modules', 'ivoraige'),
