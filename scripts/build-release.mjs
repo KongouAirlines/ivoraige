@@ -9,7 +9,7 @@ import { clearReleaseWeb } from './release-web-output.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const { values } = parseArgs({ options: {
-  channel: { type: 'string' }, desktop: { type: 'boolean' }, mineru: { type: 'boolean' },
+  channel: { type: 'string' }, desktop: { type: 'boolean' },
   registry: { type: 'boolean' },
 } })
 if (process.platform !== 'win32' || process.arch !== 'x64')
@@ -49,8 +49,7 @@ if (values.desktop) {
     { ...buildEnv, CARGO_TARGET_DIR: target })
   args.push('--desktop', join(target, 'release', 'ivoraige-desktop.exe'))
 }
-if (values.mineru) args.push('--mineru')
-run(process.execPath, [join(root, 'scripts/build-setup.mjs'), ...args],
+run(process.execPath, [join(root, 'scripts/build-setup-format1.mjs'), ...args],
   { ...process.env, IVORAIGE_RELEASE_STAGE_SOURCE: source.sourceCommit })
 console.log('Candidate source:', source.sourceCommit)
 console.log('Npm candidate:', output)

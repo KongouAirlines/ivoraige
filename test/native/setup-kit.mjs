@@ -1,4 +1,4 @@
-// Windows x64 integration. Pass the "Ready" path printed by build-setup.mjs.
+// Windows x64 integration. Pass the "Ready" path printed by build-setup-format1.mjs.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createPublicKey } from 'node:crypto'

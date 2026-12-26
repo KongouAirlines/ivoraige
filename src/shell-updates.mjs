@@ -11,7 +11,7 @@ import semver from 'semver'
 import * as tar from 'tar'
 import { applicationEntryFiles, hostNativeFiles, shellLauncherFiles } from './host-artifacts.mjs'
 import { KernelError } from './errors.mjs'
-import { essentials } from './install-plan.mjs'
+import { essentials } from './install-plan-format1.mjs'
 import { prepareHostMaintenance } from './host-maintenance.mjs'
 import { ensurePrivateDirectory } from './host-permissions.mjs'
 

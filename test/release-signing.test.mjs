@@ -25,6 +25,7 @@ test('fixture mode stays explicit, ephemeral and separate from production', asyn
   assert.deepEqual(parseSetupArgs(['--production', '--channel', channel]),
     { production: true, channel, desktop: undefined, mineru: false })
   assert.throws(() => parseSetupArgs(['--production', '--channel', channel, 'alternate.exe']))
+  assert.throws(() => parseSetupArgs(['--production', '--channel', channel, '--mineru']))
   for (const value of ['https://fixture.invalid/current.json', 'https://example.com/current.json',
     'https://localhost/current.json', 'https://127.0.0.1/current.json',
     'http://downloads.ivoraige.dev/current.json', 'https://user:secret@downloads.ivoraige.dev/current.json', 'https://downloads.ivoraige.dev/current.json#x'])

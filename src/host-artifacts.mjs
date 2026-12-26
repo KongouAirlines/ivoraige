@@ -27,3 +27,21 @@ export function isShellBuildArtifact(file) {
   if (/^node_modules(?:\/|$)/i.test(file)) return false
   return /^(?:desktop|native)(?:\/|$)|^dist\/(?:native|tray|test)(?:\/|$)|(?:^|\/)Cargo\.(?:toml|lock)$|\.(?:exe|obj|pdb|lib|bat|rs|vcxproj|cs|ps1|psm1|psd1)$/i.test(file)
 }
+
+// Minimum members of each Windows x64 application archive, independent of the build host.
+// The CLI archive also includes the complete source and production dependency trees.
+export function windowsComponentFiles() {
+  const cli = [
+    'package.json', 'package-lock.json', 'LICENSE', 'COPYING', 'COPYING.LESSER',
+    'src/app.mjs', 'src/mcp.mjs', ...applicationEntryFiles(), ...shellLauncherFiles(),
+    'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
+    ...hostNativeFiles({ platform: 'win32', arch: 'x64' }),
+  ]
+  return {
+    runtime: ['runtime/node.exe', 'runtime/NODE-LICENSE.txt'],
+    cli: cli.map(file => 'app/' + file),
+    pages: ['app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css'],
+    desktop: ['app/dist/native/ivoraige-desktop.exe'],
+    tray: ['app/dist/tray/ivoraige-tray.exe'],
+  }
+}

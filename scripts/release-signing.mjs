@@ -8,15 +8,15 @@ import { parseArgs } from 'node:util'
 export function parseSetupArgs(args) {
   if (!args.includes('--production')) {
     if (args.length > 2 || args.some(value => value.startsWith('--')))
-      throw new Error('Usage: build-setup.mjs [DESKTOP_EXE [ALTERNATE_NODE_EXE]], or --production --channel URL [--desktop EXE] [--mineru]')
+      throw new Error('Usage: build-setup-format1.mjs [DESKTOP_EXE [ALTERNATE_NODE_EXE]], or --production --channel URL [--desktop EXE]')
     return { production: false, desktop: args[0], alternate: args[1], mineru: true }
   }
   const { values } = parseArgs({ args, options: {
     production: { type: 'boolean' }, channel: { type: 'string' },
-    desktop: { type: 'string' }, mineru: { type: 'boolean' },
+    desktop: { type: 'string' },
   } })
   if (!values.channel) throw new Error('Production setup requires --channel HTTPS_URL')
-  return { production: true, channel: values.channel, desktop: values.desktop, mineru: Boolean(values.mineru) }
+  return { production: true, channel: values.channel, desktop: values.desktop, mineru: false }
 }
 
 export function productionChannel(value) {
@@ -54,11 +54,16 @@ export async function digestFile(path) {
   return { bytes: file.size, sha256: hash.digest('hex') }
 }
 
-export function verifyEnvelope(envelope, key, { offline, version, platform, arch, now = Date.now() }) {
+export function authenticatedPayload(envelope, key) {
+  if (key?.type !== 'public' || key.asymmetricKeyType !== 'ed25519') throw new Error('Expected Ed25519 public key')
   const payload = Buffer.from(envelope.payload, 'base64')
   if (!verify(null, payload, key, Buffer.from(envelope.signature, 'base64')))
     throw new Error('Release manifest signature mismatch')
-  const manifest = JSON.parse(payload)
+  return JSON.parse(payload)
+}
+
+export function verifyEnvelope(envelope, key, { offline, version, platform, arch, now = Date.now() }) {
+  const manifest = authenticatedPayload(envelope, key)
   if (manifest.product !== 'ivoraige' || manifest.format !== 1 || manifest.version !== version ||
       manifest.platform !== platform || manifest.arch !== arch ||
       (offline ? manifest.offline !== true : manifest.offline || !Number.isSafeInteger(manifest.expires) || manifest.expires <= now))

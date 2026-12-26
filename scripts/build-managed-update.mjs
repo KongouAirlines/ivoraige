@@ -1,97 +1,151 @@
-// Input is a reviewed, assembled application directory with runtime dependencies.
-// No upload, registry access, signing key generation or release publication.
+// Assemble the same Windows program files for an offline kit and the update site.
+// Only the build uses Node. No installer process needs it to choose or fetch files.
 import { createHash, sign } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { createWriteStream } from 'node:fs'
+import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import * as tar from 'tar'
-import { applicationEntryFiles, hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
-import semver from 'semver'
+import { windowsComponentFiles } from '../src/host-artifacts.mjs'
+import { planInstallation, validateManifest } from '../src/install-plan.mjs'
+import { guideFiles, rootNames } from './release-docs.mjs'
+import { webAssetFiles } from './release-web-output.mjs'
+import { authenticatedPayload } from './release-signing.mjs'
 
-export async function buildManagedUpdate({ app, output, variants, privateKey, expires, bootstrap, desktop, mineru = false }) {
-  const pkg = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'))
-  const version = pkg.version
-  if (pkg.name !== 'ivoraige' || !semver.valid(version) || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version) ||
-      !Number.isSafeInteger(expires) || expires <= Date.now() || !variants.length ||
-      variants.some(v => !['core', 'web', 'desktop'].includes(v))) throw new Error('Invalid release inputs')
-  for (const name of applicationEntryFiles()) {
-    const file = await lstat(join(app, name))
-    if (!file.isFile() || !file.size) throw new Error('Invalid application entry: ' + name)
+const root = resolve(import.meta.dirname, '..')
+const required = windowsComponentFiles()
+const json = async path => JSON.parse(await readFile(path, 'utf8'))
+
+// Never expose a partial catalog, or merge its members into an older build.
+export async function assembleDirectory(output, prepare) {
+  const target = resolve(output)
+  try {
+    await lstat(target)
+    throw new Error('The output must be a new directory')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
   }
-  const manifest = { product: 'ivoraige', format: 1, version, platform: process.platform, arch: process.arch, expires, assets: {} }
-  await mkdir(output, { recursive: false })
-  for (const variant of new Set(variants)) {
-    const file = ['ivoraige', version, process.platform, process.arch, variant].join('-') + '.tgz'
-    const path = join(output, file)
-    const sources = ['package.json', 'package-lock.json', 'node_modules', 'src', ...hostNativeFiles(), ...shellLauncherFiles(), 'dist/dsh.mjs',
-      'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', 'LICENSE', 'COPYING', 'COPYING.LESSER']
-    if (variant !== 'core') sources.push('dist/web')
-    if (variant === 'desktop' && !desktop) sources.push('dist/native/ivoraige-desktop.exe')
-    if (variant === 'desktop' && desktop) {
-      if (!(await lstat(desktop)).isFile()) throw new Error('Expected a matching desktop executable')
-      if (basename(desktop) !== 'ivoraige-desktop.exe') throw new Error('Unexpected desktop name')
-      sources.push(relative(app, desktop))
-    }
-    const seen = new Set()
-    await tar.c({ file: path, cwd: app, gzip: true, portable: true, strict: true,
-      onWriteEntry(entry) {
-        if (desktop && variant === 'desktop' && resolve(entry.absolute) === resolve(desktop))
-          entry.path = 'dist/native/ivoraige-desktop.exe'
-      },
-      filter(name, stat) {
-        if (name.split(/[\\/]/).some(part => ['.bin', '.git', '__pycache__'].includes(part))) return false
-        if (!stat.isDirectory() && !stat.isFile()) throw new Error('Only plain release files are supported')
-        const key = name.toLowerCase()
-        if (seen.has(key)) throw new Error('Ambiguous package path')
-        seen.add(key)
-        return true
-      },
-    }, sources)
-    const bytes = (await lstat(path)).size
-    if (bytes > 512 * 1024 * 1024) throw new Error('Package too large')
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(path)) hash.update(chunk)
-    manifest.assets[variant] = { file, bytes, sha256: hash.digest('hex') }
+  const stage = await mkdtemp(join(dirname(target), '.ivoraige-'))
+  try {
+    const result = await prepare(stage)
+    await rename(stage, target)
+    return result
+  } catch (error) {
+    await rm(stage, { recursive: true, force: true })
+    throw error
   }
-  if (bootstrap) {
-    // Separate signed local media. The network updater never accepts this
-    // timeless envelope as an online release.
-    if (mineru) {
-      const file = 'ivoraige-mineru-' + version + '.tgz'
-      const directory = join(app, 'plugins/mineru')
-      const pkg = JSON.parse(await readFile(join(directory, 'package.json')))
-      const members = ['package.json', ...pkg.files]
-      for (const name of members) {
-        if (!/^[a-z0-9._-]+$/i.test(name) || !(await lstat(join(directory, name))).isFile())
-          throw new Error('Invalid MinerU source member')
-      }
-      await tar.c({ file: join(output, file), cwd: directory, gzip: true, portable: true, strict: true }, members)
-      const content = await readFile(join(output, file))
-      manifest.assets.mineru = { file, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') }
-    }
-    const assets = manifest.assets
-    for (const file of ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe']) {
-      const destination = join(output, file)
-      await copyFile(join(bootstrap, file), destination)
-      const content = await readFile(destination)
-      assets[file] = { file, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') }
-    }
-    const local = Buffer.from(JSON.stringify({ ...manifest, expires: undefined, offline: true, assets }))
-    await writeFile(join(output, 'offline.json'), JSON.stringify({
-      payload: local.toString('base64'), signature: sign(null, local, privateKey).toString('base64'),
-    }), { flag: 'wx' })
-  }
-  const payload = Buffer.from(JSON.stringify(manifest))
-  const envelope = { payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') }
-  await writeFile(join(output, 'current.json'), JSON.stringify(envelope), { flag: 'wx' })
-  return manifest
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [app, output, ...variants] = process.argv.slice(2)
-  if (!app || !output || !variants.length || !process.env.IVORAIGE_RELEASE_KEY_FILE)
-    throw new Error('Set IVORAIGE_RELEASE_KEY_FILE and pass APP NEW_OUTPUT_DIR [core|web|desktop] ...')
-  const privateKey = await readFile(process.env.IVORAIGE_RELEASE_KEY_FILE)
-  await buildManagedUpdate({ app, output, variants, privateKey, expires: Date.now() + 30 * 86400000 })
+async function writePayload(path, stream, expected) {
+  const digest = createHash('sha256')
+  let bytes = 0
+  await pipeline(stream, async function* (input) {
+    for await (const chunk of input) {
+      bytes += chunk.length
+      if (bytes > (expected?.bytes ?? 512 * 1024 ** 2)) throw new Error('Component length exceeds limit')
+      digest.update(chunk)
+      yield chunk
+    }
+  }, createWriteStream(path, { flags: 'wx' }))
+  const sha256 = digest.digest('hex')
+  if (expected && (expected.bytes !== bytes || expected.sha256 !== sha256))
+    throw new Error('Component length or digest mismatch: ' + expected.file)
+  return { bytes, sha256 }
+}
+
+export function signedComponents(manifest, privateKey) {
+  if (privateKey?.type !== 'private' || privateKey.asymmetricKeyType !== 'ed25519')
+    throw new Error('Expected Ed25519 signing key')
+  const bytes = Buffer.from(JSON.stringify(manifest))
+  return { payload: bytes.toString('base64'), signature: sign(null, bytes, privateKey).toString('base64') }
+}
+
+// A fresh copy of selected bytes for build verification. "open" supplies a stream
+// from the approved site, bundled dependency or local input. Nothing is executed.
+export async function stageComponentFiles({ envelope, publicKey, version, offline = false, selection,
+  webview2Installed, output, open }) {
+  const manifest = authenticatedPayload(envelope, publicKey)
+  if (manifest.format !== 2 || manifest.version !== version || (manifest.offline === true) !== offline)
+    throw new Error('Unexpected component version or purpose')
+  const plan = planInstallation({ manifest, selection, webview2Installed })
+  return assembleDirectory(output, async stage => {
+    for (const id of plan.components) {
+      const asset = manifest.assets[id]
+      await writePayload(join(stage, asset.file), await open(asset.file, id), asset)
+    }
+    return plan
+  })
+}
+
+async function pack(directory, version, id, cwd, prefix, sources) {
+  const file = 'ivoraige-' + version + '-win32-x64-' + id + '.tgz'
+  const files = []
+  // tar may invoke these callbacks from asynchronous filesystem operations.
+  // Return an error through this promise so the outer build can remove its stage.
+  let invalid
+  const stream = tar.c({
+    cwd, gzip: true, portable: true, noMtime: true, strict: true, prefix,
+    filter(name, stat) {
+      if (name.split(/[\\/]/).some(part => ['.bin', '.git', '__pycache__'].includes(part))) return false
+      if (!stat.isDirectory() && !stat.isFile()) {
+        invalid = 'Expected regular component input: ' + name
+        return false
+      }
+      return true
+    },
+    onWriteEntry(entry) {
+      if (entry.type === 'Directory') return
+      if (entry.type !== 'File') invalid = 'Unexpected archive entry: ' + entry.path
+      files.push({ path: prefix + '/' + entry.path.replaceAll('\\', '/'), bytes: entry.size })
+    },
+  }, sources)
+  const digest = await writePayload(join(directory, file), stream)
+  if (invalid) throw new Error(invalid)
+  return { file, ...digest, files }
+}
+
+export function buildManagedUpdate(options) {
+  return assembleDirectory(options.output, output => writeUpdate({ ...options, output }))
+}
+
+async function writeUpdate({ app, runtime, version, output, web, desktop, tray,
+  bootstrapper, privateKey, expires }) {
+  const pkg = await json(join(app, 'package.json'))
+  const lock = await json(join(app, 'package-lock.json'))
+  if (pkg.name !== 'ivoraige' || pkg.version !== version || lock.name !== pkg.name ||
+      lock.version !== version || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version))
+    throw new Error('Application identity does not match the requested release')
+  for (const name of Object.keys(pkg.dependencies ?? {})) {
+    const key = 'node_modules/' + name
+    const pinned = lock.packages?.[key]?.version
+    if (!/^(@[a-z0-9._-]+\/)?[a-z0-9_-][a-z0-9._-]*$/i.test(name) || !pinned ||
+        (await json(join(app, key, 'package.json'))).version !== pinned)
+      throw new Error('Missing or incompatible runtime dependency: ' + name)
+  }
+  const entries = { web, desktop: Boolean(desktop), tray: Boolean(tray) }
+  const assets = {}
+  const manifest = { product: 'ivoraige', format: 2, version, platform: 'win32', arch: 'x64',
+    entries, assets, expires }
+  const archive = (id, directory, prefix, names) => pack(output, version, id, directory, prefix, names)
+  assets.runtime = await archive('runtime', runtime, 'runtime', required.runtime.map(path => basename(path)))
+  const cli = required.cli.filter(name => !name.startsWith('app/src/')).map(name => name.slice(4))
+  assets.cli = await archive('cli', app, 'app', [...cli, 'src', 'node_modules',
+    ...rootNames, ...guideFiles.map(guide => guide.source), 'docs/assets/0.1.0/workbench.jpg'])
+  if (web || desktop) {
+    const page = await json(join(app, 'dist/web/release-info.json'))
+    if (page.version !== version) throw new Error('Web pages belong to a different release')
+    const pages = [...required.pages.map(path => basename(path)), 'release-info.json', 'THIRD_PARTY_LICENSES.txt',
+      ...guideFiles.map(guide => guide.html), ...(await webAssetFiles(root)).map(name => 'assets/' + name)]
+    assets.pages = await archive('pages', join(app, 'dist/web'), 'app/dist/web', pages)
+  }
+  for (const [id, path] of Object.entries({ desktop, tray })) {
+    if (!path) continue
+    const member = required[id][0]
+    if (basename(path) !== basename(member)) throw new Error('Unexpected ' + id + ' filename')
+    assets[id] = await archive(id, dirname(path), member.slice(0, member.lastIndexOf('/')), [basename(path)])
+  }
+  if (bootstrapper) assets.webview2 = bootstrapper
+  validateManifest(manifest, { version })
+  await writeFile(join(output, 'current.json'), JSON.stringify(signedComponents(manifest, privateKey)), { flag: 'wx' })
+  return manifest
 }

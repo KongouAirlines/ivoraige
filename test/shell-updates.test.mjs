@@ -9,7 +9,7 @@ import * as tar from 'tar'
 import { acquireStoreLock } from '../src/store-lock.mjs'
 import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { openUpdates, unpack } from '../src/shell-updates.mjs'
-import { buildManagedUpdate } from '../scripts/build-managed-update.mjs'
+import { buildManagedUpdate } from '../scripts/build-managed-update-format1.mjs'
 
 async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', badPath = false } = {}) {
   const parent = await mkdtemp(join(tmpdir(), 'ivoraige-update-'))

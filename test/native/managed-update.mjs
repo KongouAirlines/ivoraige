@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { unpack, openUpdates } from '../../src/shell-updates.mjs'
-import { buildManagedUpdate } from '../../scripts/build-managed-update.mjs'
+import { buildManagedUpdate } from '../../scripts/build-managed-update-format1.mjs'
 
 // A Windows process cannot remove its own loaded native addon. Keep cleanup
 // in the parent, after the process that loaded the staged build has exited.

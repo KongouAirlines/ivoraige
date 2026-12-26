@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import * as tar from 'tar'
-import { buildManagedUpdate } from '../scripts/build-managed-update.mjs'
+import { buildSetup } from '../scripts/build-setup.mjs'
+import { buildManagedUpdate as buildComponents, stageComponentFiles } from '../scripts/build-managed-update.mjs'
+import { planInstallation, validateManifest } from '../src/install-plan.mjs'
+import { buildManagedUpdate } from '../scripts/build-managed-update-format1.mjs'
 import { stageNpmPackage } from '../scripts/pack-npm.mjs'
 import { guideFiles, licenseNames, rootNames } from '../scripts/release-docs.mjs'
-import { digestFile, verifyMedia, writeSignedEvidence } from '../scripts/release-signing.mjs'
+import { authenticatedPayload, digestFile, verifyMedia, writeSignedEvidence } from '../scripts/release-signing.mjs'
 import { writeSetupArchives } from '../scripts/setup-archives.mjs'
-import { clearReleaseWeb } from '../scripts/release-web-output.mjs'
+import { clearReleaseWeb, webAssetFiles } from '../scripts/release-web-output.mjs'
 import { verifySetupKit, verifySetupArchive } from '../scripts/verify-setup-kit.mjs'
-import { applicationEntryFiles, hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
+import { applicationEntryFiles, hostNativeFiles, shellLauncherFiles, windowsComponentFiles } from '../src/host-artifacts.mjs'
 
 async function work(t) {
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-release-media-'))
@@ -25,13 +29,161 @@ async function put(directory, name, content = name) {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, content)
 }
-const members = async file => {
-  const names = []
-  await tar.t({ file, onEntry: entry => names.push(entry.path.replace(/\/$/, '')) })
-  return names
+const version = '0.1.0'
+async function componentFixture(t) {
+  const root = await work(t), stage = join(root, 'program'), output = join(root, 'inputs')
+  const app = join(stage, 'app')
+  const required = windowsComponentFiles()
+  for (const file of [...required.runtime, ...required.cli, ...required.pages]) await put(stage, file)
+  for (const file of [...rootNames, ...guideFiles.map(guide => guide.source), 'docs/assets/0.1.0/workbench.jpg',
+    'dist/web/THIRD_PARTY_LICENSES.txt', ...guideFiles.map(guide => 'dist/web/' + guide.html),
+    ...(await webAssetFiles(join(import.meta.dirname, '..'))).map(name => 'dist/web/assets/' + name)]) await put(app, file)
+  await put(app, 'dist/web/release-info.json', JSON.stringify({ version }))
+  const pkg = { name: 'ivoraige', version, dependencies: { example: '1.0.0' } }
+  await put(app, 'package.json', JSON.stringify(pkg))
+  await put(app, 'package-lock.json', JSON.stringify({ ...pkg, packages: { 'node_modules/example': { version: '1.0.0' } } }))
+  await put(app, 'node_modules/example/package.json', JSON.stringify({ version: '1.0.0' }))
+  await put(app, 'node_modules/example/empty.txt', '')
+  await put(app, 'node_modules/.bin/stale.exe')
+  await put(app, 'plugins/mineru/package.json')
+  await put(app, 'dist/web/stale.html')
+  await put(app, 'dist/web/assets/unrelated.txt')
+  await put(root, 'ivoraige-desktop.exe')
+  await put(root, 'ivoraige-tray.exe')
+  const signing = { ...generateKeyPairSync('ed25519'), channel: 'https://fixture.invalid/current.json' }
+  return { stage, output, version, signing, desktop: join(root, 'ivoraige-desktop.exe'),
+    tray: join(root, 'ivoraige-tray.exe'), webview2: false }
 }
 
-test('real managed archives supply chosen variants and a common signed online/offline catalog', async t => {
+const readJson = async path => JSON.parse(await readFile(path))
+const list = async directory => (await readdir(directory)).sort()
+
+test('signed component inputs share each payload once across all eight entry selections', async t => {
+  const options = await componentFixture(t)
+  const { output, signing: { publicKey } } = options
+  await buildSetup(options)
+  const online = join(output, 'online'), offline = join(output, 'offline'), channel = join(output, 'channel')
+  assert.deepEqual(await list(online), ['setup.json'])
+  const config = await readJson(join(online, 'setup.json'))
+  assert.deepEqual(config, await readJson(join(offline, 'setup.json')))
+  assert.deepEqual(config.channel, { manifest: options.signing.channel,
+    publicKey: publicKey.export({ type: 'spki', format: 'pem' }) })
+  const remote = authenticatedPayload(await readJson(join(channel, 'current.json')), publicKey)
+  const local = authenticatedPayload(await readJson(join(offline, 'offline.json')), publicKey)
+  assert.deepEqual(validateManifest(local, { version, offline: true }).assets, validateManifest(remote, { version }).assets)
+  assert.equal(local.expires, undefined)
+  assert.equal(remote.offline, undefined)
+  assert.throws(() => validateManifest(local, { version }))
+  assert.throws(() => validateManifest(remote, { version, offline: true }))
+  const artifacts = Object.values(remote.assets).map(asset => asset.file)
+  assert.deepEqual(await list(offline), ['offline.json', 'setup.json', ...artifacts].sort())
+  assert.deepEqual(await list(channel), ['current.json', ...artifacts].sort())
+
+  const names = new Set()
+  for (const asset of Object.values(local.assets)) {
+    const expected = { bytes: asset.bytes, sha256: asset.sha256 }
+    for (const dir of [channel, offline]) assert.deepEqual(await digestFile(join(dir, asset.file)), expected)
+    const actual = []
+    await tar.t({ file: join(offline, asset.file), strict: true, onEntry(entry) {
+      if (entry.type !== 'Directory') actual.push({ path: entry.path, bytes: entry.size, type: entry.type })
+    } })
+    assert.deepEqual(actual, asset.files.map(member => ({ ...member, type: 'File' })))
+    for (const { path } of actual) {
+      assert.ok(!names.has(path), path)
+      names.add(path)
+      assert.doesNotMatch(path, /stale|unrelated|plugins\/mineru/)
+    }
+  }
+  assert.ok(names.has('runtime/node.exe') && names.has('app/node_modules/example/empty.txt'))
+  assert.ok(names.has('app/dist/web/app.js') && names.has('app/dist/tray/ivoraige-tray.exe'))
+  for (let n = 0; n < 8; n++) {
+    const selection = { web: Boolean(n & 1), desktop: Boolean(n & 2), tray: Boolean(n & 4) }
+    const ids = ['runtime', 'cli']
+    if (n & 3) ids.push('pages')
+    if (n & 2) ids.push('desktop')
+    if (n & 4) ids.push('tray')
+    for (const manifest of [local, remote]) {
+      const plan = planInstallation({ manifest, selection, webview2Installed: true })
+      assert.deepEqual(plan.components, ids)
+      assert.equal(plan.download, manifest === local ? 0 : ids.reduce((sum, id) => sum + remote.assets[id].bytes, 0))
+    }
+  }
+})
+
+test('a reduced build needs no tray, pages, desktop or WebView2 inputs', async t => {
+  const options = await componentFixture(t)
+  const app = join(options.stage, 'app')
+  await clearReleaseWeb(app)
+  const { online, offline } = await buildSetup({ ...options, web: false, desktop: false, tray: false })
+  for (const manifest of [online, offline]) {
+    assert.deepEqual(Object.keys(manifest.assets), ['runtime', 'cli'])
+    assert.deepEqual(planInstallation({ manifest }).selection, { web: false, desktop: false, tray: false })
+  }
+  await put(options.output, 'unrelated.txt', 'preserve')
+  await assert.rejects(buildSetup(options), /new directory/)
+  assert.equal(await readFile(join(options.output, 'unrelated.txt'), 'utf8'), 'preserve')
+})
+
+test('missing files, mixed versions and missing default WebView2 never create a usable kit', async t => {
+  const options = await componentFixture(t)
+  const app = join(options.stage, 'app')
+  const before = await list(dirname(options.output))
+  await assert.rejects(buildSetup({ ...options, webview2: undefined }), /WebView2/)
+  await assert.rejects(buildSetup({ ...options, version: '0.1.1' }), /identity/)
+  await put(app, 'dist/web/release-info.json', '{"version":"0.1.2"}')
+  await assert.rejects(buildSetup(options), /different release/)
+  await put(app, 'dist/web/release-info.json', JSON.stringify({ version }))
+  await rm(join(app, 'dist/web/app.css'))
+  await assert.rejects(buildSetup(options), /ENOENT|missing/)
+  await put(app, 'node_modules/example/package.json', '{"version":"2.0.0"}')
+  await assert.rejects(buildSetup(options), /dependency/)
+  assert.deepEqual(await list(dirname(options.output)), before)
+})
+
+test('redirected source directories cannot enter a signed component or leave a partial site', async t => {
+  const options = await componentFixture(t)
+  const app = join(options.stage, 'app')
+  const outside = join(dirname(options.stage), 'other')
+  await put(outside, 'keep.txt', 'user file')
+  await symlink(outside, join(app, 'src', 'redirect'), process.platform === 'win32' ? 'junction' : 'dir')
+  const prior = await list(dirname(options.output))
+  await assert.rejects(buildComponents({ ...options, app, runtime: join(options.stage, 'runtime'),
+    web: true, expires: Date.now() + 60000, privateKey: options.signing.privateKey }), /regular component input/)
+  assert.deepEqual(await list(dirname(options.output)), prior)
+  assert.equal(await readFile(join(outside, 'keep.txt'), 'utf8'), 'user file')
+})
+
+test('stage only authenticated selections, never expose a partial or corrupted download', async t => {
+  const options = await componentFixture(t)
+  const { signing: { publicKey }, output } = options
+  const { online } = await buildSetup(options)
+  const site = join(output, 'channel')
+  const envelope = await readJson(join(site, 'current.json'))
+  const destination = join(output, 'download')
+  const selection = { web: true, desktop: false, tray: false }
+  const standard = { envelope, publicKey, version, output: destination, selection, open: () => assert.fail('unexpected I/O') }
+  await assert.rejects(stageComponentFiles({ ...standard, version: '0.1.1' }), /version/)
+  await assert.rejects(stageComponentFiles({ ...standard, offline: true }), /purpose/)
+  await assert.rejects(stageComponentFiles({ ...standard, publicKey: generateKeyPairSync('ed25519').publicKey }), /signature/)
+  const before = await list(output)
+  for (const fault of ['truncated', 'changed', 'overflow', 'unavailable']) {
+    await assert.rejects(stageComponentFiles({ ...standard, open: async (file, id) => {
+      const bytes = await readFile(join(site, file))
+      if (id !== 'pages') return [bytes]
+      if (fault === 'truncated') return [bytes.subarray(0, -1)]
+      if (fault === 'changed') { bytes[0] ^= 1; return [bytes] }
+      if (fault === 'overflow') return [bytes, Buffer.of(1)]
+      throw new Error('missing payload')
+    } }), /length|digest|missing payload/)
+    assert.deepEqual(await list(output), before)
+  }
+  const plan = await stageComponentFiles({ ...standard, open: file => createReadStream(join(site, file)) })
+  assert.deepEqual(plan.components, ['runtime', 'cli', 'pages'])
+  assert.deepEqual(await list(destination), plan.components.map(id => online.assets[id].file).sort())
+})
+
+// Keep the format 1 ZIP and detached-evidence checks while the Pages reader still uses them.
+test('preview ZIP archives preserve independent signed inventories', async t => {
   const root = await work(t)
   const app = join(root, 'app'), bootstrap = join(root, 'bootstrap'), output = join(root, 'media')
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
@@ -54,17 +206,6 @@ test('real managed archives supply chosen variants and a common signed online/of
     desktop, expires: Date.now() + 60_000 })
   const identity = { version, platform: process.platform, arch: process.arch, desktop: true, mineru: false }
   assert.deepEqual(await verifyMedia(output, publicKey, identity), manifest.assets)
-  const core = await members(join(output, manifest.assets.core.file))
-  const web = await members(join(output, manifest.assets.web.file))
-  const desktopNames = await members(join(output, manifest.assets.desktop.file))
-  assert.ok(core.includes('src/web-assets.mjs'))
-  assert.ok(!core.some(name => name.startsWith('dist/web') || name.endsWith('ivoraige-desktop.exe')))
-  assert.ok(web.includes('dist/web/app.js'))
-  assert.ok(!web.some(name => name.includes('stale') || name.includes('user-document.html')))
-  assert.ok(!web.some(name => name.endsWith('ivoraige-desktop.exe')))
-  assert.ok(desktopNames.includes('dist/native/ivoraige-desktop.exe'))
-  assert.ok(!desktopNames.some(name => name.split('/').includes('..')))
-  assert.ok(!('mineru' in manifest.assets))
   if (process.platform === 'win32' && process.arch === 'x64') {
     // Dummy launchers are deliberate: this exercises the production verifier
     // against genuine signed media, not a claim that an EXE was built or run.
