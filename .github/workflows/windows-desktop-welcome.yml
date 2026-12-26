@@ -19,6 +19,8 @@ on:
       - 'package*.json'
       - '.node-version'
       - 'web/**'
+      - 'docs/assets/0.1.x/ui/**'
+      - 'experiments/vendor/**'
       - 'test/native/**'
       - '.github/workflows/windows-desktop-welcome.yml'
   workflow_dispatch:

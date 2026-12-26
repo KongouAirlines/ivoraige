@@ -10,6 +10,8 @@ on:
     paths:
       - 'tray/**'
       - 'scripts/tray.mjs'
+      - 'scripts/shell-domain.mjs'
+      - 'src/web-assets.mjs'
       - 'native/windows/**'
       - 'scripts/build-windows-host.mjs'
       - 'src/host-artifacts.mjs'
