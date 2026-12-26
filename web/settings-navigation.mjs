@@ -3,30 +3,24 @@ import { zh } from './locales/zh.mjs'
 export const isSettingsPath = path => /^\/settings(?:\/|\?|$)/.test(path)
 export const isServicePath = path => path.split('?')[0] === '/services'
 export const isModelManagerPath = path => isServicePath(path) || path.split('?')[0] === '/models'
-export const pdfPluginPath = '/plugins/pdf'
 export const isPluginListPath = path => /^\/plugins(?:\/[^/?]+)?(?:\?|$)/.test(path)
-export const canonicalPluginPath = path => path.replace(/^\/(?:settings|plugins)\/pdf(?=\?|$)/, '/plugins/babeldoc')
-const isPdfPluginPath = path => path.split('?')[0] === pdfPluginPath
-const legacyPdfSettingsPath = '/settings/pdf'
-export const isLegacyPdfSettingsPath = path => path.split('?')[0] === legacyPdfSettingsPath
-export const canonicalPdfDetail = path => pdfPluginPath + path.slice(legacyPdfSettingsPath.length)
-export const isPdfDetailPath = path => isPdfPluginPath(path) || isLegacyPdfSettingsPath(path)
 export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path) || isPluginListPath(path)
 export const translationSettingsPath = '/settings/translation'
 export const translationPreviewSettingsPath = translationSettingsPath + '/preview'
 export const isTranslationSettings = path => [translationSettingsPath, translationPreviewSettingsPath].includes(path.split('?')[0])
 export const settingsPageId = path => isModelManagerPath(path) ? 'models'
-  : isPdfDetailPath(path) ? 'pdf' : path.split('?')[0] === translationPreviewSettingsPath
+  : path.split('?')[0] === translationPreviewSettingsPath
     ? 'translation/preview' : path.split('?')[0].split('/')[2] || ''
-export const samePdfDetail = (current, next) =>
-  /^\/plugins\/babeldoc(?:\?|$)/.test(canonicalPluginPath(current)) &&
-  /^\/plugins\/babeldoc(?:\?|$)/.test(canonicalPluginPath(next))
+export const samePluginDetail = (current, next) => {
+  const base = current.split('?')[0]
+  return /^\/plugins\/[^/]+$/.test(base) && base === next.split('?')[0]
+}
 
-// Model/connection and PDF have their own workspace entries and remain deep
-// linkable, but they are not application preference categories.
+// Model/connection and the plugin catalog have their own workspace entries.
+// They are not application preference categories.
 export function settingsNavigationItems(pages, { appearance = false, entries = false, translation = false, preview = false } = {},
   t = message => zh[message] || message, localize = (_labels, fallback) => fallback) {
-  const supported = new Map(pages.filter(page => !['models', 'pdf', 'appearance', 'interfaces', 'translation', 'translation/preview'].includes(page.id))
+  const supported = new Map(pages.filter(page => !['models', 'appearance', 'interfaces', 'translation', 'translation/preview'].includes(page.id))
     .map(page => [page.id, page]))
   const items = []
   const take = (id, label) => {
@@ -48,11 +42,6 @@ export function hashRoute(hash) {
   if (!path.startsWith('/')) return '/'
   try { decodeURI(path) } catch { return '/' }
   // URLSearchParams owns query decoding. Decoding here too corrupts literal %.
-  const [base, query] = path.split('?')
-  const params = new URLSearchParams(query)
-  if (['/settings/models', '/models', '/services'].includes(base) && params.get('tab') === 'preview' &&
-      !params.has('new') && !params.has('connection') && !params.has('provider') && !params.has('model'))
-    return translationPreviewSettingsPath
   return path
 }
 

@@ -42,7 +42,7 @@ async function open() {
   await mkdir(data, { recursive: true })
   app = await createApp({ store: join(data, 'store.sqlite'), pdf: await readPdfConfig(resolve(configArg)) })
   app.ctx.on('llm/stream', () => { calls++; throw Error('Model calls forbidden in PDF replay acceptance') })
-  server = await serve(app, { port: 0 })
+  server = await serve(app, { port: 0, mcp: true })
   client = new Client({ name: 'ivoraige-pdf-acceptance', version: '0.1.0' })
   await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`)))
 }

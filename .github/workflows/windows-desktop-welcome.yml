@@ -1,11 +1,27 @@
 name: Windows desktop welcome
 
 on:
+  push:
+    branches: ['release/**']
+    tags: ['v*']
+  merge_group:
+    types: [checks_requested]
   pull_request:
     paths:
       - 'desktop/**'
       - 'scripts/desktop*.mjs'
+      - 'scripts/build*.mjs'
+      - 'scripts/setup-dsh.mjs'
+      - 'scripts/web-client-build.mjs'
+      - 'scripts/smoke-package-process.mjs'
+      - 'src/**'
+      - 'native/windows/**'
+      - 'test/fixtures/**'
+      - 'package*.json'
+      - '.node-version'
       - 'web/**'
+      - 'docs/assets/0.1.x/ui/**'
+      - 'experiments/vendor/**'
       - 'test/native/**'
       - '.github/workflows/windows-desktop-welcome.yml'
   workflow_dispatch:
@@ -20,7 +36,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   webview2-welcome:

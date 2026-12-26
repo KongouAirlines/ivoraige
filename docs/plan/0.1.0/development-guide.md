@@ -51,6 +51,10 @@ npm run smoke:package
 - **Windows 测试探针**：`npm test` 和 `npm run test:ci` 通过 `scripts/build-windows-probe.mjs` 调用 Windows .NET Framework 自带的 `csc.exe`，编译 `dist/test/windows-probe.exe` 供跨进程管道测试使用。探针只在开发与 CI 测试准备时构建，随包宿主由 Node-API 模块提供。
 - **按受影响路径验证**：默认测试使用本地 mock，不调用付费模型。修改代码后按受影响路径验证；纯文档修改检查链接、版本和打包内容，不为纯文案增加业务测试。发行构建与 Sandbox 验收见[维护者指南](installation-maintenance.md)。
 
+### 自动化验收入口
+
+`npm test` 在构建后运行 `test/*.test.mjs` 与 `tray/bridge.test.mjs`；CI 通过 `npm run test:ci` 使用同一测试集合和提前构建的产物。三平台 Kernel distribution smoke 另做 Python 许可证闭包、sidecar 和发行归档夹具，以及真实 npm 包隔离安装重装。Windows 托盘专项保留独立 Win32 构建与通知区图标检查，Windows 桌面专项保留真实所有者窗口，macOS 专项保留 AppKit/WKWebView 退出控制；这些不等同于 mock 单元测试。PR 按实际相关路径触发专项，发行分支、版本标签及合并队列也执行专项。需要模型或实际 PDF 引擎的手动样例不纳入无凭据默认 CI；MCP PDF 回放样例显式开启该隔离 HTTP MCP 入口，不改变真实产品默认关闭行为。
+
 ## 内核组装与持久化边界
 
 `createApp({ store })` 提供持久化及导出能力；增加 `settingsDir` 可装配 DSH 设置、凭据与模型；无参数调用保持纯解析。显式 `translation` 配置仅供示例和测试使用，不能与 `settingsDir` 同时提供。

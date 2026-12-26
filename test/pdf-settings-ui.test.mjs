@@ -167,15 +167,13 @@ test('failed local install keeps manifest path for retry and clears it only on s
   await until(() => !path.value, 'successful install did not clear manifest path')
 })
 
-for (const oldPath of ['/settings/pdf', '/plugins/pdf']) {
-  test(`legacy ${oldPath} bookmark points to the same BabelDOC detail and retains its encoded query`, async t => {
-    const app = fixture(`#${oldPath}?from=bookmark%2520a`)
-    t.after(app.close)
-    const { window, calls } = app
-    await until(() => manifestInput(window), 'legacy PDF detail was not mounted')
-    await until(() => window.location.hash === '#/plugins/babeldoc?from=bookmark%2520a', 'legacy bookmark was not canonicalized')
-    assert.ok(!window.document.querySelector('dialog[open]'))
-    await until(() => calls.filter(call => call.path === '/components' && call.method === 'GET').length === 1, 'canonical detail did not read status once')
-    assert.ok(calls.every(call => call.method === 'GET'))
-  })
-}
+test('BabelDOC detail preserves its encoded query and loads status once', async t => {
+  const app = fixture('#/plugins/babeldoc?from=bookmark%2520a')
+  t.after(app.close)
+  const { window, calls } = app
+  await until(() => manifestInput(window), 'PDF detail was not mounted')
+  assert.equal(window.location.hash, '#/plugins/babeldoc?from=bookmark%2520a')
+  assert.ok(!window.document.querySelector('dialog[open]'))
+  await until(() => calls.filter(call => call.path === '/components' && call.method === 'GET').length === 1, 'detail did not read status once')
+  assert.ok(calls.every(call => call.method === 'GET'))
+})

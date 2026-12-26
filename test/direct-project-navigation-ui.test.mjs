@@ -18,7 +18,7 @@ async function until(read) {
   assert.fail('Project direct-translation state was not reached')
 }
 function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLanguage = 'en', historicalFormat, directHistory = [],
-  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage, currentPage, taskDetails } = {}) {
+  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage, currentPage, taskDetails, batchSupport = true } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -48,7 +48,7 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
     if ((options.method ?? 'GET') === 'GET') reads.push(path)
     else writes.push([path, options.body ? JSON.parse(options.body) : null])
     if (path === '/api/capabilities') return reply({ features: ['projects', 'documents', 'workbench', 'tasks',
-      ...currentPage ? ['current-translation'] : []],
+      ...currentPage ? ['current-translation', 'draft-segment-retry', ...(batchSupport ? ['draft-batch-retry'] : [])] : []],
       operations: [...operations, ...currentPage ? ['listUnits', 'writeRevision'] : [], ...(historicalFormat ? ['addProjectDocument'] : [])].map(id => ({ id, available: true })) })
     if (path === '/api/state') return reply({ ...subscription, stateRevision: revision,
       state: { tasks: [{ id: translation.id, state }] } })
@@ -79,7 +79,7 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
         ? { translationTaskId: translation.id, text: '冻结直接译文。' } : undefined
       return reply({ unit, draft: reviewDrafts.get(unit.id) || null, accepted: null, directSuggestion })
     }
-    if (path === '/api/documents/book/translate') return reply({ taskId: JSON.parse(options.body).retryFailedFrom ? 'translation.retry' : translation.id })
+    if (path === '/api/documents/book/translate') return reply({ taskId: (JSON.parse(options.body).retryFailedFrom || JSON.parse(options.body).retryFailedTaskIds) ? 'translation.retry' : translation.id })
     if (path === '/api/projects/project.a/tasks/translation.retry') return reply({ task: {
       ...run, id: 'translation.retry', state: 'queued', progress: { total: 1, done: 0 },
     } })
@@ -591,4 +591,33 @@ test('single PDF grids show vertical body spans and retain the literal editor', 
   button(doc, '编辑译文').click()
   const editor = await until(() => doc.querySelector('.draft-inline-editor textarea'))
   assert.equal(editor.value, text)
+})
+
+
+test('cross-task retry uses one background request and does not emulate an absent batch capability', async t => {
+  const items = ['First.', 'Last.'].map((sourceText, order) => ({
+    unit: { id: 'u.' + (order + 1), order, sourceText, translatable: true }, text: sourceText,
+    decision: { type: 'keepOriginal', reason: 'request-envelope' }, taskId: 'source.' + order,
+  }))
+  const currentPage = { outputFormats: ['md'], items,
+    coverage: { total: 2, translated: 0, unchanged: 0, failed: 2, empty: 0, excluded: 0, missing: 0, outdated: 0 },
+    retryGroups: items.map(item => ({ taskId: item.taskId, count: 1 })) }
+  const current = mount(t, prefix, 'succeeded', { currentPage, languages: ['en-US'] })
+  const retry = await until(() => button(current.doc, 'Retry all failed segments'))
+  assert.equal(retry.disabled, false)
+  retry.click()
+  const posted = await until(() => current.writes.find(([path]) => path === '/api/documents/book/translate'))
+  assert.deepEqual(posted[1].retryFailedTaskIds, ['source.0', 'source.1'])
+  assert.ok(!Object.hasOwn(posted[1], 'retryFailedFrom'))
+  assert.equal(current.writes.filter(([path]) => path === '/api/documents/book/translate').length, 1)
+
+  const limited = mount(t, prefix, 'succeeded', { currentPage, batchSupport: false, languages: ['en-US'] })
+  const segment = await until(() => button(limited.doc, 'Retry this segment'))
+  assert.equal(button(limited.doc, 'Retry all failed segments'), undefined)
+  assert.equal(segment.disabled, false)
+  segment.click()
+  const one = await until(() => limited.writes.find(([path]) => path === '/api/documents/book/translate'))
+  assert.equal(one[1].retryFailedFrom, 'source.0')
+  assert.deepEqual(one[1].unitIds, ['u.1'])
+  assert.ok(!Object.hasOwn(one[1], 'retryFailedTaskIds'))
 })
