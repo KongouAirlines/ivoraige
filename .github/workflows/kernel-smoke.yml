@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   package-smoke:
+    # Keep the existing status context until branch protection is confirmed; setup-node below is the actual runtime pin.
     name: ${{ matrix.os }} / Node 26.13.0
     runs-on: ${{ matrix.os }}
     defaults:
@@ -35,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v5
         with:
-          node-version: '26.13.0'
+          node-version: '26.15.1'
           cache: npm
       - uses: actions/setup-python@v5
         with:

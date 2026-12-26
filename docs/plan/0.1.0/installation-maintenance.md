@@ -8,7 +8,7 @@
 
 清单中每个组件／平台／架构只发布一个严格 SemVer 版本；普通安装拒绝降级，允许同版本修复，不提供回滚入口。不要把多个候选版本写入同一平台的清单。
 
-Windows x64 基础包固定使用官方 Node 26.13.0 构建，并包含 `scripts/NODE-LICENSE-v26.13.0.txt` 对应的上游许可文本。构建和隔离 smoke 均核对实际 `node.exe` 的官方 SHA-256，构建证据记录来源 URL 与摘要。构建机需要 MSVC C++ x64 工具和 Windows SDK，固定的 Node 头文件和导入库见[开发指南](development-guide.md#准备与启动)。包内包含 `app/dist/host/win32-x64/ivoraige.node`，安装和运行无需现场编译或 PowerShell 5.1/7。在 Windows x64 构建机运行以下命令。
+Windows x64 基础包固定使用官方 Node 26.15.1 构建，并包含 `scripts/NODE-LICENSE-v26.15.1.txt` 对应的上游许可文本。构建和隔离 smoke 均核对实际 `node.exe` 的官方 SHA-256，构建证据记录来源 URL 与摘要。构建机需要 MSVC C++ x64 工具和 Windows SDK，固定的 Node 头文件和导入库见[开发指南](development-guide.md#准备与启动)。包内包含 `app/dist/host/win32-x64/ivoraige.node`，安装和运行无需现场编译或 PowerShell 5.1/7。在 Windows x64 构建机运行以下命令。
 
 ```cmd
 npm ci
