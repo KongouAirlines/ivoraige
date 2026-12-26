@@ -132,7 +132,7 @@ try {
   checkLauncherImports(destination)
   await verifyMedia(bundle, publicKey, { version, platform: process.platform, arch: process.arch, desktop: Boolean(desktop), mineru: options.mineru })
   if (options.production) {
-    const artifacts = {}
+    const artifacts = Object.create(null)
     async function inventory(directory) {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
         const path = join(directory, entry.name)

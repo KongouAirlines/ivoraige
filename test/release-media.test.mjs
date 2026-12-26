@@ -91,6 +91,9 @@ test('real managed archives supply chosen variants and a common signed online/of
       publicKeySha256: createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex'),
       artifacts,
     }, privateKey)
+    await put(kit, '__proto__', 'unexpected member')
+    await assert.rejects(verifySetupKit(kit, publicKey, source), /members differ/)
+    await rm(join(kit, '__proto__'))
     const checked = await verifySetupKit(kit, publicKey, source)
     assert.equal(checked.files, Object.keys(artifacts).length)
     const archiveDir = join(root, 'zip-archives')

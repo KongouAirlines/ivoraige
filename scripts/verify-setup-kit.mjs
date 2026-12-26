@@ -17,7 +17,7 @@ export async function verifySetupKit(kitPath, key, source, { online = false } = 
       !key.equals(createPublicKey(setup.channel.publicKey)) ||
       evidence.publicKeySha256 !== createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex'))
     throw new Error('Setup configuration does not match trusted release identity')
-  const actual = {}
+  const actual = Object.create(null)
   async function inventory(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name)
@@ -32,7 +32,7 @@ export async function verifySetupKit(kitPath, key, source, { online = false } = 
   const expected = Object.fromEntries(Object.entries(evidence.artifacts).filter(([name]) => !online || !name.startsWith('media/')))
   if (Object.keys(actual).length !== Object.keys(expected).length ||
       Object.entries(actual).some(([name, file]) =>
-        expected[name]?.bytes !== file.bytes || expected[name]?.sha256 !== file.sha256))
+        !Object.hasOwn(expected, name) || expected[name].bytes !== file.bytes || expected[name].sha256 !== file.sha256))
     throw new Error('Setup kit members differ from build evidence')
   for (const [name, hash] of Object.entries(setup.files))
     if (actual[name]?.sha256 !== hash) throw new Error('Setup pinned tool differs from configuration')
