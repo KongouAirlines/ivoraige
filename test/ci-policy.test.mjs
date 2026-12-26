@@ -29,7 +29,7 @@ test('CI retains native three-platform regression and isolated installation cove
   for (const command of [
     'python -m unittest discover -s test -p audit_pdf_closure_test.py',
     'python -m unittest discover -s sidecars/babeldoc -p test_server.py',
-    'python -m unittest discover -s test -p build_babeldoc_runtime_test.py',
+    'python -m unittest discover -s test -p "build_*_test.py"',
     'python -m unittest discover -s test -p audit_release_archives_test.py',
   ]) assert.equal(steps.filter(step => step.run === command).length, 1)
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
