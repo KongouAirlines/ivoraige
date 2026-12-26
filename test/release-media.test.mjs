@@ -27,7 +27,7 @@ async function put(directory, name, content = name) {
 }
 const members = async file => {
   const names = []
-  await tar.t({ file, onReadEntry: entry => names.push(entry.path.replace(/\/$/, '')) })
+  await tar.t({ file, onEntry: entry => names.push(entry.path.replace(/\/$/, '')) })
   return names
 }
 
