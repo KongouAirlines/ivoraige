@@ -6,8 +6,14 @@ import { join, resolve } from 'node:path'
 import { copyUserDocs, guideFiles, licenseNames, releaseInfo, rootNames, validatePackagedLinks } from './release-docs.mjs'
 import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
-export async function stageNpmPackage(root, stage) {
+export async function stageNpmPackage(root, stage, { registry = false } = {}) {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+  // Only explicit registry candidates remove the source checkout's private flag.
+  // Staging never contacts or publishes to the registry.
+  if (registry) {
+    if ((await releaseInfo(root)).sourceTree !== 'clean') throw new Error('Registry candidate requires a clean source checkout')
+    delete manifest.private
+  }
   const launchers = new Set(shellLauncherFiles())
   for (const file of launchers) {
     if (!manifest.files.includes(file)) throw new Error('The npm package allowlist omits ' + file)
@@ -58,12 +64,17 @@ export async function stageNpmPackage(root, stage) {
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
   const root = resolve(import.meta.dirname, '..')
-  const destination = resolve(process.argv[2] ?? root)
+  const args = process.argv.slice(2)
+  const registry = args.includes('--registry')
+  const output = args.filter(value => value !== '--registry')
+  if (args.filter(value => value === '--registry').length > 1 || output.length > 1 || output.some(value => value.startsWith('--')))
+    throw new Error('Usage: npm run pack:npm -- [OUTPUT] [--registry]')
+  const destination = resolve(output[0] ?? root)
   await mkdir(destination, { recursive: true })
   const temp = await mkdtemp(join(tmpdir(), 'ivoraige-npm-stage-'))
   try {
     const stage = join(temp, 'package')
-    await stageNpmPackage(root, stage)
+    await stageNpmPackage(root, stage, { registry })
     const npmCli = process.env.npm_execpath
     if (!npmCli) throw new Error('Run with npm run pack:npm')
     const result = spawnSync(process.execPath, [npmCli, 'pack', '--json', '--ignore-scripts', '--pack-destination', destination],
@@ -77,7 +88,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     const bytes = await readFile(join(destination, pkg.filename))
     const evidence = { format: 'npm-tarball', version: pkg.version, source: await releaseInfo(root),
       output: pkg.filename, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
-      files: pkg.entryCount }
+      files: pkg.entryCount, ...(registry ? { registry: true } : {}) }
     const evidencePath = join(destination, pkg.filename.replace(/\.tgz$/, '.build-evidence.json'))
     await writeFile(evidencePath, JSON.stringify(evidence, null, 2) + '\n')
     console.log(JSON.stringify({ ...evidence, evidencePath }, null, 2))

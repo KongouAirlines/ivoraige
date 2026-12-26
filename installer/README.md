@@ -66,3 +66,87 @@ The GUI and `ivoraige-setup.exe --request FILE.json` use the same controller. Re
 The earlier CLI layout has no per-file digest record for a previous release. It checks the application's version, required dependencies and nonempty entry files under the maintenance lock before switching. A missing Web script leaves the active installation and rollback choice intact. Restore the previous files from trusted media before retrying.
 
 See [test evidence and remaining release criteria](../docs/plan/0.1.x/evidence/managed-update-0.1.x.md).
+
+
+## Preparing a production release candidate
+
+The fixture commands above remain unchanged. They are not production media.
+For a release candidate, use a fresh clean checkout at the reviewed commit on
+Windows x64, the official Node.js executable pinned in .node-version (with npm), the MSVC and Rust
+toolchains, and run `npm ci`. Use a clean build directory, not an earlier dist
+tree. No command below creates a tag, uploads a Release or publishes to npm.
+
+The production builder requires an externally managed Ed25519 signing key and
+the separately established matching public key. Use an authorized key for the
+chosen channel; test keys must stay on test channels. Keep the private key
+outside the checkout, generated kit, CI artifact, and logs. The application
+ships only the public key. The release manifest's signature is not Windows
+Authenticode signing and does not establish SmartScreen reputation.
+
+Set the two file paths in the signing environment, and set the actual HTTPS
+manifest address in `$releaseChannel` before running:
+
+```powershell
+$env:IVORAIGE_RELEASE_KEY_FILE = $approvedPrivateKeyPath
+$env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
+node scripts/build-release.mjs --channel $releaseChannel --desktop
+```
+
+The entry point builds the pinned application, Web assets, native host, tray,
+portable ZIP, npm tarball and setup kit from the same clean source commit.
+Omit `--desktop` for core and Web media. Desktop builds remain a preview; this
+is not a declaration of Tauri 3 stability. MinerU bridge media is opt-in with
+`--mineru` only after that component's distribution approval; the engine,
+its Python environment, model weights, and font assets are not provided by
+this switch.
+
+The produced `media/offline.json` is a signed offline inventory for the entire
+kit. Copy the entire setup directory for offline use: do not distribute the
+launcher by itself. `media/current.json` is the separate signed online
+inventory, valid for 30 days from assembly. The files named by it must be
+served beside the manifest when the chosen channel is published. Refresh it
+with the same approved signing identity before expiry; do not relax expiry
+checks or point production to fixture URLs. The builder verifies local
+signatures and content but does not contact the channel or verify hosting.
+
+Append `--registry` only when preparing an npm registry candidate. It removes
+the private flag from the staged tarball manifest, never from the checkout.
+Otherwise the tarball remains a local installation candidate. Validate the
+name/version, maintainers' publishing access and registry choice separately
+before release. Registry candidate assembly does not reserve the name, login,
+upload, or change a dist-tag.
+
+The production builder also prints a separate setup archive directory. It
+contains the full offline ZIP, an online bootstrap ZIP (setup executables,
+setup.json, and tools only, without application components or media), and an
+archive evidence JSON with SHA-256, length, and source commit. The online ZIP
+depends on the authorized channel to obtain the selected components; it is
+not a standalone offline installer. Unpack the offline ZIP and verify its
+included kit evidence before installation.
+
+The setup builder prints the `Ready` directory. Verify exactly that directory
+against the trusted public key and clean source, then exercise the offline
+installed entries. Use a disposable Windows user/VM and private temporary
+directory for the native test.
+
+```powershell
+node scripts/verify-setup-kit.mjs $kit $approvedPublicKeyPath
+node test/native/setup-kit.mjs $kit --production --headless
+node scripts/verify-candidate.mjs $commit $portableEvidence $npmEvidence
+```
+
+The setup evidence records source commit, public-key fingerprint, and SHA-256
+and length of every kit member; the independent verifier checks these records
+and both signed media envelopes. It does not authenticate the installer EXE
+against a Windows trusted publisher. The npm and portable evidence retain
+their existing format and exact-source verification. Run installed-package
+smoke for both after final assembly; exercise real clean Windows installation
+without VC redistributable, and check missing WebView2 behavior. The existing
+fixture tests still cover runtime replacement and invalid media. Production
+headless tests do not contact the real channel or alter user startup settings.
+
+Before public distribution, review the actual artifact inventories, component
+licenses and corresponding source, include SHA-256 checksums and release notes,
+and choose the intended update channel and install combinations. Test the
+public download and cross-version update only after the relevant release
+operator has approved the channel and uploaded the matching signed files.
