@@ -35,12 +35,22 @@ pub struct Active {
     pub entries: Entries,
 }
 
+// JSON.parse treats 2, 2.0 and 2e0 alike. Keep the forwarded value an integer.
+fn format_v2<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<u32, D::Error> {
+    if f64::deserialize(input)? == 2.0 {
+        Ok(2)
+    } else {
+        Err(serde::de::Error::custom("Expected installation format 2"))
+    }
+}
+
 // Project only these fields into the environment. Maintenance may add other
 // fields to the on-disk record, but cannot supply commands or a data path.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
     product: String,
+    #[serde(deserialize_with = "format_v2")]
     format: u32,
     pub install_id: String,
     pub scope: Scope,
@@ -100,7 +110,6 @@ impl Installation {
         let state: State =
             serde_json::from_value(record).map_err(|_| "Malformed installation record")?;
         if state.product != "ivoraige"
-            || state.format != 2
             || !uuid(&state.install_id)
             || !uuid(&state.revision)
             || !state.active.valid()

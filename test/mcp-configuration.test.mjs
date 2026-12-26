@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { createApp } from '../src/app.mjs'
 import { serve } from '../src/http.mjs'
 import { KernelError } from '../src/errors.mjs'
@@ -93,20 +93,28 @@ test('format 2 MCP configuration stays on the stable CLI across versions without
     const folder = join(versionDir, 'app')
     await mkdir(join(folder, 'src'), { recursive: true })
     await mkdir(join(versionDir, 'runtime'))
-    for (const name of ['runtime/node.exe', 'app/src/cli.mjs', 'app/src/mcp.mjs'])
-      await writeFile(join(versionDir, name), 'fixture', { mode: 0o755 })
+    const files = ['runtime/node.exe', 'app/src/cli.mjs', 'app/src/mcp.mjs'].map(name => join(versionDir, name))
+    for (const file of files) await writeFile(file, 'fixture', { mode: 0o755 })
     await writeFile(join(maintenance, 'installation.json'), JSON.stringify({
       product: 'ivoraige', format: 2, installId, scope: 'user', revision: randomUUID(), active,
     }))
-    return () => mcpConfiguration(store, { folder, managedOnly: true })
+    return { files, copy: () => mcpConfiguration(store, { folder, managedOnly: true }) }
   }
-  const first = await install('0.1.0')
+  const { copy: first } = await install('0.1.0')
   const configuration = await first()
   assert.deepEqual(configuration.mcpServers.ivoraige, { command,
     args: ['mcp', '--stdio', '--store', store, '--registry-root', process.env.IVORAIGE_HOST_REGISTRY_ROOT] })
-  const second = await install('0.1.1')
+  const { copy: second, files } = await install('0.1.1')
   await assert.rejects(first(), { code: 'COMPONENT_MISSING' })
   assert.deepEqual(await second(), configuration)
+  for (const file of [command, ...files]) {
+    await t.test('reject an empty ' + basename(file), async () => {
+      await writeFile(file, '')
+      try { await assert.rejects(second(), { code: 'COMPONENT_MISSING' }) }
+      finally { await writeFile(file, 'fixture') }
+      assert.deepEqual(await second(), configuration)
+    })
+  }
   await rename(command, command + '.off')
   await assert.rejects(second(), { code: 'COMPONENT_MISSING' })
   assert.equal(existsSync(store), false)

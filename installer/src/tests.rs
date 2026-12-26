@@ -32,6 +32,24 @@ fn write(dir: &Path, record: &Value) {
 }
 
 #[test]
+fn format_accepts_only_numeric_two_and_emits_an_integer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let path = dir.join("maintenance/installation.json");
+    fs::create_dir(dir.join("maintenance")).unwrap();
+    let mut template = record();
+    template["format"] = json!("FORMAT");
+    let template = template.to_string();
+    // Keep exponent notation intact until the production reader parses the file.
+    for literal in ["2", "2.0", "2e0", "20e-1"] {
+        fs::write(&path, template.replace(r#""FORMAT""#, literal)).unwrap();
+        let install = Installation::read(dir.into()).unwrap();
+        let emitted = serde_json::to_value(install.state).unwrap();
+        assert_eq!(emitted["format"].as_u64(), Some(2), "{literal}");
+    }
+}
+
+#[test]
 fn installed_entry_rejects_invalid_records_without_preview_fallback() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -40,6 +58,11 @@ fn installed_entry_rejects_invalid_records_without_preview_fallback() {
     for (field, bad) in [
         ("/product", json!("another-app")),
         ("/format", json!(1)),
+        ("/format", json!(2.5)),
+        ("/format", json!("2")),
+        ("/format", json!(true)),
+        ("/format", json!(false)),
+        ("/format", Value::Null),
         ("/scope", json!("global")),
         ("/scope", json!({"user": null})),
         ("/installId", json!(ID.to_uppercase())),

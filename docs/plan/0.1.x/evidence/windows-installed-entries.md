@@ -34,11 +34,15 @@
 
 ## 分层复验
 
-Windows x64，Node 26.15.1，Rust 1.99.1。按[构建说明](../../../../installer/README.md#windows-x64-installed-launchers)编译两个 release 程序。最终文件各 375,296 字节，分别为 Windows GUI 和 CUI。依赖检查未见额外的 MSVC 动态运行库。
+Windows x64，Node 26.15.1，Rust 1.99.1。按[构建说明](../../../../installer/README.md#windows-x64-installed-launchers)编译两个 release 程序。最终文件各 376,320 字节，分别为 Windows GUI 和 CUI。依赖检查未见额外的 MSVC 动态运行库。
 
-- 原生库 5 项通过。以可替代的登记读取器验证自选目录、两种范围、损坏和不匹配。没有改动本机注册表。
+- 原生库 6 项通过。以可替代的登记读取器验证自选目录、两种范围、损坏和不匹配。没有改动本机注册表。
 - [实际 EXE 检查](../../../../test/native/windows-installed-entries.mjs)把程序放在带中文和空格、末段为 `bin` 的目录，使用诊断脚本检验空参数、引号、路径末尾反斜杠、二进制输入输出、独立错误流和退出码 23。原 MCP 命令在活动版本切换后仍可调用。旧版本不能再复制配置。错误记录、缺失版本和相对数据目录均被拒绝。
 - 另从已准备的 x64 发行目录刷新本次源码及启动脚本，以临时签名重新打包，解开运行时、CLI、桌面和共享页面，不装托盘。两个控制台程序都能打开真实帮助。MCP 在无宿主时返回 3，诊断发往错误流，标准输出为空。真实图形程序对残留的登录项静默返回 0，对未选的 Web 和托盘分别返回 1 并提示添加入口。
 - `node --test` 运行 `test/` 下 `ci-policy`、`windows-launch`、`install-plan`、`release-media`、`host-artifacts` 和 `release-docs` 六份 `.test.mjs`，40 项通过。八种组合用替代启动函数检查分派，实际 EXE 探针和这些组合测试均不能证明窗口已出现。
 
-另在同机隔离目录运行 `windows-installation`、`mcp-configuration`、`shell-domain`、`launch` 四份测试，分别通过 4/5、2/7、10/10、0/10。失败中 13 项明确报告 `owner-permissions-unverified` 和 Windows 错误 5，一项报告宿主目录不私有，两项只观察到 `serve` 以 3 退出。尚未通过的范围包括仅装桌面时的真实宿主配对。保留权限检查，随[运行协调](../rollout.md)复测这四份测试、旧更新套件、托盘复用及实际窗口。暂不据此放行发行。
+最初在工作盘临时目录执行 `windows-installation`、`mcp-configuration`、`shell-domain`、`launch`，分别通过 4/5、2/7、10/10。两项 `serve` 退出码 3 改用 JSON 输出后也可定位到 `owner-permissions-unverified`。工作盘和本机临时目录的父目录都给其他主体授予了替换权限。原样保留安全检查，改在本地应用数据区的独立测试目录运行，同一批测试通过 32/32，`shell-updates` 通过 16/16。
+
+补充跨端复验时，同一个原生测试在 `59967d0` 的 EXE 上能复现 `2.0` 对应的配置可复制、控制台却报记录格式错误。修复后，`2`、`2.0` 和 `2e0` 等值，四个入口文件中任一为空均不能复制配置。前述四份测试、四个新增空文件反例、更新和图形分派共 58 项通过，包含仅装桌面时的真实宿主配对。
+
+本机临时目录结果不能代替 [Windows Sandbox 故障](windows-setup-journey.md)的现场复验。[运行协调](../rollout.md)继续检查同一数据域的托盘、实际窗口和退出。

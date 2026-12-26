@@ -93,6 +93,13 @@ try {
   assert.equal(client.command, command)
   assert.deepEqual(client.args, ['mcp', '--stdio', '--store', store, '--registry-root', registryRoot])
   check(client.command, client.args, first)
+  // JSON numbers have more than one equivalent spelling. Copying the client
+  // configuration and then invoking that same executable must agree.
+  for (const number of ['2.0', '2e0']) {
+    await writeFile(receipt, JSON.stringify(first.state).replace('"format":2', '"format":' + number))
+    assert.deepEqual(await mcpConfiguration(store, { folder: first.app, registryRoot }), config)
+    check(client.command, client.args, first)
+  }
   const next = await stage('0.1.1', 'user')
   check(client.command, client.args, next)
   await assert.rejects(mcpConfiguration(store, { folder: first.app, registryRoot }), { code: 'COMPONENT_MISSING' })
