@@ -42,13 +42,16 @@ test('CI retains native three-platform regression and isolated installation cove
 
 test('native-only acceptance retains its own probes on PRs and release candidates', async () => {
   const plans = [
-    ['windows-desktop-welcome', 'webview2-welcome', 'test/native/owner-window-windows.mjs'],
-    ['windows-tray', 'tray', 'scripts/tray.mjs --smoke'],
-    ['macos-desktop-quit', 'quit-control', 'macos-quit-appkit'],
+    ['windows-desktop-welcome', 'webview2-welcome', 'test/native/owner-window-windows.mjs',
+      ['desktop/**', 'src/**', 'test/native/**', 'scripts/smoke-package-process.mjs']],
+    ['windows-tray', 'tray', 'scripts/tray.mjs --smoke',
+      ['tray/**', 'scripts/tray.mjs', 'scripts/shell-domain.mjs', 'src/data-directory.mjs', 'src/host-notification.mjs']],
+    ['macos-desktop-quit', 'quit-control', 'macos-quit-appkit', ['desktop/**', 'scripts/desktop-stop.mjs']],
   ]
-  for (const [file, job, probe] of plans) {
+  for (const [file, job, probe, requiredPaths] of plans) {
     const native = parse(await readFile(new URL(`../.github/workflows/${file}.yml`, import.meta.url), 'utf8'))
-    assert.ok(native.on.pull_request.paths.length)
+    for (const path of requiredPaths) assert.ok(native.on.pull_request.paths.includes(path),
+      `${file} must run when ${path} changes`)
     assert.ok(native.on.push.branches.includes('release/**'))
     assert.ok(native.on.push.tags.includes('v*'))
     assert.ok(Object.hasOwn(native.on, 'merge_group'))

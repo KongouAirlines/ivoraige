@@ -13,6 +13,7 @@ on:
       - 'scripts/build*.mjs'
       - 'scripts/setup-dsh.mjs'
       - 'scripts/web-client-build.mjs'
+      - 'scripts/smoke-package-process.mjs'
       - 'src/**'
       - 'native/windows/**'
       - 'test/fixtures/**'
