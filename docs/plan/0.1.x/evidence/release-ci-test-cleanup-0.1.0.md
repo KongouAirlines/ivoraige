@@ -15,3 +15,7 @@
 ### 对齐依赖安全更新后的复验
 
 对齐首发 B 基线 `15f7c0b`（含 A1 `0241502`）后，重新使用 Node 26.15.1 按锁安装，实际 tar 8.2.1、undici 7.30.4；完整 `npm run build`（Windows addon、DSH、Web）成功。重新执行最终 UI、设置、插件、补译、CI 策略、托盘及依赖边界定向回归 115/115，PDF 适配器挂载/卸载 1/1。真实宿主全量验收仍待托管 CI，不在相同有 ACL 限制的本机重复执行；此前全量失败记录保留如上。
+
+### A2 合流后的 main 重基复验
+
+对齐 main `927a11a`（生产依赖精简 #157）后，使用 Node 26.15.1 按新锁重装，保留 tar 8.2.1、undici 7.30.4 和原定安全门槛，完整原生 addon、DSH、Web 构建通过。最终定向回归（含 A2 实际依赖闭包安全测试）116/116，PDF 适配器挂载/卸载 1/1。实际 `npm run smoke:package` 成功制作并安装隔离的 npm 消费包，`--no-global-search-paths` 生产依赖安全、模型流、设置、后台 job、HTTP/MCP 探针通过（1090ms）；下一阶段的持久化宿主验证受本机沙箱 ACL（`owner-permissions-unverified`，Win32 5）阻断。未更改权限或减弱验收，仍须新 head 全量托管 CI。
