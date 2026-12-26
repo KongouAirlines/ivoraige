@@ -51,13 +51,13 @@
     "build:distribution": "npm run build && node scripts/build-distribution.mjs",
     "setup:dsh": "node scripts/setup-dsh.mjs",
     "build": "node scripts/build-windows-host.mjs && node scripts/build.mjs && node scripts/build-web.mjs",
-    "test": "npm run build && node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/*.test.mjs",
+    "test": "npm run build && node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/*.test.mjs tray/bridge.test.mjs",
     "pack:npm": "npm run build && node scripts/pack-npm.mjs",
     "smoke:package": "node scripts/smoke-package.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "followups": "node scripts/followups.mjs",
     "check:ui": "npm run build && node --import ./test/fixtures/host-test-env.mjs --test test/ui-style.test.mjs test/direct-project-navigation-ui.test.mjs test/workbench-efficiency-ui.test.mjs test/workbench-locale.test.mjs test/pdf-coverage-ui.test.mjs",
-    "test:ci": "node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=120000 test/*.test.mjs"
+    "test:ci": "node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=120000 test/*.test.mjs tray/bridge.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/node": "2.1.2",

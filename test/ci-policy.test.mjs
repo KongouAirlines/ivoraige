@@ -34,5 +34,27 @@ test('CI retains native three-platform regression and isolated installation cove
   ]) assert.equal(steps.filter(step => step.run === command).length, 1)
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   assert.match(pkg.scripts['test:ci'], /--test-timeout=120000/)
-  assert.match(pkg.scripts['test:ci'], /test\/\*\.test\.mjs/)
+  for (const name of ['test', 'test:ci']) {
+    assert.match(pkg.scripts[name], /test\/\*\.test\.mjs/)
+    assert.match(pkg.scripts[name], /tray\/bridge\.test\.mjs/)
+  }
+})
+
+test('native-only acceptance retains its own probes on PRs and release candidates', async () => {
+  const plans = [
+    ['windows-desktop-welcome', 'webview2-welcome', 'test/native/owner-window-windows.mjs'],
+    ['windows-tray', 'tray', 'scripts/tray.mjs --smoke'],
+    ['macos-desktop-quit', 'quit-control', 'macos-quit-appkit'],
+  ]
+  for (const [file, job, probe] of plans) {
+    const native = parse(await readFile(new URL(`../.github/workflows/${file}.yml`, import.meta.url), 'utf8'))
+    assert.ok(native.on.pull_request.paths.length)
+    assert.ok(native.on.push.branches.includes('release/**'))
+    assert.ok(native.on.push.tags.includes('v*'))
+    assert.ok(Object.hasOwn(native.on, 'merge_group'))
+    assert.ok(Object.hasOwn(native.on, 'workflow_dispatch'))
+    assert.ok(native.jobs[job].steps.some(step => step.run?.includes(probe)))
+    assert.equal(native.jobs[job].steps.some(step => step.run?.includes('tray/bridge.test.mjs')), false,
+      'tray bridge unit tests already run in the standard cross-platform suite')
+  }
 })

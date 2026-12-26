@@ -1,12 +1,19 @@
 name: Windows independent tray
 
 on:
+  push:
+    branches: ['release/**']
+    tags: ['v*']
+  merge_group:
+    types: [checks_requested]
   pull_request:
     paths:
       - 'tray/**'
       - 'scripts/tray.mjs'
       - 'native/windows/**'
       - 'scripts/build-windows-host.mjs'
+      - 'src/host-artifacts.mjs'
+      - '.node-version'
       - '.github/workflows/windows-tray.yml'
   workflow_dispatch:
 
@@ -15,7 +22,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   tray:
@@ -29,7 +36,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '26.15.1'
-      - run: node --test tray/bridge.test.mjs
       - name: Compile independent Win32 tray using the installed Windows SDK
         run: node scripts/build-windows-host.mjs --tray
       - uses: actions/upload-artifact@v4

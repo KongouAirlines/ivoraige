@@ -142,7 +142,6 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       }
       if (pdf !== undefined) await ctx.plugin(Pdf, { ...pdf,
         directory: join(dirname(storeLock.path), 'pdf'), storePath: storeLock.path })
-      else if (components !== undefined) ctx.effect(() => ctx.get('ivoraige.settingsPages').register({ id: 'pdf', label: 'PDF', order: 20 }))
       await ctx.plugin(Storage)
       await ctx.plugin(StorageSqlite, { path: storeLock.path })
       await ctx.plugin(StorageDomain, { backend: 'sqlite' })

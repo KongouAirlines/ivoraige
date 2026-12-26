@@ -140,7 +140,7 @@ The optional [Index-Translate preset](docs/plan/0.1.0/settings-guide.md#index-tr
 | Access | Local browser workbench, optional Windows desktop source preview, CLI, HTTP/SSE, and MCP over stdio or Streamable HTTP. |
 | Platforms | The Node.js kernel has been tested on Windows, Linux, and macOS. PDF development setup has been verified on Windows x64; prebuilt downloads are currently unavailable. |
 
-These capabilities describe the `0.1.0` source. You can build a local npm tarball yourself. Component management supports anonymous public sources and local manifests, but the previous default Release has been withdrawn.
+These capabilities describe the `0.1.0` source. You can build a local npm tarball yourself. Component management supports anonymous public sources and local manifests, but the previous default Release has been withdrawn. In the workbench, open Plugins and select the component you need.
 
 Scanned PDF OCR, bilingual PDF output, EPUB, Zotero integration, and general file-processing utilities are future work. Online models receive the text you translate and may charge your provider account. A local workbench does not imply fully offline or free translation. See [capabilities and limits (中文)](docs/plan/0.1.0/capabilities.md).
 

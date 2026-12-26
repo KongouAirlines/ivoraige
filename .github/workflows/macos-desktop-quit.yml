@@ -1,11 +1,18 @@
 name: macOS desktop quit
 
 on:
+  push:
+    branches: ['release/**']
+    tags: ['v*']
+  merge_group:
+    types: [checks_requested]
   pull_request:
     paths:
       - 'desktop/**'
       - 'scripts/desktop-stop.mjs'
       - 'src/host-shell.mjs'
+      - 'src/host-contract.mjs'
+      - 'src/host-transport.mjs'
       - '.github/workflows/macos-desktop-quit.yml'
   workflow_dispatch:
 
@@ -14,7 +21,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quit-control:
