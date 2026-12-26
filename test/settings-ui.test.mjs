@@ -102,7 +102,7 @@ function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project
       const destination = before && candidate && new URL(before).origin !== candidate
         ? { requiresConfirmation: true, origins: [candidate] } : null
       data = { impact: { connectionId: target.connectionId, destination, models: settings.savedModels.filter(row => matches(row.provider, row.model)).map(row => row.model),
-        formalModel: formal ? settings.selected.model : null, previewModel: null, taskCount: 1, resumableCount: 1,
+        formalModel: formal ? settings.selected.model : null, taskCount: 1, resumableCount: 1,
         tasks: [{ id: 'task.sample', model: 'alpha', state: 'paused' }],
         taskReferencesAvailable: true, blockers: formal ? ['formal-default'] : [], revisions: settings.revisions } }
     }

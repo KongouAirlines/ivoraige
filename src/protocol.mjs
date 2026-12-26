@@ -147,11 +147,6 @@ export const parameters = {
     routesRevision: z.number().int().min(0).optional(),
     selectedRevision: z.number().int().min(0).optional(),
   }),
-  updatePreviewSettings: shape({
-    reference: shape({ connectionId: id, model: id }).nullable(),
-    routesRevision: z.number().int().min(0).optional(),
-    selectedRevision: z.number().int().min(0),
-  }),
   getModelReferenceImpact: shape({ connectionId: id, model: id.optional(),
     candidateBaseURL: z.string().nullable().optional() }),
   updateModelConnection: shape({ connectionId: id,
@@ -181,7 +176,7 @@ const componentTaskResult = result({ task: z.object({ taskId: id, state: z.strin
 export const results = {
   capabilities: result({ features: z.array(z.string()), settingsPages: z.array(z.unknown()),
     inputFormats: z.array(z.string()), outputFormats: z.array(z.string()) }),
-  componentStatus: result({ installed: anyObject.nullable(), credentialConfigured: z.boolean() }),
+  componentStatus: result({ installed: anyObject.nullable() }),
   componentCatalog: result({ catalog: result({ components: z.array(z.unknown()) }) }),
   componentInstall: result({ taskId: id }), componentLocal: result({ taskId: id }),
   componentTask: componentTaskResult, componentCancel: componentTaskResult,
@@ -219,7 +214,6 @@ export const results = {
   resumeTask: taskResult, cancelTask: taskResult, abandonTask: taskResult,
   selectModelPreset: result({ settings: anyObject }),
   getSettings: result({ settings: anyObject }), updateSettings: result({ settings: anyObject }),
-  updatePreviewSettings: result({ settings: anyObject }),
   getFirstRun: firstRunResult, updateFirstRun: firstRunResult,
   getTranslationEntry: translationEntryResult,
   getInterfaceLocale: result({ preference: z.string().min(1).nullable() }),

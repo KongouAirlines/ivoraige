@@ -14,21 +14,23 @@
 | 历史直接翻译 | [按段保留原文和补译](../0.1.x/evidence/direct-recovery-0.1.x.md)，按五类查看已捕获内容，按所选任务冻结导出 | 仅对已识别的坏候选自动重试一次。无映射文字不自动翻译。真实 BabelDOC 重建和真实模型质量仍待验收 |
 | 冻结导出与来源模式 | 同任务多格式共用快照，编辑不改变已有快照，导出不调用翻译模型；支持 `--content-mode source` 原文导出 | 不覆盖同名文件；格式可用性取决于已装插件与文档来源绑定 |
 | 任务与产物生命周期 | 持久状态、进度、取消；翻译／导出暂停与恢复；失败任务 `abandon` 与产物记录／受管文件删除（`retain` / `delete-owned`） | PDF 导入可取消但不支持暂停续传；安装任务不续传下载；受管文件删除与清理写入会将记录存储单元升至版本 2 |
-| 使用入口 | 浏览器工作台、Windows 桌面源码预览、CLI、HTTP/SSE、MCP stdio／Streamable HTTP 共享内核 | HTTP 本机回环监听；同一 SQLite 由单个内核进程持有；MCP 客户端具有该内核的编辑、设置和组件管理权限 |
-| 模型与组件 | DSH 设置、凭据及模型访问；按需安装或挂载 BabelDOC | 公开组件源可匿名读取，私有源仍需显式令牌；在线模型会收到待译内容并可能计费；免费 Index-Translate 尚未专门接入 |
+| 使用入口 | 浏览器工作台、Windows 桌面预览、Windows 独立托盘、CLI、HTTP/SSE、MCP stdio／Streamable HTTP 共享内核 | HTTP 本机回环监听；同一 SQLite 由单个内核进程持有；MCP 客户端具有该内核的编辑、设置和组件管理权限 |
+| 模型与组件 | DSH 设置、凭据及模型访问；按需安装或挂载 BabelDOC | 公开组件源可匿名读取，或选择本地清单安装；在线模型会收到待译内容并可能计费；Index-Translate 是可选预设 |
 | 逐单位翻译提示词 | 本地模板、按模型连接与功能绑定、文档及单次覆盖、修订追溯 | 仅 CLI／共享 operation 管理；无工作台编辑页、项目设置或其他模型功能；首次保存会将记录存储单元升至版本 3；见[提示词库](prompt-library-guide.md) |
-| 平台支持 | Node.js 26.15.1 内核在 Linux、macOS、Windows 运行三平台 CI（Node 24 保留运行时兼容）；旧 `v0.1.0-dev.0` Windows x64 便携包与 PDF 组件曾在 Windows Sandbox 实测 | 新版 `0.1.0` Windows 包尚未构建或验收；Linux/macOS 独立 PDF 包、完整桌面安装器仍未交付 |
+| 平台支持 | Node.js 26.15.1 内核在 Linux、macOS、Windows 运行三平台 CI（Node 24 保留运行时兼容）；旧 `v0.1.0-dev.0` Windows x64 便携包与 PDF 组件曾在 Windows Sandbox 实测 | 新版 `0.1.0` Windows 本地候选介质已有[首启安装验收](../0.1.x/evidence/first-run-0.1.x.md#service-trial)，尚未核验正式签名发行物及在线更新通道；Linux/macOS 独立原生安装仍未交付 |
 
-## 0.1.x 分支验证
+## 已合入的首次体验与服务验证
 
 桌面和 Web 工作台可以[逐项试译已保存的服务](settings-guide.md#试译已保存的服务)，保留默认模型和任务记录。可通过设置接口显式选择 [Index-Translate 免密连接](settings-guide.md#index-translate)。[模拟验证](../0.1.x/evidence/first-run-0.1.x.md#02-index-translate)覆盖直接翻译、重试和导出。[一次在线试译](../0.1.x/evidence/first-run-0.1.x.md#service-trial)确认了当次请求和回显，未评估调用配额、价格、长期可用性或翻译质量。
 
+## 项目与普通翻译
+
+W02 项目基础已合入，[功能指南](../0.1.x/project-foundation-guide.md)：持久项目、项目内异步导入、任务归属及恢复，项目页和文本工作台可显式加入未归属的已有文档及译稿。Windows 真实 Host/HTTP、状态刷新及浏览器验证见[实施证据](../0.1.x/evidence/project-foundation-0.1.x.md)；基础工作流模板、实例和独立普通翻译页（U01）均已合入。即时预览默认关闭，使用当前编辑器服务与模型；启用仍需用户确认。高级节点编辑、精译与完整术语管理待后续交付。
+
 ## 尚未交付的规划范围
 
-W02 项目基础已有[分支实现](../0.1.x/project-foundation-guide.md)：持久项目、项目内异步导入、任务归属及恢复，项目页和文本工作台可显式加入未归属的已有文档及译稿。Windows 真实 Host/HTTP、状态刷新及浏览器验证见[实施证据](../0.1.x/evidence/project-foundation-0.1.x.md)；不将该分支证据计为完整工作流交付。完整模板/实例模型与独立普通翻译页（U01）未交付。
-
-- **术语库与格式扩展**：术语库结构与装配、EPUB、Zotero、RAG、基础文件处理扩展仍为规划。当前术语适用性字段不等于可供用户使用的术语库。
-- **0.1.x 拟议改造**：[0.1.x 计划](../0.1.x/README.md)中的完整独立插件安装与回滚、MinerU 更广样本质量及依赖闭包验收、第二同类插件及桌面生命周期仍是待实施目标，不计入当前已启用行为。
+- **术语库与格式扩展**：项目术语与基础 PDF 工具已有局部实现；完整术语资源管理、跨项目能力、EPUB、Zotero、RAG 等仍需完善。
+- **0.1.x 拟议改造**：[0.1.x 计划](../0.1.x/README.md)中的独立插件安装与回滚、BabelDOC 与 MinerU 同类插件及桌面生命周期已有实现；更广样本质量、正式发行依赖闭包与跨平台成品验收仍待完成。
 
 ## 使用指南导航
 

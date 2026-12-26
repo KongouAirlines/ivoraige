@@ -3,7 +3,7 @@
 The current `0.1.0` source tree uses the pinned source bridge, dependency lock
 and build license handling described below. The CLI and WebUI share the current
 kernel. The retired MVP service remains on `codex/archive-mvp-0.0.0`
-(tag `v0.0.0`); `0.1.0-dev.0` identifies historical Windows/PDF artifacts,
+(commit `27eec14`); `0.1.0-dev.0` identifies historical Windows/PDF artifacts,
 not the current source package version.
 
 The workbench bundles the original Inter 4.1 variable and IBM Plex Mono 2.5.0 regular
@@ -12,7 +12,7 @@ ship in `dist/web/assets/fonts/` and the WebUI's `THIRD_PARTY_LICENSES.txt`.
 [Source copies and notices](web/assets/fonts/) · [Inter upstream](https://github.com/rsms/inter/blob/v4.1/docs/font-files/InterVariable.woff2) · [IBM Plex Mono upstream](https://github.com/IBM/plex/blob/ba3013d72a8419a22c758cc51c44e04ac7ea565b/packages/plex-mono/fonts/complete/woff2/IBMPlexMono-Regular.woff2)
 
 The optional PDF sidecar is separate from the Node bundle. Its pinned Python
-runtime installs the derived BabelDOC 0.7.1+ivoraige.1 and PyMuPDF 1.26.7 from
+runtime installs the derived BabelDOC 0.7.1+ivoraige.3 and PyMuPDF 1.26.7 from
 `sidecars/babeldoc/requirements.lock`. The main npm package excludes the Python
 plugin, its setup script, Python environments, wheels, model weights and
 downloaded assets. Plugin source remains in the repository and is included
@@ -56,11 +56,12 @@ for the exact artifacts and F-B conditions to revisit before distributing new
 binaries. Withdrawal does not repair the old archives, and the Node bundle
 notice fix described below does not establish coverage for a complete distribution.
 
-The Windows portable base build is pinned to Node.js 26.13.0 and its upstream license
-(`scripts/NODE-LICENSE-v26.13.0.txt`), production npm dependencies and generated
-DSH/WebUI notices. The component installer uses `tar` 7.5.22 under its ISC
-license; its package and transitive notices remain in the production dependency
-tree. Build scripts and pinned lockfiles are included in the source repository;
+The Windows portable base build is pinned to Node.js 26.15.1 and its upstream license
+(`scripts/NODE-LICENSE-v26.15.1.txt`), production npm dependencies and generated
+DSH/WebUI notices. The component installer uses `tar` 8.2.1 under the Blue Oak Model License 1.0.0 (BlueOak-1.0.0); its
+package and transitive notices remain in the production dependency tree. The
+lockfile also pins `undici` 7.30.1; its upstream MIT notice remains in the
+installed dependency. Build scripts and pinned lockfiles are included in the source repository;
 private release recipients must retain access to that corresponding source.
 
 The current records service mounts the same pinned DSH storage hub,
@@ -106,8 +107,8 @@ These dependencies come from the pinned DSH source used in the build closure:
 the config-schema projector loads `ajv`, its pattern validator loads
 `@eslint-community/regexpp`, and profile resolution imports
 `resolve.exports`. React and React DOM power the browser workbench. The
-dependency audit reported zero advisories for this lockfile during the
-current stage.
+earlier dependency audit reported zero advisories at the time of that audit;
+this is historical evidence, not a current security assurance.
 
 esbuild bundles the reachable Node runtime into `dist/dsh.mjs` and the browser
 runtime into `dist/web/app.js`. The Node output includes `DSH-LICENSE.txt`,

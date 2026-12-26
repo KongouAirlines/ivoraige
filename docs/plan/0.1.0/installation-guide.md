@@ -41,7 +41,7 @@ npm start
 
 - **Windows 开发环境准备**：需要处理 PDF 时，按 [PDF 开发参考](pdf-development.md)准备 Windows x64 环境并带 `--pdf-config` 启动。该路径需要 `uv`、Python 依赖及首次联网下载的字体和模型资源。
 - **复用已有组件或本地清单**：本机已安装的组件仍可继续使用，启动时不会查询远端版本。持有配套 `components-manifest.json` 和两个归档的用户，可在「插件 → BabelDOC」选择本地清单安装；安装过程会校验文件尺寸、摘要及解压路径，完成后重启生效。具体操作见 [PDF 使用指南](pdf-guide.md)。
-- **自定义组件源**：组件下载服务支持其他符合清单格式的来源。可通过 `IVORAIGE_COMPONENTS_REPOSITORY=owner/repo` 和 `IVORAIGE_RELEASE_TAG` 指定源；公开源允许匿名读取，私有源需要显式凭据（程序不会自动读取本机 `gh` 登录状态）。授权错误、限流及下载中断可在处理后重新发起；失败不会替换已选组件，下载不支持断点续传。
+- **自定义组件源**：组件下载服务支持其他符合清单格式的来源。可通过 `IVORAIGE_COMPONENTS_REPOSITORY=owner/repo` 和 `IVORAIGE_RELEASE_TAG` 指定源；仅允许公开源匿名读取；无法公开访问的组件请使用本地清单安装。授权错误、限流及下载中断可在处理后重新发起；失败不会替换已选组件，下载不支持断点续传。
 
 ## 自行构建本地 npm 包
 

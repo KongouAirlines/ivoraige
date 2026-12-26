@@ -154,7 +154,6 @@ function settingsHandlers(ctx, ops) {
     getSettings: async () => ({ settings: await ops.settings().get() }),
     selectModelPreset: async p => ({ settings: await ops.changeModel(() => ctx.get('ivoraige.publicModels').select(p)) }),
     updateSettings: async p => ({ settings: await ops.changeModel(() => ops.settings().update(p)) }),
-    updatePreviewSettings: async p => ({ settings: await ops.withModelAdmission(() => ops.settings().updatePreview(p)) }),
     getModelReferenceImpact: async p => ({ impact: await ops.settings().referenceImpact(p) }),
     updateModelConnection: async p => ({ settings: await ops.changeModel(() => ops.settings().updateConnection(p)) }),
     removeModelReference: async p => ({ settings: await ops.changeModel(() => ops.settings().removeReference(p)) }),
@@ -222,7 +221,7 @@ export function apply(ctx) {
           ['getTranslationEntry', 'updateTranslationEntry'].includes(id) ? ['ivoraige.translationEntrySettings'] :
           ['getInterfaceLocale', 'updateInterfaceLocale'].includes(id) ? ['ivoraige.interfaceLocale'] :
           id === 'selectModelPreset' ? ['ivoraige.publicModels'] :
-          ['getSettings', 'updateSettings', 'updatePreviewSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
+          ['getSettings', 'updateSettings', 'getModelReferenceImpact', 'updateModelConnection', 'removeModelReference',
             'clearTranslationModel', 'setCredential'].includes(id) ? ['ivoraige.modelSettings'] :
             id === 'importDocument' ? ['ivoraige.records', 'ivoraige.tasks', 'ivoraige.parse', 'ivoraige.import'] :
             ['writeRevision', 'acceptRevision', 'applyDirectTranslation'].includes(id) ? ['ivoraige.records', 'ivoraige.parse'] :
