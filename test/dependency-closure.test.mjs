@@ -10,16 +10,32 @@ const minimumVersions = new Map([
   ['fast-uri', '3.1.9'],
 ])
 
-test('lockfile and installed packages retain the dependency security baseline', async () => {
-  for (const [name, minimum] of [...minimumVersions,
-    ['tar', '8.0.2'], ['undici', '7.30.1'], ['ws', '8.23.0'],
-    ['cross-spawn', '7.1.1'], ['parse5', '8.1.1'],
+// Release-tested minimums for the remaining installed dependencies.
+const installedMinimumVersions = new Map([
+  ...minimumVersions,
+  ['tar', '8.2.1'], ['undici', '7.30.4'], ['ws', '8.23.4'],
+  ['cross-spawn', '7.1.1'], ['parse5', '8.1.1'], ['hono', '4.13.28'],
+])
+
+function assertSecurityBaseline(name, version, minimum) {
+  assert.ok(gte(version, minimum), `${name}@${version} is below ${minimum}`)
+}
+
+test('security baseline rejects known affected dependency versions', () => {
+  for (const [name, version] of [
+    ['tar', '8.0.3'], ['undici', '7.30.3'], ['ws', '8.23.3'], ['hono', '4.13.27'],
   ]) {
+    assert.throws(() => assertSecurityBaseline(name, version, installedMinimumVersions.get(name)), /is below/)
+  }
+})
+
+test('lockfile and installed packages retain the dependency security baseline', async () => {
+  for (const [name, minimum] of installedMinimumVersions) {
     const suffix = `node_modules/${name}`
     const entries = Object.entries(lockInfo.packages).filter(([path]) => path === suffix || path.endsWith(`/${suffix}`))
     assert.ok(entries.length, `Missing locked dependency: ${name}`)
     for (const [path, locked] of entries) {
-      assert.ok(gte(locked.version, minimum), `${path}@${locked.version} is below ${minimum}`)
+      assertSecurityBaseline(path, locked.version, minimum)
       const installed = JSON.parse(await readFile(new URL(`../${path}/package.json`, import.meta.url), 'utf8'))
       assert.equal(installed.version, locked.version, `Installed/locked version mismatch: ${path}`)
     }
