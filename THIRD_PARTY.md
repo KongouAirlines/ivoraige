@@ -68,6 +68,9 @@ The current records service mounts the same pinned DSH storage hub,
 storage-domain and storage-sqlite plugins. SQLite comes from Node's built-in
 `node:sqlite`; business code never accesses that backend directly. The npm
 tarball includes the generated DSH bundle, WebUI assets and license notices.
+Build-only dependencies, including React, ReactDOM and pi-ai, remain pinned for
+source builds; bundled dependencies retain their generated notices even when
+their standalone npm packages are no longer installed in production.
 
 The translation stage also mounts the pinned `dsh-llm`, `dsh-llm-pi-ai`,
 `dsh-credentials-local`, and `dsh-jobs-local` plugins. The business layer in
