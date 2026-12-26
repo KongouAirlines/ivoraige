@@ -55,6 +55,9 @@ async function componentFixture(t) {
   await put(app, 'dist/web/assets/unrelated.txt')
   await put(root, 'ivoraige-desktop.exe')
   await put(root, 'ivoraige-tray.exe')
+  await put(root, 'ivoraige-settings.exe')
+  await put(root, 'SETTINGS-NOTICES.txt', 'settings credits')
+  await put(root, 'LicenseRef-Slint-Royalty-free-2.0.md', 'untrusted sibling')
   const signing = { ...generateKeyPairSync('ed25519'), channel: 'https://fixture.invalid/current.json' }
   return { stage, output, version, signing, desktop: join(root, 'ivoraige-desktop.exe'),
     tray: join(root, 'ivoraige-tray.exe'), webview2: false }
@@ -101,6 +104,14 @@ test('signed component inputs share each payload once across all eight entry sel
   }
   assert.ok(names.has('runtime/node.exe') && names.has('app/node_modules/example/empty.txt'))
   assert.ok(names.has('app/dist/web/app.js') && names.has('app/dist/tray/ivoraige-tray.exe'))
+  assert.deepEqual(local.assets.tray.files.map(member => member.path), windowsComponentFiles().tray)
+  const extracted = await work(t)
+  await tar.x({ file: join(offline, local.assets.tray.file), cwd: extracted, strict: true })
+  const tray = join(extracted, 'app/dist/tray')
+  assert.equal(await readFile(join(tray, 'ivoraige-settings.exe'), 'utf8'), 'ivoraige-settings.exe')
+  assert.equal(await readFile(join(tray, 'SETTINGS-NOTICES.txt'), 'utf8'), 'settings credits')
+  const license = 'LicenseRef-Slint-Royalty-free-2.0.md'
+  assert.deepEqual(await readFile(join(tray, license)), await readFile(join(import.meta.dirname, '../installer', license)))
   for (let n = 0; n < 8; n++) {
     const selection = { web: Boolean(n & 1), desktop: Boolean(n & 2), tray: Boolean(n & 4) }
     const ids = ['runtime', 'cli']
@@ -119,6 +130,9 @@ test('a reduced build needs no tray, pages, desktop or WebView2 inputs', async t
   const options = await componentFixture(t)
   const app = join(options.stage, 'app')
   await clearReleaseWeb(app)
+  await rm(options.tray)
+  await rm(join(dirname(options.tray), 'ivoraige-settings.exe'))
+  await rm(join(dirname(options.tray), 'SETTINGS-NOTICES.txt'))
   const { online, offline } = await buildFixture({ ...options, web: false, desktop: false, tray: false })
   for (const manifest of [online, offline]) {
     assert.deepEqual(Object.keys(manifest.assets), ['runtime', 'cli'])
@@ -127,6 +141,22 @@ test('a reduced build needs no tray, pages, desktop or WebView2 inputs', async t
   await put(options.output, 'unrelated.txt', 'preserve')
   await assert.rejects(buildFixture(options), /new directory/)
   assert.equal(await readFile(join(options.output, 'unrelated.txt'), 'utf8'), 'preserve')
+})
+
+test('a tray build needs settings and notices even without a workbench', async t => {
+  const options = { ...await componentFixture(t), web: false, desktop: false }
+  const settings = join(dirname(options.tray), 'ivoraige-settings.exe')
+  await rm(settings)
+  await assert.rejects(buildFixture(options), /ivoraige-settings\.exe/)
+  await writeFile(settings, '')
+  await assert.rejects(buildFixture(options), /tray file size/)
+  await writeFile(settings, 'fixture')
+  const notices = join(dirname(options.tray), 'SETTINGS-NOTICES.txt')
+  await rm(notices)
+  await assert.rejects(buildFixture(options), /SETTINGS-NOTICES\.txt/)
+  await writeFile(notices, 'settings credits')
+  const { offline } = await buildFixture(options)
+  assert.deepEqual(Object.keys(offline.assets), ['runtime', 'cli', 'tray'])
 })
 
 test('missing files, mixed versions and missing default WebView2 never create a usable kit', async t => {

@@ -257,3 +257,34 @@ test('only the initial minimized launch requests a minimized desktop', async () 
   }
   assert.deepEqual(starts.map(([, args]) => args.includes('--minimized')), [true, false, false])
 })
+
+test('installed tray views distinguish activation, missing components, failure, timeout and refusal', async () => {
+  const { installedView } = await import('./bridge.mjs')
+  const entries = { desktop: true, tray: true, web: false }
+  const calls = []
+  const adapters = {
+    installed: async () => ({ entries }),
+    openDesktop: async args => { calls.push(args); return 0 },
+    openWeb: async options => { calls.push(options); return 0 },
+  }
+  const run = action => installedView(action, dataDir, adapters)
+  assert.equal(await run('web'), 'entry-removed')
+  assert.deepEqual(calls, [])
+  assert.equal(await run('workbench'), 'window-ready')
+  assert.equal(await run('workbench-minimized'), 'window-ready')
+  assert.equal(await run('settings'), 'window-ready')
+  entries.web = true
+  assert.equal(await run('web-settings'), 'opening-web')
+  assert.deepEqual(calls, [['--data-dir', dataDir], ['--minimized', '--data-dir', dataDir],
+    ['--settings', '--data-dir', dataDir], { dataDir, settingsOnly: true }])
+  for (const reason of ['window-timeout', 'window-cancelled', 'webview-missing', 'host-permissions']) {
+    adapters.openDesktop = async () => { throw Object.assign(new Error('failure'), { details: { reason } }) }
+    assert.equal(await run('workbench'), reason)
+  }
+  adapters.openDesktop = async () => { throw Object.assign(new Error('missing'), { code: 'COMPONENT_MISSING' }) }
+  assert.equal(await run('workbench'), 'repair-desktop')
+  entries.tray = false
+  assert.equal(await run('settings'), 'entry-removed')
+  assert.equal(await run('web'), 'entry-removed')
+  assert.equal(await run('stop'), null)
+})

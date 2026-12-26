@@ -92,11 +92,41 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
   return stopHostGeneration({ store, expectedGeneration: generation }, stop)
 }
 
+// Installed requests use the same detached launch protocol as the GUI. A
+// request accepted by CreateProcess is not enough to report a usable desktop.
+export async function installedView(action, dataDir, {
+  installed = async () => (await import('../src/windows-installation.mjs')).installedWindowsApp(bootstrap, { fresh: true }),
+  openDesktop = async args => (await import('../scripts/desktop.mjs')).runDesktop(args, { detached: true }),
+  openWeb = async options => (await import('../src/windows-launch.mjs')).startWindowsWeb(options),
+} = {}) {
+  const browser = action === 'web' || action === 'web-settings'
+  if (!browser && !['workbench', 'workbench-minimized', 'settings'].includes(action)) return null
+  try {
+    const current = await installed()
+    if (!current) return null
+    if (!current.entries.tray || !current.entries[browser ? 'web' : 'desktop']) return 'entry-removed'
+    if (browser) {
+      return await openWeb({ dataDir, settingsOnly: action === 'web-settings' }) === 0 ? 'opening-web' : 'browser-failed'
+    }
+    const options = action === 'settings' ? ['--settings'] : action === 'workbench-minimized' ? ['--minimized'] : []
+    return await openDesktop([...options, '--data-dir', dataDir]) === 0 ? 'window-ready' : 'window-failed'
+  } catch (error) {
+    const reason = error.details?.reason
+    if (['window-cancelled', 'window-timeout', 'host-permissions', 'webview-missing', 'repair-web'].includes(reason))
+      return reason
+    if (['entry-not-selected', 'installation-changed'].includes(reason)) return 'entry-removed'
+    if (error.code === 'COMPONENT_MISSING') return browser ? 'repair-web' : 'repair-desktop'
+    return browser ? 'browser-failed' : 'window-failed'
+  }
+}
+
 // Each helper handles a single native request, then exits. A missing channel
 // must not load npm modules or create update storage in the icon-only path.
 async function managedAction(action, dataDir, desktop, generation) {
   // Host-generation commands stay independent of channel health.
   if (['stop', 'mcp-on', 'mcp-off'].includes(action)) return trayAction({ action, dataDir, desktop, generation })
+  const view = await installedView(action, dataDir)
+  if (view) return view
   const configured = existsSync(join(bootstrap, 'desktop-channel.json'))
   const update = action.startsWith('update-')
   if (!configured && (update || action === 'boot')) return 'unavailable'

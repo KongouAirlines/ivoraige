@@ -1515,6 +1515,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-runtime-wry",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

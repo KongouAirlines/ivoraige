@@ -9,10 +9,17 @@ After preparing the pinned Node and DSH checkout, run the following in a fresh W
 ~~~powershell
 npm run build
 node scripts/build-windows-host.mjs --tray
+cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings
+Copy-Item -LiteralPath installer/target/release/ivoraige-settings.exe -Destination dist/tray/
+node scripts/settings-notices.mjs
 node scripts/build-distribution.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
 node scripts/build-setup.mjs --output evaluation/runs/windows-inputs-0.1.0 --webview2 $webView2
 ~~~
+
+For a tray build, keep the matching `ivoraige-settings.exe` and `SETTINGS-NOTICES.txt` beside `ivoraige-tray.exe`, including when supplying `--tray FILE`. Adjust the copy source if you set `CARGO_TARGET_DIR`. For `--no-tray`, skip the tray build, settings build, copy and notices command. The installed launchers and the icon-only process do not load Slint. Run the settings tests without opening a window using `cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings`.
+
+The settings executable uses [Slint 1.19.1](https://crates.io/crates/slint/1.19.1). The tray archive includes its [royalty-free desktop license](LicenseRef-Slint-Royalty-free-2.0.md). **Help → About ivoraige** displays the official `AboutSlint` widget. The offline notices command uses the same Cargo cache and lockfile as the Windows x64 settings build. It matches the active normal dependency tree, including code generators, against Cargo metadata. It includes upstream license texts, copyright notices and links to the exact revisions for [reviewed copies](../scripts/licenses/0.1.0/) missing from published crates. Run it again after changing dependencies. Review new license terms and embedded resources before distributing binaries.
 
 `--desktop FILE` and `--tray FILE` select matching builds by path. `--no-desktop`, `--no-web` and `--no-tray` omit individual entries. `--no-webview2` omits both dependency installers. A desktop selection then requires an existing Evergreen Runtime. The installer never removes that shared runtime. Use `--stage PATH` to select the prepared directory containing `app` and `runtime`.
 
@@ -20,7 +27,7 @@ node scripts/build-setup.mjs --output evaluation/runs/windows-inputs-0.1.0 --web
 - `offline` contains a signed offline inventory, one copy of each supplied program archive, the configuration and the optional Microsoft standalone installer.
 - `channel` contains the time-limited signed catalog and program archives. It contains no standalone Microsoft executable. The test channel is a placeholder. Neither signing keys nor published URLs are required for these checks.
 
-Use `node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs` to check assembly, explicit selections and failed transfers. See the [measured inputs and remaining work](../docs/plan/0.1.x/evidence/windows-component-inputs.md).
+Use `node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs test/settings-notices.test.mjs` to check assembly, explicit selections and failed transfers. See the [measured inputs and remaining work](../docs/plan/0.1.x/evidence/windows-component-inputs.md).
 
 ## Windows x64 installed launchers
 
@@ -33,6 +40,10 @@ node test/native/windows-installed-entries.mjs installer/target/release
 ~~~
 
 Use the actual Cargo release directory when overriding `CARGO_TARGET_DIR`. This test runs both EXEs in a temporary installation with diagnostic scripts. It exercises argument boundaries, redirected streams, data paths and a change of active version. The [installed entry checks](../docs/plan/0.1.x/evidence/windows-installed-entries.md) distinguish these tests from window and setup acceptance. The format 1 build still puts the old console executable in its kits.
+
+The format 2 desktop confirms a paired page, including when a second launch activates the existing window. A browser request confirms only the handoff to Windows. `ivoraige.exe --tray-only` asks for an icon without opening a window. With only the tray selected, `ivoraige.exe --settings` opens its on-demand basic settings. A missing tray does not prevent direct desktop use. See the [Sandbox reproduction and results](../docs/plan/0.1.x/evidence/windows-launch-lifecycle.md).
+
+For desktop prerequisites, run `ivoraige-desktop.exe --check-webview2` in the intended user's context and wait for its exit status. Zero indicates the loader found a runtime. Only an interactive workbench check proves that the page loads. When Windows Sandbox has a serviced system WebView2 but the loader cannot find its registration, the desktop can use that runtime for its own process. Explicit selections and policy take precedence.
 
 ## Reproducing the format 1 preview
 

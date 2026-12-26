@@ -263,7 +263,21 @@ inline void assertPrivate(HANDLE handle, bool directory, const Identity& identit
   requirePrivate(ownerCanRead, "Private filesystem owner has no read access");
 }
 
-inline void assertAncestor(HANDLE handle, const Identity& identity, bool immediate) {
+// A volume has no parent directory in which DELETE could replace it. Verify
+// the actual handle only for this exception: a SUBST drive can name a folder.
+inline bool safeAncestorAccess(HANDLE handle, bool driveRoot, ACCESS_MASK blocked) {
+  if (!blocked) return true;
+  if (blocked != DELETE || !driveRoot) return false;
+  constexpr wchar_t root[] = L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\";
+  wchar_t buffer[_countof(root)]{};
+  const auto count = GetFinalPathNameByHandleW(handle, buffer, _countof(buffer), VOLUME_NAME_GUID);
+  if (count != _countof(root) - 1) return false;
+  const std::wstring_view path(buffer, count);
+  constexpr std::wstring_view prefix = L"\\\\?\\Volume{";
+  return path.substr(0, prefix.size()) == prefix && path.substr(count - 2) == L"}\\";
+}
+
+inline void assertAncestor(HANDLE handle, const Identity& identity, bool immediate, bool driveRoot) {
   checkType(handle, true);
   const Access access(handle);
   requirePrivate(identity.trustedAncestor(access.owner), "Untrusted private filesystem ancestor owner");
@@ -280,7 +294,8 @@ inline void assertAncestor(HANDLE handle, const Identity& identity, bool immedia
     requirePrivate(entry->AceType == ACCESS_ALLOWED_ACE_TYPE || entry->AceType == ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
                    "Unexpected private filesystem ancestor ACE");
     const PSID sid = allowSid(entry);
-    requirePrivate(identity.trustedAncestorAce(sid) || (allowRights(entry) & forbidden) == 0,
+    requirePrivate(identity.trustedAncestorAce(sid) ||
+                       safeAncestorAccess(handle, driveRoot, allowRights(entry) & forbidden),
                    "Replaceable private filesystem ancestor");
   }
 }
@@ -297,7 +312,7 @@ inline void assertAncestors(const Path& path, const Identity& identity, bool pri
     const auto directory = openEntry(path.name.substr(0, end));
     const bool immediate = next == std::wstring::npos;
     if (immediate && privateParent) assertPrivate(directory.get(), true, identity);
-    else assertAncestor(directory.get(), identity, immediate);
+    else assertAncestor(directory.get(), identity, immediate, end == path.rootLength && path.name[5] == L':');
     if (immediate) return;
     end = next;
   }

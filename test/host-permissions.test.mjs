@@ -76,6 +76,9 @@ test('Windows ancestor ACL distinguishes immediate creation and ancestor replace
   for (const [location, sid, right, rejected] of [
     ['root', everyone, 'AppendData', false],
     ['parent', everyone, 'AppendData', true],
+    ['root', everyone, 'Delete', true],
+    ['root', everyone, 'ChangePermissions', true],
+    ['root', everyone, 'TakeOwnership', true],
     ['root', everyone, 'DeleteSubdirectoriesAndFiles', true],
     ['root', trustedInstaller, 'DeleteSubdirectoriesAndFiles', false],
   ]) {

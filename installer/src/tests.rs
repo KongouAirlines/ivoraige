@@ -157,7 +157,7 @@ fn each_entry_uses_its_own_record_and_the_callers_data_directory() {
         (Entry::Console, "cli.mjs"),
     ] {
         let install = Installation::read(dir.clone()).unwrap();
-        let cmd = command(install, data.clone(), entry).unwrap();
+        let cmd = command(&install, &data, entry).unwrap();
         let version = dir.join("versions").join(VERSION);
         let app = version.join("app");
         assert_eq!(cmd.get_program(), version.join("runtime/node.exe"));
@@ -177,6 +177,10 @@ fn each_entry_uses_its_own_record_and_the_callers_data_directory() {
         let state = vars["IVORAIGE_INSTALL_STATE"].unwrap().to_str().unwrap();
         assert_eq!(serde_json::from_str::<Value>(state).unwrap(), expected);
         for name in [
+            "IVORAIGE_STARTUP_VIEW",
+            "IVORAIGE_START_MINIMIZED",
+            "IVORAIGE_TRAY_ACK",
+            "IVORAIGE_TRAY_KEY",
             "NODE_OPTIONS",
             "NODE_PATH",
             "NODE_COMPILE_CACHE",

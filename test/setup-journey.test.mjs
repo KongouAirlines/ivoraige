@@ -210,7 +210,7 @@ test('stage isolates one offline archive and keeps the workspace out of Sandbox'
   assert.ok(xml.includes('C:\\Input</SandboxFolder><ReadOnly>true'))
   assert.ok(xml.includes('C:\\Results</SandboxFolder><ReadOnly>false'))
   assert.deepEqual((await readdir(join(run, 'input'))).sort(), [
-    'offline.zip', 'setup-journey-windows.cs', 'setup-journey-windows.ps1', 'start-setup-journey.ps1',
+    'offline.zip', 'setup-journey-windows.cs', 'setup-journey-windows.ps1', 'start-setup-journey.ps1', 'windows-workbench.ps1',
   ])
   assert.deepEqual(await readdir(join(run, 'results')), [])
   assert.equal(bytes, 7)

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { webDirectory } from '../src/web-assets.mjs'
 import { installedWindowsApp, windowsEntry } from '../src/windows-installation.mjs'
-import { shellDomain, shellExecutable, startDetached } from './shell-domain.mjs'
+import { shellDomain, shellExecutable, startWithFeedback } from './shell-domain.mjs'
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
 const manifest = resolve(appRoot, 'desktop/Cargo.toml')
@@ -33,9 +33,11 @@ export async function runDesktop(args, { source = false, stdout = process.stdout
   const useBinary = !source || binary !== undefined
   const command = source && !installed ? (useBinary ? resolve(binary) : 'cargo')
     : await shellExecutable(binary, '--binary', !!installed)
-  if ((!source || installed) && !await webDirectory(appRoot))
-    throw new Error(installed ? 'Repair the shared desktop pages in installation maintenance.'
-      : 'Install the matching Web workbench before starting the desktop.')
+  if ((!source || installed) && !await webDirectory(appRoot)) {
+    if (installed) throw Object.assign(new Error('Repair the shared desktop pages in installation maintenance.'),
+      { code: 'COMPONENT_MISSING' })
+    throw new Error('Install the matching Web workbench before starting the desktop.')
+  }
   const { dataDir, key } = await shellDomain(options['--data-dir'])
   // The native entry recognizes --settings only as the first argument.
   const nativeArgs = [...(options['--settings'] ? ['--settings'] : []), '--data-dir', dataDir]
@@ -45,9 +47,11 @@ export async function runDesktop(args, { source = false, stdout = process.stdout
   if (options['--minimized'] && !options['--settings']) env.IVORAIGE_DESKTOP_MINIMIZED = '1'
   else delete env.IVORAIGE_DESKTOP_MINIMIZED
   if (detached && installed) {
-    await startDetached(command, nativeArgs, appRoot, env)
+    env.IVORAIGE_DESKTOP_FEEDBACK = '1'
+    await startWithFeedback(command, nativeArgs, { cwd: appRoot, env })
     return 0
   }
+  delete env.IVORAIGE_DESKTOP_FEEDBACK
   const result = spawnSync(command, useBinary ? nativeArgs : ['run', '--locked', '--manifest-path', manifest, '--', ...nativeArgs], {
     stdio: 'inherit',
     env,

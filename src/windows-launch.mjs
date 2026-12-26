@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { defaultDataDirectory } from './data-directory.mjs'
 import { installedWindowsApp, windowsEntry } from './windows-installation.mjs'
 
@@ -21,22 +21,23 @@ function options(args) {
   return { view, dataDir: dataDir ?? defaultDataDirectory(), login, settings }
 }
 
-// Keep all entry points lazy. An icon or desktop launch never loads the host here.
-async function startWeb(options) {
-  const { launch, waitForWeb } = await import('./web-launch.mjs')
-  const running = await launch(options)
-  if (running.openFailed) {
-    await running.close()
-    return 4
-  }
-  return waitForWeb(running)
+// The helper may become the resident owner. The GUI and tray can return once
+// Windows accepts the browser request, without waiting for the owner to exit.
+export async function startWindowsWeb({ dataDir, settingsOnly }) {
+  const { startWithFeedback } = await import('../scripts/shell-domain.mjs')
+  const app = resolve(import.meta.dirname, '..')
+  await startWithFeedback(process.execPath, [join(app, 'src/web-launch.mjs'),
+    settingsOnly ? '--web-settings' : '--web', dataDir], { cwd: app, env: process.env, browser: true })
+  return 0
 }
 
 export async function runWindowsLauncher(args, {
   installed = installedWindowsApp,
   desktop = async args => (await import('../scripts/desktop.mjs')).runDesktop(args, { detached: true }),
-  tray = async args => (await import('../scripts/tray.mjs')).runTray(args),
-  web = startWeb,
+  tray = async args => (await import('../scripts/tray.mjs')).runTray(args, { waitForIcon: true }),
+  web = startWindowsWeb,
+  preference = process.env.IVORAIGE_STARTUP_VIEW,
+  minimized = process.env.IVORAIGE_START_MINIMIZED === '1',
   stderr = process.stderr,
 } = {}) {
   const { view, dataDir, login, settings } = options(args)
@@ -45,7 +46,8 @@ export async function runWindowsLauncher(args, {
   const { entries } = installation
   // A stale sign-in item must never open a different interface after maintenance.
   if (login && !view && !entries.tray) return 0
-  const selected = view ?? (login ? 'tray' : entries.desktop ? 'desktop' : entries.web ? 'web' : 'tray')
+  const preferred = entries.tray && ['web', 'desktop'].includes(preference) && entries[preference] ? preference : null
+  const selected = view ?? preferred ?? (login ? 'tray' : entries.desktop ? 'desktop' : entries.web ? 'web' : 'tray')
   if (!view && !entries.tray && selected === 'tray')
     throw new Error('No graphical entry selected. Use ivoraige-cli.exe or add one in installation maintenance.')
   windowsEntry(installation, selected)
@@ -61,11 +63,19 @@ export async function runWindowsLauncher(args, {
       stderr.write('Could not start the optional tray. ' + error.message + '\n')
     }
   }
-  if (selected === 'desktop') return desktop(settings ? ['--settings', ...domain] : domain)
+  if (selected === 'desktop') {
+    if (settings) return desktop(['--settings', ...domain])
+    return desktop(!view && minimized && entries.tray ? ['--minimized', ...domain] : domain)
+  }
   return web({ dataDir, shell: true, settingsOnly: settings })
 }
 
 if (import.meta.main) {
   try { process.exitCode = await runWindowsLauncher(process.argv.slice(2)) }
-  catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1 }
+  catch (error) {
+    process.stderr.write(error.message + '\n')
+    const failures = { 'webview-missing': 10, 'host-permissions': 11, 'window-timeout': 12,
+      'window-cancelled': 13, 'browser-failed': 14 }
+    process.exitCode = failures[error.details?.reason] ?? 1
+  }
 }

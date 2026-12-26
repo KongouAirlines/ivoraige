@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 use super::{
-    Result, active, basic_window::BasicSettings as Ui, child, startup_options, tray_command,
+    Result,
+    basic_window::BasicSettings as Ui,
+    settings_app,
+    settings_process::{SettingsApp, child},
 };
 use serde_json::{Value, json};
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, SharedString, platform::WindowEvent};
 use std::{
     cell::RefCell,
     io::{Read, Write},
@@ -20,16 +23,16 @@ use std::{
 
 type Stop = Arc<AtomicBool>;
 
-fn installed(kit: &Path) -> Result<active::Active> {
-    let slot = active::read(kit)?;
-    if slot.receipt["active"]["variant"] != "core" {
+fn installed(kit: &Path) -> Result<SettingsApp> {
+    let slot = settings_app(kit)?;
+    if !slot.tray_only {
         return Err("Open settings in the installed workbench".into());
     }
     Ok(slot)
 }
 
-fn status(slot: &active::Active) -> Result<String> {
-    let result = child(&slot.root.join("ivoraige-tray.exe"))
+fn status(slot: &SettingsApp) -> Result<String> {
+    let result = child(&slot.tray)
         .arg("--probe-status")
         .arg(&slot.data)
         .stdin(Stdio::null())
@@ -45,22 +48,17 @@ fn status(slot: &active::Active) -> Result<String> {
         .to_owned())
 }
 
-fn node(slot: &active::Active) -> Result<std::process::Command> {
+fn node(slot: &SettingsApp) -> std::process::Command {
     let app = slot.root.join("app");
-    let mut cmd = child(&slot.root.join("node.exe"));
+    let mut cmd = child(&slot.runtime);
     cmd.current_dir(&app)
         .env("IVORAIGE_APP_ROOT", &app)
-        .env(
-            "IVORAIGE_INSTALL_REVISION",
-            slot.receipt["revision"]
-                .as_str()
-                .ok_or("Missing revision")?,
-        )
+        .env("IVORAIGE_INSTALL_REVISION", &slot.revision)
         .env("IVORAIGE_DATA_DIR", &slot.data)
         .env_remove("IVORAIGE_STORE")
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    Ok(cmd)
+    cmd
 }
 
 // Retain a lookup ID even if the short-lived client is stopped between
@@ -86,8 +84,8 @@ fn trial_reply(bytes: &[u8], stopped: bool) -> Value {
 
 // Send credentials only through the child's private stdin. This client
 // can attach to an existing resident, but has no owner-starting operation.
-fn exchange(slot: &active::Active, request: &Value, stop: &Stop) -> Result<Value> {
-    let mut client = node(slot)?
+fn exchange(slot: &SettingsApp, request: &Value, stop: &Stop) -> Result<Value> {
+    let mut client = node(slot)
         .arg("src/tray-setup.mjs")
         .arg(&slot.data)
         .stdin(Stdio::piped())
@@ -137,52 +135,53 @@ fn exchange(slot: &active::Active, request: &Value, stop: &Stop) -> Result<Value
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-fn options(kit: &Path) -> Value {
-    startup_options(kit, None)
+fn options(slot: &SettingsApp) -> Value {
+    slot.startup_options(None)
         .ok()
         .map(|pair| json!(pair))
         .unwrap_or(Value::Null)
 }
 
-fn load(kit: &Path, start: bool) -> Result<Value> {
-    let slot = installed(kit)?;
-    let mut state = status(&slot).unwrap_or_else(|_| "unknown".into());
+fn load(slot: &SettingsApp, start: bool) -> Result<Value> {
+    let mut state = status(slot).unwrap_or_else(|_| "unknown".into());
     if start && state == "absent" {
-        let result = node(&slot)?
+        let result = node(slot)
             .args(["tray/bridge.mjs", "start"])
             .arg(&slot.data)
             .output()?;
-        state = status(&slot).unwrap_or_else(|_| "unknown".into());
+        state = status(slot).unwrap_or_else(|_| "unknown".into());
         if !result.status.success() && state != "ready" {
             state = "unknown".into();
         }
     }
     let mut reply = if state == "ready" {
-        exchange(&slot, &json!({"action":"load"}), &Stop::default())
+        exchange(slot, &json!({"action":"load"}), &Stop::default())
             .unwrap_or(json!({"status":"unknown"}))
     } else {
         json!({"status":state})
     };
-    reply["mcp"] = slot.receipt["active"]["mcp"].clone();
-    reply["options"] = options(kit);
-    reply["revision"] = slot.receipt["revision"].clone();
+    reply["mcp"] = slot.mcp.into();
+    reply["options"] = options(slot);
+    reply["revision"] = slot.revision.clone().into();
     Ok(reply)
 }
 
 fn perform(kit: &Path, input: Value, stop: Stop) -> Result<Value> {
     let action = input["action"].as_str().ok_or("Missing action")?;
-    if action == "load" || action == "start" {
-        return load(kit, action == "start");
+    let Ok(slot) = installed(kit) else {
+        return Ok(json!({"status":"installation-changed"}));
+    };
+    if input["revision"] != slot.revision {
+        return Ok(json!({"status":"installation-changed"}));
     }
-    let slot = installed(kit)?;
-    if slot.receipt["revision"] != input["revision"] {
-        return Err("Installation changed".into());
+    if action == "load" || action == "start" {
+        return load(&slot, action == "start");
     }
     let before = &input["options"];
     let desired = &input["desired"];
     let apply = action == "save" && before.is_array() && before != desired;
-    if apply {
-        let current = options(kit);
+    if apply && input["version"].is_array() {
+        let current = options(&slot);
         if current != *before {
             return Ok(json!({"status":"options-changed","options":current}));
         }
@@ -194,16 +193,31 @@ fn perform(kit: &Path, input: Value, stop: Stop) -> Result<Value> {
     } else {
         json!({"status":"skipped"})
     };
-    if action == "save" && result["status"] == "saved" {
-        if apply && options(kit) == *before {
+    if apply && result["status"] == "saved" {
+        // A host round trip can outlive an update. Recheck before writing.
+        let current = if input["version"].is_array() {
+            installed(kit)
+                .ok()
+                .filter(|active| active.revision == slot.revision)
+        } else {
+            Some(slot)
+        };
+        let latest = current.as_ref().map(options).unwrap_or(Value::Null);
+        result["options"] = latest.clone();
+        if let Some(active) = current
+            && latest == *before
+        {
             let next = (
                 desired[0].as_bool().ok_or("Host option")?,
                 desired[1].as_bool().ok_or("Login option")?,
             );
-            let _ = startup_options(kit, Some(next));
+            // save-options returns the actual values read back by the tray.
+            result["options"] = match active.startup_options(Some(next)) {
+                Ok(pair) => json!(pair),
+                Err(_) => options(&active),
+            };
         }
-        result["options"] = options(kit);
-        if apply && result["options"] != *desired {
+        if result["options"] != *desired {
             result["status"] = "options-failed".into();
         }
     }
@@ -352,7 +366,7 @@ fn render(ui: &Ui, state: &mut Value, result: Value) {
     }
     match status {
         "skipped" => {
-            let _ = ui.hide();
+            ui.window().dispatch_event(WindowEvent::CloseRequested);
             return;
         }
         "translated" => {
@@ -419,6 +433,14 @@ fn render(ui: &Ui, state: &mut Value, result: Value) {
                     "请先核对任务和服务设置，再决定是否重新试译。",
                 )
             });
+            return;
+        }
+        "installation-changed" => {
+            ui.set_message(label(
+                ui,
+                "Installation changed or unavailable. Reopen settings from the tray.",
+                "安装已变更或暂不可用，请从托盘重新打开设置。",
+            ));
             return;
         }
         "options-changed" => {
@@ -662,7 +684,7 @@ fn bind(ui: &Ui, kit: PathBuf, state: Rc<RefCell<Value>>) {
         ui.set_waiting(false);
         ui.set_busy(false);
         if ui.get_close_after_stop() {
-            let _ = ui.hide();
+            ui.window().dispatch_event(WindowEvent::CloseRequested);
             return;
         }
         let mut result = serde_json::from_str(&output).unwrap_or(json!({"status":"unknown"}));
@@ -686,7 +708,7 @@ fn bind(ui: &Ui, kit: PathBuf, state: Rc<RefCell<Value>>) {
             return;
         }
         if action == "close" || (action == "skip" && !ui.get_ready()) {
-            let _ = ui.hide();
+            ui.window().dispatch_event(WindowEvent::CloseRequested);
             return;
         }
         stop.store(false, Ordering::Release);
@@ -727,40 +749,59 @@ fn bind(ui: &Ui, kit: PathBuf, state: Rc<RefCell<Value>>) {
                 return slint::CloseRequestResponse::KeepWindowShown;
             }
         }
+        // Basic settings owns this process. End its loop explicitly even
+        // when Slint still has a keep-alive during native window teardown.
+        let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
     });
 }
 
 pub fn run(kit: PathBuf, first: bool) -> Result<()> {
-    let initial = load(&kit, false)?;
+    let initial = load(&installed(&kit)?, false)?;
     let already_handled = matches!(text(&initial["view"]["progress"]), "skipped" | "complete");
-    let acknowledge = || {
-        if let Ok(mut tray) = tray_command(&kit) {
-            let _ = tray.arg("basic-shown").status();
+    let acknowledge = |kit: PathBuf| {
+        if let Ok(slot) = installed(&kit) {
+            let _ = slot.tray_command().arg("basic-shown").spawn();
         }
     };
     if first && already_handled {
-        acknowledge();
+        acknowledge(kit);
         return Ok(());
     }
     let ui = Ui::new()?;
+    ui.set_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_first(first);
     ui.set_en(system_en());
     let state = Rc::new(RefCell::new(json!({})));
     render(&ui, &mut state.borrow_mut(), initial);
     bind(&ui, kit.clone(), state);
-    ui.show()?;
-    acknowledge();
-    slint::run_event_loop()?;
+    // Start processing native events before notifying the tray. Do not
+    // block the first close request on the short-lived preference writer.
+    slint::Timer::single_shot(Duration::ZERO, move || acknowledge(kit));
+    ui.run()?;
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use slint::Model;
+    use slint::platform::{
+        Platform, PlatformError, WindowAdapter,
+        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+    };
+
+    pub(crate) struct Headless;
+    impl Platform for Headless {
+        fn create_window_adapter(
+            &self,
+        ) -> std::result::Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer))
+        }
+    }
 
     fn ui() -> Result<Ui> {
-        slint::platform::set_platform(Box::new(super::super::tests::Headless))?;
+        slint::platform::set_platform(Box::new(Headless))?;
         Ok(Ui::new()?)
     }
 
@@ -776,6 +817,69 @@ mod tests {
             PathBuf::from(root).join(format!("{name}.rgba")),
             image.as_bytes(),
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn settings_quits_its_loop_after_work_even_if_something_keeps_it_alive() -> Result<()> {
+        #[derive(Clone, Default)]
+        struct RecordQuit(Arc<AtomicBool>);
+        impl slint::platform::EventLoopProxy for RecordQuit {
+            fn quit_event_loop(&self) -> std::result::Result<(), slint::EventLoopError> {
+                self.0.store(true, Ordering::Release);
+                Ok(())
+            }
+            fn invoke_from_event_loop(
+                &self,
+                _: Box<dyn FnOnce() + Send>,
+            ) -> std::result::Result<(), slint::EventLoopError> {
+                unreachable!()
+            }
+        }
+        impl Platform for RecordQuit {
+            fn create_window_adapter(
+                &self,
+            ) -> std::result::Result<Rc<dyn WindowAdapter>, PlatformError> {
+                Headless.create_window_adapter()
+            }
+            fn new_event_loop_proxy(&self) -> Option<Box<dyn slint::platform::EventLoopProxy>> {
+                Some(Box::new(self.clone()))
+            }
+        }
+
+        let quit = RecordQuit::default();
+        slint::platform::set_platform(Box::new(quit.clone()))?;
+        // Suppress Slint's automatic last-window quit to exercise our own request.
+        let keep_alive = Ui::new()?;
+        keep_alive.show()?;
+        let ui = Ui::new()?;
+        bind(&ui, PathBuf::new(), Rc::new(RefCell::new(json!({}))));
+        let requested = || quit.0.swap(false, Ordering::AcqRel);
+        ui.show()?;
+        ui.set_busy(true);
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(ui.window().is_visible() && !requested());
+        ui.invoke_finish("save".into(), r#"{"status":"failed"}"#.into());
+        assert!(ui.window().is_visible() && !requested());
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(!ui.window().is_visible() && requested());
+
+        for action in ["close", "skip"] {
+            ui.show()?;
+            ui.invoke_request(action.into());
+            assert!(!ui.window().is_visible() && requested());
+        }
+        ui.show()?;
+        ui.invoke_finish("skip".into(), r#"{"status":"skipped"}"#.into());
+        assert!(!ui.window().is_visible() && requested());
+
+        ui.show()?;
+        ui.set_busy(true);
+        ui.set_waiting(true);
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(ui.window().is_visible() && ui.get_close_after_stop() && !requested());
+        ui.invoke_finish("sample".into(), r#"{"status":"stopped"}"#.into());
+        assert!(!ui.window().is_visible() && requested());
         Ok(())
     }
 
@@ -832,6 +936,15 @@ mod tests {
         assert!(ui.get_en());
         ui.set_mcp(true);
         capture(&ui, "basic-en")?;
+        ui.set_version(env!("CARGO_PKG_VERSION").into());
+        ui.set_about(true);
+        capture(&ui, "basic-about")?;
+        ui.set_about(false);
+        ui.invoke_finish(
+            "save".into(),
+            json!({"status":"installation-changed"}).to_string().into(),
+        );
+        assert!(ui.get_message().contains("Reopen settings"));
         assert_eq!(ui.get_source(), 1);
         let save = request(&ui, &state.borrow(), "save");
         assert_eq!(save["languages"], json!({"source":"zh-CN","target":"en"}));

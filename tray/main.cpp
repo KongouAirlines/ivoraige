@@ -29,6 +29,7 @@ constexpr UINT_PTR iconLayout = 3;
 constexpr UINT preferencesMessage = WM_APP + 7;
 constexpr UINT updateDone = WM_APP + 8;
 constexpr UINT requestIntro = WM_APP + 9;
+constexpr UINT installedLaunch = WM_APP + 10;
 constexpr UINT_PTR updateTimer = 100;
 enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, mcpOff, web, webSettings,
                    exitAll = 11, preferWeb, trayOnly, autoHost, login, hide, minimize, desktopOnly,
@@ -64,7 +65,10 @@ struct Handle {
 struct Tray {
   bool managed = false, selectedVariant = false, managedDesktop = false, updating = false;
   std::wstring schedule, launcher;
-  Menu initial = refresh;
+  std::wstring installId, revision, basicBinary, feedback;
+  bool desktopSelected = false, webSelected = false, acknowledge = false;
+  HANDLE receiptChanged = nullptr;
+  Menu initial = refresh, queuedOpen = refresh;
   bool scheduled = false, activating = false;
   bool introPending = false;
   std::shared_ptr<Handle> basicProcess;
@@ -115,7 +119,7 @@ std::wstring quote(const std::wstring& input) {
   return out + L"\"";
 }
 
-std::string callBridge(const Tray& config, const wchar_t* action) {
+std::string query(const std::wstring& binary, std::wstring command, DWORD timeout) {
   // Explicitly limit inheritance. The tray itself may have been launched
   // with other inheritable handles, including a caller's redirected output.
   SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -143,22 +147,16 @@ std::string callBridge(const Tray& config, const wchar_t* action) {
   startup.StartupInfo.hStdInput = startup.StartupInfo.hStdError = nul.value;
   startup.StartupInfo.hStdOutput = writer.value;
   PROCESS_INFORMATION process{};
-  const auto target = config.retired.empty() ? config.generation :
-    std::wstring(config.retired.begin(), config.retired.end());
-  std::wstring command = quote(config.node) + L" " + quote(config.bridge) + L" " + quote(action) +
-    L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(target);
-  if (!CreateProcessW(config.node.c_str(), command.data(), nullptr, nullptr, TRUE,
+  if (!CreateProcessW(binary.c_str(), command.data(), nullptr, nullptr, TRUE,
                       CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
                       nullptr, nullptr, &startup.StartupInfo, &process)) return {};
   Handle child(process.hProcess), thread(process.hThread);
   writer.close();
   // Bridge writes one small line at exit; wait first, then peek to avoid blocking
   // if a broken/mismatched bridge left another writer open. Never kill an Owner.
-  const DWORD timeout = !wcscmp(action, L"boot") ? 180'000 :
-      wcsncmp(action, L"update-", 7) == 0 ? 150'000 : 40'000;
   if (WaitForSingleObject(child.value, timeout) != WAIT_OBJECT_0) return {};
   DWORD code = 0, available = 0, read = 0;
-  char output[128];
+  char output[1024];
   if (!GetExitCodeProcess(child.value, &code) || code != 0 ||
       !PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr) ||
       !available || available >= sizeof(output) ||
@@ -166,6 +164,36 @@ std::string callBridge(const Tray& config, const wchar_t* action) {
       output[read - 1] != '\n') return {};
   if (read >= 2 && output[read - 2] == '\r') --read;
   return std::string(output, read - 1);
+}
+
+std::string callBridge(const Tray& config, const wchar_t* action) {
+  const auto target = config.retired.empty() ? config.generation :
+    std::wstring(config.retired.begin(), config.retired.end());
+  auto command = quote(config.node) + L" " + quote(config.bridge) + L" " + quote(action) +
+    L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(target);
+  const DWORD timeout = !wcscmp(action, L"boot") ? 180'000 :
+      wcsncmp(action, L"update-", 7) == 0 ? 150'000 : 40'000;
+  auto response = query(config.node, std::move(command), timeout);
+  if (response.empty() && !config.installId.empty()) {
+    const std::wstring_view actionName(action);
+    if (actionName == L"workbench" || actionName == L"settings" || actionName == L"workbench-minimized")
+      return "window-failed";
+    if (actionName == L"web" || actionName == L"web-settings") return "browser-failed";
+  }
+  return response.size() < 128 ? response : std::string{};
+}
+
+// The native launcher gives us a private pipe only for a direct icon launch.
+// Close it immediately after registration, before starting any other process.
+void registered(Tray& tray) {
+  if (!tray.acknowledge) return;
+  tray.acknowledge = false;
+  const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
+  DWORD written{};
+  constexpr char ready[] = "tray-ready\n";
+  WriteFile(output, ready, sizeof(ready) - 1, &written, nullptr);
+  SetStdHandle(STD_OUTPUT_HANDLE, nullptr);
+  CloseHandle(output);
 }
 
 NOTIFYICONDATAW iconData(HWND window, const Tray& tray) {
@@ -180,6 +208,7 @@ NOTIFYICONDATAW iconData(HWND window, const Tray& tray) {
       tray.mcp == -2 ? L"HTTP MCP 不可用" : tray.mcp == -3 ? L"HTTP MCP 切换中" : L"";
   std::wstring tip = L"ivoraige · ";
   tip += tray.busy && !tray.refreshing ? L"正在处理…" : tray.status;
+  if (!tray.feedback.empty() && tray.feedback != tray.status) tip += L"\n" + tray.feedback;
   if (!tray.summary.empty()) tip += L"\n" + tray.summary;
   if (*service) tip += std::wstring(L"\n") + service;
   if (!tray.checked.empty()) tip += L"\n更新于 " + tray.checked;
@@ -187,7 +216,10 @@ NOTIFYICONDATAW iconData(HWND window, const Tray& tray) {
   return icon;
 }
 
+bool signalWindow(const Tray& tray, const wchar_t* intent);
+
 void installIcon(HWND window, Tray& tray) {
+  const bool previous = tray.icon;
   auto icon = iconData(window, tray);
   // TaskbarCreated may be repeated or arrive while the old entry is still live.
   // Explorer can keep the registration tip as the accessible name even
@@ -197,6 +229,7 @@ void installIcon(HWND window, Tray& tray) {
   const bool added = registration.hIcon && Shell_NotifyIconW(NIM_ADD, &registration);
   tray.icon = icon.hIcon && (Shell_NotifyIconW(NIM_MODIFY, &icon) || added);
   if (tray.icon) {
+    registered(tray);
     icon.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &icon);
     tray.retries = 0;
@@ -206,6 +239,7 @@ void installIcon(HWND window, Tray& tray) {
   } else if (tray.smoke) {
     if (tray.retries++ >= 10 || !SetTimer(window, iconRetry, 1000, nullptr)) DestroyWindow(window);
   } else {
+    if (previous) signalWindow(tray, L"reveal");
     // Explorer may take longer than ten seconds. Keep the recovery path alive.
     SetTimer(window, iconRetry, tray.retries++ < 10 ? 1000 : 15000, nullptr);
   }
@@ -217,15 +251,65 @@ void updateIcon(HWND window, Tray& tray) {
   if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) installIcon(window, tray);
 }
 
+bool fileReady(const std::filesystem::path& path) {
+  WIN32_FILE_ATTRIBUTE_DATA file{};
+  return GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file) &&
+      !(file.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (file.nFileSizeHigh || file.nFileSizeLow);
+}
+
 bool webAssetsReady(const std::filesystem::path& dist) {
   for (const wchar_t* name : {L"index.html", L"app.js", L"app.css"}) {
-    WIN32_FILE_ATTRIBUTE_DATA file{};
-    if (!GetFileAttributesExW((dist / L"web" / name).c_str(), GetFileExInfoStandard, &file) ||
-        (file.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-        (!file.nFileSizeHigh && !file.nFileSizeLow)) return false;
+    if (!fileReady(dist / L"web" / name)) return false;
   }
   return true;
 }
+
+void checkEntries(Tray& tray) {
+  const auto dist = std::filesystem::path(tray.bridge).parent_path().parent_path() / L"dist";
+  const bool pages = (tray.webSelected || tray.desktopSelected) && webAssetsReady(dist);
+  tray.webInstalled = tray.webSelected && pages;
+  const bool available = tray.desktopSelected && pages && fileReady(tray.desktop);
+  if (tray.managedDesktop && !available) signalWindow(tray, L"reveal");
+  tray.managedDesktop = available;
+}
+
+bool basicOnly(const Tray& tray) {
+  return tray.installId.empty() ? !tray.webInstalled : !tray.desktopSelected && !tray.webSelected;
+}
+
+// Consume only the small projection produced by our own installed launcher.
+// No path or command can be supplied by a forwarding tray or window message.
+bool applyReceipt(Tray& tray, const std::wstring& text) try {
+  namespace fs = std::filesystem;
+  ivoraige::observer::Apartment apartment;
+  const auto state = ivoraige::observer::JsonObject::Parse(text);
+  const std::wstring id(state.GetNamedString(L"installId"));
+  const std::wstring revision(state.GetNamedString(L"revision"));
+  const auto active = state.GetNamedObject(L"active");
+  const std::wstring slot(active.GetNamedString(L"id"));
+  const auto entries = active.GetNamedObject(L"entries");
+  if (state.GetNamedNumber(L"format") != 2 || state.GetNamedString(L"product") != L"ivoraige" ||
+      !ivoraige::observer::uuid(winrt::to_string(id)) || !ivoraige::observer::uuid(winrt::to_string(revision)) ||
+      (!tray.installId.empty() && tray.installId != id) || !entries.GetNamedBoolean(L"tray") ||
+      slot.empty() || slot.front() == L'.' || slot.find_first_not_of(L"0123456789abcdef.-") != slot.npos) return false;
+  const auto version = fs::path(tray.launcher).parent_path() / L"versions" / slot;
+  const auto app = version / L"app";
+  const auto bridge = app / L"tray" / L"bridge.mjs";
+  if (tray.installId.empty() && _wcsicmp(bridge.c_str(), tray.bridge.c_str())) return false;
+  tray.installId = id;
+  tray.revision = revision;
+  tray.selectedVariant = true;
+  tray.desktopSelected = entries.GetNamedBoolean(L"desktop");
+  tray.webSelected = entries.GetNamedBoolean(L"web");
+  tray.node = (version / L"runtime" / L"node.exe").wstring();
+  tray.bridge = bridge.wstring();
+  tray.desktop = tray.desktopSelected ? (app / L"dist/native/ivoraige-desktop.exe").wstring() : L"";
+  tray.basicBinary = (app / L"dist/tray/ivoraige-settings.exe").wstring();
+  checkEntries(tray);
+  return SetEnvironmentVariableW(L"IVORAIGE_INSTALL_STATE", text.c_str()) &&
+         SetEnvironmentVariableW(L"IVORAIGE_INSTALL_REVISION", revision.c_str()) &&
+         SetEnvironmentVariableW(L"IVORAIGE_APP_ROOT", app.c_str());
+} catch (...) { return false; }
 
 bool hasDesktop(const Tray& tray) {
   if (tray.selectedVariant) return tray.managedDesktop;
@@ -292,7 +376,10 @@ bool toggle(HWND window, Tray& tray, const wchar_t* name, bool& value, HANDLE ev
   value = !value;
   if (event) {
     if (value) SetEvent(event);
-    else ResetEvent(event);
+    else {
+      ResetEvent(event);
+      signalWindow(tray, L"reveal");
+    }
   }
   return true;
 }
@@ -316,7 +403,8 @@ bool loginToggle(const Tray& tray) {
   if (length && length < ARRAYSIZE(binary) &&
       SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
     // Use the console-free native entry; never persist a one-shot CLI override.
-    const auto args = !tray.launcher.empty() ? L"--login" : quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
+    const auto args = !tray.installId.empty() ? L"--login --data-dir " + quote(tray.dataDir) :
+        !tray.launcher.empty() ? L"--login" : quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
         L" " + quote(tray.desktop) + L" " + tray.key + L" login \"\" default";
     IPersistFile* file = nullptr;
     if (SUCCEEDED(link->SetPath(tray.launcher.empty() ? binary : tray.launcher.c_str())) && SUCCEEDED(link->SetArguments(args.c_str())) &&
@@ -519,6 +607,14 @@ std::string explicitAction(const Tray& config, Menu action, const wchar_t* comma
 }
 
 void begin(HWND window, Tray& tray, Menu action) {
+  if (!tray.installId.empty() && tray.refreshing &&
+      (action == workbench || action == web || action == settings || action == webSettings)) {
+    // A hover can start an observation just before the user clicks. Only
+    // interrupt that read, never a requested operation or host mutation.
+    tray.queuedOpen = action;
+    SetEvent(tray.cancel);
+    return;
+  }
   if (tray.busy || tray.activating) return;
   const wchar_t* command = nullptr;
   if (action == trayOnly || action == preferWeb || action == preferDesktop) {
@@ -563,6 +659,7 @@ void begin(HWND window, Tray& tray, Menu action) {
   }
   if (!command && action != refresh) return;
   tray.refreshing = action == refresh;
+  if (!tray.refreshing) tray.feedback.clear();
   if (tray.refreshing) {
     ResetEvent(tray.cancel);
     if (tray.changed) ResetEvent(tray.changed);
@@ -670,10 +767,32 @@ void scheduleRefresh(HWND window, Tray& tray) {
   if (!tray.dirty) tray.dirty = SetTimer(window, refreshHint, 250, nullptr) != 0;
 }
 
+// Keep a launch result visible through the ordinary background-status refresh.
+const wchar_t* launchResult(const std::string& state) {
+  if (state == "window-ready") return L"桌面窗口已打开或激活";
+  if (state == "window-failed") return L"桌面启动失败，请检查或修复安装";
+  if (state == "window-timeout") return L"尚未确认桌面窗口已打开，请稍后重试";
+  if (state == "webview-missing") return L"请安装或修复 Microsoft Edge WebView2 运行时";
+  if (state == "host-permissions") return L"无法访问数据目录，请检查目录权限";
+  if (state == "window-cancelled") return L"已取消窗口操作";
+  if (state == "browser-failed") return L"无法打开浏览器，请检查默认浏览器";
+  if (state == "entry-removed") return L"此入口已移除，请在安装维护中重新添加";
+  if (state == "repair-desktop") return L"桌面工作台文件缺失，请修复安装";
+  if (state == "repair-web") return L"Web 工作台文件缺失，请修复安装";
+  if (state == "opening-web") return L"已请求打开浏览器";
+  return nullptr;
+}
+
 void complete(HWND window, Tray& tray, const Completion& result) {
   tray.mailbox->worker.join();
   tray.busy = tray.refreshing = false;
   if (tray.closePending) { DestroyWindow(window); return; }
+  if (tray.queuedOpen != refresh) {
+    const auto next = std::exchange(tray.queuedOpen, refresh);
+    ResetEvent(tray.cancel);
+    begin(window, tray, next);
+    return;
+  }
   const auto state = applyObservation(tray, result);
   if (result.action == exitAll && (state == "stopped" || (tray.absent && state == "absent"))) {
     DestroyWindow(window);
@@ -693,14 +812,18 @@ void complete(HWND window, Tray& tray, const Completion& result) {
   if (state == "starting" || state == "pending-start" || state == "draining" || state == "stopping" ||
       state == "pending-stop" || state == "temporary" || state == "opening" || state == "opening-web")
     tray.mark = Mark::active;
-  if (state == "desktop-closed") {
+  if (const auto message = launchResult(state)) {
+    tray.status = message;
+    if (state == "window-ready" || state == "opening-web" || state == "window-cancelled")
+      tray.mark = tray.activeTasks ? Mark::active : Mark::idle;
+    if (state != "window-cancelled" || (result.action != stop && result.action != exitAll))
+      tray.feedback = message;
+  } else if (state == "desktop-closed") {
     if (tray.activeTasks) tray.mark = Mark::active;
     tray.status = L"桌面已关闭";
   }
-  else if (state == "window-cancelled") tray.status = L"已取消关闭";
   else if (state == "window-busy") tray.status = L"窗口未关闭，已保留后台";
   else if (state == "no-web") tray.status = L"Web 工作台不可用";
-  else if (state == "opening-web") tray.status = L"已请求打开浏览器";
   else if (state == "ready") {
     if (result.action != refresh) {
       tray.mark = Mark::active;
@@ -751,25 +874,28 @@ BOOL CALLBACK restoreBasic(HWND window, LPARAM target) {
 
 // Only a user opening a managed installation can offer the introduction.
 // Explorer restarts and periodic status reads never request a new window.
-void openBasic(HWND window, Tray& tray, bool first) {
-  if (tray.launcher.empty() || tray.webInstalled || tray.closePending || tray.activating) return;
-  if (first && (tray.iconOnly || readPreference(tray, L"BasicPromptShown"))) return;
+bool openBasic(HWND window, Tray& tray, bool first) {
+  if (tray.launcher.empty() || !basicOnly(tray) || tray.closePending || tray.activating) return false;
+  if (first && (tray.iconOnly || readPreference(tray, L"BasicPromptShown"))) return false;
   if (tray.basicProcess && WaitForSingleObject(tray.basicProcess->value, 0) == WAIT_TIMEOUT) {
     if (!first) EnumWindows(restoreBasic, static_cast<LPARAM>(GetProcessId(tray.basicProcess->value)));
-    return;
+    return true;
   }
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
-  auto command = quote(tray.launcher) + (first ? L" --basic-settings --first" : L" --basic-settings");
-  if (!CreateProcessW(tray.launcher.c_str(), command.data(), nullptr, nullptr, FALSE,
+  const auto& binary = tray.installId.empty() ? tray.launcher : tray.basicBinary;
+  auto command = quote(binary) + (first ? L" --basic-settings --first" : L" --basic-settings");
+  if (!CreateProcessW(binary.c_str(), command.data(), nullptr, nullptr, FALSE,
                       CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
-    tray.status = L"无法打开基础设置，请从托盘菜单重试";
+    tray.status = L"无法打开基础设置，请检查或修复安装";
+    tray.feedback = tray.status;
     updateIcon(window, tray);
-    return;
+    return false;
   }
   Handle thread(process.hThread);
   tray.basicProcess = std::make_shared<Handle>(process.hProcess);
+  return true;
 }
 
 void offerBasic(HWND window, Tray& tray) {
@@ -778,24 +904,60 @@ void offerBasic(HWND window, Tray& tray) {
   openBasic(window, tray, true);
 }
 
+// Watch the containing directory, not a handle to the old receipt. Atomic
+// replacement must be visible even when a menu was open throughout the change.
+bool synchronize(HWND window, Tray& tray, bool changed = false) {
+  if (tray.installId.empty()) return true;
+  if (tray.receiptChanged && WaitForSingleObject(tray.receiptChanged, 0) == WAIT_OBJECT_0) {
+    changed = true;
+    if (!FindNextChangeNotification(tray.receiptChanged)) tray.receiptChanged = nullptr;
+  }
+  if (!changed && tray.receiptChanged) return true;
+  const auto state = query(tray.launcher, quote(tray.launcher) + L" --tray-state", 2500);
+  if (state.empty() || !applyReceipt(tray, std::wstring(state.begin(), state.end()))) {
+    // Removed, replaced by another installation, or no valid record. Do not
+    // fall back to a previous version or retain its hide-to-tray flags.
+    tray.closePending = true;
+    signalWindow(tray, L"reveal");
+    if (tray.inMenu) EndMenu();
+    else quitTray(window, tray);
+    return false;
+  }
+  tray.quitDesktopOnly = hasDesktop(tray) && readPreference(tray, L"DesktopOnly");
+  tray.queuedOpen = refresh;
+  tray.introPending = false;
+  tray.feedback.clear();
+  updateIcon(window, tray);
+  return true;
+}
+
 void showMenu(HWND window, Tray& tray, WPARAM position) {
-  if (tray.inMenu) return;
+  if (tray.inMenu || !synchronize(window, tray)) return;
+  if (!tray.installId.empty()) checkEntries(tray);
   auto menu = CreatePopupMenu();
   if (!menu) return;
   tray.inMenu = true;
   const auto displayed = tray.generation;
+  const auto revision = tray.revision;
   const UINT enabled = tray.busy || tray.activating ? MF_GRAYED : MF_ENABLED;
   const auto view = preferred(tray);
   std::wstring title = tray.busy ? (tray.refreshing ? L"正在刷新…" : L"正在处理…") : tray.status;
   if (!tray.busy && !tray.checked.empty()) title += L"  " + tray.checked;
   AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.c_str());
+  if (!tray.feedback.empty() && tray.feedback != tray.status)
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.feedback.c_str());
   if (!tray.summary.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.summary.c_str());
   AppendMenuW(menu, MF_STRING | enabled, refresh, L"刷新状态");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  if (!tray.webInstalled && !tray.launcher.empty())
+  if (basicOnly(tray) && !tray.launcher.empty())
     AppendMenuW(menu, MF_STRING | (tray.activating ? MF_GRAYED : MF_ENABLED), basicSettings, L"基础设置…");
+  if (tray.desktopSelected && !hasDesktop(tray))
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, launchResult("repair-desktop"));
+  if (tray.webSelected && !tray.webInstalled)
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, launchResult("repair-web"));
   if (view != refresh) {
-    const UINT open = tray.canOpen ? enabled : MF_GRAYED;
+    const UINT open = !tray.installId.empty() && tray.refreshing ? MF_ENABLED :
+        (tray.canOpen || (!tray.installId.empty() && tray.canCheckStart)) ? enabled : MF_GRAYED;
     AppendMenuW(menu, MF_STRING | open, view, L"打开工作台");
     AppendMenuW(menu, MF_STRING | open, preferred(tray, true), L"打开设置");
     if (hasDesktop(tray) && tray.webInstalled)
@@ -876,6 +1038,9 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
   DestroyMenu(menu);
   auto icon = iconData(window, tray);
   Shell_NotifyIconW(NIM_SETFOCUS, &icon);
+  tray.inMenu = false;
+  if (tray.closePending) { quitTray(window, tray); return; }
+  if (!synchronize(window, tray) || revision != tray.revision) return;
   if (tray.managed && selected >= checkUpdates && selected <= installDesktop)
     updateRequest(window, tray, static_cast<Menu>(selected));
   else if (selected == basicSettings) openBasic(window, tray, false);
@@ -884,7 +1049,6 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
            (selected >= preferWeb && selected <= startMinimized)) begin(window, tray, static_cast<Menu>(selected));
   else if (displayed == tray.generation && (selected == stop || selected == exitAll || selected == action))
     begin(window, tray, static_cast<Menu>(selected));
-  tray.inMenu = false;
   offerBasic(window, tray);
 }
 
@@ -896,14 +1060,31 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
   auto tray = reinterpret_cast<Tray*>(GetWindowLongPtrW(window, GWLP_USERDATA));
   if (!tray) return DefWindowProcW(window, message, wp, lp);
   if (tray->taskbarCreated && message == tray->taskbarCreated) {
-    tray->icon = false;
     tray->retries = 0;
     installIcon(window, *tray);
     return 0;
   }
-  if (message == preferencesMessage) return preferences(*tray, wp, lp);
+  if (message == preferencesMessage) {
+    // Read-only, bounded check before hiding a desktop. Never start a helper
+    // or write preferences in this synchronous request.
+    if (!wp && lp == 1) {
+      if (!tray->icon || tray->closePending || !hasDesktop(*tray)) return 0;
+      return (tray->closeToTray << 7) | (tray->minimizeToTray << 8);
+    }
+    return synchronize(window, *tray) ? preferences(*tray, wp, lp) : 0;
+  }
   switch (message) {
+    case installedLaunch:
+      if (tray->installId.empty() ||
+          !synchronize(window, *tray, wp != std::hash<std::wstring>{}(tray->revision)) ||
+          wp != std::hash<std::wstring>{}(tray->revision)) return 0;
+      if (lp) {
+        if (static_cast<size_t>(lp) != std::hash<std::wstring>{}(tray->installId)) return 0;
+        if (!openBasic(window, *tray, false)) return 0;
+      }
+      return tray->icon ? 1 : 0;
     case requestIntro:
+      if (!tray->installId.empty()) return 0;
       tray->introPending = true;
       offerBasic(window, *tray);
       return 0;
@@ -975,6 +1156,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
       if (!tray->inMenu) quitTray(window, *tray);
       return 0;
     case WM_DESTROY: {
+      tray->closePending = true;
       signalWindow(*tray, L"reveal");
       KillTimer(window, updateTimer);
       KillTimer(window, iconRetry);
@@ -998,7 +1180,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (!argv) return 1;
   if (count == 3 && (std::wstring_view(argv[1]) == L"--probe-status" ||
                      std::wstring_view(argv[1]) == L"--probe-case")) {
-    // Only the standalone source launcher needs this metadata. No icon,
+    // Both the installed and standalone launchers use this metadata. No icon,
     // registration, host discovery or Node process is involved in this mode.
     std::string output;
     try {
@@ -1032,10 +1214,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const std::wstring host = count > 7 ? argv[count - 1] : L"default";
   LocalFree(argv);
   const bool options = mode == L"options" || mode == L"save-options" || mode == L"basic-shown";
+  const bool basic = mode == L"basic";
   const bool graphical = mode == L"login" || mode == L"launch" || mode == L"manual";
   if (key.size() != 64 || key.find_first_not_of(L"0123456789abcdef") != key.npos ||
-      (mode != L"run" && mode != L"smoke" && !graphical && !options)) return 2;
-  if (mode != L"smoke") {
+      (mode != L"run" && mode != L"smoke" && !graphical && !options && !basic)) return 2;
+  const auto root = ivoraige::observer::environment(L"IVORAIGE_INSTALL_ROOT");
+  const auto state = ivoraige::observer::environment(L"IVORAIGE_INSTALL_STATE");
+  if (!state.empty()) {
+    if (!std::filesystem::path(root).is_absolute()) return 2;
+    tray.launcher = (std::filesystem::path(root) / L"ivoraige.exe").wstring();
+    if (!applyReceipt(tray, state) || (basic && !basicOnly(tray))) return 2;
+    tray.acknowledge = ivoraige::observer::environment(L"IVORAIGE_TRAY_ACK") == L"1";
+    SetEnvironmentVariableW(L"IVORAIGE_TRAY_ACK", nullptr);
+    if (!SetEnvironmentVariableW(L"IVORAIGE_TRAY_KEY", key.c_str()) ||
+        !SetEnvironmentVariableW(L"IVORAIGE_DATA_DIR", tray.dataDir.c_str())) return 2;
+  } else if (basic) return 2;
+  else if (mode != L"smoke") {
     // Recheck the local Web build, also required by the desktop preview.
     const auto suffix = std::wstring(L"\\tray\\bridge.mjs");
     if (tray.bridge.size() < suffix.size() ||
@@ -1052,9 +1246,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const bool duplicate = options ? lock.value != nullptr : GetLastError() == ERROR_ALREADY_EXISTS;
   if (!lock.value && (!options || GetLastError() != ERROR_FILE_NOT_FOUND)) return 1;
   const auto channel = std::filesystem::path(tray.bridge).parent_path().parent_path() / L"desktop-channel.json";
-  tray.managed = (graphical || options) && GetFileAttributesW(channel.c_str()) != INVALID_FILE_ATTRIBUTES;
+  tray.managed = tray.installId.empty() && (graphical || options) && GetFileAttributesW(channel.c_str()) != INVALID_FILE_ATTRIBUTES;
   tray.minimized = readPreference(tray, L"StartMinimized");
-  tray.launchHost = readPreference(tray, L"AutoHost", true);
+  tray.launchHost = readPreference(tray, L"AutoHost", tray.installId.empty());
   tray.closeToTray = readPreference(tray, L"Hide");
   tray.minimizeToTray = readPreference(tray, L"Minimize");
   tray.quitDesktopOnly = hasDesktop(tray) && readPreference(tray, L"DesktopOnly");
@@ -1066,13 +1260,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   }
   tray.startup = startupLink(tray);
   if (options) {
-    if (!tray.managed || tray.webInstalled || (mode != L"basic-shown" && tray.startup.empty())) return 2;
+    if ((!tray.managed && tray.installId.empty()) || !basicOnly(tray) ||
+        (mode != L"basic-shown" && tray.startup.empty())) return 2;
     if (mode == L"basic-shown") {
       const DWORD shown = 1;
       return RegSetKeyValueW(HKEY_CURRENT_USER, prefKey(tray).c_str(), L"BasicPromptShown",
                              REG_DWORD, &shown, sizeof(shown)) == ERROR_SUCCESS ? 0 : 1;
     }
-    tray.launcher = (channel.parent_path().parent_path().parent_path() / L"ivoraige-setup.exe").wstring();
+    if (tray.installId.empty())
+      tray.launcher = (channel.parent_path().parent_path().parent_path() / L"ivoraige-setup.exe").wstring();
     if (GetFileAttributesW(tray.launcher.c_str()) == INVALID_FILE_ATTRIBUTES) return 2;
     // A live tray must own writes so its next launch and menus agree.
     auto query = [&](WPARAM field = 0, LPARAM value = 0) -> DWORD_PTR {
@@ -1095,10 +1291,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const Menu initial = !graphical ? refresh : intent == L"--web" ? web : intent == L"--desktop" ? workbench :
       (intent == L"--tray-only" || tray.iconOnly) ? refresh : preferred(tray);
   const bool withHost = graphical && (host == L"default" ? tray.launchHost : host == L"on");
-  tray.introPending = mode == L"manual" && tray.managed && !tray.webInstalled && !tray.iconOnly &&
+  tray.introPending = mode == L"manual" && (tray.managed || !tray.installId.empty()) &&
+                      basicOnly(tray) && !tray.iconOnly &&
                       intent.empty() && host == L"default";
   if (duplicate) {
     if (tray.smoke) return 3;
+    if (!tray.installId.empty()) {
+      // Scalar hints only. An older tray reads from its own installation.
+      DWORD_PTR ready = 0;
+      const auto content = std::hash<std::wstring>{}(tray.revision);
+      const auto settingsId = basic ? std::hash<std::wstring>{}(tray.installId) : 0;
+      for (unsigned i = 0; i < 60; ++i) {
+        const auto existing = FindWindowW(L"ivoraige.Tray", (L"ivoraige-" + key).c_str());
+        if (existing && SendMessageTimeoutW(existing, installedLaunch, content, settingsId,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK, 3500, &ready)) break;
+        if (existing) break;
+        Sleep(25);
+      }
+      if (!ready) return 1;
+      registered(tray);
+      // The existing process owns the first-use prompt. Never request it twice.
+      tray.introPending = false;
+    }
     if (initial != refresh) callBridge(tray, initial == web ? L"web" : L"workbench");
     else if (withHost) callBridge(tray, L"start");
     if (tray.introPending) {
@@ -1114,6 +1328,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const auto changedName = L"Local\\ivoraige-tray-changed-" + key;
   Handle changed(CreateEventW(nullptr, FALSE, FALSE, changedName.c_str()));
   tray.changed = changed.value;
+  struct ReceiptWatch {
+    HANDLE value = INVALID_HANDLE_VALUE;
+    ~ReceiptWatch() { if (value != INVALID_HANDLE_VALUE) FindCloseChangeNotification(value); }
+  } watch;
+  if (!tray.installId.empty()) {
+    watch.value = FindFirstChangeNotificationW((std::filesystem::path(root) / L"maintenance").c_str(),
+        FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+    if (watch.value != INVALID_HANDLE_VALUE) tray.receiptChanged = watch.value;
+  }
   notification::GraphicsRuntime graphics;
   if (!graphics.token) return 1;
   notification::Icon artwork;
@@ -1129,6 +1352,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const auto window = CreateWindowExW(WS_EX_TOOLWINDOW, className, (L"ivoraige-" + key).c_str(), WS_POPUP,
                                      0, 0, 0, 0, nullptr, nullptr, instance, &tray);
   if (!window) return 1;
+  // An explicit settings request also needs an accepted window launch. A
+  // missing settings program must not receive the icon-only acknowledgment.
+  if (basic && !openBasic(window, tray, false)) {
+    DestroyWindow(window);
+    return 1;
+  }
   installIcon(window, tray);
   if (IsWindow(window) && !tray.smoke) {
     if (tray.managed) configureUpdates(tray);
@@ -1159,15 +1388,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   // bursts and sample the authenticated publication on the worker.
   bool failed = false;
   for (;;) {
-    HANDLE handles[2]{};
+    HANDLE handles[3]{};
     DWORD countHandles = 0;
+    if (tray.receiptChanged) handles[countHandles++] = tray.receiptChanged;
     if (tray.owner) handles[countHandles++] = tray.owner.get();
     if (tray.changed && !tray.dirty) handles[countHandles++] = tray.changed;
     const auto signalled = MsgWaitForMultipleObjectsEx(countHandles, handles, INFINITE,
                                                         QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     if (signalled == WAIT_FAILED) { failed = true; break; }
     if (signalled < WAIT_OBJECT_0 + countHandles && IsWindow(window) && !tray.smoke) {
-      if (tray.owner && handles[signalled - WAIT_OBJECT_0] == tray.owner.get()) {
+      if (handles[signalled - WAIT_OBJECT_0] == tray.receiptChanged) {
+        synchronize(window, tray, true);
+      } else if (tray.owner && handles[signalled - WAIT_OBJECT_0] == tray.owner.get()) {
         // A process death can invalidate the last projection without a hint.
         // It does not confirm shutdown or authorize an automatic restart.
         tray.owner.reset();
@@ -1178,8 +1410,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         tray.mcp = -1;
         tray.status = L"原进程已结束，正在核实宿主状态";
         updateIcon(window, tray);
-      }
-      scheduleRefresh(window, tray);
+        scheduleRefresh(window, tray);
+      } else scheduleRefresh(window, tray);
     }
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
       if (message.message == WM_QUIT) break;

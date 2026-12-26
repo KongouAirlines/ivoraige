@@ -36,7 +36,8 @@ test('Windows archives preserve the native host, CLI, workbench and shell entry 
     assert.ok(cli.includes('app/' + file), file)
   assert.deepEqual(pages, ['app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css'])
   assert.deepEqual(desktop, ['app/dist/native/ivoraige-desktop.exe'])
-  assert.deepEqual(tray, ['app/dist/tray/ivoraige-tray.exe'])
+  assert.deepEqual(tray, ['app/dist/tray/ivoraige-tray.exe', 'app/dist/tray/ivoraige-settings.exe',
+    'app/dist/tray/LicenseRef-Slint-Royalty-free-2.0.md', 'app/dist/tray/SETTINGS-NOTICES.txt'])
 })
 
 test('all eight explicit combinations preserve entry intent and share one page archive', () => {

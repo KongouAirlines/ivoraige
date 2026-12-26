@@ -97,3 +97,14 @@ test('macOS final quit checks guard both editors and restore input after cancel'
   assert.equal(first.document.activeElement, field)
   assert.equal(field.value, 'draft')
 })
+
+test('caption load is distinct from a paired workbench and later session loss', async t => {
+  const { document } = await page(t)
+  assert.match(document.title, /^ivoraige:window:ready:/)
+  document.documentElement.dataset.workbenchState = 'paired'
+  await Promise.resolve()
+  assert.match(document.title, /^ivoraige:window:paired:/)
+  document.documentElement.dataset.workbenchState = 'unpaired'
+  await Promise.resolve()
+  assert.match(document.title, /^ivoraige:window:unpaired:/)
+})
