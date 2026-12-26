@@ -21,6 +21,10 @@ const { publicKey, privateKey, channel } = await setupSigning(options)
 const source = await releaseInfo(root)
 if (options.production) {
   if (source.sourceTree !== 'clean') throw new Error('Production setup requires a clean source checkout')
+  if (process.env.IVORAIGE_RELEASE_STAGE_SOURCE !== source.sourceCommit)
+    throw new Error('Use build-release.mjs to build fresh production inputs before setup signing')
+  // The source marker and metadata prevent accidental use of an old stage;
+  // they are not independent proof of artifact provenance.
   const evidence = JSON.parse(await readFile(join(runs, 'distribution-' + version, 'build-evidence.json'), 'utf8'))
   const appSource = JSON.parse(await readFile(join(app, 'dist/web/release-info.json'), 'utf8'))
   if (JSON.stringify(evidence.source) !== JSON.stringify(source) || JSON.stringify(appSource) !== JSON.stringify(source))

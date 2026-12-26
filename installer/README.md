@@ -74,7 +74,10 @@ The fixture commands above remain unchanged. They are not production media.
 For a release candidate, use a fresh clean checkout at the reviewed commit on
 Windows x64, the official Node.js executable pinned in .node-version (with npm), the MSVC and Rust
 toolchains, and run `npm ci`. Use a clean build directory, not an earlier dist
-tree. No command below creates a tag, uploads a Release or publishes to npm.
+tree. The orchestrator clears generated dist/web before building; it leaves other
+outputs alone. Do not invoke build-setup.mjs --production directly on a retained
+stage; matching metadata alone does not establish artifact provenance. No command
+below creates a tag, uploads a Release or publishes to npm.
 
 The production builder requires an externally managed Ed25519 signing key and
 the separately established matching public key. Use an authorized key for the
@@ -108,6 +111,9 @@ served beside the manifest when the chosen channel is published. Refresh it
 with the same approved signing identity before expiry; do not relax expiry
 checks or point production to fixture URLs. The builder verifies local
 signatures and content but does not contact the channel or verify hosting.
+The current updater rejects redirects: the manifest and sibling assets must be
+served by direct HTTPS 200 responses. Do not assume GitHub Release download URLs
+work without confirming the actual channel behavior.
 
 Append `--registry` only when preparing an npm registry candidate. It removes
 the private flag from the staged tarball manifest, never from the checkout.

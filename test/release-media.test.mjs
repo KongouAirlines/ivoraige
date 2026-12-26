@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -11,6 +11,7 @@ import { stageNpmPackage } from '../scripts/pack-npm.mjs'
 import { guideFiles, licenseNames, rootNames } from '../scripts/release-docs.mjs'
 import { digestFile, verifyMedia } from '../scripts/release-signing.mjs'
 import { writeSetupArchives } from '../scripts/setup-archives.mjs'
+import { clearReleaseWeb } from '../scripts/release-web-output.mjs'
 import { verifySetupKit } from '../scripts/verify-setup-kit.mjs'
 import { applicationEntryFiles, hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
@@ -35,6 +36,10 @@ test('real managed archives supply chosen variants and a common signed online/of
   const app = join(root, 'app'), bootstrap = join(root, 'bootstrap'), output = join(root, 'media')
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
   const version = '0.1.0'
+  await put(app, 'dist/web/stale/user-document.html')
+  await put(app, 'dist/sibling-output.txt')
+  await clearReleaseWeb(app)
+  assert.equal(await readFile(join(app, 'dist/sibling-output.txt'), 'utf8'), 'dist/sibling-output.txt')
   await put(app, 'package.json', JSON.stringify({ name: 'ivoraige', version }))
   for (const file of ['package-lock.json', ...applicationEntryFiles(), ...hostNativeFiles(), ...shellLauncherFiles(),
     'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', ...licenseNames,
@@ -55,6 +60,7 @@ test('real managed archives supply chosen variants and a common signed online/of
   assert.ok(core.includes('src/web-assets.mjs'))
   assert.ok(!core.some(name => name.startsWith('dist/web') || name.endsWith('ivoraige-desktop.exe')))
   assert.ok(web.includes('dist/web/app.js'))
+  assert.ok(!web.some(name => name.includes('stale') || name.includes('user-document.html')))
   assert.ok(!web.some(name => name.endsWith('ivoraige-desktop.exe')))
   assert.ok(desktopNames.includes('dist/native/ivoraige-desktop.exe'))
   assert.ok(!desktopNames.some(name => name.split('/').includes('..')))
@@ -132,4 +138,14 @@ test('explicit registry staging keeps the private manifest of the source checkou
   assert.equal((await load(registry)).version, manifest.version)
   await put(repo, 'dirty.txt')
   await assert.rejects(stageNpmPackage(repo, join(root, 'dirty'), { registry: true }), /clean source checkout/)
+})
+
+test('release Web cleanup refuses output redirected outside its checkout', async t => {
+  const root = await work(t)
+  const checkout = join(root, 'checkout'), outside = join(root, 'outside')
+  await put(outside, 'web/keep.txt')
+  await mkdir(checkout)
+  await symlink(outside, join(checkout, 'dist'), process.platform === 'win32' ? 'junction' : 'dir')
+  await assert.rejects(clearReleaseWeb(checkout), /Refusing to clear redirected/)
+  assert.equal(await readFile(join(outside, 'web/keep.txt'), 'utf8'), 'web/keep.txt')
 })

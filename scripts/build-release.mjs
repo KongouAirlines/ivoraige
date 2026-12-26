@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { releaseInfo } from './release-docs.mjs'
 import { setupSigning } from './release-signing.mjs'
+import { clearReleaseWeb } from './release-web-output.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const { values } = parseArgs({ options: {
@@ -28,6 +29,7 @@ const run = (program, args, env = buildEnv) => execFileSync(program, args, {
 })
 const runScript = (name, ...args) => run(process.execPath, [join(root, 'scripts', name), ...args])
 // A fresh checkout with pinned source and locked dependencies is the build input.
+await clearReleaseWeb(root)
 runScript('setup-dsh.mjs')
 runScript('build-windows-host.mjs')
 runScript('build.mjs')
@@ -48,7 +50,8 @@ if (values.desktop) {
   args.push('--desktop', join(target, 'release', 'ivoraige-desktop.exe'))
 }
 if (values.mineru) args.push('--mineru')
-run(process.execPath, [join(root, 'scripts/build-setup.mjs'), ...args], process.env)
+run(process.execPath, [join(root, 'scripts/build-setup.mjs'), ...args],
+  { ...process.env, IVORAIGE_RELEASE_STAGE_SOURCE: source.sourceCommit })
 console.log('Candidate source:', source.sourceCommit)
 console.log('Npm candidate:', output)
 console.log('Portable candidate:', join(root, 'evaluation/runs', 'distribution-' + source.version))

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
 import { guideFiles, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
+import { clearReleaseWeb } from './release-web-output.mjs'
 import { readPortablePluginFiles } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
 import { applicationEntryFiles, hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
@@ -56,6 +57,7 @@ async function verifyNpmArchive(root, info, archive, registry) {
   try {
     // dist is ignored by Git. Rebuild it from the checked tag before comparing
     // package bytes, so a modified local bundle cannot certify itself.
+    await clearReleaseWeb(root)
     await rebuildHost(root)
     for (const script of ['build.mjs', 'build-web.mjs']) {
       execFileSync(process.execPath, [join(root, 'scripts', script)], { cwd: root, stdio: 'pipe' })
