@@ -156,7 +156,8 @@ fn preference(key: &str, name: &str) -> u32 {
 
 // Numeric values are the persisted tray/main.cpp Menu IDs (preferWeb, trayOnly).
 fn workbench(entries: &Entries, request: &Request, view: u32) -> Option<&'static str> {
-    if request.icon || (view == 13 && !request.settings) {
+    // An unset StartupView (0) opens the workbench only on a manual launch.
+    if request.icon || (request.login && view == 0) || (view == 13 && !request.settings) {
         return None;
     }
     if entries.desktop && (view != 12 || !entries.web) {
@@ -462,6 +463,13 @@ mod tests {
         );
         install.state.active.entries.web = true;
         assert_eq!(dispatch(&install, tmp.path(), &args, &mut node), Ok(None));
+
+        // An obsolete sign-in shortcut must not open Web after tray removal.
+        install.state.active.entries.tray = false;
+        assert_eq!(
+            dispatch(&install, tmp.path(), &["--login".into()], &mut node),
+            Ok(Some(0))
+        );
     }
 
     #[test]
@@ -502,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn only_icon_requests_skip_the_workbench() {
+    fn manual_and_sign_in_requests_respect_the_selected_startup_view() {
         let both = Entries {
             desktop: true,
             web: true,
@@ -519,7 +527,19 @@ mod tests {
         ])
         .unwrap();
         assert!(login.login);
+        assert_eq!(workbench(&both, &login, 0), None);
+        assert_eq!(workbench(&both, &login, 12), Some("web"));
         assert_eq!(workbench(&both, &login, 13), None);
+        assert_eq!(workbench(&both, &login, 19), Some("desktop"));
+        for (desktop, web, view) in [(true, false, "desktop"), (false, true, "web")] {
+            let entries = Entries {
+                desktop,
+                web,
+                tray: true,
+            };
+            assert_eq!(workbench(&entries, &login, 0), None);
+            assert_eq!(workbench(&entries, &normal, 0), Some(view));
+        }
         let icon = request(&["--tray-only".into()]).unwrap();
         assert_eq!(workbench(&both, &icon, 12), None);
         let settings = request(&["--settings".into()]).unwrap();

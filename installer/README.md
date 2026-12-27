@@ -105,15 +105,15 @@ Copy both full EXEs as `offline.exe` and `online.exe` to the input folder. Inclu
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language en
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language zh -NoLaunch
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-silent.ps1 -Setup C:\Input\offline.exe -Results C:\Results
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language zh -NoLaunch -TestSignIn
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-silent.ps1 -Setup C:\Input\offline.exe -Results C:\Results -MachineDesktop
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-online.ps1 -Setup C:\Input\online.exe -Channel C:\Input\channel -Results C:\Results
 ~~~
 
 Require exit code zero and `success: true` in the corresponding JSON report. Check `stage` if a probe stops early. Keep incomplete runs separate from successful ones.
 
-- **first.json** uses the visible wizard in an interactive guest session. It changes choices, goes back, checks the restored summary and shortcuts, and checks that launch waits for Finish. With launch enabled it checks a usable paired desktop and the tray action. `-NoLaunch` clears Open and checks that the app stays closed.
-- **silent.json** requires the elevated guest account. It checks a nonempty destination rejection, all-users Web and current-user tray installs, registration, shortcuts, PATH, sign-in, removal and preservation of unrelated files and data. This leaves test files in the disposable guest.
+- **first.json** uses the visible wizard in an interactive guest session. It changes choices, goes back, checks the restored summary and shortcuts, and checks that launch waits for Finish. With launch enabled it checks a usable paired desktop and the tray action. `-NoLaunch` clears Open and checks that the app stays closed. Add `-TestSignIn` to select sign-in startup and invoke the actual Startup shortcut separately. With no saved startup preference only the tray should appear. With launch enabled the test also checks same-user process tokens and rejects enabled administrator rights.
+- **silent.json** requires the elevated guest account. It checks rejection of a nonempty target and a new test folder whose children would grant ordinary users write access. It then checks all-users Web and current-user tray installs, registration, shortcuts, PATH, sign-in, removal and preservation of unrelated files and data. `-MachineDesktop` adds desktop to the all-users Web test and requires a working machine-wide WebView2. This leaves test files in the disposable guest.
 - **online.json** serves only the allowlisted files on the guest loopback port. It tests a missing archive and an altered signature, then all eight entry selections, actual downloads, installed files and uninstall. Run it before the signed catalog expires. A rejected desktop selection cannot count as success.
 
 These tests leave standard-user elevation prompts, public HTTPS delivery and Microsoft runtime installation for separate verification.

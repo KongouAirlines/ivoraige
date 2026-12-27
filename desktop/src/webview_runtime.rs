@@ -11,13 +11,13 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS},
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, WIN32_ERROR},
         System::Registry::{
-            HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW,
+            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_ANY, RegGetValueW,
         },
         UI::Shell::{FOLDERID_ProgramFilesX86, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
     },
-    core::w,
+    core::HSTRING,
 };
 
 const FOLDER: &str = "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER";
@@ -42,24 +42,50 @@ fn unconfigured() -> bool {
     {
         return false;
     }
-    // Policies is shared between 32- and 64-bit views. Avoid shadowing any
-    // app-specific or wildcard policy, including one we cannot inspect.
+    let Ok(exe) = env::current_exe() else {
+        return false;
+    };
+    let Some(name) = exe.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    // Policies is shared between 32- and 64-bit views. Check only settings
+    // that select the runtime, without reading other applications' values.
     [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
         .into_iter()
         .all(|root| {
-            let mut key = HKEY::default();
-            let path = w!(r"SOFTWARE\Policies\Microsoft\Edge\WebView2");
-            match unsafe { RegOpenKeyExW(root, path, None, KEY_READ, &mut key) } {
-                ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => true,
-                ERROR_SUCCESS => {
-                    unsafe {
-                        let _ = RegCloseKey(key);
-                    }
-                    false
+            no_runtime_policy(name, |key, app| {
+                let path =
+                    HSTRING::from(format!(r"SOFTWARE\Policies\Microsoft\Edge\WebView2\{key}"));
+                unsafe {
+                    RegGetValueW(
+                        root,
+                        &path,
+                        &HSTRING::from(app),
+                        RRF_RT_ANY | RRF_NOEXPAND,
+                        None,
+                        None,
+                        None,
+                    )
                 }
-                _ => false,
-            }
+            })
         })
+}
+
+fn no_runtime_policy(exe: &str, query: impl Fn(&str, &str) -> WIN32_ERROR) -> bool {
+    // WebView2 resolves overrides by application ID, executable, then wildcard.
+    // Only a missing key or value is conclusive. Never override on access denial.
+    [
+        "BrowserExecutableFolder",
+        "ChannelSearchKind",
+        "ReleaseChannels",
+        "ReleaseChannelPreference",
+    ]
+    .into_iter()
+    .all(|key| {
+        ["org.ivoraige.desktop", exe, "*"]
+            .into_iter()
+            .all(|app| matches!(query(key, app), ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND))
+    })
 }
 
 fn version(name: &str) -> Option<[u16; 4]> {
@@ -87,7 +113,7 @@ fn plain(path: &Path, directory: bool) -> bool {
     })
 }
 
-fn latest(root: &Path) -> Option<([u16; 4], PathBuf)> {
+fn shared_runtime(root: &Path, loaded: Option<&str>) -> Option<([u16; 4], PathBuf)> {
     if !root.is_absolute()
         || !matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
     {
@@ -104,14 +130,20 @@ fn latest(root: &Path) -> Option<([u16; 4], PathBuf)> {
     {
         return None;
     }
-    let (number, dir) = fs::read_dir(&app)
-        .ok()?
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            Some((version(entry.file_name().to_str()?)?, entry.path()))
-        })
-        .max_by_key(|(v, _)| *v)?;
-    // Never downgrade to an older leftover slot when the latest is incomplete.
+    // An update can stage a newer directory before the loader switches over.
+    // For a working default loader verify the exact version it selected.
+    let (number, dir) = if let Some(name) = loaded {
+        (version(name)?, app.join(name))
+    } else {
+        // Never downgrade to an older leftover slot when the latest is incomplete.
+        fs::read_dir(&app)
+            .ok()?
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                Some((version(entry.file_name().to_str()?)?, entry.path()))
+            })
+            .max_by_key(|(v, _)| *v)?
+    };
     if !plain(&dir, true)
         || !plain(&dir.join("msedgewebview2.exe"), false)
         || !plain(&dir.join("msedge.dll"), false)
@@ -131,35 +163,62 @@ fn missing(code: windows::core::HRESULT) -> bool {
     code == ERROR_FILE_NOT_FOUND.to_hresult() || code == ERROR_PATH_NOT_FOUND.to_hresult()
 }
 
-pub fn available(check: bool) -> bool {
-    let code = match tauri_runtime_wry::webview_version() {
-        Ok(v) => return !v.is_empty() || system_available(),
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    Launch,
+    User,
+    Machine,
+}
+
+pub fn available(probe: Probe) -> bool {
+    resolve(
+        probe,
+        tauri_runtime_wry::webview_version(),
+        system_root,
+        unconfigured,
+    )
+}
+
+fn resolve(
+    probe: Probe,
+    result: Result<String, tauri_runtime_wry::wry::Error>,
+    root: impl FnOnce() -> Option<PathBuf>,
+    allow_override: impl FnOnce() -> bool,
+) -> bool {
+    let failure = match result {
+        Ok(v) if !v.is_empty() => {
+            // A working runtime in the installing administrator's profile
+            // alone is insufficient for a machine-wide installation.
+            return probe != Probe::Machine
+                || root().is_some_and(|r| shared_runtime(&r, Some(&v)).is_some());
+        }
+        Ok(_) => None,
         Err(tauri_runtime_wry::wry::Error::WebView2Error(webview2_com::Error::WindowsError(e))) => {
-            e.code()
+            Some(e.code())
         }
         Err(_) => return false,
     };
-    if missing(code) && system_available() {
+    if failure.is_none_or(missing) && allow_override() && root().is_some_and(|r| try_override(&r)) {
         return true;
     }
-    if check {
+    if probe != Probe::Launch
+        && let Some(code) = failure
+    {
         let _ = writeln!(std::io::stderr().lock(), "0x{:08X}", code.0 as u32);
     }
     false
 }
 
-pub fn system_available() -> bool {
-    if !unconfigured() {
-        return false;
-    }
+fn system_root() -> Option<PathBuf> {
     // Obtain the system folder from Windows, never from a caller-supplied
     // ProgramFiles environment variable. take_pwstr releases the COM buffer.
-    let Ok(root) =
-        (unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFilesX86, KF_FLAG_DEFAULT, None) })
-    else {
-        return false;
-    };
-    let Some((expected, folder)) = latest(Path::new(&webview2_com::take_pwstr(root))) else {
+    let root =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFilesX86, KF_FLAG_DEFAULT, None) }.ok()?;
+    Some(PathBuf::from(webview2_com::take_pwstr(root)))
+}
+
+fn try_override(root: &Path) -> bool {
+    let Some((expected, folder)) = shared_runtime(root, None) else {
         return false;
     };
     // Before owner creation, threads and Tauri. Both Wry version detection
@@ -183,6 +242,29 @@ mod tests {
     }
 
     #[test]
+    fn runtime_policy_is_scoped_to_this_app_and_failures_do_not_override() {
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS};
+        let exe = "ivoraige-desktop.exe";
+        let clear = |key, app| {
+            no_runtime_policy(exe, |k, id| {
+                if (k, id) == (key, app) {
+                    ERROR_SUCCESS
+                } else {
+                    ERROR_FILE_NOT_FOUND
+                }
+            })
+        };
+        assert!(no_runtime_policy(exe, |_, _| ERROR_FILE_NOT_FOUND));
+        assert!(clear("BrowserExecutableFolder", "other.exe"));
+        assert!(clear("UserDataFolder", exe));
+        assert!(!clear("BrowserExecutableFolder", exe));
+        assert!(!clear("ChannelSearchKind", "*"));
+        assert!(!clear("ReleaseChannels", "org.ivoraige.desktop"));
+        assert!(!clear("ReleaseChannelPreference", exe));
+        assert!(!no_runtime_policy(exe, |_, _| ERROR_ACCESS_DENIED));
+    }
+
+    #[test]
     fn four_decimal_components_only() {
         assert_eq!(version("159.0.4402.78"), Some([159, 0, 4402, 78]));
         for bad in [
@@ -200,32 +282,68 @@ mod tests {
         }
     }
 
+    fn fill(dir: &Path) {
+        fs::create_dir_all(dir.join(r"EBWebView\x64")).unwrap();
+        for file in [
+            "msedgewebview2.exe",
+            "msedge.dll",
+            r"EBWebView\x64\EmbeddedBrowserWebView.dll",
+        ] {
+            fs::write(dir.join(file), b"test").unwrap();
+        }
+    }
+
+    #[test]
+    fn machine_probe_requires_a_shared_copy_but_never_overrides_a_working_loader() {
+        let root =
+            env::temp_dir().join(format!("ivoraige WebView2 machine-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let loaded = "159.0.4402.78";
+        let check = |probe| {
+            resolve(
+                probe,
+                Ok(loaded.into()),
+                || Some(root.clone()),
+                || panic!("no override"),
+            )
+        };
+        fill(
+            &root
+                .join(r"Profile\Microsoft\EdgeWebView\Application")
+                .join(loaded),
+        );
+        assert!(check(Probe::User));
+        assert!(!check(Probe::Machine));
+        let app = root.join(r"Microsoft\EdgeWebView\Application");
+        fill(&app.join("160.0.1.1"));
+        assert!(!check(Probe::Machine));
+        fill(&app.join(loaded));
+        assert!(check(Probe::Machine));
+        assert!(!resolve(
+            Probe::Machine,
+            Ok(String::new()),
+            || panic!("policy blocks fallback"),
+            || false
+        ));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn selects_newest_system_runtime_and_rejects_broken_latest() {
         let root = env::temp_dir().join(format!("ivoraige WebView2 测试-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let app = root.join(r"Microsoft\EdgeWebView\Application");
-        let fill = |dir: &Path| {
-            fs::create_dir_all(dir.join(r"EBWebView\x64")).unwrap();
-            for file in [
-                "msedgewebview2.exe",
-                "msedge.dll",
-                r"EBWebView\x64\EmbeddedBrowserWebView.dll",
-            ] {
-                fs::write(dir.join(file), b"test").unwrap();
-            }
-        };
         fill(&root.join(r"Microsoft\Edge\Application\999.0.1.2"));
-        assert_eq!(latest(&root), None);
+        assert_eq!(shared_runtime(&root, None), None);
         for name in ["99.0.1.2", "100.0.1.10", "100.0.1.9", "200.0.1.1 beta"] {
             fill(&app.join(name));
         }
         assert_eq!(
-            latest(&root),
+            shared_runtime(&root, None),
             Some(([100, 0, 1, 10], app.join("100.0.1.10")))
         );
         fs::create_dir(app.join("101.0.1.0")).unwrap();
-        assert_eq!(latest(&root), None);
+        assert_eq!(shared_runtime(&root, None), None);
         fs::remove_dir_all(&root).unwrap();
     }
 }

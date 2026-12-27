@@ -350,14 +350,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn run() -> Result<(), Box<dyn Error>> {
     #[cfg(windows)]
     {
-        let action = std::env::args_os().nth(1);
-        if action.as_deref() == Some(OsStr::new("--check-webview2-machine")) {
-            // A runtime in the installing administrator's profile is not shared.
-            std::process::exit(i32::from(!webview_runtime::system_available()));
-        }
-        let check = action.as_deref() == Some(OsStr::new("--check-webview2"));
-        let available = webview_runtime::available(check);
-        if check {
+        use webview_runtime::Probe;
+        let probe = match std::env::args_os().nth(1).as_deref() {
+            Some(arg) if arg == OsStr::new("--check-webview2-machine") => Probe::Machine,
+            Some(arg) if arg == OsStr::new("--check-webview2") => Probe::User,
+            _ => Probe::Launch,
+        };
+        let available = webview_runtime::available(probe);
+        if probe != Probe::Launch {
             std::process::exit(i32::from(!available));
         }
         if !available {

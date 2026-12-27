@@ -15,9 +15,10 @@ use windows_sys::Win32::{
     Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER,
         Authorization::{ConvertStringSidToSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT},
-        DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation, INHERIT_ONLY_ACE,
-        IsValidAcl, IsValidSid, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY,
-        TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+        CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation,
+        INHERIT_ONLY_ACE, IsValidAcl, IsValidSid, IsWellKnownSid, OBJECT_INHERIT_ACE,
+        OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        WinBuiltinAdministratorsSid, WinCreatorOwnerSid, WinLocalSystemSid,
     },
     Storage::FileSystem::{
         DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -170,9 +171,13 @@ impl Principals {
                 }
                 let header = &*raw.cast::<ACE_HEADER>();
                 let kind = u32::from(header.AceType);
-                if kind == ACCESS_DENIED_ACE_TYPE
-                    || u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
-                {
+                let flags = u32::from(header.AceFlags);
+                let inherit_only = flags & INHERIT_ONLY_ACE != 0;
+                // An ACE limited to children does not grant rights on an
+                // ancestor, but will apply to the new program or its files.
+                let affects_children =
+                    leaf && flags & (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE) != 0;
+                if kind == ACCESS_DENIED_ACE_TYPE || (inherit_only && !affects_children) {
                     continue;
                 }
                 if kind != ACCESS_ALLOWED_ACE_TYPE
@@ -181,8 +186,12 @@ impl Principals {
                     return Err(Failure::Location);
                 }
                 let entry = raw.cast::<ACCESS_ALLOWED_ACE>();
+                let sid = addr_of_mut!((*entry).SidStart).cast();
+                // CREATOR OWNER becomes the creator of each new object.
+                // Only trusted accounts can create files in this directory.
                 if (*entry).Mask & writes != 0
-                    && !self.trusted(addr_of_mut!((*entry).SidStart).cast())
+                    && !self.trusted(sid)
+                    && !(inherit_only && IsWellKnownSid(sid, WinCreatorOwnerSid) != 0)
                 {
                     return Err(Failure::Location);
                 }

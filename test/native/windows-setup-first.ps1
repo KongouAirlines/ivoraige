@@ -6,10 +6,12 @@ param(
     [Parameter(Mandatory)][string]$Setup,
     [Parameter(Mandatory)][string]$Results,
     [ValidateSet('en', 'zh')][string]$Language = 'en',
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [switch]$TestSignIn
 )
 
 $ErrorActionPreference = 'Stop'
+if ($TestSignIn -and !$NoLaunch) { throw 'Test sign-in separately after clearing Open' }
 if ([Environment]::UserName -ne 'WDAGUtilityAccount' -or
     ([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
         $_.NetworkInterfaceType -ne 'Loopback' -and $_.OperationalStatus -eq 'Up'
@@ -300,6 +302,7 @@ try {
     Press 'Next'
     $list = Wait-List $labels.start
     Assert-Option $labels.start 1
+    if ($TestSignIn) { Assert-Option $labels.login 0 -toggle }
     if ([WizardControls]::State($list, $labels.icon, $false) -eq 0) { Assert-Option $labels.icon 0 -toggle }
     Press 'Next'
     $restored = Read-Summary $true
@@ -344,6 +347,26 @@ try {
         Record-Stage 'no-launch'
         if (Wait-For 5 { Get-InstalledProcesses }) { throw 'Unexpected launch after clearing Open' }
         $report.quietAfterFinish = $true
+        if ($TestSignIn) {
+            Record-Stage 'login-link'
+            $links = @(Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('Startup')) -Filter 'ivoraige-*.lnk')
+            if ($links.Count -ne 1) { throw 'Expected exactly one sign-in shortcut' }
+            $item = $shell.CreateShortcut($links[0].FullName)
+            if ($item.TargetPath -ne "$install\ivoraige.exe" -or
+                $item.Arguments -ne ('--login --data-dir "' + $env:LOCALAPPDATA + '\ivoraige"')) {
+                throw 'Unexpected sign-in shortcut'
+            }
+            Start-Process -FilePath $links[0].FullName
+            $icon = Wait-For 10 {
+                $tray = @(Get-InstalledProcesses | Where-Object Name -eq 'ivoraige-tray')
+                if ($tray.Count -eq 1 -and [SetupJourney]::TrayOpen($tray[0].Id, $false, $false) -eq 'available') {
+                    return $tray[0]
+                }
+            }
+            if (!$icon -or (Wait-For 4 { Get-InstalledProcesses | Where-Object Name -ne 'ivoraige-tray' }) -or
+                $icon.HasExited) { throw 'Expected only a registered tray after sign-in' }
+            $report.signInIconOnly = $true
+        }
         $report.success = $true
         Record-Stage 'done'
         return

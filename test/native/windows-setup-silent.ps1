@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Disposable 64-bit Windows Sandbox only. Run once with a full offline setup.
 # No WebView2 installation, alternate data directory or real desktop launch.
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Results)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Results,
+      [switch]$MachineDesktop)
 
 $ErrorActionPreference = 'Stop'
 if ([Environment]::UserName -ne 'WDAGUtilityAccount' -or ![Environment]::Is64BitProcess -or
@@ -14,7 +15,8 @@ if (Test-Path -LiteralPath $reportPath) { throw 'Fresh report required' }
 [void][IO.Directory]::CreateDirectory($Results)
 $report = [ordered]@{ success = $false; stage = 'preflight'; runs = [ordered]@{}; scopes = [ordered]@{} }
 $data = Join-Path $env:LOCALAPPDATA 'ivoraige'
-$occupied = Join-Path $env:LOCALAPPDATA 'Programs\ivoraige occupied'
+$tag = [guid]::NewGuid().ToString('N')
+$occupied = Join-Path $env:LOCALAPPDATA "Programs\ivoraige occupied $tag"
 $startup = [Environment]::GetFolderPath('Startup')
 $shell = New-Object -ComObject WScript.Shell
 $silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
@@ -70,6 +72,11 @@ function Assert-Quiet([bool]$settled) {
         if ($app.ProcessName -eq 'node' -and $app.Path -notlike '*\ivoraige\versions\*\runtime\node.exe') { continue }
         if ($app.ProcessName -eq 'ivoraige-tray' -and !$settled -and
             ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero)) { continue }
+        if ($MachineDesktop -and $app.ProcessName -eq 'ivoraige-desktop' -and !$settled -and
+            ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero)) {
+            $probe = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $app.Id)
+            if ((!$probe -and $app.HasExited) -or $probe.CommandLine -match ' --check-webview2-machine$') { continue }
+        }
         $report.unexpected = @{ name = $app.ProcessName; settled = $settled }
         throw 'Unexpected application process during silent setup'
     }
@@ -132,11 +139,12 @@ function Test-Installation($scope, $choices) {
         Require-Condition ((Get-Item -LiteralPath $file).Length -gt 0) 'Missing installation file'
     }
     $entries = $receipt.active.entries
-    Require-Condition ($entries.tray -eq $user -and $entries.web -eq (-not $user) -and $entries.desktop -eq $false -and
+    $desktop = $MachineDesktop -and !$user
+    Require-Condition ($entries.tray -eq $user -and $entries.web -eq (-not $user) -and $entries.desktop -eq $desktop -and
         (Test-Path -LiteralPath "$version\app\dist\tray\ivoraige-tray.exe") -eq $user -and
         (Test-Path -LiteralPath "$version\app\dist\tray\ivoraige-settings.exe") -eq $user -and
         (Test-Path -LiteralPath "$version\app\dist\web\index.html") -eq (-not $user) -and
-        !(Test-Path -LiteralPath "$version\app\dist\native\ivoraige-desktop.exe")) 'Incorrect component selection'
+        (Test-Path -LiteralPath "$version\app\dist\native\ivoraige-desktop.exe") -eq $desktop) 'Incorrect component selection'
     Record-Stage "$scope-integration"
     foreach ($path in $info.shortcuts) { Assert-Link $path $entry '' }
     $after = Read-PathValue $info
@@ -199,7 +207,35 @@ try {
     Assert-Unregistered (Get-ScopeInfo 'user')
     Require-Condition (@(Get-ChildItem -LiteralPath $occupied -Force).Count -eq 1 -and
         [IO.File]::ReadAllText("$occupied\keep.txt") -ceq 'existing') 'Nonempty directory changed'
-    Test-Installation 'machine' '/ALLUSERS /COMPONENTS=base,web'
+    # A safe-looking directory can grant Modify on only its children.
+    # Create a new empty fixture inside the guest. Never change an existing ACL.
+    $unsafeRoot = Join-Path $env:ProgramFiles "ivoraige inherited permissions $tag"
+    if (Test-Path -LiteralPath $unsafeRoot) { throw 'Fresh permissions fixture required' }
+    $access = [Security.AccessControl.DirectorySecurity]::new()
+    foreach ($sid in 'S-1-5-32-544','S-1-5-18') {
+        $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($sid),
+            [Security.AccessControl.FileSystemRights]::FullControl,
+            [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+            [Security.AccessControl.PropagationFlags]::None,
+            [Security.AccessControl.AccessControlType]::Allow))
+    }
+    $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),
+        [Security.AccessControl.FileSystemRights]::Modify,
+        [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+        [Security.AccessControl.PropagationFlags]::InheritOnly,
+        [Security.AccessControl.AccessControlType]::Allow))
+    [void][IO.Directory]::CreateDirectory($unsafeRoot, $access)
+    Require-Condition (@(Get-ChildItem -LiteralPath $unsafeRoot -Force).Count -eq 0) 'Empty fixture required'
+    $acl = (Get-Acl -LiteralPath $unsafeRoot).Sddl
+    Invoke-Silent 'inherited-write' $Setup ('/LANG=en /ALLUSERS /COMPONENTS=base /DIR="' + $unsafeRoot + '"') $true
+    Assert-Unregistered (Get-ScopeInfo 'machine')
+    Require-Condition (@(Get-ChildItem -LiteralPath $unsafeRoot -Force).Count -eq 0 -and
+        (Get-Acl -LiteralPath $unsafeRoot).Sddl -ceq $acl) 'Untrusted destination changed'
+    $argsMachine = '/ALLUSERS /COMPONENTS=base,web'
+    if ($MachineDesktop) { $argsMachine += ',desktop' }
+    Test-Installation 'machine' $argsMachine
     Test-Installation 'user' '/CURRENTUSER /COMPONENTS=base,tray'
     Assert-Quiet $true
     $report.success = $true
