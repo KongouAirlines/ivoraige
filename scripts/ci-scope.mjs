@@ -37,7 +37,7 @@ const probes = {
   ],
   mac: [
     /^desktop\/(?!src\/(?:instance|webview_runtime)\.rs$)/,
-    /^(?:scripts\/(?:desktop-stop|shell-domain)|src\/host-(?:shell|transport))\.mjs$/,
+    /^(?:scripts\/(?:desktop-stop|shell-domain)|src\/host-(?:client|shell|transport))\.mjs$/,
   ],
   installer: [
     /^(?:installer\/|native\/windows\/|scripts\/(?:build-(?:managed-update|setup|windows-installer)|windows-|setup-(?:archives|controller|journey)|verify-setup))/,

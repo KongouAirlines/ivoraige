@@ -58,6 +58,7 @@ test('platforms and probes follow the affected runtime, including both sides of 
     [['src/windows-installation.mjs'], scoped([win], { tray: true, installer: true })],
     [['desktop/src/main.rs'], scoped([win, mac], { desktop: true, mac: true })],
     [['desktop/src/mac_quit.rs'], scoped([mac], { mac: true })],
+    [['src/host-client.mjs'], scoped(all.platforms, { desktop: true, tray: true, mac: true })],
     [['src/host-transport.mjs'], scoped(all.platforms, { desktop: true, tray: true, mac: true })],
     [['src/store-lock.mjs', 'test/portable-plugins.test.mjs'], scoped(all.platforms)],
     [['scripts/build-release.mjs'], scoped(all.platforms, { python: true, smoke: true })],
