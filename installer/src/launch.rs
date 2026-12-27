@@ -118,21 +118,50 @@ pub fn run(entry: Entry) -> i32 {
         let root = root(&exe, entry)?;
         #[cfg(windows)]
         if entry == Entry::Gui
-            && let Some(enabled) = super::tray::login_request(args)?
+            && let Some(mode) = super::tray::login_request(args)?
         {
-            let result = Installation::read(root)
-                .and_then(|install| super::tray::login_link(&install, enabled));
-            // A damaged receipt or removed tray cannot block uninstall.
-            return if enabled { result } else { Ok(0) };
+            // A missing receipt is not a reason to run a guessed helper.
+            // Report a real sharing failure from an identified shortcut.
+            return match Installation::read(root) {
+                Ok(install) => super::tray::login_link(&install, mode),
+                Err(_) if mode == "remove-login" => Ok(0),
+                Err(reason) => Err(reason),
+            };
         }
-        let install = Installation::read(root)?;
+        // A receipt watcher can wake during preparation. Its metadata-only
+        // probe must never turn maintenance contention into "tray removed".
         #[cfg(windows)]
         if entry == Entry::Gui && args == ["--tray-state"] {
+            let install = Installation::read(root)?;
             serde_json::to_writer(std::io::stdout(), &install.state)
                 .map_err(|_| "Cannot write installed tray state")?;
             println!();
             return Ok(0);
         }
+        // Hold a shared handle only while resolving and dispatching. A process
+        // already in use is accounted for separately by the maintenance worker.
+        #[cfg(windows)]
+        let dispatch = {
+            use std::os::windows::fs::OpenOptionsExt;
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(root.join("maintenance/use.lock"))
+            {
+                Ok(file) => Some(file),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Err("Installation is currently being serviced"),
+            }
+        };
+        #[cfg(windows)]
+        if root
+            .join("maintenance/change.json")
+            .try_exists()
+            .unwrap_or(true)
+        {
+            return Err("Finish maintenance by reopening setup");
+        }
+        let install = Installation::read(root)?;
         let data = data_dir(
             env::var_os("IVORAIGE_DATA_DIR"),
             env::var_os("LOCALAPPDATA"),
@@ -144,11 +173,17 @@ pub fn run(entry: Entry) -> i32 {
                 return Ok(code);
             }
         }
-        // status() inherits cwd and all three streams and waits for the real exit.
-        let status = node
+        // Inherit all streams and the working directory, release the dispatch
+        // gate as soon as the installed runtime holds its own executable open.
+        let mut child = node
             .args(args)
-            .status()
+            .spawn()
             .map_err(|_| "Cannot start the installed Node runtime")?;
+        #[cfg(windows)]
+        drop(dispatch);
+        let status = child
+            .wait()
+            .map_err(|_| "Cannot wait for the installed Node runtime")?;
         Ok(status.code().unwrap_or(1))
     }
 

@@ -37,7 +37,7 @@ fixture 覆盖二次启动、断线、任务暂停/取消/强制退出、后代�
 
 **首先重走报告故障的路径。** 空缓存、无开发工具、断网的新 Windows Sandbox 中，从资源管理器双击最终离线 EXE。沿用桌面和托盘初选，确认安装目录与入口，点击完成。检查向导关闭、普通权限窗口可见、页面可操作、托盘显示的是打开而非安装。关闭后从托盘再次打开，再从新下载目录双击同一 EXE，必须进入维护。移除桌面、按需加回，从开始菜单打开，再从 Windows 设置卸载、重装并重开此前保存的记录。记录失败发生在哪一步；复测使用相同文件摘要。
 
-[首装探针](../../../../test/native/windows-setup-first.ps1)直接启动单文件 EXE，操作可见向导，核对快捷方式、进程权限、已配对的工作台和系统托盘实际菜单。另用[在线组合](../../../../test/native/windows-setup-online.ps1)和[静默首装与卸载](../../../../test/native/windows-setup-silent.ps1)记录请求、登记和删除范围。参见[首装记录](../evidence/windows-setup-wizard.md)。从资源管理器启动带网络来源标记的最终文件及跨账户重启仍须单独验证。
+[首装探针](../../../../test/native/windows-setup-first.ps1)直接启动单文件 EXE，操作可见向导，核对快捷方式、进程权限、已配对的工作台和系统托盘实际菜单。另用[在线组合](../../../../test/native/windows-setup-online.ps1)和[静默首装与卸载](../../../../test/native/windows-setup-silent.ps1)记录请求、登记和删除范围。[可见维护](../../../../test/native/windows-setup-maintenance-ui.ps1)复测运行中修改、修复和草稿拒绝，[全机维护](../../../../test/native/windows-setup-maintenance.ps1)覆盖跨会话占用与保留陌生文件。参见[首装记录](../evidence/windows-setup-wizard.md)和[维护记录](../evidence/windows-maintenance.md)。从资源管理器启动带网络来源标记的最终文件及跨账户重启仍须单独验证。
 
 独立检查运行协调时，在断网 Sandbox 内用[安装入口探针](../../../../test/native/windows-installed-lifecycle.ps1)操作真实托盘菜单，确认工作台已配对且可以进入新建项目，重复打开复用同一窗口，托盘失联后从任务栏找回。探针只改写单独复制的测试目录。其[结果](../evidence/windows-launch-lifecycle.md)不能替代上面的安装向导和卸载验证。
 

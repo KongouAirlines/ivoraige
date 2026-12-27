@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, createConnection } from 'node:net'
-import { chmod, lstat, readFile, rename, rm } from 'node:fs/promises'
+import { chmod, lstat, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { hostErrorDetails } from './host-error-details.mjs'
@@ -27,6 +27,8 @@ const CONNECT_TIMEOUT_MS = 5000
 const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/)
 const shape = fields => z.object(fields).strict()
 const empty = shape({})
+const binding = z.string().regex(/^[a-f0-9]{64}$/)
+const installId = z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)
 const count = z.number().int().min(0).max(0x7fffffff).nullable()
 const summaryShape = shape({
   dataDomainRef: id, registrationId: id, generation: id, requestId: id,
@@ -44,7 +46,7 @@ const actions = {
   summary: shape({ dataDomainRef: id, registrationId: id }),
   state: empty,
   drain: shape({ budgetMs: z.number().int().min(1).max(120_000) }),
-  exit: shape({ budgetMs: z.number().int().min(1).max(120_000) }),
+  exit: shape({ budgetMs: z.number().int().min(1).max(120_000), maintenance: binding.optional() }),
   operation: shape({ operationId: id }),
   ownerBootstrap: empty,
   transportInfo: empty,
@@ -62,7 +64,8 @@ const exitAcceptance = shape({ accepted: z.literal(true), generation: id, operat
 const finalization = shape({ type: z.literal('host.finalized'), dataDomainRef: id, generation: id,
   operationId: id, requestId: id, storeOwnership: z.literal('released') })
 const attachShape = shape({ interfaceVersion: z.string(), minor: z.number().int(), requestId: id,
-  action: z.literal('attach'), params: shape({ dataDomainRef: id, requiredLifetime: z.enum(['resident', 'ephemeral']) }),
+  action: z.literal('attach'), params: shape({ dataDomainRef: id, requiredLifetime: z.enum(['resident', 'ephemeral']),
+    maintenance: shape({ binding, closed: z.boolean() }).optional() }),
   capability: z.string().min(1).optional() })
 const fail = (code, reason, message = reason) => new KernelError(code, message, { reason })
 const validVersion = frame => {
@@ -78,7 +81,8 @@ const capabilityPath = (directory, domain, generation) =>
 function checkRecord(value, dataDomainRef) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
     !['dataDomainRef', 'generation', 'lifetime', 'address', 'kind'].every(k => Object.hasOwn(value, k)) ||
-    Object.keys(value).some(k => !['dataDomainRef', 'generation', 'lifetime', 'address', 'kind'].includes(k)) ||
+    Object.keys(value).some(k => !['dataDomainRef', 'generation', 'lifetime', 'address', 'kind', 'installId'].includes(k)) ||
+    (value.installId !== undefined && !installId.safeParse(value.installId).success) ||
     value.dataDomainRef !== dataDomainRef || !id.safeParse(value.generation).success ||
     !['resident', 'ephemeral'].includes(value.lifetime) ||
     (value.lifetime === 'ephemeral'
@@ -101,6 +105,28 @@ async function readRecord(directory, dataDomainRef) {
     if (error instanceof KernelError) throw error
     throw fail('CONFLICT', 'owner-unreachable', 'Host discovery record cannot be verified')
   }
+}
+
+export function installationBinding({ root, installId, revision }) {
+  return createHash('sha256').update(JSON.stringify([resolve(root), installId, revision])).digest('hex')
+}
+
+// Consult only published markers. Do not touch another installation's store,
+// attach to its owner or read its capability just to learn who started it.
+export async function installedOwners({ directory, domains }, selected) {
+  if (!directory) return []
+  const names = new Set((await readdir(directory)).filter(name => /^host-[a-f0-9]{24}\.json$/.test(name)))
+  const owners = []
+  for (const domain of domains) {
+    if (!names.delete(basename(recordPath(directory, domain.domainId)))) continue
+    const record = await readRecord(directory, domain.domainId)
+    if (record.installId !== selected) continue
+    if (record.lifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
+    owners.push({ store: domain.canonicalStore, domain: domain.domainId, registration: domain.registrationId,
+      generation: record.generation })
+  }
+  if (names.size) throw fail('CONFLICT', 'domain-registration-mismatch')
+  return owners.sort((a, b) => a.domain.localeCompare(b.domain))
 }
 
 // An activation must stop for any publication, including a stale, malformed
@@ -317,8 +343,9 @@ export function validateHostRequest(value) {
   validVersion(base.data)
   const params = actions[base.data.action].safeParse(base.data.params)
   if (!params.success) throw fail('INVALID_ARGUMENT', 'invalid-request')
-  if (base.data.action === 'shellMcp' ? !base.data.expectedProcess :
-      base.data.expectedProcess && base.data.action !== 'exit') throw fail('INVALID_ARGUMENT', 'invalid-request')
+  const boundProcess = base.data.action === 'shellMcp' || params.data.maintenance !== undefined
+  if (boundProcess ? !base.data.expectedProcess : base.data.expectedProcess && base.data.action !== 'exit')
+    throw fail('INVALID_ARGUMENT', 'invalid-request')
   if (base.data.acceptTransfer && !['business', 'mcp.describe', 'mcp.call', 'mcp.read'].includes(base.data.action))
     throw fail('INVALID_ARGUMENT', 'invalid-request')
   const method = params.data.method ?? params.data.name
@@ -341,7 +368,7 @@ export function validateHostAttach(value) {
 // Ephemeral owners publish only a protected marker, never a connectable IPC.
 export function createHostTransport({ directory, dataDomainRef, registrationId, generation, lifetime,
   getState, handleControl, handleBusiness, session, getSession = () => session,
-  getInfo = () => ({}), getSummary, waitForAttempt } = {}) {
+  getInfo = () => ({}), getSummary, waitForAttempt, installation, assertIdle } = {}) {
   if (!id.safeParse(dataDomainRef).success || (registrationId !== undefined && !id.safeParse(registrationId).success) || !id.safeParse(generation).success ||
     !['resident', 'ephemeral'].includes(lifetime) || typeof getState !== 'function' ||
     (lifetime === 'resident' && typeof handleControl !== 'function'))
@@ -366,11 +393,22 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
     return () => { if (!released) { released = true; activeBusiness-- } }
   }
 
+  const publication = installation ? { installId: installation.installId } : {}
+  const checkMaintenance = (identity, closed) => {
+    if (!installation || installationBinding(installation) !== identity || lifetime !== 'resident' ||
+        activeBusiness || !assertIdle) throw fail('CONFLICT', 'maintenance-owner-busy')
+    assertIdle(closed)
+  }
+
   async function handle(socket) {
     try {
       const hello = await frameSocket(socket, undefined, { timeoutMs: 5000 })
-      if (hello?.action !== 'attach') { await dispatchHostAction(socket, hello, { dataDomainRef, generation, capability,
-        getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess, registrationId, getSummary }); return }
+      if (hello?.action !== 'attach') {
+        await dispatchHostAction(socket, hello, { dataDomainRef, generation, capability,
+          getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness,
+          ownerProcess, registrationId, getSummary, checkMaintenance })
+        return
+      }
       const parsed = validateHostAttach(hello)
       if (parsed.params.dataDomainRef !== dataDomainRef) throw fail('CONFLICT', 'stale-generation')
       if (parsed.params.requiredLifetime !== 'resident') throw fail('CONFLICT', 'temporary-owner')
@@ -379,7 +417,10 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
       const state = await getState()
       if (state.dataDomainRef !== dataDomainRef || state.generation !== generation ||
         state.storeOwnership !== 'held') throw fail('CONFLICT', 'owner-unreachable')
+      const { maintenance } = parsed.params
+      if (maintenance) checkMaintenance(maintenance.binding, maintenance.closed)
       await sendFrame(socket, { ok: true, result: { reused: true, dataDomainRef, generation,
+        ...(maintenance && { idle: true }),
         supportedMinors: [HOST_INTERFACE_MINOR], supportedTransfers: ['base64-json'], state, ownerProcess, exitObservation: 1,
         ...(registrationId === undefined ? {} : { registrationId }) } })
     } catch (error) {
@@ -406,7 +447,7 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
     await assertPrivateDirectory(directory)
     if ((await getState()).storeOwnership !== 'held') throw fail('CONFLICT', 'owner-unreachable')
     if (lifetime === 'ephemeral') {
-      record = { dataDomainRef, generation, lifetime, address: null, kind: 'in-process' }
+      record = { ...publication, dataDomainRef, generation, lifetime, address: null, kind: 'in-process' }
       await writeRecord(directory, record)
       return record
     }
@@ -417,7 +458,7 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
     if (process.platform !== 'win32' && Buffer.byteLength(address) > 100)
       throw fail('PRECONDITION_FAILED', 'owner-unavailable', 'Host control path is too long')
     capability = process.platform === 'win32' ? randomBytes(32).toString('base64url') : undefined
-    record = { dataDomainRef, generation, lifetime, address,
+    record = { ...publication, dataDomainRef, generation, lifetime, address,
       kind: process.platform === 'win32' ? 'pipe-capability' : 'unix-socket' }
     if (capability) await createPrivateFile(capabilityPath(directory, dataDomainRef, generation), `${capability}\n`)
     server = (process.platform === 'win32' ? createWindowsPipeServer : createServer)(socket => {
@@ -502,7 +543,8 @@ export function createHostTransport({ directory, dataDomainRef, registrationId, 
 }
 
 export async function dispatchHostAction(socket, frame, { dataDomainRef, generation, capability,
-  getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess, registrationId, getSummary } = {}) {
+  getState, handleControl, handleBusiness, getSession, getInfo, onAcceptedExit, acquireBusiness, ownerProcess, registrationId, getSummary,
+  checkMaintenance } = {}) {
   let businessController, cancelBusiness, releaseBusiness, businessRequest
   guardSocket(socket)
   try {
@@ -567,7 +609,11 @@ export async function dispatchHostAction(socket, frame, { dataDomainRef, generat
       result = parsed.action === 'business'
         ? await handleBusiness(parsed.params.method, parsed.params.input, { signal: businessController.signal })
         : await handleBusiness(parsed.action, parsed.params, { signal: businessController.signal })
-    } else result = await handleControl(parsed.action, parsed.params, parsed)
+    } else {
+      // No yield between the final activity check and HostControl closing admission.
+      if (parsed.action === 'exit' && parsed.params.maintenance) checkMaintenance(parsed.params.maintenance, true)
+      result = await handleControl(parsed.action, parsed.params, parsed)
+    }
     if (!socket.destroyed) {
       if (parsed.action === 'exit' && result?.accepted === true &&
           id.safeParse(result.operationId).success && typeof onAcceptedExit === 'function')
@@ -691,7 +737,7 @@ async function confirmEndpoint(directory, record) {
     throw fail('CONFLICT', 'owner-unreachable')
   })
   if (current.generation !== record.generation || current.address !== record.address ||
-      current.lifetime !== record.lifetime) throw fail('CONFLICT', 'owner-unreachable')
+      current.lifetime !== record.lifetime || current.installId !== record.installId) throw fail('CONFLICT', 'owner-unreachable')
 }
 
 // A new Windows login has no previous tray process handle. Only consider a
@@ -732,7 +778,7 @@ export async function requestHostSummary({ directory, dataDomainRef, registratio
   }
 }
 
-export async function connectHostTransport({ directory, dataDomainRef, expectedRegistrationId, signal, requiredLifetime = 'resident' } = {}) {
+export async function connectHostTransport({ directory, dataDomainRef, expectedRegistrationId, signal, maintenance, requiredLifetime = 'resident' } = {}) {
   if (!id.safeParse(dataDomainRef).success || (expectedRegistrationId !== undefined && !id.safeParse(expectedRegistrationId).success) || requiredLifetime !== 'resident')
     throw fail('INVALID_ARGUMENT', 'invalid-request')
   directory = resolve(directory)
@@ -740,11 +786,12 @@ export async function connectHostTransport({ directory, dataDomainRef, expectedR
   let serverPid
   const attached = await exchangeHostFrame(record.address, { interfaceVersion: HOST_INTERFACE_VERSION,
     minor: HOST_INTERFACE_MINOR, requestId: randomUUID(), action: 'attach',
-    params: { dataDomainRef, requiredLifetime }, ...(capability ? { capability } : {}) }, { timeoutMs: 5000, signal,
+    params: { dataDomainRef, requiredLifetime, maintenance }, ...(capability ? { capability } : {}) }, { timeoutMs: 5000, signal,
     peer: pid => { serverPid = pid } })
   if (process.platform === 'win32' && attached?.ownerProcess && attached.ownerProcess.pid !== serverPid)
     throw fail('CONFLICT', 'owner-unreachable')
-  if (!attached || (expectedRegistrationId !== undefined && attached.registrationId !== expectedRegistrationId) ||
+  if (!attached || (maintenance && attached.idle !== true) ||
+      (expectedRegistrationId !== undefined && attached.registrationId !== expectedRegistrationId) ||
     attached.generation !== record.generation || attached.dataDomainRef !== dataDomainRef ||
     attached.state?.generation !== record.generation || attached.state?.dataDomainRef !== dataDomainRef ||
     attached.state?.storeOwnership !== 'held') throw fail('CONFLICT', 'owner-unreachable')
@@ -761,7 +808,7 @@ export async function connectHostTransport({ directory, dataDomainRef, expectedR
     return exchangeExitFrame(record.address, {
       interfaceVersion: HOST_INTERFACE_VERSION, minor: HOST_INTERFACE_MINOR, requestId,
       action: 'exit', expectedGeneration: generation, expectedProcess: attached.ownerProcess.nonce,
-      params: { budgetMs }, ...(capability ? { capability } : {}),
+      params: { budgetMs, maintenance: maintenance?.binding }, ...(capability ? { capability } : {}),
     }, { dataDomainRef, serverPid, timeoutMs, signal })
   }
   return { attached, generation: record.generation, requestExit, async request(action, params = {}, options = {}) {

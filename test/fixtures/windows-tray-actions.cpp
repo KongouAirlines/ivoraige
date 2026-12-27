@@ -11,12 +11,30 @@ int wmain(int argc, wchar_t** argv) {
     std::cout << winrt::to_string(ivoraige::observer::environment(L"IVORAIGE_TEST_CURRENT")) << std::endl;
     return 0;
   }
+  // A copy of this console fixture stands in for the wizard. Its exit
+  // status confirms the exact argument count and installation scope.
+  if (argc == 2 && std::filesystem::path(argv[0]).filename() == L"ivoraige-setup.exe") {
+    if (std::wstring_view(argv[1]) == L"/CURRENTUSER") return 31;
+    if (std::wstring_view(argv[1]) == L"/ALLUSERS") return 32;
+  }
   if (argc != 6) return 2;
   Tray tray;
   tray.node = argv[1];
   tray.bridge = argv[2];
   tray.dataDir = argv[3];
   const std::wstring action = argv[4], expected = argv[5];
+  if (action == L"maintenance") {
+    tray.launcher = argv[1];
+    std::string line;
+    std::getline(std::cin, line);
+    if (!applyReceipt(tray, std::wstring(line.begin(), line.end()))) return expected == L"invalid" ? 0 : 3;
+    Handle process(launchMaintenance(tray));
+    if (!process.value) return expected == L"missing" ? 0 : 4;
+    DWORD code = 0;
+    if (WaitForSingleObject(process.value, 5000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(process.value, &code)) return 5;
+    return (expected == L"user" && code == 31) || (expected == L"machine" && code == 32) ? 0 : 6;
+  }
   if (action == L"login-link") {
     // All paths supplied by the test stay in its own temporary directory.
     tray.installId = L"installed";

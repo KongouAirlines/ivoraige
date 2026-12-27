@@ -15,7 +15,8 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::{
-            ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, GENERIC_ALL, GetLastError, WAIT_OBJECT_0,
+            ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, GENERIC_ALL, GetLastError, HANDLE,
+            HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
         },
         Security::{
             ACL, ACL_REVISION, AddAccessAllowedAce, CreateRestrictedToken, DISABLE_MAX_PRIVILEGE,
@@ -30,8 +31,8 @@ use windows_sys::{
             Threading::{
                 CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, CreateProcessW,
                 GetExitCodeProcess, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
-                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW,
-                WaitForSingleObject,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTF_USESTDHANDLES,
+                STARTUPINFOW, WaitForSingleObject,
             },
         },
         UI::WindowsAndMessaging::{
@@ -232,8 +233,9 @@ fn environment() -> Vec<u16> {
     block
 }
 
-// Only internal, fixed arguments are accepted. There is no shell command.
-pub fn run_normal(exe: &Path, argument: Option<&'static str>) -> Result<u32> {
+// No shell. The caller builds arguments from fixed flags, validated UUIDs
+// and quoted absolute Windows paths without a trailing separator.
+fn spawn_normal(exe: &Path, argument: Option<&str>, stdio: Option<[HANDLE; 3]>) -> Result<Handle> {
     let token = restricted(argument.is_none())?;
     let directory = wide(exe.parent().ok_or(Failure::Location)?.as_os_str());
     let mut line = format!("\"{}\"", exe.display());
@@ -245,10 +247,16 @@ pub fn run_normal(exe: &Path, argument: Option<&'static str>) -> Result<u32> {
     let program = wide(exe.as_os_str());
     let vars = environment();
     let flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
-    let startup = STARTUPINFOW {
+    let mut startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
     };
+    if let Some([input, output, error]) = stdio {
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = input;
+        startup.hStdOutput = output;
+        startup.hStdError = error;
+    }
     let mut info = PROCESS_INFORMATION::default();
     unsafe {
         let ok = match token {
@@ -258,7 +266,7 @@ pub fn run_normal(exe: &Path, argument: Option<&'static str>) -> Result<u32> {
                 command.as_mut_ptr(),
                 null(),
                 null(),
-                0,
+                i32::from(stdio.is_some()),
                 flags,
                 vars.as_ptr().cast(),
                 directory.as_ptr(),
@@ -270,7 +278,7 @@ pub fn run_normal(exe: &Path, argument: Option<&'static str>) -> Result<u32> {
                 command.as_mut_ptr(),
                 null(),
                 null(),
-                0,
+                i32::from(stdio.is_some()),
                 flags,
                 vars.as_ptr().cast(),
                 directory.as_ptr(),
@@ -283,16 +291,12 @@ pub fn run_normal(exe: &Path, argument: Option<&'static str>) -> Result<u32> {
         }
         let process = Handle(info.hProcess);
         let _thread = Handle(info.hThread);
-        // The GUI launcher owns its readiness and interactive failure reports.
-        if argument.is_none() {
-            return Ok(0);
-        }
-        // Never drop a still-running shared installer on a probe timeout.
-        let wait = if argument == Some("/silent /install") {
-            u32::MAX
-        } else {
-            15000
-        };
+        Ok(process)
+    }
+}
+
+fn finished(process: &Handle, wait: u32) -> Result<u32> {
+    unsafe {
         let mut code = 0;
         if WaitForSingleObject(process.0, wait) != WAIT_OBJECT_0
             || GetExitCodeProcess(process.0, &mut code) == 0
@@ -300,6 +304,116 @@ pub fn run_normal(exe: &Path, argument: Option<&'static str>) -> Result<u32> {
             return Err(Failure::Session);
         }
         Ok(code)
+    }
+}
+
+pub fn run_normal(exe: &Path, argument: Option<&'static str>) -> Result<u32> {
+    let process = spawn_normal(exe, argument, None)?;
+    // The GUI launcher owns its readiness and interactive failure reports.
+    if argument.is_none() {
+        return Ok(0);
+    }
+    // Never drop a still-running shared installer on a probe timeout.
+    let wait = if argument == Some("/silent /install") {
+        u32::MAX
+    } else {
+        15000
+    };
+    finished(&process, wait)
+}
+
+// EOF on the private stdin releases the coordinator's data leases, including
+// if the worker dies. Never use a window, plugin, or an unauthenticated port
+// to request host shutdown.
+pub(super) struct Host {
+    input: std::io::PipeWriter,
+    lines: std::sync::mpsc::Receiver<String>,
+    process: Handle,
+}
+
+impl Host {
+    pub fn inspect(install: &ivoraige_setup::Installation, version: &Path) -> Result<Self> {
+        use std::{
+            fs::File,
+            io::{BufRead, BufReader, Read, pipe},
+            os::windows::io::AsRawHandle,
+            sync::mpsc,
+            thread,
+        };
+        let (read, input) = pipe()?;
+        let (output, write) = pipe()?;
+        let errors = File::create("NUL")?;
+        let handles = [
+            read.as_raw_handle(),
+            write.as_raw_handle(),
+            errors.as_raw_handle(),
+        ];
+        for handle in handles {
+            if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) }
+                == 0
+            {
+                return Err(Failure::Session);
+            }
+        }
+        let node = version.join("runtime/node.exe");
+        let js = version.join("app/src/windows-maintenance.mjs");
+        let args = format!(
+            r#""{}" "{}" {} {}"#,
+            js.display(),
+            install.root.display(),
+            install.state.install_id,
+            install.state.revision
+        );
+        let process = spawn_normal(&node, Some(&args), Some(handles))?;
+        drop((read, write, errors));
+        let (channel, lines) = mpsc::channel();
+        thread::Builder::new().spawn(move || {
+            for line in BufReader::new(output.take(128)).lines() {
+                let Ok(line) = line else { break };
+                if channel.send(line).is_err() {
+                    break;
+                }
+            }
+        })?;
+        let host = Self {
+            input,
+            lines,
+            process,
+        };
+        host.expect("IDLE")?;
+        Ok(host)
+    }
+
+    fn expect(&self, expected: &str) -> Result {
+        let line = self
+            .lines
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .map_err(|_| Failure::Busy)?;
+        if line != expected {
+            return Err(Failure::Busy);
+        }
+        Ok(())
+    }
+
+    pub fn close(&mut self) -> Result {
+        use std::io::Write;
+        self.input
+            .write_all(b"CLOSE\n")
+            .map_err(|_| Failure::Busy)?;
+        self.expect("LOCKED")
+    }
+
+    pub fn release(mut self) -> Result {
+        use std::io::Write;
+        self.input
+            .write_all(b"RELEASE\n")
+            .map_err(|_| Failure::Busy)?;
+        self.expect("RELEASED")?;
+        drop(self.input);
+        if finished(&self.process, 5000)? != 0 {
+            return Err(Failure::Busy);
+        }
+        Ok(())
     }
 }
 

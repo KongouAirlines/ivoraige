@@ -15,7 +15,7 @@ maintenance = [
     "windows-sys/Win32_Storage_FileSystem", "windows-sys/Win32_System_Threading",
     "windows-sys/Win32_System_Memory", "windows-sys/Win32_System_SystemServices",
     "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_UI_Shell",
-    "windows-sys/Win32_System_Com",
+    "windows-sys/Win32_System_Com", "windows-sys/Win32_System_Diagnostics_ToolHelp",
 ]
 
 [[bin]]

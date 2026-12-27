@@ -17,7 +17,7 @@ assert.equal(process.platform, 'win32')
 const root = resolve(import.meta.dirname, '../..')
 const application = resolve(process.argv[2] ?? root)
 const runtime = resolve(process.argv[3] ?? process.execPath)
-const probe = join(root, 'dist/test/windows-tray-actions.exe')
+const probe = resolve(process.argv[4] ?? join(root, 'dist/test/windows-tray-actions.exe'))
 const execute = promisify(execFile)
 if (!process.argv[2]) {
   execFileSync(process.execPath, ['scripts/build-windows-host.mjs', '--tray-actions-test'],
@@ -37,6 +37,33 @@ test('login shortcuts respect the installation and data directory without touchi
   await writeFile(link, 'user file')
   await check('foreign')
   assert.equal(await readFile(link, 'utf8'), 'user file')
+})
+
+test('installed tray opens only the fixed maintenance wizard with the recorded scope', async t => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'tray maintenance 安装-'))
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
+  const id = '0.1.0-0123456789ab'
+  const active = { id, version: '0.1.0', entries: { desktop: false, web: false, tray: true } }
+  const bridge = join(home, 'versions', id, 'app/tray/bridge.mjs')
+  const installId = randomUUID()
+  const request = (scope, expected) => execFileSync(probe, [
+    join(home, 'ivoraige.exe'), bridge, home, 'maintenance', expected,
+  ], {
+    cwd: home, windowsHide: true, timeout: 10000,
+    input: JSON.stringify({ product: 'ivoraige', format: 2, scope, active, installId, revision: randomUUID() }),
+  })
+  // Neither a same-named file in the working directory nor a blank EXE is acceptable.
+  await copyFile(probe, join(home, 'ivoraige-setup.exe'))
+  request('user', 'missing')
+  const folder = join(home, 'maintenance')
+  const wizard = join(folder, 'ivoraige-setup.exe')
+  await mkdir(folder)
+  await writeFile(wizard, '')
+  request('machine', 'missing')
+  await copyFile(probe, wizard)
+  request('user', 'user')
+  request('machine', 'machine')
+  request('machine /OTHER', 'invalid')
 })
 
 test('installed tray registration reply reaches the detached GUI caller over its private pipe', async () => {
@@ -62,11 +89,11 @@ test('installed tray separates shared pages from selected entries and switches o
   }
   const input = []
   const expected = []
-  function change(slot, flags, result, installId = id) {
+  function change(slot, flags, result, installId = id, scope = 'user') {
     const revision = randomUUID()
     const entries = { web: false, desktop: false, tray: true, ...flags }
     input.push(JSON.stringify({
-      product: 'ivoraige', format: 2, scope: 'user', revision, installId,
+      product: 'ivoraige', format: 2, scope, revision, installId,
       active: { version: slot.split('-')[0], id: slot, entries },
     }))
     expected.push(result ? [revision, slot, result].join(' ') : 'rejected')
@@ -76,6 +103,7 @@ test('installed tray separates shared pages from selected entries and switches o
   change(first, { web: true }, 'web')
   change(first, { desktop: true, web: true }, 'web desktop')
   change(second, { web: true }, null, randomUUID())
+  change(second, { web: true }, null, id, 'machine')
   change(second, { desktop: true, web: true }, 'web repair-desktop')
   change('0.1.2-aaaaaaaaaaaa', { web: true }, 'repair-web')
   change(second, { tray: false }, null)

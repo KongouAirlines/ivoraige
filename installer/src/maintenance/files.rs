@@ -15,8 +15,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_DATA,
 };
 
-const RECORD: &str = "maintenance/installation.json";
-const OWNED: &str = "maintenance/owned.json";
+pub(super) const RECORD: &str = "maintenance/installation.json";
+pub(super) const OWNED: &str = "maintenance/owned.json";
 const MEMBERS: [&str; 5] = ["versions", "bin", CLI, GUI, "maintenance"];
 
 pub fn staging(root: &Path, id: &str) -> PathBuf {
@@ -53,6 +53,7 @@ pub fn write_receipt(
         "revision":record["revision"], "files":files, "created":created,
     });
     fs::create_dir(stage.join("maintenance"))?;
+    fs::File::create_new(stage.join("maintenance/use.lock"))?;
     fs::write(stage.join(OWNED), owned.to_string())?;
     fs::write(stage.join(RECORD), record.to_string())?;
     Ok(())
@@ -76,7 +77,7 @@ pub fn commit(stage: &Path, root: &Path) -> Result {
     Ok(())
 }
 
-fn real(path: &Path, folder: bool) -> Result<bool> {
+pub(super) fn real(path: &Path, folder: bool) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta)
             if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
@@ -138,6 +139,23 @@ struct Ownership {
     files: Vec<String>,
 }
 
+pub(super) fn available(file: &Path) -> Result {
+    open_for_removal(file).map(drop)
+}
+
+fn open_for_removal(file: &Path) -> Result<fs::File> {
+    OpenOptions::new()
+        .access_mode(DELETE | FILE_WRITE_DATA)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(file)
+        .map_err(|_| Failure::Busy)
+}
+
+pub(super) struct Removal {
+    members: Vec<fs::File>,
+    receipts: [fs::File; 2],
+}
+
 pub struct Inventory<'a> {
     root: &'a Path,
     created: bool,
@@ -147,17 +165,21 @@ pub struct Inventory<'a> {
 
 impl<'a> Inventory<'a> {
     pub fn read(installation: &'a Installation) -> Result<Self> {
+        Self::with_record(installation, &installation.root)
+    }
+
+    pub(super) fn with_record(installation: &'a Installation, receipts: &Path) -> Result<Self> {
         let root = &installation.root;
         let state = &installation.state;
         security::location(root, state.scope)?;
-        if !real(&root.join("maintenance"), true)?
-            || !real(&root.join(RECORD), false)?
-            || !real(&root.join(OWNED), false)?
+        if !real(&receipts.join("maintenance"), true)?
+            || !real(&receipts.join(RECORD), false)?
+            || !real(&receipts.join(OWNED), false)?
         {
             return Err(Failure::Existing);
         }
-        let ownership: Ownership =
-            serde_json::from_slice(&fs::read(root.join(OWNED))?).map_err(|_| Failure::Existing)?;
+        let ownership: Ownership = serde_json::from_slice(&fs::read(receipts.join(OWNED))?)
+            .map_err(|_| Failure::Existing)?;
         if ownership.revision != state.revision || ownership.files.is_empty() {
             return Err(Failure::Existing);
         }
@@ -194,36 +216,67 @@ impl<'a> Inventory<'a> {
         })
     }
 
-    // Detect loaded binaries without sending unsolicited close commands.
     pub fn check(&self) -> Result {
-        for file in &self.files {
-            if file.extension().is_some_and(|s| {
-                ["exe", "node", "dll"]
-                    .iter()
-                    .any(|ext| s.eq_ignore_ascii_case(*ext))
-            }) && real(file, false)?
-            {
-                OpenOptions::new()
-                    .access_mode(DELETE | FILE_WRITE_DATA)
-                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                    .open(file)
-                    .map_err(|_| Failure::Busy)?;
+        self.reserve().map(drop)
+    }
+
+    // DELETE access excludes new handles that deny deletion. The default
+    // sharing mode still lets this process delete the files by name.
+    pub(super) fn reserve(&self) -> Result<Removal> {
+        let receipt = |name: &str| {
+            let file = self.root.join(name);
+            if !real(&file, false)? {
+                return Err(Failure::Existing);
             }
+            open_for_removal(&file)
+        };
+        let receipts = [receipt(OWNED)?, receipt(RECORD)?];
+        let mut members = Vec::with_capacity(self.files.len());
+        for file in &self.files {
+            // Missing payloads and launchers are repairable.
+            if real(file, false)? {
+                members.push(open_for_removal(file)?);
+            }
+        }
+        Ok(Removal { members, receipts })
+    }
+
+    pub(super) fn created(&self) -> bool {
+        self.created
+    }
+
+    pub(super) fn retire(&self) -> Result {
+        let versions = self.root.join("versions");
+        self.remove_members(|path| path.starts_with(&versions), Vec::new())
+    }
+
+    fn remove_members(&self, include: impl Fn(&Path) -> bool, held: Vec<fs::File>) -> Result {
+        for file in self.files.iter().filter(|file| include(file)) {
+            if real(file, false)? {
+                fs::remove_file(file)?;
+            }
+        }
+        drop(held); // Finish pending deletions before removing parent directories.
+        for dir in self.directories.iter().rev().filter(|dir| include(dir)) {
+            let _ = fs::remove_dir(dir); // Fails safely on any unowned child.
         }
         Ok(())
     }
 
     pub fn remove(&self) -> Result {
-        for file in &self.files {
-            if real(file, false)? {
-                fs::remove_file(file)?;
-            }
-        }
-        for dir in self.directories.iter().rev() {
-            let _ = fs::remove_dir(dir); // Fails safely on any unowned child.
+        self.remove_locked(None, self.reserve()?)
+    }
+
+    pub(super) fn remove_locked(&self, guard: Option<fs::File>, held: Removal) -> Result {
+        self.remove_members(|_| true, held.members)?;
+        drop(guard);
+        let gate = self.root.join("maintenance/use.lock");
+        if real(&gate, false)? {
+            fs::remove_file(gate)?;
         }
         fs::remove_file(self.root.join(OWNED))?;
         fs::remove_file(self.root.join(RECORD))?;
+        drop(held.receipts);
         let _ = fs::remove_dir(self.root.join("maintenance"));
         if self.created {
             let _ = fs::remove_dir(self.root);

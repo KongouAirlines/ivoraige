@@ -7,6 +7,7 @@ AppId=ivoraige
 AppName=ivoraige
 AppVersion={#ProductVersion}
 AppPublisher=KongouAirlines
+AppModifyPath="{app}\maintenance\ivoraige-setup.exe" {code:ScopeFlag}
 AppPublisherURL=https://github.com/KongouAirlines/ivoraige
 SetupArchitecture=x64
 ArchitecturesAllowed=x64compatible
@@ -60,6 +61,30 @@ en.FinishedLabelNoIcons=ivoraige is installed.
 zh.FinishedLabelNoIcons=ivoraige 已安装。
 
 [CustomMessages]
+en.Manage=Manage ivoraige
+zh.Manage=管理 ivoraige
+en.ManagedVersion=Installed version %1   ·   %2
+zh.ManagedVersion=已安装版本 %1　·　%2
+en.Preserve=Your projects, plugins and settings will be kept.
+zh.Preserve=将保留你的项目、插件和设置。
+en.Modify=Change components, shortcuts or startup options
+zh.Modify=修改组件、快捷方式和启动选项
+en.Repair=Repair program files and keep current options
+zh.Repair=修复程序文件，保留现有选项
+en.Remove=Uninstall ivoraige
+zh.Remove=卸载 ivoraige
+en.FixedDir=This copy is already installed elsewhere. Reopen setup without a different folder.
+zh.FixedDir=此范围已有安装。请重新打开安装程序，沿用原安装位置。
+en.InvalidAction=For maintenance use /ACTION=modify or /ACTION=repair.
+zh.InvalidAction=维护操作可指定 /ACTION=modify 或 /ACTION=repair。
+en.Incomplete=This installer lacks a component you have installed. Use the full installer.
+zh.Incomplete=该安装包缺少已选用的组件。请改用完整安装包。
+en.Newer=A newer version is installed. Use its installer or open Installed apps.
+zh.Newer=已安装更新的版本。请使用对应的安装包，或从“已安装的应用”打开修改。
+en.Recovery=Reopen setup to finish an interrupted change.
+zh.Recovery=请重新打开安装程序，完成中断的维护操作。
+en.CloseIdle=Save your work and close browser tabs first. Setup will close idle ivoraige windows and background processes.
+zh.CloseIdle=请先保存工作并关闭相关浏览器标签页。安装程序会关闭空闲的 ivoraige 窗口和后台进程。
 en.User=Current user
 zh.User=仅当前用户
 en.Machine=All users
@@ -118,8 +143,8 @@ en.Cli=ivoraige is installed. Copy this command into PowerShell to get started.
 zh.Cli=ivoraige 已安装。复制以下命令到 PowerShell 即可查看用法。
 en.BadDir=Choose a new or empty folder where you have permission to install ivoraige.
 zh.BadDir=请选择一个有安装权限的新目录或空目录。
-en.Exists=ivoraige is already installed for this scope. Open Installed apps in Windows Settings to manage it.
-zh.Exists=此范围内已安装 ivoraige。请在 Windows 设置的“已安装的应用”中管理现有安装。
+en.Exists=The installation record is missing or inconsistent. Check the original folder and reopen its installer.
+zh.Exists=安装记录缺失或与原安装位置不符。请检查原目录并重新打开对应安装程序。
 en.LinkConflict=An ivoraige shortcut already exists. Move it or clear the corresponding shortcut option.
 zh.LinkConflict=已存在同名的 ivoraige 快捷方式。请移走它，或取消对应的快捷方式选项。
 en.PathConflict=Another ivoraige command is on PATH or this path cannot be added. Clear the PATH option or resolve the conflict.
@@ -136,12 +161,16 @@ en.RuntimeFailed=WebView2 installation did not complete. Repair the Microsoft ru
 zh.RuntimeFailed=WebView2 安装未完成。请修复微软运行时后重试，或取消桌面工作台。
 en.WriteFailed=Could not install the files. Check available space and folder permissions, then retry.
 zh.WriteFailed=无法写入安装文件。请检查可用空间与目录权限后重试。
-en.Busy=Close ivoraige, including the tray and background tasks, and retry.
-zh.Busy=请关闭 ivoraige，包括托盘和后台任务，然后重试。
+en.Busy=ivoraige is still in use. Save your edits, close browser tabs, wait for tasks to finish and retry. Other users may also be using this installation.
+zh.Busy=ivoraige 仍在使用中。请保存编辑、关闭相关浏览器标签页并等待任务结束后重试。全机安装也可能正由其他账户使用。
+en.WindowBusy=ivoraige is still in use. Save unsaved work and close any settings windows. If another user has this copy open, ask them to exit first.
+zh.WindowBusy=ivoraige 仍在使用中。请保存编辑并关闭设置窗口。若有其他用户正在使用此安装，请先让其退出。
+en.HostBusy=ivoraige is still in use. Finish active tasks and close browser tabs using the workbench, then retry.
+zh.HostBusy=ivoraige 仍在使用中。请等待任务完成并关闭正在使用工作台的浏览器标签页，然后重试。
 en.SessionFailed=Could not check or open the program with standard user privileges. Try again as the current user.
 zh.SessionFailed=无法在普通用户权限下检查或打开程序。请以当前用户身份重试。
-en.LoginFailed=ivoraige is installed, but sign-in startup could not be enabled. Try enabling it from the tray.
-zh.LoginFailed=ivoraige 已安装，但未能启用登录启动。可在托盘中重试。
+en.LoginFailed=Setup will finish without changing sign-in startup. Check for another ivoraige startup shortcut and try again from the tray.
+zh.LoginFailed=本次安装会继续，登录启动保持原样。请检查是否已有其他 ivoraige 启动快捷方式，再从托盘重试。
 en.RemoveFailed=Could not verify or remove this installation. Check folder permissions and close ivoraige before retrying.
 zh.RemoveFailed=无法核对或移除此安装。请检查目录权限并关闭 ivoraige 后重试。
 en.RollbackFailed=Some installation files could not be removed. Close ivoraige and check the selected folder.
@@ -188,12 +217,14 @@ Name: "{app}\maintenance"; Flags: uninsalwaysuninstall
 #include "files.iss"
 
 [Icons]
-Name: "{autoprograms}\ivoraige"; Filename: "{app}\ivoraige.exe"; Tasks: startmenu; Check: HasGui
-Name: "{autodesktop}\ivoraige"; Filename: "{app}\ivoraige.exe"; Tasks: desktopicon; Check: HasGui
+Name: "{autoprograms}\ivoraige"; Filename: "{app}\ivoraige.exe"; Tasks: startmenu; Check: CreateStart; Flags: uninsneveruninstall
+Name: "{autodesktop}\ivoraige"; Filename: "{app}\ivoraige.exe"; Tasks: desktopicon; Check: CreateDesktop; Flags: uninsneveruninstall
 
 [Registry]
 Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "InstallId"; ValueData: "{code:InstallationId}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "InstallLocation"; ValueData: "{app}"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "Revision"; ValueData: "{code:Revision}"; Flags: uninsdeletevalue; Check: FirstInstall
+Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "Shortcuts"; ValueData: "{code:ShortcutSelection}"; Flags: uninsdeletevalue; Check: FirstInstall
 Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "PathAdded"; ValueData: "{code:PathOrigin}"; Flags: uninsdeletevalue; Check: AddBin; AfterInstall: AppendBin
 
 [Run]
@@ -216,6 +247,10 @@ var
   Transfer: TDownloadWizardPage;
   Work: TOutputMarqueeProgressWizardPage;
   Identity, Target, Origin: String;
+  Manage: TInputOptionWizardPage;
+  PreviousId, PreviousRevision, PreviousEntries, PreviousOrigin, PriorTasks, PreviousLinks: String;
+  SameVersion, DownloadAll: Boolean;
+  Existing, Removing, TasksSet, PreserveTasks, PriorStart, PriorDesktop, HadPath, HadLogin: Boolean;
   Extracted, Downloaded: TStringList;
   Integrated, BinAdded, RepairRuntime, Fetching: Boolean;
 
@@ -230,6 +265,16 @@ end;
 function Scope: String;
 begin
   if IsAdminInstallMode then Result := 'machine' else Result := 'user';
+end;
+
+function ScopeFlag(Param: String): String;
+begin
+  if IsAdminInstallMode then Result := '/ALLUSERS' else Result := '/CURRENTUSER';
+end;
+
+function Revision(Param: String): String;
+begin
+  Result := GetIniString('Install', 'Revision', '', ExpandConstant('{tmp}\result.ini'));
 end;
 
 function ScopeName(Param: String): String;
@@ -272,6 +317,10 @@ var
   Find: TFindRec;
 begin
   Result := CustomMessage('Exists');
+  if Existing then begin
+    if PathSame(Target, WizardDirValue) then Result := '';
+    Exit;
+  end;
   if RegKeyExists(HKA, InstallKey) or RegKeyExists(HKA, ArpKey) then Exit;
   Result := CustomMessage('BadDir');
   if FileExists(Target) then Exit;
@@ -286,11 +335,78 @@ begin
   Result := '';
 end;
 
+function OwnedLink(const Location: String): Boolean;
+var
+  Path: String;
+  Shell, Link: Variant;
+begin
+  Result := False;
+  Path := ExpandConstant(Location) + '\ivoraige.lnk';
+  if not FileExists(Path) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    Result := PathSame(Link.TargetPath, AddBackslash(Target) + 'ivoraige.exe') and (Link.Arguments = '');
+  except
+    Result := False;
+  end;
+end;
+
+function OpenShortcut(Path: String; Access, Share: Cardinal; Security: NativeUInt;
+  Creation, Attributes: Cardinal; Template: NativeUInt): NativeInt;
+  external 'CreateFileW@kernel32.dll stdcall';
+function ReleaseShortcut(Handle: NativeInt): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function LinkAvailable(const Location: String): Boolean;
+var
+  Handle: NativeInt;
+begin
+  { DELETE access checks sharing before any changes, without deleting. }
+  Handle := OpenShortcut(ExpandConstant(Location) + '\ivoraige.lnk', $10000, 7, 0, 3, $200000, 0);
+  Result := Handle <> -1;
+  if Result then ReleaseShortcut(Handle);
+end;
+
+function CanRemoveLink(const Location: String): Boolean;
+var
+  Path: String;
+begin
+  Path := ExpandConstant(Location) + '\ivoraige.lnk';
+  Result := not FileExists(Path) or LinkAvailable(Location);
+end;
+
+procedure RemoveLink(const Location: String);
+begin
+  if OwnedLink(Location) and not DeleteFile(ExpandConstant(Location) + '\ivoraige.lnk') then
+    RaiseException(CustomMessage('Busy'));
+end;
+
+function FirstInstall: Boolean;
+begin
+  Result := not Existing;
+end;
+
+function CreateStart: Boolean;
+begin
+  Result := not Existing and HasGui;
+end;
+
+function CreateDesktop: Boolean;
+begin
+  Result := not Existing and HasGui;
+end;
+
 function LinkTaken(const Location: String): Boolean;
 var
   Link: String;
 begin
   Link := ExpandConstant(Location) + '\ivoraige';
+  if Existing and (((Location = '{autoprograms}') and PriorStart) or
+      ((Location = '{autodesktop}') and PriorDesktop)) and OwnedLink(Location) then begin
+    Result := False;
+    Exit;
+  end;
   Result := FileExists(Link + '.lnk') or DirExists(Link + '.lnk') or FileExists(Link + '.url');
 end;
 
@@ -347,6 +463,11 @@ var
   Value, Search: String;
   Kind: Cardinal;
 begin
+  Result := CustomMessage('Busy');
+  if Existing and (((PreviousLinks[1] = '1') and not (HasGui and WizardIsTaskSelected('startmenu')) and
+       not CanRemoveLink('{autoprograms}')) or
+      ((PreviousLinks[2] = '1') and not (HasGui and WizardIsTaskSelected('desktopicon')) and
+       not CanRemoveLink('{autodesktop}'))) then Exit;
   Result := CustomMessage('LinkConflict');
   if HasGui and ((WizardIsTaskSelected('startmenu') and LinkTaken('{autoprograms}')) or
       (WizardIsTaskSelected('desktopicon') and LinkTaken('{autodesktop}'))) then Exit;
@@ -356,7 +477,8 @@ begin
     Result := CustomMessage('PathConflict');
     Search := GetEnv('PATH');
     if (Pos(';', Bin) > 0) or (Pos('%', Bin) > 0) or not ReadPath(Value, Kind) or
-       (FileSearch('ivoraige.exe', Search) <> '') or (FileSearch('ivoraige.cmd', Search) <> '') or
+       ((FileSearch('ivoraige.exe', Search) <> '') and
+        not (Existing and PathSame(FileSearch('ivoraige.exe', Search), Bin + '\ivoraige.exe'))) or (FileSearch('ivoraige.cmd', Search) <> '') or
        (FileSearch('ivoraige.com', Search) <> '') or (FileSearch('ivoraige.bat', Search) <> '') or
        (FileSearch('ivoraige.ps1', Search) <> '') then Exit;
     if not ContainsBin(Value) and not ContainsBin(Search) then begin
@@ -370,7 +492,7 @@ end;
 
 function AddBin: Boolean;
 begin
-  Result := Origin <> '';
+  Result := (not Existing) and (Origin <> '');
 end;
 
 function PathOrigin(Param: String): String;
@@ -395,15 +517,16 @@ var
   Kind: Cardinal;
   P: Integer;
 begin
-  if not ReadPath(Value, Kind) then Exit;
+  if not ReadPath(Value, Kind) then RaiseException(CustomMessage('PathConflict'));
   P := Pos(';' + Bin + ';', ';' + Value + ';');
   if P = 0 then Exit;
   { Remove only our exact token, preserving subsequent changes. }
   if P = 1 then Delete(Value, 1, Length(Bin)+1)
   else if (Origin = 'tail') and (P+Length(Bin) > Length(Value)) then Delete(Value, P, Length(Bin))
   else Delete(Value, P-1, Length(Bin)+1);
-  if (Value = '') and (Origin = 'new') then RegDeleteValue(HKA, EnvironmentKey, 'Path')
-  else WritePath(Value, Kind);
+  if (Value = '') and (Origin = 'new') then begin
+    if not RegDeleteValue(HKA, EnvironmentKey, 'Path') then RaiseException(CustomMessage('PathConflict'));
+  end else if not WritePath(Value, Kind) then RaiseException(CustomMessage('PathConflict'));
 end;
 
 { Reuse only completed transfers from this wizard. The worker authenticates
@@ -418,6 +541,19 @@ begin
   if Available(Extracted, FileName) then Exit;
   ExtractTemporaryFile(FileName);
   Extracted.Add(FileName);
+end;
+
+{ This is a download estimate only. The worker checks the incoming
+  signature and hashes the local bytes as it copies them. }
+function ReuseComponent(const Name: String): Boolean;
+begin
+  Result := False;
+  if not Existing or not SameVersion or DownloadAll then Exit;
+  if Manage.SelectedValueIndex = 1 then Exit;
+  if Name = 'pages' then Result := (PreviousEntries[1] = '1') or (PreviousEntries[2] = '1')
+  else if Name = 'desktop' then Result := PreviousEntries[2] = '1'
+  else if Name = 'tray' then Result := PreviousEntries[3] = '1'
+  else Result := (Name = 'runtime') or (Name = 'cli');
 end;
 
 function PendingDownload(FileName: String; Bytes: Int64): Int64;
@@ -467,6 +603,7 @@ begin
   end;
   Result := Result + NewLine + MemoDirInfo + NewLine + NewLine + MemoComponentsInfo;
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
+  if Existing then Result := Result + NewLine + NewLine + CustomMessage('CloseIdle');
 end;
 
 #if HasDesktop && HasWebView2
@@ -521,6 +658,12 @@ begin
   if Value then Result := '1' else Result := '0';
 end;
 
+function ShortcutSelection(Param: String): String;
+begin
+  Result := Flag(HasGui and WizardIsTaskSelected('startmenu')) +
+    Flag(HasGui and WizardIsTaskSelected('desktopicon'));
+end;
+
 function Destination: String;
 begin
   Result := Scope + ' "' + Target + '" ';
@@ -536,6 +679,9 @@ begin
     14: Result := CustomMessage('RuntimeFailed');
     16: Result := CustomMessage('Busy');
     18: Result := CustomMessage('SessionFailed');
+    19: Result := CustomMessage('Newer');
+    21: Result := CustomMessage('WindowBusy');
+    22: Result := CustomMessage('HostBusy');
   else
     Result := CustomMessage('WriteFailed');
   end;
@@ -574,7 +720,12 @@ begin
     Result := CustomMessage('RollbackFailed');
     Exit;
   end;
-  Target := ExpandConstant('{app}');
+  { Inno recreates the task list after components are resolved. Silent and
+    repair paths can reach this point without displaying the tasks page. }
+  if PreserveTasks and (WizardSilent or (Manage.SelectedValueIndex = 1)) then
+    WizardSelectTasks(PriorTasks);
+  if Existing then Log('Maintenance tasks: ' + PriorTasks + ' -> ' + WizardSelectedTasks(False));
+  if not Existing then Target := ExpandConstant('{app}');
   Result := Conflict;
   if Result <> '' then Exit;
   Result := IntegrationConflict;
@@ -585,6 +736,7 @@ begin
   Runtime := WantsRuntime;
   Choices := Mode + ' ' + Flag(Web) + Flag(Desktop) + Flag(Tray) + ' ' + Flag(Runtime);
 
+  if Existing then Choices := Choices + ' ' + PreviousId + ' ' + PreviousRevision;
   Fetching := False;
   Work.Show;
   try
@@ -593,6 +745,15 @@ begin
       ExtractPayload(Web, Desktop, Tray, False);
       Progress('Apply');
       Code := RunWorker('install', Choices);
+#if Online
+      if (Code = 20) and Existing and not DownloadAll then begin
+        DownloadAll := True;
+        Progress('Fetch');
+        ExtractPayload(Web, Desktop, Tray, False);
+        Progress('Apply');
+        Code := RunWorker('install', Choices);
+      end;
+#endif
       if (Code = 0) or (Code = 17) then begin
         Identity := GetIniString('Install', 'InstallId', '', ExpandConstant('{tmp}\result.ini'));
         if Length(Identity) <> 36 then begin
@@ -624,11 +785,7 @@ begin
   end;
 end;
 
-function InitializeSetup: Boolean;
-begin
-  Result := not RegKeyExists(HKA, InstallKey) and not RegKeyExists(HKA, ArpKey);
-  if not Result then SuppressibleMsgBox(CustomMessage('Exists'), mbError, MB_OK, IDOK);
-end;
+#include "maintenance.iss"
 
 procedure InitializeWizard;
 begin
@@ -640,24 +797,7 @@ begin
   { Only the manifest knows the sizes of the separately installed components. }
   WizardForm.DiskSpaceLabel.Visible := False;
   WizardForm.ComponentsDiskSpaceLabel.Visible := False;
-end;
-
-function ShouldSkipPage(PageID: Integer): Boolean;
-begin
-  Result := (PageID = wpSelectComponents) and (WizardForm.ComponentsList.Items.Count = 1);
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-var
-  Problem: String;
-begin
-  Result := True;
-  if CurPageID = wpSelectDir then begin
-    Target := WizardDirValue;
-    Problem := Conflict;
-    Result := Problem = '';
-    if not Result then SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
-  end;
+  ExistingInstallation;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -667,11 +807,12 @@ var
 begin
   if CurStep <> ssPostInstall then Exit;
   Integrated := True;
+  FinishChange;
   { Inno counts its own files only. Include the selected program in Installed apps. }
   PayloadSize(WizardIsComponentSelected('web'), WizardIsComponentSelected('desktop'),
     WizardIsComponentSelected('tray'), Download, Installed);
   RegWriteDWordValue(HKA, ArpKey, 'EstimatedSize', (Installed + 1023) div 1024);
-  if WizardIsComponentSelected('tray') and WizardIsTaskSelected('login') then
+  if not Existing and WizardIsComponentSelected('tray') and WizardIsTaskSelected('login') then
     if not ExecAsOriginalUser(ExpandConstant(Maintenance), 'login-add', Target,
         SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       SuppressibleMsgBox(CustomMessage('LoginFailed'), mbError, MB_OK, IDOK);
@@ -695,6 +836,10 @@ var
   Command: TNewEdit;
   Path: String;
 begin
+  if (CurPageID = wpSelectTasks) and PreserveTasks and not TasksSet then begin
+    WizardSelectTasks(PriorTasks);
+    TasksSet := True;
+  end;
   if CurPageID <> wpFinished then Exit;
   { Inno disables Close when it hides the Cancel button on the last page. }
   WizardForm.OnCloseQuery := @FinishWithoutLaunch;
@@ -714,11 +859,19 @@ begin
 end;
 
 procedure DeinitializeSetup;
+var
+  Code: Integer;
+  Path: String;
 begin
+  if Removing then begin
+    Path := Uninstaller;
+    if (Path = '') or not Exec(Path, '', '', SW_SHOW, ewNoWait, Code) then
+      SuppressibleMsgBox(CustomMessage('RemoveFailed'), mbError, MB_OK, IDOK);
+  end;
   if Extracted <> nil then Extracted.Free;
   if Downloaded <> nil then Downloaded.Free;
   if Integrated then Exit;
-  if BinAdded then RemoveBin;
+  if BinAdded and not Existing then RemoveBin;
   if not Rollback then SuppressibleMsgBox(CustomMessage('RollbackFailed'), mbError, MB_OK, IDOK);
 end;
 
@@ -735,7 +888,7 @@ begin
     Exec(ExpandConstant(Maintenance), Action + ' ' + Destination + Identity, Target,
       SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
   if not Result then begin
-    if Code = 16 then SuppressibleMsgBox(CustomMessage('Busy'), mbError, MB_OK, IDOK)
+    if (Code = 16) or (Code = 21) or (Code = 22) then SuppressibleMsgBox(WorkerError(Code), mbError, MB_OK, IDOK)
     else SuppressibleMsgBox(CustomMessage('RemoveFailed'), mbError, MB_OK, IDOK);
   end;
 end;
@@ -748,6 +901,20 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep <> usUninstall then Exit;
+  if RegQueryStringValue(HKA, InstallKey, 'Shortcuts', PreviousLinks) and (Length(PreviousLinks) = 2) and
+      (((PreviousLinks[1] = '1') and not CanRemoveLink('{autoprograms}')) or
+       ((PreviousLinks[2] = '1') and not CanRemoveLink('{autodesktop}'))) then begin
+    SuppressibleMsgBox(CustomMessage('Busy'), mbError, MB_OK, IDOK);
+    Abort;
+  end;
   if not RunMaintenance('remove') then Abort;
-  if RegQueryStringValue(HKA, InstallKey, 'PathAdded', Origin) then RemoveBin;
+  if RegQueryStringValue(HKA, InstallKey, 'Shortcuts', PreviousLinks) and (Length(PreviousLinks) = 2) then begin
+    if PreviousLinks[1] = '1' then RemoveLink('{autoprograms}');
+    if PreviousLinks[2] = '1' then RemoveLink('{autodesktop}');
+  end;
+  if RegQueryStringValue(HKA, InstallKey, 'PathAdded', Origin) then begin
+    RemoveBin;
+    { The PATH option can first be selected during a later modification. }
+    RegDeleteValue(HKA, InstallKey, 'PathAdded');
+  end;
 end;

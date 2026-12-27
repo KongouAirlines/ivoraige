@@ -100,6 +100,15 @@ try {
     assert.deepEqual(await mcpConfiguration(store, { folder: first.app, registryRoot }), config)
     check(client.command, client.args, first)
   }
+  // The tray observes the maintenance directory. Seeing a pending journal
+  // must block new program launches without invalidating a read-only probe.
+  const journal = join(root, 'maintenance/change.json')
+  await writeFile(journal, '{}')
+  const probe = run(gui, ['--tray-state'])
+  assert.equal(probe.status, 0, probe.stderr.toString())
+  assert.deepEqual(JSON.parse(probe.stdout), first.state)
+  assert.equal(run(command, args).status, 1)
+  await rm(journal)
   const next = await stage('0.1.1', 'user')
   check(client.command, client.args, next)
   await assert.rejects(mcpConfiguration(store, { folder: first.app, registryRoot }), { code: 'COMPONENT_MISSING' })

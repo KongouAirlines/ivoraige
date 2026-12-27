@@ -106,6 +106,9 @@ export class ResourceAccess extends Service {
       if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error
     }
   }
+  hasActivity() {
+    return this.pending.size > 0 || this.opened.size > 0
+  }
   stopAccepting() { this.closing = true }
   async close({ deadline } = {}) {
     this.stopAccepting()

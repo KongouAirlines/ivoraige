@@ -48,12 +48,10 @@ try {
       "import { defaultDataDirectory } from './src/data-directory.mjs'; console.log(defaultDataDirectory())"
         .replace('./src/data-directory.mjs', pathToFileURL(join(app, 'src/data-directory.mjs')).href)])
     assert.equal(selected.trim(), join(profile(name), 'ivoraige'))
-    await writeFile(spec, JSON.stringify({ ...args, action: 'modify' }))
-    assert.throws(() => run(name, entry, ['--request', spec]), error => /cross-session/.test(error.stderr))
-    const record = JSON.parse(await readFile(join(destination, 'installation.json')))
-    assert.deepEqual(record, installed)
+    // Actual authorized modification and competing accounts are exercised
+    // by windows-setup-maintenance.ps1 against the installed product.
   }
-  console.log('Synthetic ProgramFiles, two profiles, cancellation and shared maintenance refusal passed')
+  console.log('Legacy kit under synthetic ProgramFiles, two profiles and cancellation passed')
 } finally {
   await rm(work, { recursive: true, force: true, maxRetries: 5 })
 }

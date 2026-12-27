@@ -86,8 +86,10 @@ export function wizardInput(manifest, channel, fixedBytes, catalogBytes = 0, ter
     const when = expression ? 'if ' + expression + ' then ' : ''
     const bytes = item.files.reduce((sum, member) => sum + member.bytes, 0)
     sizes.push('  ' + when + 'Installed := Installed + ' + bytes + ';')
-    if (!offline) sizes.push('  ' + when + 'Download := Download + ' + pending(item.file, item.bytes) + ';')
-    acquire(item.file, when)
+    const get = !offline && item.files.every(member => member.sha256)
+      ? when + "if not ReuseComponent('" + id + "') then " : when
+    if (!offline) sizes.push('  ' + get + 'Download := Download + ' + pending(item.file, item.bytes) + ';')
+    acquire(item.file, get)
   }
   const dependency = assets.webview2
   if (dependency) {
@@ -142,7 +144,8 @@ export async function buildInstallers({ inputs, output, compiler, bin, webview2 
     const script = await mkdtemp(join(destination, 'compile-'))
     try {
       const put = (name, text) => writeFile(join(script, name), text, { flag: 'wx' })
-      await copyFile(join(root, 'installer/windows/setup.iss'), join(script, 'setup.iss'))
+      for (const name of ['setup.iss', 'maintenance.iss', 'integration.iss'])
+        await copyFile(join(root, 'installer/windows', name), join(script, name))
       await copyFile(join(root, 'desktop/icons/icon.ico'), join(script, 'icon.ico'))
       await mkdir(join(script, 'output'))
       await put('SETUP-NOTICES.txt', notices)
@@ -154,9 +157,17 @@ export async function buildInstallers({ inputs, output, compiler, bin, webview2 
         await copyFile(path, join(script, file))
       }
       const outputs = {}
-      for (const mode of ['online', 'offline']) {
+      // Compile a matching management entry from the authenticated online
+      // plan. Both installers can register it without retaining the offline
+      // package or copying an untrusted executable from the download folder.
+      for (const variant of ['manager', 'online', 'offline']) {
+        const manager = variant === 'manager'
+        const mode = manager ? 'online' : variant
         const catalogBytes = (await stat(join(inputs, 'channel/current.json'))).size
         const task = wizardInput(plan[mode], plan.channel, fixed, catalogBytes, terms ? Buffer.byteLength(terms) : 0)
+        task.config += '\n#define Manager ' + Number(manager)
+        if (!manager)
+          task.files += '\nSource: "ivoraige-setup.exe"; DestDir: "{app}\\maintenance"; Flags: ignoreversion nocompression'
         for (const file of task.embedded) {
           if (!native.includes(file) && file !== 'WebView2-Terms.txt')
             await copyFile(join(inputs, mode, file), join(script, file))
@@ -165,6 +176,12 @@ export async function buildInstallers({ inputs, output, compiler, bin, webview2 
           await writeFile(join(script, name), '\uFEFF' + body + '\n')
         const messages = compile(script, '--quiet', '--messages-jsonl', 'setup.iss')
         if (messages.trim()) console.log(messages.trim())
+        if (manager) {
+          const path = join(script, 'ivoraige-setup.exe')
+          await rename(join(script, 'output', task.output), path)
+          fixed += (await stat(path)).size
+          continue
+        }
         await rename(join(script, 'output', task.output), join(destination, task.output))
         outputs[mode] = task.output
       }

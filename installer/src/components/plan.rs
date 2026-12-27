@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 pub(super) struct Package<'a> {
     pub asset: Dependency,
     pub files: BTreeMap<&'a str, Option<u64>>,
+    pub digests: BTreeMap<&'a str, &'a str>,
 }
 
 pub(super) struct Plan<'a> {
@@ -24,6 +25,7 @@ pub(super) const CLI: &[&str] = &[
     "app/src/mcp.mjs",
     "app/src/windows-installation.mjs",
     "app/src/windows-launch.mjs",
+    "app/src/windows-maintenance.mjs",
     "app/src/cli.mjs",
     "app/src/launch.mjs",
     "app/src/web-launch.mjs",
@@ -165,11 +167,25 @@ fn package<'a>(value: &'a Value, id: &str, mandatory: &[&str]) -> Checked<Packag
         return Err(format!("Invalid {id} archive").into());
     }
     let mut files = BTreeMap::new();
+    let mut digests = BTreeMap::new();
     let mut paths = HashSet::new();
     let mut total = 0;
     for member in members {
-        exact(member, &["path", "bytes"])?;
         let path = text(&member["path"])?;
+        if let Some(value) = member.get("sha256") {
+            exact(member, &["path", "bytes", "sha256"])?;
+            let digest = text(value)?;
+            if digest.len() != 64
+                || !digest
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err("Invalid component file digest".into());
+            }
+            digests.insert(path, digest);
+        } else {
+            exact(member, &["path", "bytes"])?;
+        }
         let size = number(&member["bytes"])?;
         total += size;
         let required = mandatory.contains(&path);
@@ -195,7 +211,11 @@ fn package<'a>(value: &'a Value, id: &str, mandatory: &[&str]) -> Checked<Packag
             return Err("File/directory conflict in component".into());
         }
     }
-    Ok(Package { asset, files })
+    Ok(Package {
+        asset,
+        files,
+        digests,
+    })
 }
 
 pub(super) fn validate<'a>(

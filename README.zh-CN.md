@@ -81,7 +81,7 @@ Windows x64 源码构建需要 MSVC C++ x64 工具和 Windows SDK。构建产出
 
 选好默认服务后，执行 `ivoraige text "The train is on time."` 或通过管道输入 UTF-8 文本。原文和任务保存在本机，标准输出只写完整译文。中断后用 `ivoraige text --task ID` 读取原任务结果，无需重新翻译。
 
-执行 `ivoraige web` 打开浏览器或重新配对，`ivoraige serve` 仅启动后台。两者可以使用同一 `--store FILE`。本地 npm 安装后用 `./node_modules/.bin/ivoraige web`。Windows 受管安装用 `ivoraige.cmd` 打开程序，命令行和 stdio 客户端使用固定的 `ivoraige-cli.exe`。
+执行 `ivoraige web` 打开浏览器或重新配对，`ivoraige serve` 仅启动后台。两者可以使用同一 `--store FILE`。本地 npm 安装后用 `./node_modules/.bin/ivoraige web`。通过 Windows 向导安装后用 `ivoraige.exe` 打开程序，命令行和 stdio 客户端使用固定的 `ivoraige-cli.exe`。
 
 启动器通过仅使用一次的 URL fragment 为本机浏览器配对；复制普通服务地址不能读取文档或设置。CLI 按 `--store`（或默认数据目录）连接已有 owner；stdio MCP 必须附加到该 owner。`--url` 仅核对其 HTTP origin，不能单独远程连接。CLI 相对 `--path` 和 `--out` 按调用者工作目录转为绝对路径后交给 owner。附加模式不支持 `--json-events`，请轮询 `task`。已安装 MCP 时，可从安装完成页、托盘基础设置或已配对工作台复制 stdio 配置，使用时保持后台运行。HTTP MCP 默认关闭。可通过已配对工作台、托盘菜单或 `serve --mcp-enabled` 对本次运行开启。中断附加请求会停止等待，不会停止 owner，也不证明已提交的工作已回滚。单帧和分块回复都从业务处理完成起限时 30 秒。发送停滞会关闭连接，不会重放操作。启动、鉴权、取消、drain 与退出行为见[本机宿主指南](docs/plan/0.1.x/host-control-guide.md)。
 
@@ -91,7 +91,9 @@ Windows x64 的本地 npm 包和便携 ZIP 都可以调用另行提供的托盘�
 
 [Windows 安装向导](installer/README.md)现可本地构建为单文件在线或离线 EXE。先选使用者和位置，再选安装内容。默认安装桌面和托盘，也可选择浏览器工作台、取消托盘，或取消全部三个选项仅使用命令行。快捷方式、登录自启和 PATH 单独选择。点击「完成」会先关闭向导，再打开所选工作台。希望稍后打开时，取消勾选「启动 ivoraige」。
 
-[组件构建](installer/README.md#windows-x64-component-inputs)自带运行环境和 CLI。完整离线版携带微软 WebView2 安装程序，桌面缺少运行时时按需使用。PDF 引擎由插件单独提供。再次打开 `ivoraige.exe` 可返回工作台，命令行和 MCP 客户端使用 `ivoraige-cli.exe`。仅装托盘时可从图标菜单打开「基础设置」。从 Windows「已安装的应用」卸载会保留个人数据。新版布局的修复和更新仍在开发，旧 Slint 预览版使用独立布局。源码检出、npm 和便携 ZIP 均未预设更新源。
+[组件构建](installer/README.md#windows-x64-component-inputs)自带运行环境和 CLI。完整离线版携带微软 WebView2 安装程序，桌面缺少运行时时按需使用。PDF 引擎由插件单独提供。再次打开 `ivoraige.exe` 可返回工作台，命令行和 MCP 客户端使用 `ivoraige-cli.exe`。仅装托盘时可从图标菜单打开「基础设置」。
+
+需要调整组件或修复文件时，在 Windows「已安装的应用」中选「修改」，也可从托盘打开「修改或修复安装…」。离线修改时，重新打开完整安装包并选择原来的安装范围。请先保存编辑并等待运行中的任务完成。卸载会保留个人数据。跨版本更新仍在开发。旧 Slint 预览版使用独立布局。源码检出、npm 和便携 ZIP 均未预设更新源。
 
 在托盘命令后加 `--launch`，按图形启动偏好打开工作台。托盘与工作台的「设置 → 常规」共享偏好。只要图标时用 `--tray-only --no-host`，不会新建后台或窗口。
 

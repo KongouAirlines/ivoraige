@@ -59,6 +59,45 @@ fn pax<R: Read>(entry: &mut tar::Entry<'_, R>) -> Checked<(String, Option<u64>)>
     Ok((path.ok_or("Missing PAX path")?, size))
 }
 
+// A previous installation is usable only if every byte copied to the new
+// version matches the *incoming signed* file list. No links or cache mirrors.
+pub(super) fn reuse(
+    from: &Path,
+    package: Package<'_>,
+    output: &Path,
+    files: &mut Vec<String>,
+) -> Checked<()> {
+    super::directory(from)?;
+    if package.files.len() != package.digests.len() {
+        return Err("Signed file digests missing".into());
+    }
+    let mut parents = HashSet::new();
+    for (name, size) in package.files {
+        let path = Path::new(name);
+        for parent in path.ancestors().skip(1) {
+            if !parents.insert(parent) {
+                break;
+            }
+            super::directory(&from.join(parent))?;
+        }
+        let bytes = size.ok_or("No component size")?;
+        let path = output.join(name);
+        fs::create_dir_all(path.parent().ok_or("Invalid destination")?)?;
+        let mut source = Hashed {
+            file: input(&from.join(name))?.take(bytes + 1),
+            digest: Sha256::new(),
+        };
+        let mut dest = File::create_new(path)?;
+        if io::copy(&mut source, &mut dest)? != bytes
+            || format!("{:x}", source.digest.finalize()) != package.digests[name]
+        {
+            return Err("Installed file differs from signed component".into());
+        }
+        files.push(name.to_owned());
+    }
+    Ok(())
+}
+
 pub(super) fn unpack(
     source: &Path,
     mut package: Package<'_>,

@@ -1,15 +1,27 @@
 # Windows installation preview
 
-The [Windows x64 wizard](windows/setup.iss) builds two single-file installers for **first installation and basic uninstall**. These are private format 2 test builds. The [rollout](../docs/plan/0.1.x/rollout.md) assigns repeat setup, modify, repair and recovery to step 08, then update and release tooling to step 09. The [format 1 preview](#reproducing-the-format-1-preview) and the release and Pages procedures below it still use the older ZIP kits.
+The [Windows x64 wizard](windows/setup.iss) builds a single-file online installer and a complete offline installer. Both support installation, modification, repair and removal. These are private format 2 test builds. The [rollout](../docs/plan/0.1.x/rollout.md) assigns updates and release tooling to step 09. The [format 1 preview](#reproducing-the-format-1-preview) and the older ZIP procedures below it are separate.
 
 ## Install and remove
 
-Open one EXE. Choose **Current user** (`%LOCALAPPDATA%\Programs\ivoraige`) or **All users** (`%ProgramFiles%\ivoraige`, requires elevation). Keep the default or choose a new or empty folder on a fixed local drive. An existing installation in that scope blocks another first install.
+Open one EXE. Choose **Current user** (`%LOCALAPPDATA%\Programs\ivoraige`) or **All users** (`%ProgramFiles%\ivoraige`, requires elevation). Keep the default or choose a new or empty folder on a fixed local drive. When that scope already has a registered copy, setup opens its maintenance page and keeps its location.
 
 1. The full build preselects the desktop and tray. The core and CLI are always present. Select Web separately for a browser entry. Web and desktop share one set of pages. The tray also works on its own. Clearing all optional components leaves the CLI, including MCP. PDF is a plugin.
 2. Choose Start menu, desktop shortcut, PATH for new terminals and, with the tray, sign-in startup for the current user. Start menu is selected by default for graphical installs. Check the summary before installing.
 3. The desktop needs WebView2. If the runtime is missing, review the Microsoft terms before agreeing to install it or go back and clear Desktop. The online bootstrapper needs a separate connection to Microsoft. The offline EXE can carry the standalone installer. Shared runtime downloads and disk use are separate from the program sizes shown.
-4. Leave **Open ivoraige** selected to open the chosen entry after Finish, or clear it to finish quietly. A CLI-only install shows a PowerShell command. To uninstall, close ivoraige including the tray, then choose the matching scope in **Settings → Apps → Installed apps**. User data defaults to `%LOCALAPPDATA%\ivoraige`, outside the application directory. The uninstaller leaves user data and the shared Evergreen Runtime in place.
+4. Leave **Open ivoraige** selected to open the chosen entry after Finish, or clear it to finish quietly. A CLI-only install shows a PowerShell command. To uninstall, choose the matching scope in **Settings → Apps → Installed apps**. User data defaults to `%LOCALAPPDATA%\ivoraige`, outside the application directory. The uninstaller leaves user data and the shared Evergreen Runtime in place.
+
+### Change or repair an installation
+
+In **Settings → Apps → Installed apps**, find the matching ivoraige entry and choose **Modify**. The tray menu **修改或修复安装…** also opens the maintenance page for that copy. Both use the small installed online maintenance program. For offline maintenance, open the complete installer again and choose the original scope. Use a package that offers all currently installed components.
+
+Two installations sharing a data directory can have only one sign-in shortcut for that account. If the other copy owns it, setup keeps that shortcut and finishes with a notice. Disable sign-in in the first tray before switching it on in the other.
+
+- **Change** starts from the current selection and shortcuts. On a matching release, online setup downloads newly selected components and checks the local files it reuses against the incoming signed inventory. If a file fails that check it fetches a fresh set of selected archives.
+- **Repair** replaces the current program files and launchers. It keeps the installation identity, component choices, user plugins and projects.
+- **Uninstall** opens the registered uninstaller. Shortcuts and PATH entries belonging to this installation are removed. Other files in the selected folder stay there.
+
+Save your work and close browser workbench tabs before applying changes. Setup asks the desktop, tray and local host to exit only after checking for active work. If another Windows session is using the same installation, let that user finish first. Reopen setup to complete an interrupted switch. The active program record and the revision registered with Windows determine whether to retain the new version or restore the old one.
 
 ### Silent setup
 
@@ -22,6 +34,7 @@ $p = Start-Process -FilePath $setup -ArgumentList $options -WindowStyle Hidden -
 if ($p.ExitCode -ne 0) { throw "Setup failed ($($p.ExitCode))" }
 ~~~
 
+- On an existing copy, use `/ACTION=modify` to change the selected entries or tasks. Use `/ACTION=repair` to reinstall the existing selection. Leave the location unchanged. A busy installation returns a nonzero result. Inspect the setup log and retry after the work finishes.
 - `/ALLUSERS` selects a machine install. `/DIR="D:\Apps\ivoraige"` overrides the destination. The language codes are `en` and `zh`.
 - `/COMPONENTS=base` selects CLI only. Add `desktop`, `web` and `tray` as available in the build. `/TASKS=""` clears optional tasks. Available tasks are `startmenu`, `desktopicon`, `addpath`, `login` (tray) and `webview2` (desktop with dependency support).
 - Silent setup skips the post-install launch. Prefer a preinstalled WebView2 for unattended desktop tests. If it is missing, installation requires the `webview2` task and explicit authorization via `/ACCEPTWEBVIEW2=1` after reviewing and accepting the applicable Microsoft terms. The tests below never supply this flag.
@@ -101,12 +114,13 @@ cargo test --locked --manifest-path installer/Cargo.toml --no-default-features -
 
 Use a **fresh Windows Sandbox for each command** below. Set `<Networking>Disable</Networking>` in the `.wsb` configuration. Use the 64-bit guest account `WDAGUtilityAccount`, no existing ivoraige install or data and no `IVORAIGE_DATA_DIR` override. Map a dedicated input folder read-only at `C:\Input` and a fresh, separate writable results folder at `C:\Results`. Run the commands inside the guest only.
 
-Copy both full EXEs as `offline.exe` and `online.exe` to the input folder. Include `$inputs\channel` as `C:\Input\channel` with `current.json` and all five `.tgz` archives. Copy the three `windows-setup-*.ps1` scripts below from [test/native](../test/native/) plus `windows-workbench.ps1` and `setup-journey-windows.cs` into the same input folder. Preserve file encoding. Desktop cases need a working WebView2 in the guest.
+Copy both full EXEs as `offline.exe` and `online.exe` to the input folder. Include `$inputs\channel` as `C:\Input\channel` with `current.json` and all five `.tgz` archives. Copy all `windows-setup-*.ps1` scripts including the shared wizard helper and the separate session probe from [test/native](../test/native/) plus `windows-workbench.ps1` and `setup-journey-windows.cs` into the same input folder. Preserve file encoding. Desktop cases need a working WebView2 in the guest.
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language en
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language zh -NoLaunch -TestSignIn
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-silent.ps1 -Setup C:\Input\offline.exe -Results C:\Results -MachineDesktop
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-maintenance-ui.ps1 -Setup C:\Input\offline.exe -Results C:\Results
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-online.ps1 -Setup C:\Input\online.exe -Channel C:\Input\channel -Results C:\Results
 ~~~
 
@@ -114,7 +128,9 @@ Require exit code zero and `success: true` in the corresponding JSON report. Che
 
 - **first.json** uses the visible wizard in an interactive guest session. It changes choices, goes back, checks the restored summary and shortcuts, and checks that launch waits for Finish. With launch enabled it checks a usable paired desktop and the tray action. `-NoLaunch` clears Open and checks that the app stays closed. Add `-TestSignIn` to select sign-in startup and invoke the actual Startup shortcut separately. With no saved startup preference only the tray should appear. With launch enabled the test also checks same-user process tokens and rejects enabled administrator rights.
 - **silent.json** requires the elevated guest account. It checks rejection of a nonempty target and a new test folder whose children would grant ordinary users write access. It then checks all-users Web and current-user tray installs, registration, shortcuts, PATH, sign-in, removal and preservation of unrelated files and data. `-MachineDesktop` adds desktop to the all-users Web test and requires a working machine-wide WebView2. This leaves test files in the disposable guest.
-- **online.json** serves only the allowlisted files on the guest loopback port. It tests a missing archive and an altered signature, then all eight entry selections, actual downloads, installed files and uninstall. Run it before the signed catalog expires. A rejected desktop selection cannot count as success.
+- **maintenance-ui.json** uses the real Start menu shortcut, opens and cancels maintenance from the tray, changes a running desktop and tray to a desktop alone, repairs it and checks the reopen time against the wizard exit. An unsaved setting must block both repair and uninstall without changing its value.
+- **maintenance.json** checks the all-users copy against an occupied session and an open binary handle. It then changes the installed selection, repairs a missing page and checks that removal preserves an unrelated file. See the [two-session procedure](../docs/plan/0.1.x/evidence/windows-maintenance.md#sessions). It also locks an ordinary Web resource during removal and repair. The silent test covers a locked desktop shortcut and reopens setup with interruptions before and during Windows integration.
+- **online.json** serves only the allowlisted files on the guest loopback port. It tests a missing archive and an altered signature, then all eight entry selections, actual downloads, installed files and uninstall. It also invokes the registered Modify command, checks incremental transfers and restores a same-size damaged file and a missing launcher. Run it before the signed catalog expires. A rejected desktop selection cannot count as success.
 
 These tests leave standard-user elevation prompts, public HTTPS delivery and Microsoft runtime installation for separate verification.
 

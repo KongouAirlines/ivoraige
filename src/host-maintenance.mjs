@@ -37,7 +37,7 @@ async function requireMissing(path) {
 // No lock survives this call. The returned function is single-use, including
 // failed admission, and must wrap the real commit (or compensating rollback).
 export async function prepareHostMaintenance({ store, registryRoot = defaultHostRegistryRoot(),
-  signal, timeoutMs = 30_000 } = {}) {
+  signal, timeoutMs = 30_000, expectedRegistration } = {}) {
   if (typeof store !== 'string' || !store.trim() || signal !== undefined && !(signal instanceof AbortSignal) ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
     throw fail('invalid-request', 'INVALID_ARGUMENT')
@@ -49,6 +49,8 @@ export async function prepareHostMaintenance({ store, registryRoot = defaultHost
   const parent = await parentIdentity(path)
   const location = { store: selected, registryRoot }
   const candidate = await readHostCandidate(location)
+  if (expectedRegistration !== undefined && expectedRegistration !== candidate?.record.registrationId)
+    throw fail('maintenance-selection-changed')
   async function confirm() {
     if (await canonicalStorePath(selected) !== path || await parentIdentity(path) !== parent)
       throw fail('maintenance-selection-changed')

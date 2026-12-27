@@ -68,6 +68,8 @@ const list = async directory => (await readdir(directory)).sort()
 
 test('signed component inputs share each payload once across all eight entry selections', async t => {
   const options = await componentFixture(t)
+  // Exercise tar's streamed body above its 16 MiB threshold, including a partial final block.
+  await put(options.stage, 'app/node_modules/example/large.bin', Buffer.alloc(16 * 1024 ** 2 + 1, 0x5a))
   const { output, signing: { publicKey } } = options
   await buildFixture(options)
   const online = join(output, 'online'), offline = join(output, 'offline'), channel = join(output, 'channel')
@@ -92,8 +94,10 @@ test('signed component inputs share each payload once across all eight entry sel
     const expected = { bytes: asset.bytes, sha256: asset.sha256 }
     for (const dir of [channel, offline]) assert.deepEqual(await digestFile(join(dir, asset.file)), expected)
     const actual = []
-    await tar.t({ file: join(offline, asset.file), strict: true, onEntry(entry) {
-      if (entry.type !== 'Directory') actual.push({ path: entry.path, bytes: entry.size, type: entry.type })
+    await tar.t({ file: join(offline, asset.file), strict: true, async onEntry(entry) {
+      if (entry.type === 'Directory') return
+      const sha256 = createHash('sha256').update(await entry.bytes()).digest('hex')
+      actual.push({ path: entry.path, bytes: entry.size, type: entry.type, sha256 })
     } })
     assert.deepEqual(actual, asset.files.map(member => ({ ...member, type: 'File' })))
     for (const { path } of actual) {
@@ -103,6 +107,7 @@ test('signed component inputs share each payload once across all eight entry sel
     }
   }
   assert.ok(names.has('runtime/node.exe') && names.has('app/node_modules/example/empty.txt'))
+  assert.ok(names.has('app/node_modules/example/large.bin'))
   assert.ok(names.has('app/dist/web/app.js') && names.has('app/dist/tray/ivoraige-tray.exe'))
   assert.deepEqual(local.assets.tray.files.map(member => member.path), windowsComponentFiles().tray)
   const extracted = await work(t)

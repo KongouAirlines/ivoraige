@@ -34,6 +34,7 @@ export function windowsComponentFiles() {
   const cli = [
     'package.json', 'package-lock.json', 'LICENSE', 'COPYING', 'COPYING.LESSER',
     'src/app.mjs', 'src/mcp.mjs', 'src/windows-installation.mjs', 'src/windows-launch.mjs',
+    'src/windows-maintenance.mjs',
     ...applicationEntryFiles(), ...shellLauncherFiles(),
     'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
     ...hostNativeFiles({ platform: 'win32', arch: 'x64' }),
