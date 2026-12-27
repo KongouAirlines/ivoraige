@@ -56,4 +56,4 @@ npm run desktop -- --binary dist/native/ivoraige-desktop.exe --settings --data-d
 node scripts/tray.mjs --data-dir ".ivoraige\acceptance" --desktop-binary dist/native/ivoraige-desktop.exe
 ```
 
-先验证不打开主窗也能启动设置。托盘交互及同窗恢复的待验收项见[独立托盘验收](../../../tray/README.md#interactive-windows-acceptance-still-needed)。同一宿主 generation、图标注册成功或启动器返回成功，都不能替代对原窗口和未保存状态的核对。
+先验证不打开主窗也能启动设置。托盘交互及同窗恢复的待验收项见[独立托盘验收](../../../tray/README.md#interactive-status-check)。同一宿主 generation、图标注册成功或启动器返回成功，都不能替代对原窗口和未保存状态的核对。

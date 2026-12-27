@@ -4,13 +4,11 @@
 
 ## 准备与启动
 
-`0.1.0` 是首个正式软件版本，本页适用于 Git 源码检出或不含 `.git` 的源码归档。
+本页适用于 `0.1.0` 的 Git 检出和不含 `.git` 的源码归档。准备 Git、Node.js **26.15.1** 和 npm。Git 用于取得固定的 DSH 源码。构建目标为 Node 26，运行时兼容范围见 [package.json](../../../package.json) 的 `engines`。TXT 和 Markdown 无需 Python。
 
-- **运行环境**：需要 Git、默认 Node.js **26.15.1**（`.node-version`）和随 Node 安装的 npm。DSH bundle 目标为 Node 26，Node 24 仅保留兼容，运行时支持范围仍为 `>=24.24.0 <25 || >=26.15.1 <27`；源码运行可使用这两个受支持主版本内更新的稳定补丁版，Node 25 和未来主版本暂不在支持范围内。
-- **依赖来源**：Git 用于取得固定 DSH 源码（应用自身构建不要求源码归档含 Git 元数据）；本仓库、固定 DSH 源码与 npm 依赖均来自公开来源。TXT／Markdown 启动无需 Python 或 PDF 资产。
-- **Windows x64 源码构建**：安装 Visual Studio Build Tools 的 MSVC C++ x64 工具及 Windows SDK。`npm run build` 由 `scripts/build-windows-host.mjs` 调用系统 `cmd.exe` 和 MSVC，构建 Node-API v8 模块 `dist/host/win32-x64/ivoraige.node`。脚本通过 `vswhere.exe` 定位工具链。Node 26.15.1 的官方头文件归档 `node-v26.15.1-headers.tar.gz` 和 Windows x64 导入库 `node.lib` 缓存在 `evaluation/runs/tooling-0.1.x/`。两份文件均校验固定的 SHA-256，缓存缺失时从 Node.js 官方发行目录下载。缓存齐备后，宿主模块可离线编译。Windows 源码构建无需 PowerShell。
+Windows x64 另需 MSVC C++ x64 工具和 Windows SDK。[宿主构建脚本](../../../scripts/build-windows-host.mjs)通过 `vswhere.exe` 查找工具链，核对 Node 头文件和导入库后编译 `dist/host/win32-x64/ivoraige.node`。首次使用需要下载对应文件，缓存完整后可离线编译。
 
-在仓库根目录执行：
+在仓库根目录执行以下命令。
 
 ```sh
 npm ci
@@ -19,8 +17,9 @@ npm run build
 npm start
 ```
 
-- **构建本地 npm 包**：依赖与 DSH 就绪后，运行 `npm run pack:npm -- <输出目录>` 生成 `ivoraige-0.1.0.tgz`。包含 Windows 支持的正式 npm 产物须在 Windows x64 构建，以随包交付宿主模块。macOS 和 Linux 构建的本地 tarball 限这两个平台安装。打包命令只生成文件，发布到 npm registry 是单独的发行操作。
-- **插件交付测试依赖**：插件交付测试使用 `npm ci` 安装的锁定开发依赖 `pnpm 11.25.0`，无需全局安装 `pnpm`；安装器在各平台均通过当前 Node 可执行文件启动该包。使用已发布源码包的用户需单独安装 `pnpm`。
+运行 `npm run pack:npm -- <输出目录>` 可生成本地归档。需要随包交付 Windows 宿主时，在 Windows x64 构建。打包不会上传到 registry。程序包、插件包与用户数据的位置见[安装指南](installation-guide.md)。
+
+`npm ci` 会按锁文件准备 pnpm。Windows 安装版和便携版自带所需工具，npm 形式在使用独立插件命令安装或移除时需要能找到兼容的 pnpm。见[独立插件开发说明](../0.1.x/plugin-delivery-development.md)。
 
 ### 数据目录与隔离调试
 
@@ -42,18 +41,18 @@ node src/cli.mjs serve --store ./evaluation/runs/workbench-0.1.0/store.sqlite
 
 ## 验证与测试
 
-```sh
-npm test
-npm run smoke:package
-```
+| 目的 | 本地命令 |
+| --- | --- |
+| 构建后运行内核和入口回归 | `npm test` |
+| 快速检查界面样式与交互 | `npm run check:ui`，这组测试已包含在主回归中 |
+| 核对安装、启动、卸载和重新安装 npm 包 | 完成构建后运行 `npm run smoke:package` |
+| 核对规划链接、锚点与标识 | 暂存新页面后运行 `node scripts/check-planning-docs.mjs --all` |
 
-- **CI 矩阵**：CI 使用锁文件中的依赖，仅在 Linux、macOS 和 Windows 上运行 Node.js 26.15.1；Node 24 的运行时支持范围不变，但不再单独运行 CI job。历史运行记录保留。
-- **Windows 测试探针**：`npm test` 和 `npm run test:ci` 通过 `scripts/build-windows-probe.mjs` 调用 Windows .NET Framework 自带的 `csc.exe`，编译 `dist/test/windows-probe.exe` 供跨进程管道测试使用。探针只在开发与 CI 测试准备时构建，随包宿主由 Node-API 模块提供。
-- **按受影响路径验证**：默认测试使用本地 mock，不调用付费模型。修改代码后按受影响路径验证；纯文档修改检查链接、版本和打包内容，不为纯文案增加业务测试。发行构建与 Sandbox 验收见[维护者指南](installation-maintenance.md)。
+Windows 的跨进程管道测试用系统 .NET Framework 的 `csc.exe` 编译测试探针。随包宿主使用 Node-API 模块。默认测试不访问付费模型。真实服务和 PDF 引擎样例需要自行准备相应环境。
 
 ### 自动化验收入口
 
-`npm test` 在构建后运行 `test/*.test.mjs` 与 `tray/bridge.test.mjs`；CI 通过 `npm run test:ci` 使用同一测试集合和提前构建的产物。三平台 Kernel distribution smoke 另做 Python 许可证闭包、sidecar 和发行归档夹具，以及真实 npm 包隔离安装重装。Windows 托盘专项保留独立 Win32 构建与通知区图标检查，Windows 桌面专项保留真实所有者窗口，macOS 专项保留 AppKit/WKWebView 退出控制；这些不等同于 mock 单元测试。PR 按实际相关路径触发专项，发行分支、版本标签及合并队列也执行专项。需要模型或实际 PDF 引擎的手动样例不纳入无凭据默认 CI；MCP PDF 回放样例显式开启该隔离 HTTP MCP 入口，不改变真实产品默认关闭行为。
+[持续集成](../../../CONTRIBUTING.md#continuous-integration)按变更选择平台。每台运行器只构建一次，`npm run test:ci` 直接使用产物。托盘、窗口、安装维护、Python 和实际 npm 安装按需执行。具体选择见[分流规则](../0.1.x/maintenance-review.md#ci)。安装器的首次打开、升级、修复和系统卸载另按[发行与验收指南](installation-maintenance.md)在隔离的 Windows 中核对。
 
 ## 内核组装与持久化边界
 
