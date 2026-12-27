@@ -105,9 +105,11 @@ test('private preset credentials are hidden, discarded on back, and stored separ
 })
 
 test('attached owner reuses the active route and asks separately before one direct sample', async t => {
-  const f = await textFixture(t)
+  const f = await textFixture(t, 'v0.1.0')
   await f.configure()
   const app = await f.start()
+  const mismatch = await execute(['--store', f.store, '--plugin-release', 'v0.2.0', 'text', 'Hello'])
+  assert.match(mismatch.stderr, /owner-config-mismatch/)
   const previous = await app.settings.get()
   assert.equal((await terminal(f, ['en', '', '', '', 'y', ''])).code, 0)
   assert.deepEqual(f.requests, [])

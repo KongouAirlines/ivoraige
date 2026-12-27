@@ -46,7 +46,8 @@ Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
 Host: host observe|summary|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
 Plugins: plugins list | plugins install ID [--file TAR_OR_MANIFEST] | plugins disable|enable|remove ID
-Use trusted packages only. Online installation requires --plugin-release TAG on the host and attaching CLI.
+Use trusted packages only. For downloads, use this build's official source if available.
+Otherwise supply the same --plugin-release TAG on the host and attaching CLI.
 Plugin changes apply when the host fully exits. Use components task ID or components cancel ID.
 Legacy components: status, catalog, install, local --path MANIFEST
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
@@ -327,7 +328,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (command === 'setup') {
       if (o.help) { stdout.write(setupHelp); return 0 }
       if (positional.length || !stdin.isTTY || !stderr.isTTY || typeof stdin.setRawMode !== 'function' ||
-          Object.keys(o).some(key => !['store', 'registry-root', 'settings-dir'].includes(key)))
+          Object.keys(o).some(key => !['store', 'registry-root', 'settings-dir', 'plugin-release'].includes(key)))
         throw new KernelError('INVALID_ARGUMENT', setupHelp.trimEnd())
     }
     if (command === 'text' && o.help) { stdout.write((await import('./cli-text.mjs')).textUsage); return 0 }

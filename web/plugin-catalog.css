@@ -57,6 +57,9 @@
 .plugin-change { margin-block: 1.5rem; border-bottom: 1px solid var(--line); }
 .plugin-change > * { min-width: 0; }
 .plugin-change .notice { flex-wrap: wrap; margin: 0; }
+.plugin-change summary { cursor: pointer; color: var(--green); }
+.plugin-change details p { margin-block: .6rem; }
+.plugin-change code { overflow-wrap: anywhere; }
 .plugin-change .track { margin-top: .5rem; }
 .plugin-change [role="status"] { font-variant-numeric: tabular-nums; }
 .plugin-catalog iframe {

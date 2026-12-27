@@ -1,6 +1,7 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile, copyFile, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
+import { parseArgs } from 'node:util'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pathToFileURL } from 'node:url'
@@ -14,12 +15,20 @@ import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const version = packageJson.version
+const { values } = parseArgs({ options: { 'plugin-manifest': { type: 'string' } } })
+const manifest = values['plugin-manifest']
 if (process.platform !== 'win32' || process.arch !== 'x64') {
   throw new Error('Windows distribution builds must run on Windows x64')
 }
 if (process.versions.node !== nodeVersionRequired) throw new Error(`Distribution build requires validated Node.js ${nodeVersionRequired}; found ${process.versions.node}`)
 if (await digest(process.execPath) !== nodeSha256Required) {
   throw new Error('Distribution build requires the official Windows x64 Node.js executable; SHA-256 mismatch')
+}
+
+// Only the staged Windows package declares an optional official plugin source.
+if (manifest !== undefined) {
+  const { pluginRelease } = await import('../src/plugin-delivery.mjs')
+  packageJson.ivoraige = { ...packageJson.ivoraige, pluginRelease: await pluginRelease(manifest, version) }
 }
 
 const runsRoot = resolve(root, 'evaluation', 'runs')
@@ -58,7 +67,9 @@ try {
   await rm(stage, { recursive: true, force: true })
   await mkdir(appDir, { recursive: true })
   await mkdir(runtimeDir, { recursive: true })
-  for (const name of ['package.json', 'package-lock.json']) await copyFile(join(root, name), join(appDir, name))
+  await copyFile(join(root, 'package-lock.json'), join(appDir, 'package-lock.json'))
+  if (manifest === undefined) await copyFile(join(root, 'package.json'), join(appDir, 'package.json'))
+  else await writeFile(join(appDir, 'package.json'), JSON.stringify(packageJson, null, 2) + '\n')
   const installEnv = { ...process.env }
   delete installEnv.npm_config_allow_scripts
   delete installEnv.NPM_CONFIG_ALLOW_SCRIPTS

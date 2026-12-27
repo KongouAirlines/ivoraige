@@ -11,6 +11,7 @@ import * as tar from 'tar'
 import { packPluginAdapter } from '../scripts/build-plugin-delivery.mjs'
 import pkg from '../plugins/babeldoc/package.json' with { type: 'json' }
 import { MANIFEST_NAME } from '../src/component-package.mjs'
+import { pluginRelease } from '../src/plugin-delivery.mjs'
 
 const sha256 = data => createHash('sha256').update(data).digest('hex')
 const script = join(import.meta.dirname, '../scripts/build-plugin-delivery.mjs')
@@ -75,7 +76,11 @@ test('plugin CLI stages the exact Windows pair and leaves inputs and existing ou
   await writeFile(manifest, serialize(component))
   await run(manifest, output)
   assert.equal(await readFile(manifest, 'utf8'), serialize(component))
-  const { adapter } = JSON.parse(await readFile(join(output, MANIFEST_NAME))).components[0]
+  await assert.rejects(pluginRelease(manifest, '0.1.0'), { code: 'COMPONENT_MISSING' })
+  const catalog = await readFile(join(output, MANIFEST_NAME))
+  assert.deepEqual(await pluginRelease(join(output, MANIFEST_NAME), '0.1.0'),
+    { tag: 'v0.1.0', sha256: sha256(catalog) })
+  const { adapter } = JSON.parse(catalog).components[0]
   assert.deepEqual(adapter, await packPluginAdapter({ id: 'babeldoc', output: await work(t) }))
   for (const { name } of [component.package, component.assets])
     assert.deepEqual(await readFile(join(output, name)), await readFile(join(root, name)))

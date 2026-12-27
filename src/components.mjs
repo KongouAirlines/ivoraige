@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { compareBuild } from 'semver'
+import packageInfo from '../package.json' with { type: 'json' }
 import { PluginReceipt, pluginFailureCode } from './plugin-receipt.mjs'
 import { Service } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
@@ -37,6 +38,7 @@ export class Components extends Service {
     if (this.settingsDir && config.storePath) this.receipt = new PluginReceipt(this.settingsDir, config.storePath)
     this.repository = repositoryPath(config.repository)
     this.releaseTag = config.releaseTag
+    this.pluginRelease = packageInfo.ivoraige?.pluginRelease
     this.fetcher = config.fetcher ?? fetch
     this.jobs = ctx.jobs
     this.tasks = new Map()
@@ -135,7 +137,7 @@ export class Components extends Service {
       if (action !== 'install') await this.receipt.record(input, 'INTERRUPTED')
       prepared = await preparePluginDelivery({ id, action, manifestPath, signal, progress,
         directory: this.settingsDir, storePath: this.storePath, releaseTag: this.releaseTag,
-        repository: this.repository, fetcher: this.fetcher,
+        pluginRelease: this.pluginRelease, repository: this.repository, fetcher: this.fetcher,
         onStage: stage => this.receipt.record(input, 'INTERRUPTED', stage) })
       signal.throwIfAborted()
       state.committing = true

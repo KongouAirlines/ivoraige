@@ -8,6 +8,12 @@ The [host contract](../../../src/plugin-install.mjs) checks the host API and [pi
 
 The [adapter boundary](../../../src/adapter-error.mjs) normalizes declared plugin errors with a known public code and a nonempty message. Unexpected failures remain internal. Installed packages run trusted code. Packaging and validation do not sandbox a plugin.
 
+## Optional official downloads
+
+Pass `--plugin-manifest FILE` to [build-release.mjs](../../../scripts/build-release.mjs) or [build-distribution.mjs](../../../scripts/build-distribution.mjs) to select one compatible Windows x64 plugin manifest. Use the exact `components-manifest.json` from [build-plugin-delivery.mjs](../../../scripts/build-plugin-delivery.mjs). The staged application records its SHA-256 and the application's release tag, for example `v0.1.0`. The source checkout and npm package keep their original metadata.
+
+Only use this option for a release that will provide the manifest and its adapter, engine and assets under the same tag in the official repository. The offline TAR remains a separate option. The installer does not preinstall a plugin. Listing plugins makes no network request. When the user requests a download, the host checks the manifest digest before retrieving the three archives. A different `--plugin-release` cannot override this source.
+
 ## Transaction and lifecycle
 
 1. The [plugin page](../../../web/plugin-change.jsx) and `ivoraige plugins` share `pluginList` and `pluginChange`. The owner can upload a TAR up to 2 GiB, or use a configured GitHub release. Local paths and sibling archives are CLI-only. [Preparation](../../../src/plugin-delivery.mjs) checks package contents and compatibility within the existing job quota. A completed job with `restartRequired` is still pending.

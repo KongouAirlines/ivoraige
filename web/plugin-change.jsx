@@ -29,8 +29,20 @@ function Pending({ action }) {
   const { t } = useLocale()
   return <section className="plugin-change" role="status">
     <h3>{pendingChange(action, t)}</h3>
-    <p>{t('The change takes effect when the background service stops. Save your work and wait for tasks to finish.')}</p>
-    <p>{t('Quit ivoraige from the tray or press Ctrl+C in the terminal that started the service. Close all workbench windows and the tray, then reopen ivoraige.')}</p>
+    <p>{t('Save your work and wait for tasks to finish. Stop other services that share these settings first.')}</p>
+    <p>{t('Closing the browser leaves the service running. Choose Quit ivoraige in the tray or press Ctrl+C in the terminal that started it.')}</p>
+    <details>
+      <summary>{t('No tray or terminal on Windows?')}</summary>
+      <p>{t('Open PowerShell in the installation folder and run this command.')}</p>
+      <code>.\ivoraige-cli.exe host exit --wait</code>
+      <p>{t('For custom data, add --store with the original database path and reuse --registry-root if set.')}{' '}
+        {new URLSearchParams(location.search).get('view') !== 'desktop' &&
+          <a data-ui="text-link" href="./host-control-guide.html#检查和安全停止" target="_blank" rel="noreferrer">
+            {t('How to stop the service safely')}
+          </a>}
+      </p>
+    </details>
+    <p>{t('Reopen ivoraige after the service stops to see the change.')}</p>
   </section>
 }
 
@@ -139,7 +151,7 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const online = install && installMethods.includes('catalog')
   const failure = error || (!busy && !polling && (current
     ? current.state === 'failed' && (current.errorCode || 'unknown')
-    : plugin.lastError?.code))
+    : !file && plugin.lastError?.code))
   if (pending) return <Pending action={plugin.pending?.action ?? current?.action} />
   if (!polling && !busy && !failure && !actions.length && !blocked) return null
 
@@ -177,7 +189,7 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
           {local && <Button variant={file || actions.includes('enable') ? 'secondary' : 'primary'} onClick={() => input.current.click()}>
             {file ? t('Choose another file') : t('Choose TAR file')}
           </Button>}
-          {local && file && <Button variant="quiet" onClick={() => { setFile(null); setError(null) }}>{t('Clear selection')}</Button>}
+          {local && file && <Button variant="quiet" onClick={() => { setFile(null); setError(null) }}>{t('Clear selected file')}</Button>}
           {online && !file && <Button variant={local ? 'secondary' : 'primary'} onClick={() => change('install')}>
             {t('Download and install')}
           </Button>}

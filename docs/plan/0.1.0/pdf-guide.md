@@ -41,7 +41,9 @@
 
 本地安装命令和路径示例见[安装指南](installation-guide.md#offline-independent-source-plugins)。用 `ivoraige plugins list` 查看当前状态。已有任务号时，`ivoraige components task ID` 查进度，`ivoraige components cancel ID` 取消准备。需要停用、启用或移除时，分别运行 `ivoraige plugins disable babeldoc`、`ivoraige plugins enable babeldoc` 或 `ivoraige plugins remove babeldoc`。
 
-默认不访问在线插件源。只有确认官方仓库已提供兼容的公开发行标签时，才可把 `TAG` 换成该标签，运行 `ivoraige plugins install babeldoc --plugin-release TAG`。启动工作台或后台时也可用 `ivoraige web --plugin-release TAG` 或 `ivoraige serve --plugin-release TAG`，在插件详情选择「下载并安装」。连接这个后台的命令行需使用同一标签。
+打开插件页不会自动下载。若当前 Windows 版本提供了官方插件，在「插件 → BabelDOC」选择「下载并安装」，或运行 `ivoraige plugins install babeldoc`。下载失败时，可以改用同一版本的可信 TAR。当前尚无公开包。
+
+未指定官方插件来源的版本仍可用命令行选择来源。先确认官方仓库有兼容的公开标签，再把 `TAG` 替换为该标签，运行 `ivoraige plugins install babeldoc --plugin-release TAG`。也可以在启动 Web 工作台或后台时用 `ivoraige web --plugin-release TAG` 或 `ivoraige serve --plugin-release TAG`。之后连接这个后台的业务命令也要带上同一标签。
 
 下例已启用 BabelDOC。使用 MinerU 时，将 `babeldoc` 换为 `mineru`。选择数据库见[后台指南](../0.1.x/host-control-guide.md)。
 

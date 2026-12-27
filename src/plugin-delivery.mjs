@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { KernelError } from './errors.mjs'
-import { extractVerifiedArchive, findComponent, inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath } from './component-package.mjs'
+import { extractVerifiedArchive, findComponent, inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath, validateManifest } from './component-package.mjs'
 import { loadComponentRelease, stageComponent } from './component-stage.mjs'
 import { pluginSelection, readPluginManifest } from './plugin-ownership.mjs'
 
@@ -20,6 +20,26 @@ function sourceFor(id) {
   const source = sources.get(id)
   if (!source) fail('COMPONENT_MISSING', 'No compatible plugin package is available for this entry')
   return source
+}
+
+function pluginComponent(manifest, id, source, platform, arch) {
+  const component = findComponent(manifest, { id, version: source.version, platform, arch })
+  if (!component.adapter || !component.assets)
+    fail('COMPONENT_MISSING', 'The adapter, engine and matching resources are all required')
+  return component
+}
+
+// The Windows builder pins the exact manifest bytes, not a re-serialization.
+// Asset integrity is checked during plugin packaging and again on download.
+export async function pluginRelease(path, version) {
+  const file = await lstat(path)
+  if (!file.isFile() || file.size > 1024 * 1024) fail('INVALID_ARGUMENT', 'Expected a plugin manifest up to 1 MiB')
+  const bytes = await readFile(path)
+  const manifest = validateManifest(JSON.parse(bytes))
+  if (manifest.components.length !== 1) fail('INVALID_ARGUMENT', 'Expected one Windows plugin')
+  const { id } = manifest.components[0]
+  pluginComponent(manifest, id, sourceFor(id), 'win32', 'x64')
+  return { tag: 'v' + version, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
 
 async function adapterContract(id, source, path) {
@@ -72,7 +92,7 @@ export async function pluginDeliveryStatus({ id, directory }) {
 // Preparation can run while the workbench owns a shared profile lease.
 // A stopped host calls apply(). Call dispose() after cancellation or completion.
 export async function preparePluginDelivery({ id, action, directory, storePath, manifestPath,
-  releaseTag, repository, fetcher = fetch, signal, progress, onStage } = {}) {
+  releaseTag, pluginRelease, repository, fetcher = fetch, signal, progress, onStage } = {}) {
   const source = sourceFor(id)
   if (!['install', 'enable', 'disable', 'remove'].includes(action))
     fail('INVALID_ARGUMENT', 'Unsupported plugin operation')
@@ -108,12 +128,11 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
         await extractVerifiedArchive(manifestPath, input, signal, { bundle: true })
         manifestPath = join(input, MANIFEST_NAME)
       }
-      repository = repositoryPath(repository)
+      repository = repositoryPath(pluginRelease ? undefined : repository)
       const { manifest, release } = manifestPath ? { manifest: await loadManifest(manifestPath) } :
-        await loadComponentRelease({ directory: stage, releaseTag, repository, fetcher }, signal)
-      const component = findComponent(manifest, { id, version: source.version })
-      if (!component.adapter || !component.assets)
-        fail('COMPONENT_MISSING', 'The adapter, engine and matching resources are all required')
+        await loadComponentRelease({ directory: stage, releaseTag: releaseTag ?? pluginRelease?.tag,
+          pluginRelease, repository, fetcher }, signal)
+      const component = pluginComponent(manifest, id, source)
       extracted = await stageComponent({ stage, component, manifestPath, release,
         repository, fetcher, signal, progress, includeAdapter: true, bundled })
       packageDirectory = join(stage, 'adapter')

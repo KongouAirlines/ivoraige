@@ -15,6 +15,7 @@ import { SidecarFactory } from '../src/sidecar-factory.mjs'
 import { packPluginAdapter } from '../scripts/build-plugin-delivery.mjs'
 import { managePluginDelivery, pluginDeliveryStatus, preparePluginDelivery } from '../src/plugin-delivery.mjs'
 import { managePlugins } from '../src/plugin-install.mjs'
+import { pluginCatalog } from '../src/plugin-catalog.mjs'
 import { ownsPluginSource, readPluginManifest } from '../src/plugin-ownership.mjs'
 import { bootModelSettings } from '../src/model-settings.mjs'
 import { validateManifest } from '../src/component-package.mjs'
@@ -122,13 +123,31 @@ test('a live host can prepare a verified plugin but only a stopped profile can a
   const names = ['components-manifest.json', component.package.name, component.assets.name, component.adapter.name]
   const assets = await Promise.all(names.map(async (name, id) => ({
     name, id: id + 1, size: (await readFile(join(root, name))).length })))
+  const pluginRelease = { tag: 'v0.1.0',
+    sha256: createHash('sha256').update(await readFile(options.manifestPath)).digest('hex') }
+  const requests = []
+  let replaced = true
   const fetcher = async url => {
+    requests.push(url)
     if (url.endsWith('/releases/tags/v0.1.0')) return Response.json({ assets })
     const asset = assets.find(row => url.endsWith('/releases/assets/' + row.id))
     assert.ok(asset)
-    return new Response(await readFile(join(root, asset.name)))
+    const bytes = await readFile(join(root, asset.name))
+    if (replaced && asset.name === 'components-manifest.json')
+      return new Response(bytes.toString().replace('ivoraige.3', 'ivoraige.2'))
+    return new Response(bytes)
   }
-  await managePluginDelivery({ ...options, manifestPath: undefined, releaseTag: 'v0.1.0', fetcher })
+  const online = { ...options, manifestPath: undefined, pluginRelease, fetcher }
+  const list = await pluginCatalog({}, online)
+  assert.ok(list.find(item => item.id === options.id).installMethods.includes('catalog'))
+  await assert.rejects(preparePluginDelivery({ ...online, releaseTag: 'v0.2.0' }), { code: 'INVALID_ARGUMENT' })
+  assert.equal(requests.length, 0)
+  await assert.rejects(preparePluginDelivery(online), { code: 'UPSTREAM_FAILURE' })
+  assert.equal(requests.length, 2) // Release metadata and manifest only.
+  replaced = false
+  requests.length = 0
+  await managePluginDelivery(online)
+  assert.equal(requests.length, 5) // The same two requests and one per archive.
   assert.deepEqual(await state(), original)
   await assert.rejects(off.apply(), { code: 'CONFLICT' })
   assert.equal((await readdir(slots)).length, 2)

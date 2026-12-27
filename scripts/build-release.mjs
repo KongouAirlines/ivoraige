@@ -64,7 +64,7 @@ export function releaseArguments(args) {
     channel: { type: 'string' }, compiler: { type: 'string' }, webview2: { type: 'string' },
     registry: { type: 'boolean' }, 'test-port': { type: 'string' }, desktop: { type: 'boolean' },
     'no-web': { type: 'boolean' }, 'no-desktop': { type: 'boolean' }, 'no-tray': { type: 'boolean' },
-    'no-webview2': { type: 'boolean' },
+    'no-webview2': { type: 'boolean' }, 'plugin-manifest': { type: 'string' },
   } })
   const port = values['test-port'], production = port === undefined
   if (!values.compiler || (values.desktop && values['no-desktop']) ||
@@ -105,7 +105,8 @@ async function main() {
   script('build-windows-host.mjs')
   script('build.mjs')
   script('build-web.mjs')
-  script('build-distribution.mjs')
+  const manifest = values['plugin-manifest']
+  script('build-distribution.mjs', ...(manifest === undefined ? [] : ['--plugin-manifest', resolve(manifest)]))
   const npmOutput = join(build, 'npm')
   await mkdir(npmOutput)
   script('pack-npm.mjs', npmOutput, ...(values.registry ? ['--registry'] : []))

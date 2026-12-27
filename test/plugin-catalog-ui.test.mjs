@@ -76,6 +76,9 @@ test('reopening with a prepared change shows the still active version and cannot
   assert.match(element.textContent, /Managed plugin/)
   assert.match(element.textContent, /0\.7\.1/)
   assert.match(element.textContent, /Disable on restart/)
+  assert.match(element.textContent, /Closing the browser leaves the service running/)
+  assert.equal(element.querySelector('code').textContent, '.\\ivoraige-cli.exe host exit --wait')
+  assert.ok(element.querySelector('a[href="./host-control-guide.html#检查和安全停止"]'))
   assert.equal(element.querySelector('button, input'), null)
   assert.deepEqual(calls, [])
 })
@@ -95,10 +98,19 @@ test('an external descriptor can enable a plugin but a prepared change cannot be
 
 test('removal needs confirmation and an activation error survives reopening', async t => {
   const { element, button, calls } = await page(t, { path: '/plugins/babeldoc',
-    plugins: [{ ...babeldoc, lastError: { action: 'enable', code: 'COMPONENT_MISSING' } }],
+    plugins: [{ ...babeldoc, actions: ['install', ...babeldoc.actions], installMethods: ['local'],
+      lastError: { action: 'enable', code: 'COMPONENT_MISSING' } }],
     respond: route => route === '/plugins/change' ? { taskId: 'two' }
       : { task: { taskId: 'two', state: 'completed', action: 'remove' } } })
   assert.match(element.textContent, /缺少所需文件/)
+  const input = element.querySelector('input[type=file]')
+  const window = element.ownerDocument.defaultView
+  Object.defineProperty(input, 'files', { value: [new window.File(['new'], 'replacement.tar')] })
+  input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  const clear = await until(() => button('清除所选文件'))
+  assert.doesNotMatch(element.textContent, /缺少所需文件/)
+  clear.click()
+  await until(() => button('移除插件'))
   button('移除插件').click()
   await until(() => button('确认移除'))
   button('取消').click()

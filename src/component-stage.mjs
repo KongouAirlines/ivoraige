@@ -11,8 +11,10 @@ import { KernelError } from './errors.mjs'
 import { downloadAsset, extractVerifiedArchive, fetchRelease, findAsset,
   loadManifest, MANIFEST_NAME } from './component-package.mjs'
 
-export async function loadComponentRelease({ directory, releaseTag, repository, fetcher }, signal) {
+export async function loadComponentRelease({ directory, releaseTag, pluginRelease, repository, fetcher }, signal) {
   if (!releaseTag) throw new KernelError('COMPONENT_MISSING', 'No official public component catalog is configured')
+  if (pluginRelease && releaseTag !== pluginRelease.tag)
+    throw new KernelError('INVALID_ARGUMENT', 'Use the published plugin release for this build')
   const release = await fetchRelease(fetcher, repository, releaseTag, signal)
   const manifestAsset = release.assets.find(asset => asset.name === MANIFEST_NAME)
   if (!manifestAsset || !Number.isSafeInteger(manifestAsset.id) ||
@@ -22,7 +24,9 @@ export async function loadComponentRelease({ directory, releaseTag, repository, 
   const temporary = await mkdtemp(join(directory, '.catalog-'))
   try {
     const path = join(temporary, MANIFEST_NAME)
-    await downloadAsset(fetcher, repository, manifestAsset, path, signal)
+    const { sha256 } = await downloadAsset(fetcher, repository, manifestAsset, path, signal)
+    if (pluginRelease && sha256 !== pluginRelease.sha256)
+      throw new KernelError('UPSTREAM_FAILURE', 'Plugin manifest does not match this build')
     return { release, manifest: await loadManifest(path) }
   } finally { await rm(temporary, { recursive: true, force: true }) }
 }

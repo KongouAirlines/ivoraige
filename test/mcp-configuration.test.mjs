@@ -120,7 +120,7 @@ test('format 2 MCP configuration stays on the stable CLI across versions without
   assert.equal(existsSync(store), false)
 })
 
-test('MCP not installed has no copyable configuration and does not implicitly start a transport', async t => {
+test('a host with MCP disabled provides no client configuration or transport', async t => {
   const f = await textFixture(t)
   const app = await f.start({ mcp: false })
   const get = await paired(t, app)
@@ -129,7 +129,8 @@ test('MCP not installed has no copyable configuration and does not implicitly st
   assert.equal((await reply.json()).error.code, 'COMPONENT_MISSING')
   const attempt = await f.cli(['mcp', '--stdio'])
   assert.equal(attempt.stdout, '')
-  assert.match(attempt.stderr, /MCP component/)
+  assert.notEqual(attempt.code, 0)
+  assert.match(attempt.stderr, /MCP.*--store/)
   assert.equal((await (await get('/api/entries')).json()).mcp.enabled, false)
 })
 

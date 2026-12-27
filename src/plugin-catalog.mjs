@@ -27,7 +27,7 @@ export async function pluginCatalog(components, installer) {
     const explicit = active && !selected && localInstaller && installer?.explicitSource
     const external = selected && !managed
     const installMethods = localInstaller && installer && !external && !explicit
-      ? ['local', ...(installer.releaseTag ? ['catalog'] : [])] : []
+      ? ['local', ...(installer.pluginRelease || installer.releaseTag ? ['catalog'] : [])] : []
     const pending = installer?.pendingPlugin
     const taskId = installer?.pluginTaskId
     const lastError = installer?.pluginError
