@@ -1,16 +1,22 @@
-import React from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import { useLocale } from './interface-locale.jsx'
-import { PdfSettings } from './pdf-settings.jsx'
+import { Button } from './ui.jsx'
+import { PdfGuide } from './pdf-settings.jsx'
+import { PluginChange, pendingChange } from './plugin-change.jsx'
 import './plugin-catalog.css'
 
-const detailViews = new Map([['babeldoc', PdfSettings]])
-const readyLabels = new Map([
-  ['ready', 'Ready'],
-  ['configured', 'Configured, not verified'],
-  ['unavailable', 'Unavailable'],
+const descriptions = new Map([
+  ['babeldoc', 'Parse PDFs and preserve their layout in translation.'],
+  ['mineru', 'Extract document structure, tables, images and formulas.'],
 ])
-const categoryLabels = new Map([['pdf', 'PDF']])
-const pluginLink = id => '#/plugins/' + encodeURIComponent(id)
+const readiness = new Map([
+  ['ready', 'Ready'], ['configured', 'Configured, not verified'],
+  ['unchecked', 'Configured, not verified'], ['unavailable', 'Unavailable'],
+])
+
+const sources = new Map([
+  ['legacy', 'Existing component'], ['explicit', 'Local configuration'], ['profile', 'Source plugin'],
+])
 
 function pluginId(path) {
   const fragment = /^\/plugins\/([^/]+)$/.exec(path.split('?')[0])
@@ -18,63 +24,94 @@ function pluginId(path) {
   try { return decodeURIComponent(fragment[1]) } catch { return '' }
 }
 
-function PluginState({ plugin }) {
+function PluginState({ plugin, detail }) {
   const { t } = useLocale()
   const label = (value, yes, no) => t(value === true ? yes : value === false ? no : 'Unknown')
   return <dl className="plugin-state">
     <div><dt>{t('Installation')}</dt><dd>{label(plugin.installed, 'Installed', 'Not installed')}</dd></div>
     <div><dt>{t('Activation')}</dt><dd>{label(plugin.enabled, 'Enabled', 'Disabled')}</dd></div>
-    <div><dt>{t('Readiness')}</dt><dd>{t(readyLabels.get(plugin.readiness) ?? 'Unknown')}</dd></div>
+    <div><dt>{t('Readiness')}</dt><dd>{t(readiness.get(plugin.readiness) ?? 'Unknown')}</dd></div>
+    {detail && sources.has(plugin.activeSource) && <div><dt>{t('Active source')}</dt>
+      <dd>{t(plugin.managed ? 'Managed plugin' : sources.get(plugin.activeSource))}</dd></div>}
+    {detail && plugin.version && <div><dt>{t('Engine')}</dt><dd>{plugin.version}</dd></div>}
+    {detail && plugin.adapterVersion && <div><dt>{t('Adapter')}</dt><dd>{plugin.adapterVersion}</dd></div>}
+    {detail && plugin.activeVersion && plugin.activeVersion !== plugin.version &&
+      <div><dt>{t('Running version')}</dt><dd>{plugin.activeVersion}</dd></div>}
   </dl>
 }
 
-export function PluginCatalog({ capabilities, path = '/plugins', api, Button, ErrorBox, refreshCapabilities,
-  refreshKey, onGuardChange, confirmation, answerConfirmation }) {
+function Availability({ plugin }) {
   const { t } = useLocale()
-  const descriptions = {
-    babeldoc: t('Parse PDFs and preserve their layout in translation.'),
-    mineru: t('Extract document structure, tables, images and formulas.'),
-  }
-  const plugins = Array.isArray(capabilities?.plugins) ? capabilities.plugins : []
-  const selected = pluginId(path)
-  const plugin = selected === null ? null : plugins.find(item => item.id === selected)
-  const Detail = plugin && detailViews.get(plugin.id)
+  if (plugin.readiness === 'ready' || plugin.pendingRestart || plugin.taskId) return null
+  if (plugin.installed && plugin.enabled === false) return null
+  if (plugin.unavailableCode === 'activation') return <p>{t('The plugin could not start. Check its setup before retrying.')}</p>
+  if (plugin.readiness === 'configured' || plugin.readiness === 'unchecked')
+    return <p>{t('The first use checks the runtime and its resources.')}</p>
+  if (plugin.id === 'mineru') return <p>{t('MinerU needs the source plugin, a compatible local runtime and models. Check these in the PDF guide.')}</p>
+  if (plugin.unavailableCode === 'runtime' || plugin.unavailableCode === 'external')
+    return <p>{t('Check the local runtime and its required files.')}</p>
+  if (!plugin.installMethods?.includes('catalog') && !plugin.installed)
+    return <p>{t('No online package is available from this service.')}</p>
+  return null
+}
+
+function LeaveConfirmation({ answer }) {
+  const { t } = useLocale()
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return <dialog className="settings-confirm" ref={ref} aria-labelledby="plugin-leave"
+    onCancel={event => { event.preventDefault(); answer(false) }}>
+    <p id="plugin-leave">{t('Discard the selected file and leave?')}</p>
+    <div className="row">
+      <Button onClick={() => answer(false)}>{t('Keep editing')}</Button>
+      <Button variant="secondary" onClick={() => answer(true)}>{t('Discard changes')}</Button>
+    </div>
+  </dialog>
+}
+
+export function PluginCatalog({ capabilities, path = '/plugins', api, refreshCapabilities,
+  onGuardChange, confirmation, answerConfirmation }) {
+  const { t } = useLocale()
   const readable = Array.isArray(capabilities?.plugins)
-  if (selected !== null) return <main className="page plugin-catalog" aria-label={plugin?.label ?? '插件详情'}>
-    <a data-ui="text-link" href="#/plugins">返回插件</a>
-    {!plugin ? <>
-      <h2>{capabilities ? '插件详情不可用' : '正在读取插件'}</h2>
-      {capabilities && <p>当前宿主未提供此插件的状态和可用操作。</p>}
-    </> : <>
-      {!Detail && <h2>{plugin.label}</h2>}
-      <section className="settings-card"><h3>插件状态</h3><PluginState plugin={plugin}/>
-        {plugin.unavailableReason && <p className="hint">{plugin.unavailableReason}</p>}
-        {!Detail && !plugin.installable && <p className="hint">当前没有此插件的在线安装入口。</p>}
-      </section>
-      {Detail && <Detail descriptor={plugin} capabilities={capabilities} api={api} Button={Button}
-        ErrorBox={ErrorBox} refreshCapabilities={refreshCapabilities} refreshKey={refreshKey}
-        onGuardChange={onGuardChange}/>}
+  const plugins = readable ? capabilities.plugins : []
+  const selected = pluginId(path)
+  const plugin = plugins.find(item => item.id === selected)
+  const describe = item => descriptions.has(item.id) ? t(descriptions.get(item.id)) : item.description
+  const refresh = refreshCapabilities && <Button variant="secondary" onClick={refreshCapabilities}>{t('Refresh')}</Button>
+
+  if (selected !== null) return <main className="page narrow plugin-catalog" aria-label={plugin?.label ?? t('Plugin details')}>
+    <div className="row spread">
+      <a data-ui="text-link" href="#/plugins">{t('Back to plugins')}</a>{refresh}
+    </div>
+    {!plugin ? <p role="status">{capabilities ? t('This plugin is unavailable here.') : t('Loading…')}</p> : <>
+      <header><h2>{plugin.label}</h2><p>{describe(plugin)}</p></header>
+      <PluginState plugin={plugin} detail />
+      <Availability plugin={plugin} />
+      <PluginChange plugin={plugin} api={api} onGuardChange={onGuardChange} refresh={refreshCapabilities}
+        blocked={plugins.some(item => item !== plugin && (item.taskId || item.pendingRestart))} />
+      {plugin.category?.toLowerCase() === 'pdf' && <PdfGuide />}
     </>}
-    {confirmation && <div className="settings-confirm-overlay"><section className="settings-confirm"
-      role="alertdialog" aria-modal="true" aria-label="未保存的修改">
-      <p>{confirmation}</p><div className="row">
-        <Button onClick={() => answerConfirmation(false)}>继续编辑</Button>
-        <Button variant="quiet" onClick={() => answerConfirmation(true)}>放弃修改</Button>
-      </div>
-    </section></div>}
+    {confirmation && <LeaveConfirmation answer={answerConfirmation} />}
   </main>
 
-  return <main className="page plugin-catalog" aria-label="插件">
-    <div className="page-head">
-      {refreshCapabilities && <button type="button" data-ui="secondary" onClick={refreshCapabilities}>刷新状态</button>}
-    </div>
-    {!readable ? <p role="status">{capabilities ? '此宿主版本没有提供插件目录。' : '正在读取插件…'}</p>
-      : !plugins.length ? <p role="status">此宿主没有可显示的插件。</p>
+  return <main className="page narrow plugin-catalog" aria-label={t('Plugins')}>
+    <div className="page-head"><h2>{t('Plugins')}</h2>{refresh}</div>
+    {!readable ? <p role="status">{capabilities ? t('This service has no plugin catalog.') : t('Loading…')}</p>
+      : !plugins.length ? <p role="status">{t('No plugins to show.')}</p>
       : <ul className="plugin-catalog-list" aria-label={t('Plugin list')}>{plugins.map((item, index) =>
-        <li className="settings-card" key={item.id} data-tour-target={index === 0 ? 'plugins' : undefined}>
-          <h3 data-tour-compact=""><a data-ui="text-link" href={pluginLink(item.id)}>{item.label}</a></h3>
-          <small>{categoryLabels.get(item.category) ?? item.category}</small>
-          <p>{descriptions[item.id] ?? item.description}</p><PluginState plugin={item}/>
+        <li key={item.id} data-tour-target={index === 0 ? 'plugins' : undefined}>
+          <div>
+            <h3 data-tour-compact=""><a data-ui="text-link" href={'#/plugins/' + encodeURIComponent(item.id)}>{item.label}</a></h3>
+            <p>{describe(item)}</p>
+            {item.pendingRestart ? <strong>{pendingChange(item.pending?.action, t)}</strong>
+              : item.taskId ? <strong>{t('Preparing')}</strong>
+              : item.lastError && <strong>{t('Change failed. Open the plugin for details.')}</strong>}
+          </div>
+          <PluginState plugin={item} />
         </li>)}</ul>}
   </main>
 }

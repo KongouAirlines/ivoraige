@@ -105,7 +105,7 @@ export async function startHost(options = {}, { useResidentConfig = false } = {}
 
 // Composition only: business capabilities live in Cordis services.
 async function composeKernel({ store, exportDir, translation, settingsDir, pdf, pdfTools, components, mcp = true,
-  entries = {}, events = true, maxArtifactBytes = null } = {}, { storeLease: storeLock, generation } = {}) {
+  entries = {}, events = true, maxArtifactBytes = null } = {}, { storeLease: storeLock, generation, lifetime } = {}) {
   let ctx
   try {
     const retentionDomain = storeLock ? inspectRetentionDomain(storeLock.path) : undefined
@@ -126,7 +126,9 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       await ctx.plugin(JobsLocal, { maxConcurrentJobsPerOwner: 1 })
       if (components !== undefined) {
         const { Components } = await import('./components.mjs')
-        await ctx.plugin(Components, components)
+        await ctx.plugin(Components, { ...components, settingsDir, storePath: storeLock.path,
+          explicitSource: Boolean(pdf) })
+        await ctx.get('ivoraige.components').startProfile()
         const channel = new URL('../desktop-channel.json', import.meta.url)
         if (existsSync(channel)) {
           const selection = JSON.parse(readFileSync(channel, 'utf8'))
@@ -206,6 +208,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       if (store !== undefined) await ctx.plugin(OperationMcp)
       await ctx.plugin(McpEntry)
     }
+    if (lifetime === 'resident') await ctx.get('ivoraige.parse').probeComponents()
     await ctx.plugin(CapabilityContributions)
     if (events) ctx.effect(() => installEventState(ctx))
     // Keep these owner handles even after Cordis withdraws their services.
@@ -214,6 +217,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
     const recordsDomain = ctx.get('ivoraige.records')?.domain
     const domainFacility = ctx.get('storageDomain')
     const sqliteBackend = store === undefined ? undefined : ctx.storage.backend.get('sqlite')
+    const installer = ctx.get('ivoraige.components')
     let storageDisposed = false
     let storageCloseFailure
     return {
@@ -227,7 +231,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       operations: ctx.get('ivoraige.operations'),
       settings: ctx.get('ivoraige.modelSettings'),
       prompts: ctx.get('ivoraige.prompts'),
-      components: ctx.get('ivoraige.components'),
+      components: installer,
       capabilities: ctx.get('ivoraige.capabilities'),
       operationCatalog: ctx.get('ivoraige.operationCatalog'),
       events: ctx.get('ivoraige.events'),
@@ -255,6 +259,9 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
           throw storageCloseFailure
         }
         storageDisposed = true
+        // Cordis has released the profile reader. The store is still ours
+        // until this change has either committed or reported its failure.
+        await installer?.applyPending()
       },
     }
   } catch (error) {

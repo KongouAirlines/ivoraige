@@ -5,7 +5,9 @@ import { resourcePolicy } from './resource-policy.mjs'
 import { ordinaryCandidate, describeOrdinaryPreview, runOrdinaryPreview } from './ordinary-tools.mjs'
 
 function capabilityHandlers(ctx, ops) {
+  const plugins = components => pluginCatalog(components, ctx.get('ivoraige.components'))
   return {
+    pluginList: async () => ({ plugins: await plugins(ctx.get('ivoraige.parse')?.componentStatus() ?? {}) }),
     capabilities: async () => {
       const parser = ctx.get('ivoraige.parse')
       const settingsPages = ctx.get('ivoraige.settingsPages')?.list() ?? []
@@ -23,7 +25,7 @@ function capabilityHandlers(ctx, ops) {
           ? ['translation-run-overrides'] : []),
         ...(ctx.get('ivoraige.components') ? ['component-installation'] : []),
         ...(settingsPages.length ? ['settings'] : []),
-      ], settingsPages, plugins: await pluginCatalog(components, ctx.get('ivoraige.components')),
+      ], settingsPages, plugins: await plugins(components),
       inputFormats: canonicalInputFormats(parser?.listFormats() ?? []),
       outputFormats: ctx.get('ivoraige.outputs').listFormats(), components,
       capabilities: ctx.get('ivoraige.capabilities')?.list() ?? [],
@@ -184,6 +186,7 @@ function promptHandlers(ctx) {
 
 function componentHandlers(ops) {
   return {
+    pluginChange: (p, { dispose }) => ops.components().changePlugin(p, { dispose }),
     componentStatus: async () => ops.components().status(),
     componentCatalog: async () => ({ catalog: await ops.components().catalog() }),
     componentInstall: async p => ops.components().install(p),
@@ -201,7 +204,7 @@ const documentOps = new Set(['listDirectTranslationUnits', 'listDocuments', 'get
 const taskOps = new Set(['importDocument', 'translate', 'exportDocument', 'getTask', 'getProjectTask', 'pauseTask',
   'resumeTask', 'cancelTask', 'abandonTask'])
 const taskAdmissions = new Set(['importDocument', 'translate', 'exportDocument', 'resumeTask',
-  'componentInstall', 'componentLocal'])
+  'componentInstall', 'componentLocal', 'pluginChange'])
 const requestWaits = new Set(['getTask', 'getProjectTask', 'ordinaryCandidate', 'ordinaryPreview'])
 
 export const inject = ['ivoraige.operationCatalog', 'ivoraige.operations']
@@ -215,7 +218,7 @@ export function apply(ctx) {
         id === 'ordinaryCandidate' ? ['ivoraige.records', 'ivoraige.translationModel'] :
         ['getOrdinaryPreview', 'ordinaryPreview'].includes(id) ? ['ivoraige.modelSettings'] :
         ['getPromptLibrary', 'copyPrompt', 'updatePrompt', 'bindPrompt', 'restorePrompt', 'resolvePrompt'].includes(id) ? ['ivoraige.prompts'] :
-        id.startsWith('component') ? ['ivoraige.components'] :
+        id.startsWith('component') || id === 'pluginChange' ? ['ivoraige.components'] :
           ['getRuntimeSettings', 'updateRuntimeSettings'].includes(id) ? ['ivoraige.runtimeSettings'] :
           ['getFirstRun', 'updateFirstRun'].includes(id) ? ['ivoraige.firstRun'] :
           ['getTranslationEntry', 'updateTranslationEntry'].includes(id) ? ['ivoraige.translationEntrySettings'] :
@@ -230,7 +233,7 @@ export function apply(ctx) {
               documentOps.has(id) ? ['ivoraige.records'] : []
       ctx.effect(() => catalog.register({ id, inputSchema: parameters[id], resultSchema: results[id],
         requires, handler, longRunning: taskAdmissions.has(id),
-        ownerOnly: ['getFirstRun', 'updateFirstRun'].includes(id),
+        ownerOnly: ['getFirstRun', 'updateFirstRun', 'pluginChange', 'componentInstall', 'componentLocal', 'componentCancel'].includes(id),
         ...(id === 'ordinaryCandidate' ? { isAvailable: () =>
           typeof ctx.get('ivoraige.translationModel')?.rewrite === 'function' } : {}),
         ...(id === 'exportDocument' ? { isAvailable: () =>

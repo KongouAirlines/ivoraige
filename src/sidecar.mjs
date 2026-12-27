@@ -81,6 +81,17 @@ export class SidecarClient {
     this.nextId = 1
   }
 
+  // Probe with the same handshake/configuration as a real request. Never
+  // retain a Python process just because a workbench opened.
+  async probe() {
+    const client = new SidecarClient({ command: this.command, args: this.args, modelDirs: this.modelDirs,
+      options: this.options, timeoutMs: Math.min(this.timeoutMs, 8000) })
+    try {
+      await client.#start()
+      return client.capabilities
+    } finally { await client.close() }
+  }
+
   request(method, params = {}, { signal, onProgress } = {}) {
     if (this.closed) return Promise.reject(failure('PRECONDITION_FAILED', 'PDF sidecar client is closed'))
     if (typeof method !== 'string' || !method.trim() || ['handshake', 'configure', 'shutdown'].includes(method)) {

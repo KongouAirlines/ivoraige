@@ -146,6 +146,29 @@ test('a live host can prepare a verified plugin but only a stopped profile can a
   await change('remove')
 })
 
+test('CLI only confirms an applied plugin and a failed runtime check keeps the profile usable', async t => {
+  const { options, directory, slots } = await fixture(t)
+  // The fixture has intact hashes and a valid DSH bundle, but its engine is
+  // inert. Accepting a prepared job as installed would mask this failure.
+  const { runCli } = await import('../src/cli.mjs')
+  const command = async (...args) => {
+    let out = '', err = ''
+    const status = await runCli(['--json', '--store', options.storePath, '--settings-dir', directory,
+      'plugins', ...args], { stdout: { write: s => { out += s } }, stderr: { write: s => { err += s } } })
+    return { status, err, result: out.trim().split('\n').map(line => JSON.parse(line)).at(-1) }
+  }
+  const attempt = await command('install', 'babeldoc', '--file', options.manifestPath)
+  assert.equal(attempt.status, 4, attempt.err)
+  assert.equal(attempt.result.task.state, 'completed')
+  assert.equal(attempt.result.activationResult.applied, false)
+  assert.deepEqual(await readdir(slots), [])
+  const { result, status, err } = await command('list')
+  assert.equal(status, 0, err)
+  const row = result.plugins.find(item => item.id === 'babeldoc')
+  assert.deepEqual(row.lastError, { action: 'install', code: 'PRECONDITION_FAILED' })
+  assert.ok(!row.installed && !row.pendingRestart && row.actions.includes('install'))
+})
+
 test('distinct deliveries survive the rollback window, failed activation leaves no published slot', async t => {
   const { root, options, directory, slots, serialize, component } = await fixture(t)
   await managePluginDelivery(options)

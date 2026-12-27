@@ -38,10 +38,29 @@ test('CLI resolves owner-side filesystem arguments from caller cwd', async () =>
     assert.equal(await runCli(['components', 'local', '--path', 'manifest.json', '--no-wait'],
       { app, stdout: stream, stderr: stream }), 0)
     assert.equal(calls.at(-1).input.path, resolve(cwd, 'manifest.json'))
+    assert.equal(await runCli(['plugins', 'install', 'babeldoc', '--file', 'local plugin.tar', '--no-wait'],
+      { app, stdout: stream, stderr: stream }), 0)
+    assert.deepEqual(calls.at(-1), { operation: 'pluginChange',
+      input: { action: 'install', id: 'babeldoc', path: resolve(cwd, 'local plugin.tar') } })
   } finally {
     process.chdir(originalCwd)
     await rm(cwd, { recursive: true, force: true })
   }
+})
+
+test('plugins leave a prepared change for the resident owner without closing it', async () => {
+  const replies = []
+  const app = { reused: true, cli: { invoke: async (name, params) => {
+    if (name === 'pluginChange') {
+      assert.deepEqual(params, { id: 'babeldoc', action: 'disable' })
+      return { taskId: 'pending' }
+    }
+    assert.equal(name, 'componentTask')
+    return { task: { taskId: params.taskId, state: 'completed', restartRequired: true } }
+  } } }
+  assert.equal(await runCli(['plugins', 'disable', 'babeldoc', '--json'],
+    { app, stdout: { write: line => replies.push(JSON.parse(line)) } }), 0)
+  assert.deepEqual(replies.at(-1), { task: { taskId: 'pending', state: 'completed', restartRequired: true } })
 })
 
 test('--url requires an explicitly selected store', async () => {

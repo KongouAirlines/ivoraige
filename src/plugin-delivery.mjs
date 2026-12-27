@@ -8,8 +8,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import { KernelError } from './errors.mjs'
 import { extractVerifiedArchive, findComponent, inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath } from './component-package.mjs'
 import { loadComponentRelease, stageComponent } from './component-stage.mjs'
-import { managePlugins } from './plugin-install.mjs'
-import { readPluginManifest } from './plugin-ownership.mjs'
+import { pluginSelection, readPluginManifest } from './plugin-ownership.mjs'
 
 const sources = new Map([
   ['babeldoc', { name: '@ivoraige/babeldoc-source',
@@ -21,14 +20,6 @@ function sourceFor(id) {
   const source = sources.get(id)
   if (!source) fail('COMPONENT_MISSING', 'No compatible plugin package is available for this entry')
   return source
-}
-
-function selection(profile, name) {
-  return {
-    dependency: profile.dependencies?.[name],
-    enabled: profile.dsh?.profile?.bundles?.includes(name) ?? false,
-    delivery: profile.ivoraige?.deliveries?.[name],
-  }
 }
 
 async function adapterContract(id, source, path) {
@@ -70,7 +61,7 @@ async function runtimeRoot(directory) {
 // enumerate archives, copy the profile or contend with its live readers.
 export async function pluginDeliveryStatus({ id, directory }) {
   const source = sourceFor(id)
-  const { dependency, enabled, delivery } = selection(await readPluginManifest(directory), source.name)
+  const { dependency, enabled, delivery } = pluginSelection(await readPluginManifest(directory), source.name)
   return {
     id, name: source.name, installed: Boolean(dependency), enabled: Boolean(dependency && enabled),
     managed: Boolean(dependency && delivery),
@@ -81,7 +72,7 @@ export async function pluginDeliveryStatus({ id, directory }) {
 // Preparation can run while the workbench owns a shared profile lease.
 // A stopped host calls apply(). Call dispose() after cancellation or completion.
 export async function preparePluginDelivery({ id, action, directory, storePath, manifestPath,
-  releaseTag, repository, fetcher = fetch, signal, progress } = {}) {
+  releaseTag, repository, fetcher = fetch, signal, progress, onStage } = {}) {
   const source = sourceFor(id)
   if (!['install', 'enable', 'disable', 'remove'].includes(action))
     fail('INVALID_ARGUMENT', 'Unsupported plugin operation')
@@ -91,7 +82,7 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
   directory = resolve(directory)
   storePath = resolve(storePath)
   const name = source.name
-  const before = selection(await readPluginManifest(directory), name)
+  const before = pluginSelection(await readPluginManifest(directory), name)
   if (before.dependency && !before.delivery)
     fail('CONFLICT', 'This package is managed separately in your profile. Use its original manager.')
   if (!before.dependency && action !== 'install')
@@ -110,6 +101,7 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
       directory = await realpath(directory)
       const resources = await runtimeRoot(directory)
       stage = await mkdtemp(join(resources, '.prepare-'))
+      await onStage?.(stage)
       const bundled = /\.tar$/i.test(manifestPath ?? '')
       if (bundled) {
         const input = join(stage, 'bundle')
@@ -146,7 +138,7 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
   }
 
   async function beforeChange(profile, actualName, stagedSource) {
-    if (actualName !== name || JSON.stringify(selection(profile, name)) !== JSON.stringify(before))
+    if (actualName !== name || JSON.stringify(pluginSelection(profile, name)) !== JSON.stringify(before))
       fail('CONFLICT', 'Plugin selection changed. Refresh and retry.')
     if (action === 'install') {
       if (!stage) fail('PRECONDITION_FAILED', 'Plugin preparation has expired')
@@ -163,8 +155,12 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
   }
   return {
     id, action, dispose,
-    apply: () => managePlugins({ directory, action, name, storePath, delivery, beforeChange, signal,
-      ...(action === 'install' && { packageDirectory, config }) }),
+    async apply({ verifyRuntime = false } = {}) {
+      const { managePlugins } = await import('./plugin-install.mjs')
+      return managePlugins({ directory, action, name, storePath, delivery, beforeChange, signal,
+        ...(verifyRuntime && { verifySource: id }),
+        ...(action === 'install' && { packageDirectory, config }) })
+    },
   }
 }
 

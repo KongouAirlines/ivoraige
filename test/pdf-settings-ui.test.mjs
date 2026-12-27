@@ -6,14 +6,15 @@ import { mockOwnerSession } from './fixtures/browser-owner.mjs'
 
 const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'utf8')
 
-function fixture(hash = '#/plugins/babeldoc', { localFailsOnce = false, catalogFailsSecond = false,
-  desktop = false, published = false } = {}) {
-  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
-    url: `http://localhost/${desktop ? '?view=desktop' : ''}${hash}`, runScripts: 'outside-only', pretendToBeVisual: true,
+function fixture(t, { desktop = false, published = false, failOnce = false } = {}) {
+  const { window } = new JSDOM('<div id="root"></div>', {
+    url: `http://localhost/` + (desktop ? '?view=desktop' : '') + '#/plugins/babeldoc',
+    runScripts: 'outside-only', pretendToBeVisual: true,
   })
-  const { window } = dom
-  const calls = []
-  let installed = false, restartRequired = false, localRequests = 0, catalogRequests = 0
+  t.after(() => window.close())
+  const writes = []
+  const plugin = { id: 'babeldoc', label: 'BabelDOC', category: 'PDF', installed: false, enabled: false,
+    readiness: 'unavailable', actions: ['install'], installMethods: published ? ['local', 'catalog'] : ['local'] }
   window.structuredClone = structuredClone
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
@@ -21,140 +22,90 @@ function fixture(hash = '#/plugins/babeldoc', { localFailsOnce = false, catalogF
   window.EventSource = class { addEventListener() {} close() {} }
   window.fetch = async (url, options = {}) => {
     const path = String(url).replace(/^\/api/, '')
-    const method = options.method ?? 'GET'
-    const body = options.body && JSON.parse(options.body)
-    calls.push({ path, method, body })
+    if (options.method === 'POST') writes.push({ path, ...options })
     let data
-    if (path === '/capabilities') data = { features: ['settings', 'documents', 'tasks', 'component-installation'],
-      settingsPages: [], inputFormats: ['txt', 'md'], outputFormats: ['md', 'json'], components: {},
-      plugins: [
-        { id: 'babeldoc', label: 'BabelDOC', category: 'pdf', installed, enabled: false, readiness: 'unavailable',
-          installable: true, installMethods: published ? ['local', 'catalog'] : ['local'] },
-        { id: 'mineru', label: 'MinerU', category: 'pdf', installed: false, enabled: false,
-          readiness: 'unavailable', installable: false },
-      ] }
-    else if (path.startsWith('/documents') || path.startsWith('/tasks?') || path === '/tasks') data = { items: [], nextCursor: null }
-    else if (path === '/components' && method === 'GET') data = {
-      repository: 'https://example.com/retired-source', releaseTag: 'retired-tag', credentialConfigured: true,
-      installed: installed ? { id: 'babeldoc', version: 'v0.1.0' } : null, restartRequired, task: null,
-    }
-    else if (path === '/components/catalog') {
-      assert.ok(published, 'a withdrawn catalog must not be queried')
-      catalogRequests++
-      if (catalogFailsSecond && catalogRequests === 2) return { ok: false, status: 429,
-        json: async () => ({ error: { code: 'UPSTREAM_FAILURE', message: 'Please retry later' } }) }
-      data = { catalog: { components: [{ id: 'babeldoc', version: 'v0.1.0', platform: 'win32', arch: 'x64', size: 134217728 }] } }
-    }
-    else if (path === '/components/install') {
-      assert.ok(published, 'a withdrawn catalog must not be installed')
-      data = { taskId: 'install.1' }
-    }
-    else if (path === '/components/local') data = { taskId: `local.${++localRequests}` }
-    else if (path === '/components/tasks/install.1') {
-      installed = true; restartRequired = true
-      data = { task: { taskId: 'install.1', state: 'completed', progress: 'Installed' } }
-    } else if (path.startsWith('/components/tasks/local.')) {
-      const failed = localFailsOnce && path.endsWith('local.1')
-      if (!failed) { installed = true; restartRequired = true }
-      data = { task: { taskId: path.split('/').at(-1), state: failed ? 'failed' : 'completed',
-        progress: failed ? 'Verification failed' : 'Installed', error: failed ? 'Archive checksum mismatch' : null } }
-    } else throw new Error(`Unexpected request ${method} ${path}`)
+    if (path === '/capabilities') data = { features: ['settings', 'documents', 'tasks'],
+      settingsPages: [], inputFormats: ['txt', 'md'], outputFormats: ['md', 'json'], plugins: [{ ...plugin }] }
+    else if (path.startsWith('/documents') || path.startsWith('/tasks')) data = { items: [], nextCursor: null }
+    else if (path === '/plugins/change') data = { taskId: 'install.' + writes.length }
+    else if (path.startsWith('/components/tasks/')) {
+      const failed = failOnce && path.endsWith('install.1')
+      const taskId = path.split('/').at(-1)
+      if (!failed) Object.assign(plugin, { pendingRestart: true, pending: { action: 'install', taskId }, actions: [] })
+      data = { task: { taskId, pluginId: plugin.id, action: 'install', state: failed ? 'failed' : 'completed',
+        restartRequired: !failed, ...(failed && { errorCode: 'INVALID_ARGUMENT', error: 'Private server path' }) } }
+    } else throw new Error('Unexpected request ' + path)
     return { ok: true, status: 200, json: async () => data }
   }
   mockOwnerSession(window)
   window.eval(bundle)
-  return { window, calls, close: () => window.close() }
+  const page = () => window.document.querySelector('.plugin-catalog')
+  const button = label => [...(page()?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === label)
+  return { window, writes, page, button }
 }
 
 async function until(check, message) {
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 150; i++) {
     const value = check()
     if (value) return value
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   assert.fail(message)
 }
-function click(window, element) {
-  assert.ok(element)
-  element.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
-}
-function setInput(window, element, value) {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
-  setter.call(element, value)
-  element.dispatchEvent(new window.Event('input', { bubbles: true }))
-}
-const page = window => window.document.querySelector('.plugin-catalog')
-const button = (window, label) => [...(page(window)?.querySelectorAll('button') ?? [])]
-  .find(element => element.textContent.trim() === label)
-const manifestInput = window => page(window)?.querySelector('input[placeholder="填写运行服务的电脑上的完整路径"]')
 
-test('desktop BabelDOC details keep the inline guide without exposing a release source or token', async t => {
-  const app = fixture('#/plugins/babeldoc', { desktop: true })
-  t.after(app.close)
-  const { window, calls } = app
-  const trigger = await until(() => button(window, '查看 PDF 使用说明'), 'guide not available')
-  assert.ok(!page(window).querySelector('a[target="_blank"], input[type="password"], input[readonly]'))
-  assert.doesNotMatch(page(window).textContent, /retired-source|retired-tag|访问令牌/)
-  click(window, trigger)
-  const guide = await until(() => window.document.querySelector('iframe[title="PDF 使用说明"]'), 'inline guide did not open')
+test('desktop plugin details keep the PDF guide available offline without opening a browser', async t => {
+  const { page, button, writes } = fixture(t, { desktop: true })
+  const trigger = await until(() => button('查看 PDF 使用说明'), 'guide not available')
+  assert.ok(!page().querySelector('a[target="_blank"], input[type="password"]'))
+  trigger.click()
+  const guide = await until(() => page().querySelector('iframe[title="PDF 使用说明"]'), 'inline guide did not open')
   assert.equal(guide.src, 'http://localhost/pdf-guide.html')
   assert.equal(guide.getAttribute('sandbox'), '')
-  assert.equal(trigger.getAttribute('aria-expanded'), 'true')
-  click(window, trigger)
-  await until(() => trigger.getAttribute('aria-expanded') === 'false', 'guide did not close')
-  assert.equal(window.document.querySelector('iframe'), null)
-  assert.ok(calls.every(call => call.method === 'GET'))
+  trigger.click()
+  await until(() => !page().querySelector('iframe'), 'guide did not close')
+  assert.equal(writes.length, 0)
 })
 
-test('a supported public catalog installs through task polling without token controls', async t => {
-  const app = fixture('#/plugins/babeldoc', { published: true })
-  t.after(app.close)
-  const { window, calls } = app
-  const catalog = await until(() => button(window, '检查可用版本'), 'catalog action missing')
-  assert.equal(page(window).querySelector('input[type="password"]'), null)
-  assert.equal(window.document.querySelectorAll('nav [href="#/plugins"]').length, 1)
-  assert.equal(window.document.querySelector('nav [href^="#/plugins/"]'), null)
-  click(window, catalog)
-  const install = await until(() => !button(window, '安装 BabelDOC')?.disabled && button(window, '安装 BabelDOC'),
-    'catalog did not enable install')
-  assert.match(page(window).textContent, /win32\/x64 · 总大小 128\.00 MiB/)
-  click(window, install)
-  await until(() => page(window)?.textContent.includes('请保存当前工作后手动重启服务'), 'restart notice missing')
-  assert.deepEqual(calls.filter(call => call.method !== 'GET').map(call => [call.path, call.body]), [
-    ['/components/catalog', {}], ['/components/install', { id: 'babeldoc' }],
-  ])
-  assert.ok(calls.some(call => call.path === '/components/tasks/install.1'))
+test('online installation requires advertised support and sends only the requested action', async t => {
+  const { button, page, writes } = fixture(t, { published: true })
+  const install = await until(() => button('下载并安装'), 'online action missing')
+  assert.equal(writes.length, 0)
+  install.click()
+  await until(() => page().textContent.includes('重启后生效'), 'prepared status missing')
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].path, '/plugins/change')
+  assert.deepEqual(JSON.parse(writes[0].body), { id: 'babeldoc', action: 'install' })
+  assert.ok(!button('下载并安装'))
 })
 
-test('failed public catalog refresh clears the prior install choice and gives retry guidance', async t => {
-  const app = fixture('#/plugins/babeldoc', { published: true, catalogFailsSecond: true })
-  t.after(app.close)
-  const { window, calls } = app
-  const catalog = await until(() => button(window, '检查可用版本'), 'catalog action missing')
-  click(window, catalog)
-  await until(() => !button(window, '安装 BabelDOC')?.disabled, 'first catalog did not load')
-  click(window, catalog)
-  await until(() => page(window)?.textContent.includes('Please retry later'), 'retry guidance missing')
-  assert.equal(button(window, '安装 BabelDOC').disabled, true)
-  assert.equal(calls.filter(call => call.path === '/components/install').length, 0)
-})
-
-test('failed local install keeps manifest path for retry and clears it only on success', async t => {
-  const app = fixture('#/plugins/babeldoc', { localFailsOnce: true })
-  t.after(app.close)
-  const { window, calls } = app
-  const path = await until(() => manifestInput(window), 'local manifest field missing')
-  assert.equal(button(window, '检查可用版本'), undefined)
-  setInput(window, path, '/srv/pdf/components-manifest.json')
-  click(window, button(window, '从本地包安装'))
-  await until(() => page(window)?.textContent.includes('Archive checksum mismatch'), 'failed install was not shown')
-  assert.equal(path.value, '/srv/pdf/components-manifest.json')
-  await until(() => !button(window, '从本地包安装')?.disabled, 'retry did not become available')
-  click(window, button(window, '从本地包安装'))
-  await until(() => calls.filter(call => call.path === '/components/local').length === 2, 'retry was not submitted')
-  assert.deepEqual(calls.filter(call => call.method !== 'GET').map(call => [call.path, call.body.path]), [
-    ['/components/local', '/srv/pdf/components-manifest.json'],
-    ['/components/local', '/srv/pdf/components-manifest.json'],
-  ])
-  await until(() => !path.value, 'successful install did not clear manifest path')
+test('trusted local TAR goes through the paired client as bytes and remains selectable after a failed check', async t => {
+  const { window, button, page, writes } = fixture(t, { failOnce: true })
+  const input = await until(() => page()?.querySelector('input[type=file]'), 'file picker missing')
+  assert.ok(!button('下载并安装'))
+  assert.match(page().textContent, /来源可信/)
+  const file = new window.File(['fixture'], '插件 包.tar')
+  Object.defineProperty(input, 'files', { value: [file] })
+  input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await until(() => page().textContent.includes(file.name), 'file name missing')
+  assert.equal(writes.length, 0)
+  page().querySelector('a[href="#/plugins"]').click()
+  const keep = await until(() => button('继续编辑'), 'lost selected file without asking')
+  keep.click()
+  await until(() => !page().querySelector('dialog[open]'), 'selection guard remained open')
+  button('从本地包安装').click()
+  await until(() => page().textContent.includes('兼容的插件包'), 'validation failure missing')
+  assert.ok(page().textContent.includes(file.name))
+  assert.doesNotMatch(page().textContent, /Private server path/)
+  button('从本地包安装').click()
+  await until(() => page().textContent.includes('重启后生效'), 'retry did not prepare installation')
+  assert.match(page().textContent, /未安装/)
+  assert.ok(!page().textContent.includes(file.name))
+  assert.equal(writes.length, 2)
+  for (const { path, headers, body } of writes) {
+    assert.equal(path, '/plugins/change')
+    assert.equal(headers.get('Content-Type'), 'application/octet-stream')
+    assert.deepEqual(JSON.parse(decodeURIComponent(headers.get('X-Ivoraige-Import'))), { id: 'babeldoc', action: 'install' })
+    assert.ok(headers.has('X-Ivoraige-CSRF'))
+    assert.equal(body, file)
+  }
 })

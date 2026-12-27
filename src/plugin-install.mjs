@@ -138,7 +138,7 @@ export function parsePluginOptions(configuration) {
 
 /** All changes require a stopped host; data, credentials and record stores are never removed. */
 export async function managePlugins({ directory, action, packageDirectory, name, storePath, config,
-  signal, pnpmCommand, allowConfigOverwrite = false, delivery, beforeChange } = {}) {
+  signal, pnpmCommand, allowConfigOverwrite = false, delivery, beforeChange, verifySource } = {}) {
   if (typeof directory !== 'string' || !directory.trim()) fail('INVALID_ARGUMENT', 'A profile directory is required')
   directory = resolve(directory)
   if (action === 'list') {
@@ -251,7 +251,7 @@ export async function managePlugins({ directory, action, packageDirectory, name,
         let validationFailure
         try {
           const validation = promisify(execFile)(process.execPath, [fileURLToPath(new URL('./plugin-validate.mjs', import.meta.url)),
-          JSON.stringify({ directory, storePath, ids })], { timeout: 30000, maxBuffer: 32768, signal })
+          JSON.stringify({ directory, storePath, ids, verifySource })], { timeout: 30000, maxBuffer: 32768, windowsHide: true, signal })
           validationPid = validation.child.pid
           await validation
         }

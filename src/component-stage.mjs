@@ -54,14 +54,15 @@ export async function stageComponent({ stage, component, manifestPath, release, 
     if (!descriptor) continue
     if (signal?.aborted) throw signal.reason ?? new Error('Canceled')
     const display = { adapter: '插件', package: '组件', assets: '资源' }[label]
-    progress(`正在校验${display}包`)
+    progress(`正在校验${display}包`, { phase: 'checking' })
     const local = manifestPath && join(dirname(manifestPath), descriptor.name)
     const archive = bundled ? local : join(stage, label + '.tar.gz')
     if (local) await stageLocal(local, bundled ? null : archive, descriptor, signal)
     else await downloadAsset(fetcher, repository, findAsset(release, descriptor),
       archive, signal, descriptor, bytes => progress(
-        `${display}下载与校验：${(bytes / 1024 ** 2).toFixed(1)} / ${(descriptor.size / 1024 ** 2).toFixed(1)} MiB`))
-    progress(`正在解压${display}包`)
+        `${display}下载与校验：${(bytes / 1024 ** 2).toFixed(1)} / ${(descriptor.size / 1024 ** 2).toFixed(1)} MiB`,
+        { phase: 'downloading', bytes, totalBytes: descriptor.size }))
+    progress(`正在解压${display}包`, { phase: 'unpacking' })
     await extractVerifiedArchive(archive, join(stage, label === 'adapter' ? 'adapter' : 'root'), signal,
       { assetsOnly: label === 'assets' })
     await rm(archive)

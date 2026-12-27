@@ -17,32 +17,13 @@ const { outputFiles } = await build({
   bundle: true, write: false, plugins: [pinnedClientPlugin], loader: { '.css': 'empty' },
 })
 
-const babeldoc = { id: 'babeldoc', label: 'BabelDOC', category: 'pdf', description: '原生文本 PDF',
-  installed: true, enabled: false, readiness: 'unavailable', installable: true, installMethods: ['local'] }
-const mineru = { id: 'mineru', label: 'MinerU', category: 'pdf', description: '解析结构与图表',
-  installed: true, enabled: true, readiness: 'configured', installable: false, unavailableReason: '缺少模型资源' }
-
-async function setup(t, { path, plugins = [babeldoc, mineru], status = {} } = {}) {
-  const { window } = new JSDOM('<div id="root"></div>', {
-    url: 'http://localhost/', pretendToBeVisual: true, runScripts: 'outside-only',
-  })
-  t.after(() => window.close())
-  const calls = []
-  const guards = []
-  window.fixture = { path, capabilities: { plugins, features: ['component-installation'] },
-    onGuardChange: value => guards.push(value), api: async (route, options) => {
-      calls.push([route, options])
-      return { installed: { version: 'v0.1.0' }, restartRequired: true,
-        repository: 'https://example.com/retired-source', credentialConfigured: true, ...status }
-    } }
-  setBrowserLanguages(window, ['zh-CN'])
-  window.eval(outputFiles[0].text)
-  const element = await until(() => window.document.querySelector('.plugin-catalog'))
-  return { window, element, calls, guards }
-}
+const babeldoc = { id: 'babeldoc', label: 'BabelDOC', category: 'pdf',
+  installed: true, enabled: false, readiness: 'unavailable', actions: ['enable', 'remove'] }
+const mineru = { id: 'mineru', label: 'MinerU', category: 'pdf',
+  installed: false, enabled: false, readiness: 'unavailable', unavailableCode: 'external' }
 
 async function until(read) {
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 150; i++) {
     const value = read()
     if (value) return value
     await new Promise(resolve => setTimeout(resolve, 10))
@@ -50,46 +31,100 @@ async function until(read) {
   assert.fail('Plugin page did not reach expected state')
 }
 
-test('catalog entries come from the host and distinguish installation, enablement and readiness', async t => {
-  const third = { id: 'more/example', label: 'Announced adapter', category: 'Formats', description: 'Another descriptor',
-    readiness: 'unavailable' }
-  const { element, calls } = await setup(t, { plugins: [babeldoc, mineru, third] })
-  assert.deepEqual([...element.querySelectorAll('li a')].map(a => [a.getAttribute('href'), a.textContent]), [
-    ['#/plugins/babeldoc', 'BabelDOC'], ['#/plugins/mineru', 'MinerU'], ['#/plugins/more%2Fexample', 'Announced adapter'],
+async function page(t, { path, plugins = [babeldoc, mineru], lang = 'zh-CN', respond } = {}) {
+  const { window } = new JSDOM('<div id="root"></div>', {
+    url: 'http://localhost/', pretendToBeVisual: true, runScripts: 'outside-only',
+  })
+  t.after(() => window.close())
+  const calls = []
+  window.fixture = { path, capabilities: { plugins }, api: async (route, options) => {
+    calls.push([route, options?.body])
+    return respond?.(route, options)
+  } }
+  setBrowserLanguages(window, [lang])
+  window.eval(outputFiles[0].text)
+  const element = await until(() => window.document.querySelector('.plugin-catalog'))
+  const button = text => [...element.querySelectorAll('button')].find(item => item.textContent === text)
+  return { element, button, calls }
+}
+
+test('catalog shows actual availability and pending changes without querying any installer', async t => {
+  const third = { id: 'more/example', label: 'Adapter', category: 'Formats', description: 'Another descriptor',
+    installed: true, enabled: true, readiness: 'configured', pendingRestart: true, pending: { action: 'disable' } }
+  const { element, calls } = await page(t, { plugins: [babeldoc, third] })
+  assert.deepEqual([...element.querySelectorAll('li a')].map(a => a.getAttribute('href')), [
+    '#/plugins/babeldoc', '#/plugins/more%2Fexample',
   ])
-  const values = [...element.querySelectorAll('li')].map(li => [...li.querySelectorAll('dd')].map(dd => dd.textContent))
-  assert.deepEqual(values, [
-    ['已安装', '未启用', '不可用'], ['已安装', '已启用', '已配置，尚未验证'], ['未知', '未知', '不可用'],
-  ])
+  const [first, second] = element.querySelectorAll('li')
+  assert.match(first.textContent, /已安装.*未启用.*不可用/)
+  assert.match(second.textContent, /重启后停用/)
+  assert.match(second.textContent, /已启用.*已配置，尚未验证/)
   assert.deepEqual(calls, [])
 })
 
-test('MinerU detail reports the real blocker and offers no unimplemented installation or lifecycle', async t => {
-  const { element, calls } = await setup(t, { path: '/plugins/mineru?from=project' })
-  assert.equal(element.querySelector('h2').textContent, 'MinerU')
-  assert.match(element.textContent, /缺少模型资源/)
-  assert.match(element.textContent, /没有此插件的在线安装入口/)
+test('MinerU explains missing requirements in the selected language without inventing an install action', async t => {
+  const { element, calls } = await page(t, { path: '/plugins/mineru?from=project', lang: 'en' })
+  assert.match(element.textContent, /compatible local runtime and models/)
   assert.equal(element.querySelector('input, button'), null)
   assert.deepEqual(calls, [])
 })
 
-test('BabelDOC detail keeps explicit local recovery but never displays temporary source or token', async t => {
-  const { element, calls } = await setup(t, { path: '/plugins/babeldoc' })
-  await until(() => element.textContent.includes('v0.1.0'))
-  assert.match(element.textContent, /手动重启服务/)
-  assert.match(element.textContent, /从本地包安装/)
-  assert.doesNotMatch(element.textContent, /retired-source|发布源地址|访问令牌|检查可用版本/)
-  assert.equal(element.querySelector('input[type=password], input[readonly]'), null)
-  assert.deepEqual(calls, [['/components', undefined]])
+test('reopening with a prepared change shows the still active version and cannot reissue the action', async t => {
+  const { element, calls } = await page(t, { lang: 'en', path: '/plugins/babeldoc',
+    plugins: [{ ...babeldoc, enabled: true, managed: true, readiness: 'ready', activeSource: 'profile', activeVersion: '0.7.1',
+      pendingRestart: true, pending: { action: 'disable', taskId: 'done' } }] })
+  assert.match(element.textContent, /Managed plugin/)
+  assert.match(element.textContent, /0\.7\.1/)
+  assert.match(element.textContent, /Disable on restart/)
+  assert.equal(element.querySelector('button, input'), null)
+  assert.deepEqual(calls, [])
 })
 
-test('unsaved local manifest path participates in the shared leave guard without fetching or installing', async t => {
-  const { window, element, calls, guards } = await setup(t, { path: '/plugins/babeldoc' })
-  const input = element.querySelector('input[placeholder="填写运行服务的电脑上的完整路径"]')
-  assert.ok(input)
-  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, '/srv/packages/components-manifest.json')
-  input.dispatchEvent(new window.Event('input', { bubbles: true }))
-  await until(() => guards.at(-1)?.dirty)
-  assert.equal(guards.at(-1).busy, false)
-  assert.deepEqual(calls, [['/components', undefined]])
+test('an external descriptor can enable a plugin but a prepared change cannot be submitted twice', async t => {
+  const plugin = { ...babeldoc, id: 'third-party', label: 'Adapter', actions: ['enable'] }
+  const { element, calls, button } = await page(t, { path: '/plugins/third-party', plugins: [plugin],
+    respond: route => route === '/plugins/change' ? { taskId: 'one' }
+      : { task: { taskId: 'one', state: 'completed', action: 'enable', restartRequired: true } } })
+  button('启用插件').click()
+  await until(() => element.textContent.includes('重启后启用'))
+  assert.match(element.textContent, /未启用/)
+  assert.equal(element.querySelector('button'), null)
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), ['/plugins/change', { id: plugin.id, action: 'enable' }])
+  assert.equal(calls[1][0], '/components/tasks/one')
+})
+
+test('removal needs confirmation and an activation error survives reopening', async t => {
+  const { element, button, calls } = await page(t, { path: '/plugins/babeldoc',
+    plugins: [{ ...babeldoc, lastError: { action: 'enable', code: 'COMPONENT_MISSING' } }],
+    respond: route => route === '/plugins/change' ? { taskId: 'two' }
+      : { task: { taskId: 'two', state: 'completed', action: 'remove' } } })
+  assert.match(element.textContent, /缺少所需文件/)
+  button('移除插件').click()
+  await until(() => button('确认移除'))
+  button('取消').click()
+  await until(() => button('移除插件'))
+  assert.equal(calls.length, 0)
+  button('移除插件').click()
+  const confirm = await until(() => button('确认移除'))
+  confirm.click()
+  await until(() => element.textContent.includes('重启后移除'))
+  assert.equal(calls[0][1].action, 'remove')
+})
+
+test('reopening during preparation observes progress, retries a lost read and cancels only the original task', async t => {
+  let reads = 0, canceled = false
+  const { element, button, calls } = await page(t, { path: '/plugins/babeldoc',
+    plugins: [{ ...babeldoc, taskId: 'active' }], respond: (route, options) => {
+      if (options?.method === 'POST') canceled = true
+      if (!reads++) throw new Error('lost response')
+      return { task: { taskId: 'active', pluginId: 'babeldoc', state: canceled ? 'killed' : 'running',
+        phase: 'unpacking', bytes: 1, totalBytes: 4 } }
+    } })
+  const retry = await until(() => button('重试'))
+  retry.click()
+  await until(() => element.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow') === '25')
+  assert.match(element.textContent, /解压/)
+  button('取消任务').click()
+  await until(() => element.textContent.includes('已取消'))
+  assert.deepEqual(calls.filter(([, body]) => body).map(([route]) => route), ['/components/tasks/active/cancel'])
 })
