@@ -69,7 +69,7 @@ export async function resolvePnpm(command) {
     const candidate = resolve(directory, name)
     try { await access(candidate, process.platform === 'win32' ? constants.F_OK : constants.X_OK); return { command: candidate, prefix: [] } } catch {}
   }
-  throw new KernelError('COMPONENT_MISSING', 'pnpm is not installed. Run npm ci for development, or install pnpm 11.25.0 and put it on PATH.')
+  throw new KernelError('COMPONENT_MISSING', 'pnpm is not installed. Run npm ci for development, or install pnpm 11.29.1 and put it on PATH.')
 }
 async function pruneSources(directory, attempt) {
   const packages = join(directory, '.plugin-packages')
