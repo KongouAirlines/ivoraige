@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createPublicKey } from 'node:crypto'
-import { verifySetupKit } from '../../scripts/verify-setup-kit.mjs'
+import { verifySetupKit } from '../../scripts/verify-setup-kit-format1.mjs'
 import { releaseInfo } from '../../scripts/release-docs.mjs'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'

@@ -1,5 +1,4 @@
-// Windows format 2 inputs for the native wizard. Production ZIP tooling calls
-// build-setup-format1.mjs explicitly until the release and Pages cutover.
+// Shared format 2 program inputs for the Windows installers and update site.
 import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'

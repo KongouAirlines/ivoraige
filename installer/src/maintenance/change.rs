@@ -21,7 +21,7 @@ use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 const JOURNAL: &str = "maintenance/change.json";
 const RETIRED: &str = "maintenance/retire.json";
 const LAUNCHERS: [&str; 3] = [GUI, CLI, "bin/ivoraige.exe"];
-const PUBLISH: [&str; 5] = [GUI, CLI, "bin/ivoraige.exe", OWNED, RECORD];
+const PUBLISH: [&str; 6] = [GUI, CLI, "bin/ivoraige.exe", files::CHANNEL, OWNED, RECORD];
 
 fn exclusive(install: &Installation) -> Result<File> {
     let root = &install.root;
@@ -129,7 +129,7 @@ fn publish(from: &Path, root: &Path, scratch: &Path) -> Result {
             copy.sync_all()?;
             drop(copy);
             fs::rename(scratch, destination)?;
-        } else if LAUNCHERS.contains(&name) {
+        } else if LAUNCHERS.contains(&name) || name == files::CHANNEL {
             if present {
                 fs::remove_file(destination)?;
             }
@@ -227,7 +227,7 @@ fn settle_locked(install: &Installation, completed: Option<&str>, cleanup: bool)
             }
             fs::rename(path, &retired)?;
         }
-        if prior.retire().is_err() || fs::remove_file(retired).is_err() {
+        if prior.retire(Some(&replacement)).is_err() || fs::remove_file(retired).is_err() {
             return if cleanup { Err(Failure::Busy) } else { Ok(()) };
         }
         discard(&stage, &before);
@@ -242,10 +242,10 @@ fn settle_locked(install: &Installation, completed: Option<&str>, cleanup: bool)
         if real(&node, false)? {
             wait_idle(|| files::available(&node))?;
         }
-        replacement.retire()?;
+        replacement.retire(Some(&prior))?;
         // Power loss before the version directory was moved.
         let unpublished = Installation::read(stage.clone()).map_err(|_| Failure::Existing)?;
-        Inventory::read(&unpublished)?.retire()?;
+        Inventory::read(&unpublished)?.retire(None)?;
     }
     fs::remove_file(path)?;
     discard(&stage, &before);

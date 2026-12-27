@@ -49,13 +49,18 @@ export function UpdateNotice({ settings = false }) {
   const pending = status.phase === 'pending'
   const actionable = ready || status.phase === 'available'
   if (!settings && (!status.remind || !(actionable || pending))) return null
-  const label = pending ? t('Installs on next full start') : ready ? t('Install on restart') :
+  const install = status.scope === 'machine' ? t('Update as administrator…') :
+    status.scope === 'user' ? t('Update now…') : t('Install on restart')
+  const label = pending ? t('Installs on next full start') : ready ? install :
     actionable ? t('Download update') : status.phase === 'current' ? t('Up to date') : t('Application updates')
   const action = actionable && <button type="button" data-ui="quiet" disabled={working}
     onClick={() => act(ready ? 'install' : 'download')}>{label} · {status.version}</button>
   const notice = <div role="status" className="update-notice">
     {action || <span>{label} · {status.version || status.current}</span>}
+    {settings && ready && status.scope && <button type="button" data-ui="quiet" disabled={working}
+      onClick={() => act('download')}>{t('Download update again')}</button>}
     {working && <span>{t('Updating…')}</span>}
+    {status.held && <span>{t('This version was rolled back. You can install it manually.')}</span>}
     {(failure || status.error) && <span>{t('Update incomplete. Check again.')}</span>}
   </div>
   if (!settings) return notice
@@ -69,8 +74,8 @@ export function UpdateNotice({ settings = false }) {
       <button type="button" data-ui="quiet" disabled={working} onClick={() => act('check')}>{t('Check for updates')}</button>
     </SettingRow>
     {toggle('download', t('Automatically download updates'))}
-    {toggle('nextStart', t('Install downloads on next full start'))}
+    {status.canSchedule !== false && toggle('nextStart', t('Install downloads on next full start'))}
     {toggle('remind', t('Show update reminders'))}
-    {status.remind && toggle('windows', t('Also use Windows notifications'))}
+    {status.remind && status.canNotify !== false && toggle('windows', t('Also use Windows notifications'))}
   </section>
 }

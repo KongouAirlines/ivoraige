@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { isAbsolute, join, resolve } from 'node:path'
 import { defaultDataDirectory } from './data-directory.mjs'
-import { installedWindowsApp, windowsEntry } from './windows-installation.mjs'
+import { installedWindowsApp, windowsEntry, windowsUpdateRoot } from './windows-installation.mjs'
+import { readFile } from 'node:fs/promises'
 
 const usage = 'ivoraige.exe [--desktop | --web | --tray-only] [--settings] [--data-dir DIRECTORY]'
 
@@ -31,8 +32,19 @@ export async function startWindowsWeb({ dataDir, settingsOnly }) {
   return 0
 }
 
+// One small hint keeps the normal startup path free of SQLite and update checks.
+// It grants no authority to launch a binary or choose its location.
+async function scheduledUpdate(installation, dataDir) {
+  const hint = await readFile(join(windowsUpdateRoot(installation), 'tray.hint'), 'utf8')
+  if (hint.slice(4, 41) !== installation.revision + '1') return false
+  const { openWindowsUpdates } = await import('./shell-updates.mjs')
+  const channel = await openWindowsUpdates({ installation, dataDir })
+  return (await channel.run('boot')).handedOff
+}
+
 export async function runWindowsLauncher(args, {
   installed = installedWindowsApp,
+  boot = scheduledUpdate,
   desktop = async args => (await import('../scripts/desktop.mjs')).runDesktop(args, { detached: true }),
   tray = async args => (await import('../scripts/tray.mjs')).runTray(args, { waitForIcon: true }),
   web = startWindowsWeb,
@@ -55,6 +67,12 @@ export async function runWindowsLauncher(args, {
   if (selected === 'tray') {
     if (settings) throw new Error('Select a workbench to open settings.')
     return tray(domain)
+  }
+  // Setup reopens the ordinary shortcut. Never lose an explicit view,
+  // settings request or data directory by replacing it with that shortcut.
+  if (args.length === 0 && installation.scope === 'user') {
+    try { if (await boot(installation, dataDir)) return 0 }
+    catch { /* A missing or broken schedule must not stop the requested launch. */ }
   }
   if (entries.tray) {
     try {

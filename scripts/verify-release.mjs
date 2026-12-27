@@ -1,11 +1,12 @@
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, createPublicKey } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, join, posix, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
 import { guideFiles, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
+import { verifySetupKit } from './verify-setup-kit.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
 import { clearReleaseWeb } from './release-web-output.mjs'
 import { readPortablePluginFiles } from './portable-plugins.mjs'
@@ -185,27 +186,34 @@ async function cleanSource(root) {
   return info
 }
 
-export async function verifyCandidate(root, commit, evidencePath) {
+export async function verifyCandidate(root, commit, evidencePath, trustedKey) {
   if (!/^[0-9a-f]{40}$/.test(commit) || !evidencePath)
     throw new Error('Candidate verification requires a full source commit and artifact build evidence')
   const info = await cleanSource(root)
   if (commit !== info.sourceCommit) throw new Error('Candidate commit differs from the source checkout')
-  return { scope: 'build-candidate', ...await verifyArtifact(root, info, evidencePath) }
+  return { scope: 'build-candidate', ...await verifyArtifact(root, info, evidencePath, trustedKey) }
 }
 
-export async function verifyRelease(root, tag, evidencePath) {
+export async function verifyRelease(root, tag, evidencePath, trustedKey) {
   if (!tag || !evidencePath) throw new Error('Usage: verifyRelease(root, v<package-version>, build-evidence.json)')
   const info = await cleanSource(root)
   if (tag !== `v${info.version}`) throw new Error(`Release tag ${tag} differs from package version ${info.version}`)
   const tagCommit = execFileSync('git', ['rev-list', '-n', '1', `refs/tags/${tag}`], { cwd: root, encoding: 'utf8' }).trim()
   if (tagCommit !== info.sourceCommit) throw new Error(`Tag ${tag} points to ${tagCommit}, but source is ${info.sourceCommit}`)
-  return { tag, ...await verifyArtifact(root, info, evidencePath) }
+  return { tag, ...await verifyArtifact(root, info, evidencePath, trustedKey) }
 }
 
-async function verifyArtifact(root, info, evidencePath) {
+async function verifyArtifact(root, info, evidencePath, trustedKey) {
+  const evidence = JSON.parse(await readFile(resolve(evidencePath), 'utf8'))
+  if (evidence.format === 'windows-setup-release') {
+    const directory = dirname(resolve(evidencePath))
+    const keyPath = trustedKey ?? process.env.IVORAIGE_RELEASE_PUBLIC_KEY_FILE
+    if (!keyPath || resolve(evidencePath) !== join(directory, 'build-evidence.json'))
+      throw new Error('Windows release verification requires build-evidence.json and an independent public key')
+    return verifySetupKit(directory, createPublicKey(await readFile(keyPath)), info)
+  }
   const metadata = JSON.parse(await readFile(join(root, 'dist/web/release-info.json'), 'utf8'))
   if (JSON.stringify(metadata) !== JSON.stringify(info)) throw new Error('Bundled guide metadata differs from release source; rebuild on the selected clean commit')
-  const evidence = JSON.parse(await readFile(resolve(evidencePath), 'utf8'))
   if (evidence.version !== info.version || JSON.stringify(evidence.source) !== JSON.stringify(info))
     throw new Error('Artifact build evidence differs from release source/version')
   const archive = resolve(dirname(resolve(evidencePath)), evidence.output)
@@ -277,7 +285,7 @@ async function verifyArtifact(root, info, evidencePath) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  const [tag, evidencePath] = process.argv.slice(2)
-  const result = await verifyRelease(resolve(import.meta.dirname, '..'), tag, evidencePath)
+  const [tag, evidencePath, trustedKey] = process.argv.slice(2)
+  const result = await verifyRelease(resolve(import.meta.dirname, '..'), tag, evidencePath, trustedKey)
   console.log(JSON.stringify(result, null, 2))
 }

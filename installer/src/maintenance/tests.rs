@@ -37,7 +37,7 @@ fn prepare(root: &Path, created: bool) -> std::path::PathBuf {
             "id":SLOT,"version":"0.1.0","entries":{"desktop":false,"web":true,"tray":false}
         }
     });
-    files::write_receipt(&stage, &record, vec!["app/test.js".into()], created).unwrap();
+    files::write_receipt(&stage, &record, vec!["app/test.js".into()], created, None).unwrap();
     stage
 }
 

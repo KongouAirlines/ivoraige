@@ -24,6 +24,12 @@ const defaults = { download: false, nextStart: false, remind: true, windows: fal
 export const updateCommands = ['check', 'download', 'install', 'web', 'desktop',
   ...Object.keys(defaults).flatMap(k => [k + '-on', k + '-off'])]
 
+// Format 2 never changes views or switches versions in the application.
+export async function openWindowsUpdates(options) {
+  const { openChannel } = await import('./windows-updates.mjs')
+  return openChannel(options, { defaults, updateCommands, response, transfer, fetchManifest })
+}
+
 export function verified(envelope, key, variant, now, offline = false) {
   const bytes = Buffer.from(envelope.payload, 'base64')
   requireValid(verify(null, bytes, key, Buffer.from(envelope.signature, 'base64')))
@@ -95,11 +101,11 @@ export async function response(fetcher, url) {
   return res.body
 }
 
-export async function fetchManifest(fetcher, url) {
+export async function fetchManifest(fetcher, url, limit = 65536) {
   const chunks = []
   let length = 0
   for await (const chunk of await response(fetcher, url)) {
-    requireValid((length += chunk.length) <= 65536)
+    requireValid((length += chunk.length) <= limit)
     chunks.push(chunk)
   }
   return JSON.parse(Buffer.concat(chunks))

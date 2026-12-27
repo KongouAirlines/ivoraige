@@ -12,7 +12,8 @@ function simulate(entries, overrides = {}) {
   const warnings = []
   const dispatch = name => async options => { calls.push([name, options]); return 0 }
   const run = args => runWindowsLauncher([...args, ...domain], {
-    installed: async () => ({ entries }),
+    installed: async () => ({ entries, scope: 'user' }),
+    boot: async () => false,
     tray: dispatch('tray'), web: dispatch('web'), desktop: dispatch('desktop'),
     stderr: { write: line => warnings.push(line) },
     ...overrides,
@@ -72,6 +73,31 @@ test('a broken tray does not block direct opening or turn a broken desktop into 
   })
   await assert.rejects(failure.run([]), /Repair desktop/)
   assert.equal(await failure.run(['--web']), 4)
+})
+
+test('only the default shortcut may hand off a scheduled user update before opening a view', async () => {
+  const entries = { desktop: true, web: true, tray: true }
+  const calls = []
+  const boot = async () => { calls.push('boot'); return true }
+  const options = {
+    installed: async () => ({ entries, scope: 'user' }),
+    boot, preference: 'desktop', minimized: false,
+    tray: async () => { calls.push('tray'); return 0 },
+    desktop: async () => { calls.push('desktop'); return 0 },
+    web: async () => { calls.push('web'); return 0 },
+  }
+  assert.equal(await runWindowsLauncher([], options), 0)
+  assert.deepEqual(calls, ['boot'])
+  for (const args of [['--login'], ['--settings'], ['--tray-only'], ['--web'], ['--desktop'], domain])
+    assert.equal(await runWindowsLauncher(args, options), 0)
+  assert.equal(calls.filter(name => name === 'boot').length, 1)
+  assert.ok(calls.includes('web'))
+  for (const override of [{ installed: async () => ({ entries, scope: 'machine' }) },
+    { boot: async () => { throw new Error('stale') } }]) {
+    calls.length = 0
+    await runWindowsLauncher([], { ...options, ...override })
+    assert.deepEqual(calls, ['tray', 'desktop'])
+  }
 })
 
 test('invalid arguments and invalid installations have no launch side effects', async () => {

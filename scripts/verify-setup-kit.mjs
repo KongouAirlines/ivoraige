@@ -1,81 +1,119 @@
-// Verify a candidate's exact files and signatures against an independently
-// established release public key, before any upload or installation.
+// SPDX-License-Identifier: MIT
 import { createHash, createPublicKey } from 'node:crypto'
-import { readFile, readdir } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { productionChannel, digestFile, verifyMedia, readSignedEvidence } from './release-signing.mjs'
+import { createWriteStream } from 'node:fs'
+import { copyFile, readFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { isDeepStrictEqual } from 'node:util'
+import { list as listTar } from 'tar'
 import { releaseInfo } from './release-docs.mjs'
+import { readSignedEvidence } from './release-signing.mjs'
+import { checkBytes, checkMembers, limits, programFiles, releaseFiles, releaseIdentity, verifyDocuments } from './windows-release-channel.mjs'
 
-export async function verifySetupKit(kitPath, key, source, { online = false } = {}) {
-  const kit = resolve(kitPath)
-  const evidence = await readSignedEvidence(kit, key)
-  if (source.sourceTree !== 'clean' || evidence.format !== 'windows-setup-kit' ||
-      !evidence.production || evidence.version !== source.version || JSON.stringify(evidence.source) !== JSON.stringify(source))
-    throw new Error('Setup evidence does not match this clean source checkout')
-  const setup = JSON.parse(await readFile(join(kit, 'setup.json'), 'utf8'))
-  if (setup.version !== source.version || productionChannel(setup.channel.manifest) !== evidence.channel ||
-      !key.equals(createPublicKey(setup.channel.publicKey)) ||
-      evidence.publicKeySha256 !== createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex'))
-    throw new Error('Setup configuration does not match trusted release identity')
-  const actual = Object.create(null)
-  async function inventory(directory) {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name)
-      const name = relative(kit, path).replaceAll('\\', '/')
-      if (entry.isDirectory()) await inventory(path)
-      else if (!['build-evidence.json', 'build-evidence.sig'].includes(name)) actual[name] = await digestFile(path)
-    }
+async function trustedRelease(directory, key, source, production) {
+  const { artifacts, ...identity } = await readSignedEvidence(directory, key)
+  const names = releaseFiles(source.version)
+  if (!isDeepStrictEqual(identity, releaseIdentity(source, identity.channel, key, production)) ||
+      !artifacts || Object.keys(artifacts).length !== Object.keys(names).length)
+    throw new Error('Setup evidence does not match release source, key or mode')
+  for (const [mode, file] of Object.entries(names)) {
+    const item = artifacts[mode]
+    if (item?.file !== file || Object.keys(item).length !== 3 || !Number.isSafeInteger(item.bytes) ||
+        item.bytes < 1 || !/^[a-f0-9]{64}$/.test(item.sha256))
+      throw new Error('Invalid signed Windows artifact descriptor: ' + mode)
   }
-  await inventory(kit)
-  // The signed full inventory also defines the exact online subset. An offline
-  // verifier never silently downgrades to online verification when media is missing.
-  const expected = Object.fromEntries(Object.entries(evidence.artifacts).filter(([name]) => !online || !name.startsWith('media/')))
-  if (Object.keys(actual).length !== Object.keys(expected).length ||
-      Object.entries(actual).some(([name, file]) =>
-        !Object.hasOwn(expected, name) || expected[name].bytes !== file.bytes || expected[name].sha256 !== file.sha256))
-    throw new Error('Setup kit members differ from build evidence')
-  for (const [name, hash] of Object.entries(setup.files))
-    if (actual[name]?.sha256 !== hash) throw new Error('Setup pinned tool differs from configuration')
-  for (const file of ['setup.json', 'ivoraige-setup.exe', 'ivoraige-cli.exe'])
-    if (!actual[file]) throw new Error('Setup entry is missing')
-  // Offline kit verification authenticates the historical online catalog too,
-  // but its expiry governs network use, not the immutable offline media.
-  // Production builds and online channel staging still use real-time freshness.
-  if (!online) await verifyMedia(join(kit, 'media'), key, {
-    version: source.version, platform: 'win32', arch: 'x64', now: 0,
-    desktop: Object.keys(actual).some(name => /^media\/ivoraige-.*-desktop\.tgz$/.test(name)),
-    mineru: Object.keys(actual).some(name => /^media\/ivoraige-mineru-.*\.tgz$/.test(name)),
-  })
-  return { verified: 'setup kit signatures and recorded digests', mode: online ? 'online' : 'offline', source, files: Object.keys(actual).length,
-    caveat: 'Not an Authenticode verification or runtime acceptance' }
+  if (artifacts.online.sha256 === artifacts.offline.sha256) throw new Error('Expected distinct Windows installers')
+  return { ...identity, artifacts }
 }
 
-// Check an individual downloadable ZIP before extraction. The signed archive
-// evidence (both files) must be supplied alongside it; the other ZIP is optional.
-export async function verifySetupArchive(archivePath, key, source, mode) {
-  if (!['online', 'offline'].includes(mode)) throw new Error('Expected online or offline archive mode')
-  const archive = resolve(archivePath)
-  const evidence = await readSignedEvidence(dirname(archive), key)
-  if (source.sourceTree !== 'clean' || evidence.format !== 'windows-setup-archives' ||
-      JSON.stringify(evidence.source) !== JSON.stringify(source))
-    throw new Error('Setup archive evidence does not match this clean source checkout')
-  const expected = evidence.artifacts[mode]
-  if (!expected || basename(archive) !== expected.file) throw new Error('Setup archive name or mode differs from signed evidence')
-  const actual = await digestFile(archive)
-  if (expected.bytes !== actual.bytes || expected.sha256 !== actual.sha256)
-    throw new Error('Setup archive bytes differ from signed evidence')
-  return { verified: 'setup archive signature and exact bytes', source, mode, ...actual,
-    caveat: 'Not an Authenticode verification or runtime acceptance' }
+// A single user download can be verified with its detached evidence and an
+// independent key. This does not execute or extract the Windows installer.
+export async function verifySetupArchive(path, key, source, mode, { production = true } = {}) {
+  const directory = dirname(resolve(path))
+  const { artifacts } = await trustedRelease(directory, key, source, production)
+  if (!Object.hasOwn(artifacts, mode) || basename(path) !== artifacts[mode].file)
+    throw new Error('Setup filename or mode differs from signed release')
+  await checkBytes(directory, artifacts[mode])
+  return { mode, source, production, ...artifacts[mode] }
+}
+
+// Authenticate the immutable archive before interpreting it. Only signed
+// component names may become output paths. No generic archive extraction.
+export async function readChannelArchive({ archive, key, source, channel, output, full = false, production = true, now = 0 }) {
+  const directory = dirname(resolve(archive))
+  const evidence = await trustedRelease(directory, key, source, production)
+  const { artifacts } = evidence
+  if (basename(archive) !== artifacts.channel.file || (channel !== undefined && channel !== evidence.channel))
+    throw new Error('Release channel or archive name does not match the requested site')
+  await checkBytes(directory, artifacts.channel)
+  if (output) await copyFile(join(directory, artifacts.online.file), join(output, artifacts.online.file))
+  await checkBytes(output ?? directory, artifacts.online)
+  const loose = join(directory, 'channel')
+  if (full) {
+    await checkMembers(directory, [...Object.values(artifacts).map(a => a.file), 'build-evidence.json', 'build-evidence.sig'], 'channel')
+    await checkBytes(directory, artifacts.offline)
+  }
+  const documents = {}
+  const remaining = new Map()
+  let pair
+  await listTar({ file: archive, strict: true, async onEntry(entry) {
+    const file = entry.path
+    if (entry.type !== 'File') throw new Error('Unexpected Windows channel member type')
+    if (!pair) {
+      if (!Object.hasOwn(limits, file) || Object.hasOwn(documents, file) || entry.size > limits[file])
+        throw new Error('Expected signed current.json and update.json before channel payloads')
+      documents[file] = Buffer.from(await entry.bytes())
+      if (Object.keys(documents).length !== 2) return
+      // Expiration governs network use, not archived evidence or offline media.
+      pair = verifyDocuments(documents, key, { version: source.version, now })
+      if (!isDeepStrictEqual(pair.update.installer, artifacts.online))
+        throw new Error('Signed update installer differs from release evidence')
+      for (const asset of programFiles(pair.current)) remaining.set(asset.file, asset)
+      if (full) {
+        await checkMembers(loose, [...Object.keys(documents), ...remaining.keys()])
+        for (const [name, bytes] of Object.entries(documents)) {
+          if (!bytes.equals(await readFile(join(loose, name)))) throw new Error('Channel document differs from archive')
+        }
+      }
+      return
+    }
+    const asset = remaining.get(file)
+    if (!asset || entry.size !== asset.bytes) throw new Error('Unexpected or duplicate channel payload: ' + file)
+    remaining.delete(file)
+    const hash = createHash('sha256')
+    async function* checked() {
+      for await (const chunk of entry.body) {
+        hash.update(chunk)
+        yield chunk
+      }
+      if (hash.digest('hex') !== asset.sha256) throw new Error('Archived payload digest mismatch: ' + file)
+    }
+    if (output) await pipeline(checked(), createWriteStream(join(output, file), { flags: 'wx' }))
+    else for await (const _ of checked()) { /* verify without materializing */ }
+    if (full) await checkBytes(loose, asset)
+  } })
+  if (!pair || remaining.size) throw new Error('Incomplete signed Windows channel')
+  return { evidence, documents, ...pair }
+}
+
+export async function verifySetupKit(directory, key, source, { production = true } = {}) {
+  const archive = join(directory, releaseFiles(source.version).channel)
+  const { evidence } = await readChannelArchive({ archive, key, source, production, full: true })
+  return { verified: 'signed Windows release, both installers and channel contents', ...evidence,
+    caveat: 'Does not verify Authenticode or runtime behavior' }
 }
 
 if (import.meta.main) {
-  const [kitPath, keyPath, mode, ...extra] = process.argv.slice(2)
-  if (!kitPath || !keyPath || extra.length || (mode && !['--online', '--archive-online', '--archive-offline'].includes(mode)))
-    throw new Error('Usage: verify-setup-kit.mjs KIT_DIR_OR_ZIP TRUSTED_PUBLIC_KEY_FILE [--online|--archive-online|--archive-offline]')
-  const key = createPublicKey(await readFile(keyPath))
+  const [path, trusted, ...args] = process.argv.slice(2)
+  const production = !args.includes('--test')
+  const modes = args.filter(value => value !== '--test')
+  if (!path || !trusted || new Set(args).size !== args.length || modes.length > 1 ||
+      (modes.length && !['--online', '--offline', '--channel'].includes(modes[0])))
+    throw new Error('Usage: verify-setup-kit.mjs RELEASE_DIR_OR_FILE TRUSTED_PUBLIC_KEY [--online|--offline|--channel] [--test]')
+  const key = createPublicKey(await readFile(trusted))
   const source = await releaseInfo(resolve(import.meta.dirname, '..'))
-  const result = mode?.startsWith('--archive-')
-    ? await verifySetupArchive(kitPath, key, source, mode.slice('--archive-'.length))
-    : await verifySetupKit(kitPath, key, source, { online: mode === '--online' })
+  const result = modes.length
+    ? await verifySetupArchive(path, key, source, modes[0].slice(2), { production })
+    : await verifySetupKit(path, key, source, { production })
   console.log(JSON.stringify(result, null, 2))
 }

@@ -119,7 +119,12 @@ export async function launch({ dataDir = defaultDataDirectory(), store, open = t
     } else {
       const { serve } = await import('./http.mjs')
       let updates
-      if (!installed && process.env.IVORAIGE_CHANNEL_ROOT) {
+      if (installed) {
+        try {
+          const { openWindowsUpdates } = await import('./shell-updates.mjs')
+          updates = await openWindowsUpdates({ installation: installed, dataDir })
+        } catch { stderr.write('Installed updates unavailable. Check the installation channel.\n') }
+      } else if (process.env.IVORAIGE_CHANNEL_ROOT) {
         try {
           const { openUpdates } = await import('./shell-updates.mjs')
           updates = await openUpdates({ base: process.env.IVORAIGE_CHANNEL_ROOT, dataDir,

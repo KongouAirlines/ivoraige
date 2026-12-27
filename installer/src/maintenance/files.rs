@@ -2,8 +2,8 @@
 //! Publish the active record last. Rollback and uninstall never enumerate
 //! arbitrary files under the user's selected directory for deletion.
 use super::{CLI, Failure, GUI, Result, security};
-use ivoraige_setup::{Installation, Scope, State};
-use serde::Deserialize;
+use ivoraige_setup::{Active, Entries, Installation, Scope, State};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs::{self, OpenOptions},
@@ -15,6 +15,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_DATA,
 };
 
+pub(super) const CHANNEL: &str = "maintenance/channel.json";
 pub(super) const RECORD: &str = "maintenance/installation.json";
 pub(super) const OWNED: &str = "maintenance/owned.json";
 const MEMBERS: [&str; 5] = ["versions", "bin", CLI, GUI, "maintenance"];
@@ -48,9 +49,10 @@ pub fn write_receipt(
     record: &serde_json::Value,
     files: Vec<String>,
     created: bool,
+    previous: Option<Retained>,
 ) -> Result {
     let owned = serde_json::json!({
-        "revision":record["revision"], "files":files, "created":created,
+        "revision":record["revision"], "files":files, "created":created, "previous":previous,
     });
     fs::create_dir(stage.join("maintenance"))?;
     fs::File::create_new(stage.join("maintenance/use.lock"))?;
@@ -131,12 +133,53 @@ pub fn rollback(root: &Path, scope: Scope, id: &str) -> Result {
     Ok(())
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Retained {
+    pub active: Active,
+    pub files: Vec<String>,
+}
+
+impl Retained {
+    pub fn supports(&self, entries: &Entries) -> bool {
+        let prior = &self.active.entries;
+        (!entries.web || prior.web)
+            && (!entries.desktop || prior.desktop)
+            && (!entries.tray || prior.tray)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Ownership {
+pub(super) struct Ownership {
     revision: String,
-    created: bool,
-    files: Vec<String>,
+    pub created: bool,
+    pub files: Vec<String>,
+    pub previous: Option<Retained>,
+}
+
+impl Ownership {
+    pub(super) fn read(receipts: &Path, state: &State) -> Result<Self> {
+        let path = receipts.join(OWNED);
+        if !real(&path, false)? {
+            return Err(Failure::Existing);
+        }
+        let ownership: Self =
+            serde_json::from_slice(&fs::read(path)?).map_err(|_| Failure::Existing)?;
+        if ownership.revision != state.revision
+            || ownership.files.is_empty()
+            || ownership.previous.as_ref().is_some_and(|previous| {
+                !previous.active.valid()
+                    || previous.active.id == state.active.id
+                    || previous.files.is_empty()
+                    || super::numeric(&previous.active.version)
+                        >= super::numeric(&state.active.version)
+            })
+        {
+            return Err(Failure::Existing);
+        }
+        Ok(ownership)
+    }
 }
 
 pub(super) fn available(file: &Path) -> Result {
@@ -161,6 +204,7 @@ pub struct Inventory<'a> {
     created: bool,
     files: Vec<PathBuf>,
     directories: BTreeSet<PathBuf>,
+    versions: Vec<PathBuf>,
 }
 
 impl<'a> Inventory<'a> {
@@ -178,25 +222,31 @@ impl<'a> Inventory<'a> {
         {
             return Err(Failure::Existing);
         }
-        let ownership: Ownership = serde_json::from_slice(&fs::read(receipts.join(OWNED))?)
-            .map_err(|_| Failure::Existing)?;
-        if ownership.revision != state.revision || ownership.files.is_empty() {
-            return Err(Failure::Existing);
-        }
-        let mut files = Vec::with_capacity(ownership.files.len() + 3);
-        let version = root.join("versions").join(&state.active.id);
-        for file in ownership.files {
-            if !(file.starts_with("app/") || file.starts_with("runtime/"))
-                || file.contains(['\\', ':', '\0'])
-                || file
-                    .split('/')
-                    .any(|p| p.is_empty() || p.ends_with(['.', ' ']))
-            {
-                return Err(Failure::Existing);
+        let ownership = Ownership::read(receipts, state)?;
+        let mut files = Vec::with_capacity(ownership.files.len() + 5);
+        let mut versions = Vec::with_capacity(2);
+        let mut add = |active: &Active, members: Vec<String>| -> Result {
+            let version = root.join("versions").join(&active.id);
+            for file in members {
+                if !(file.starts_with("app/") || file.starts_with("runtime/"))
+                    || file.contains(['\\', ':', '\0'])
+                    || file
+                        .split('/')
+                        .any(|p| p.is_empty() || p.ends_with(['.', ' ']))
+                {
+                    return Err(Failure::Existing);
+                }
+                files.push(version.join(file));
             }
-            files.push(version.join(file));
+            files.push(version.join("catalog.json"));
+            versions.push(version);
+            Ok(())
+        };
+        add(&state.active, ownership.files)?;
+        if let Some(previous) = ownership.previous {
+            add(&previous.active, previous.files)?;
         }
-        files.extend([GUI, CLI, "bin/ivoraige.exe"].map(|name| root.join(name)));
+        files.extend([GUI, CLI, "bin/ivoraige.exe", CHANNEL].map(|name| root.join(name)));
         let mut directories = BTreeSet::new();
         for file in &files {
             for dir in file.ancestors().skip(1).take_while(|p| *p != root) {
@@ -213,6 +263,7 @@ impl<'a> Inventory<'a> {
             files,
             directories,
             created: ownership.created,
+            versions,
         })
     }
 
@@ -245,9 +296,16 @@ impl<'a> Inventory<'a> {
         self.created
     }
 
-    pub(super) fn retire(&self) -> Result {
+    pub(super) fn retire(&self, keep: Option<&Self>) -> Result {
         let versions = self.root.join("versions");
-        self.remove_members(|path| path.starts_with(&versions), Vec::new())
+        self.remove_members(
+            |path| {
+                path.starts_with(&versions)
+                    && !keep
+                        .is_some_and(|other| other.versions.iter().any(|dir| path.starts_with(dir)))
+            },
+            Vec::new(),
+        )
     }
 
     fn remove_members(&self, include: impl Fn(&Path) -> bool, held: Vec<fs::File>) -> Result {

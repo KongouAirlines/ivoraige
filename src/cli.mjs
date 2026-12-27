@@ -17,6 +17,14 @@ ivoraige web      Open a paired browser workbench
 ivoraige help     Show all commands
 `
 
+const updateHelp = `ivoraige update [status|check|download|install] [--json]
+ivoraige update install --silent [--json]  (current user only)
+ivoraige update download-on|download-off|remind-on|remind-off
+ivoraige update nextStart-on|nextStart-off|windows-on|windows-off
+Only the Windows wizard installation has a managed update channel.
+Install hands off to setup. Check the installed version after setup exits.
+`
+
 const setupHelp = `ivoraige setup [--store FILE]
 Use an interactive terminal to choose languages and a default translation service.
 Enter keeps a value. Use /back to return or /skip to leave. Review before saving.
@@ -27,7 +35,8 @@ For scripts use ivoraige settings or ivoraige settings --set JSON.
 const usage = `ivoraige [--store FILE] [--url URL] [--pdf-config FILE] [--json] COMMAND [arguments] [options]
 Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
   text, translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
-  setup, settings, prompts, capabilities, components, call, web, serve, mcp, host, desktop, tray, help
+  setup, settings, prompts, capabilities, components, call, web, serve, mcp, host, desktop, tray, update, help
+Windows installer updates: ivoraige update --help
 Choose languages and a default service in a terminal: ivoraige setup [--store FILE]
 Translate text or UTF-8 stdin: ivoraige text "Hello" [--from en --to zh-CN] (saves text and tasks locally)
 Open a paired browser workbench: ivoraige web [--data-dir DIR | --store FILE]
@@ -54,6 +63,7 @@ CLI file paths (--path, --out) are resolved against this process's working direc
 function parse(argv) {
   const positional = [], options = {}
   const boolean = new Set(['json', 'json-events', 'help', 'no-wait', 'wait', 'stdio', 'no-mcp', 'confirm', 'mcp-enabled', 'fill-missing'])
+  if (argv[0] === 'update') boolean.add('silent')
   const known = new Set([...boolean, 'url', 'store', 'export-dir', 'settings-dir', 'pdf-config', 'host', 'port', 'static-dir',
     'path', 'format', 'adapter', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
     'limit', 'origin', 'filter', 'view', 'text', 'base-revision', 'expected-accepted', 'mode',
@@ -268,6 +278,23 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (o.wait && (command !== 'host' || positional[0] !== 'exit' || o['no-wait']))
       throw new KernelError('INVALID_ARGUMENT', '--wait is only supported by host exit')
     if (o.stdio && command !== 'mcp') throw new KernelError('INVALID_ARGUMENT', '--stdio is only supported by mcp')
+    if (command === 'update') {
+      if (o.help) { stdout.write(updateHelp); return 0 }
+      const action = positional[0] ?? 'status'
+      if (positional.length > 1 || suppliedApp || Object.keys(o).some(key => !['json', 'silent'].includes(key)) ||
+          (o.silent && action !== 'install') ||
+          !/^(status|check|download|install|(download|remind|nextStart|windows)-(on|off))$/.test(action))
+        throw new KernelError('INVALID_ARGUMENT', updateHelp.trimEnd())
+      const installation = await installedWindowsApp(appRoot)
+      if (!installation) throw new KernelError('COMPONENT_MISSING', 'Managed updates require a Windows installation.')
+      const { openWindowsUpdates } = await import('./shell-updates.mjs')
+      const channel = await openWindowsUpdates({ installation, dataDir: defaultDataDirectory() })
+      const info = await channel.run(action, { silent: !!o.silent, signal: requestSignal })
+      stdout.write(o.json ? serialize(info) + '\n' :
+        `ivoraige ${info.current} · ${info.handedOff ? 'setup started' : info.busy ? 'busy' : info.error ? 'update failed' : info.phase}` +
+        (info.version ? ' · ' + info.version : '') + '\n')
+      return info.error || info.busy ? 1 : 0
+    }
     if (command === 'setup') {
       if (o.help) { stdout.write(setupHelp); return 0 }
       if (positional.length || !stdin.isTTY || !stderr.isTTY || typeof stdin.setRawMode !== 'function' ||
@@ -394,7 +421,10 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       }
       const staticDir = browser || installed.entries.desktop ? o['static-dir'] ?? await webDirectory(appRoot) : undefined
       const { serve } = await import('./http.mjs')
-      server = await serve(app, { host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,
+      const updates = installed ? await (await import('./shell-updates.mjs'))
+        .openWindowsUpdates({ installation: installed, dataDir: dirname(resolve(storePath(o))) })
+        .catch(() => undefined) : undefined
+      server = await serve(app, { updates, host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,
         mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir })
       stdout.write(`${server.url}\n`)
       if (browser) stderr.write('Owner access is required. Run ivoraige web with the same --store to open a paired workbench.\n')

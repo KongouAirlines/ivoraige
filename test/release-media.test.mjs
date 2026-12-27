@@ -14,9 +14,11 @@ import { buildManagedUpdate } from '../scripts/build-managed-update-format1.mjs'
 import { stageNpmPackage } from '../scripts/pack-npm.mjs'
 import { guideFiles, licenseNames, rootNames } from '../scripts/release-docs.mjs'
 import { authenticatedPayload, digestFile, verifyMedia, writeSignedEvidence } from '../scripts/release-signing.mjs'
-import { writeSetupArchives } from '../scripts/setup-archives.mjs'
+import { writeSetupRelease } from '../scripts/setup-archives.mjs'
+import { verifySetupKit as verifyReleaseKit } from '../scripts/verify-setup-kit.mjs'
+import { writeSetupArchives } from '../scripts/setup-archives-format1.mjs'
 import { clearReleaseWeb, webAssetFiles } from '../scripts/release-web-output.mjs'
-import { verifySetupKit, verifySetupArchive } from '../scripts/verify-setup-kit.mjs'
+import { verifySetupKit, verifySetupArchive } from '../scripts/verify-setup-kit-format1.mjs'
 import { applicationEntryFiles, hostNativeFiles, shellLauncherFiles, windowsComponentFiles } from '../src/host-artifacts.mjs'
 
 async function work(t) {
@@ -237,7 +239,42 @@ test('stage only authenticated selections, never expose a partial or corrupted d
   assert.deepEqual(await list(destination), plan.components.map(id => online.assets[id].file).sort())
 })
 
-// Keep the format 1 ZIP and detached-evidence checks while the Pages reader still uses them.
+test('Windows release consumes real format 2 inputs and rejects mixed or damaged outputs atomically', async t => {
+  const options = await componentFixture(t)
+  await buildFixture(options)
+  const root = dirname(options.stage)
+  const exe = join(root, 'exe'), output = join(root, 'release')
+  const source = { version, sourceTree: 'modified', sourceCommit: 'a'.repeat(40) }
+  const { signing, output: inputs } = options
+  const build = () => writeSetupRelease({ inputs, exe, output, signing, source, production: false })
+  for (const mode of ['online', 'offline']) await put(exe, 'ivoraige-' + version + '-windows-x64-' + mode + '.exe')
+  await assert.rejects(writeSetupRelease({ inputs, exe, output, signing, source, production: true }), /clean source/)
+  const config = join(inputs, 'offline/setup.json')
+  const original = await readFile(config)
+  await writeFile(config, JSON.stringify({ ...JSON.parse(original), version: '0.1.1' }))
+  await assert.rejects(build(), /configuration differs/)
+  await writeFile(config, original)
+  const site = join(inputs, 'channel')
+  const catalog = authenticatedPayload(await readJson(join(site, 'current.json')), signing.publicKey)
+  const cli = join(site, catalog.assets.cli.file)
+  const bytes = await readFile(cli)
+  const prior = await list(root)
+  await writeFile(cli, 'replaced bytes')
+  await assert.rejects(build(), /digest mismatch/)
+  assert.deepEqual(await list(root), prior)
+  await writeFile(cli, bytes)
+  const evidence = await build()
+  assert.deepEqual(await list(output), ['build-evidence.json', 'build-evidence.sig', 'channel',
+    ...Object.values(evidence.artifacts).map(item => item.file)].sort())
+  const verified = await verifyReleaseKit(output, signing.publicKey, source, { production: false })
+  assert.deepEqual(verified.artifacts, evidence.artifacts)
+  await assert.rejects(verifyReleaseKit(output, signing.publicKey, source), /clean source/)
+  await assert.rejects(build(), /new directory/)
+  await put(output, 'channel/extra.tgz')
+  await assert.rejects(verifyReleaseKit(output, signing.publicKey, source, { production: false }), /Unexpected release member/)
+})
+
+// Preview format 1 remains an isolated test path. Pages only consumes format 2.
 test('preview ZIP archives preserve independent signed inventories', async t => {
   const root = await work(t)
   const app = join(root, 'app'), bootstrap = join(root, 'bootstrap'), output = join(root, 'media')

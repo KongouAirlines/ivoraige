@@ -11,6 +11,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod cache;
 mod change;
 mod files;
 mod login;
@@ -43,6 +44,8 @@ pub(super) enum Failure {
     Download = 20,
     WindowBusy = 21,
     HostBusy = 22,
+    Channel = 23,
+    Unavailable = 24,
 }
 type Result<T = ()> = std::result::Result<T, Failure>;
 
@@ -104,6 +107,7 @@ struct Request<'a> {
     selection: Entries,
     runtime: bool,
     prior: Option<Installation>,
+    restore: bool,
 }
 
 impl Request<'_> {
@@ -149,29 +153,87 @@ impl Request<'_> {
         result
     }
 
+    fn retain(&self) -> Result<Option<files::Retained>> {
+        let Some(current) = &self.prior else {
+            return Ok(None);
+        };
+        let ownership = files::Ownership::read(self.root, &current.state)?;
+        if self.restore {
+            return Ok(None);
+        }
+        if current.state.active.version == VERSION {
+            return Ok(ownership.previous);
+        }
+        Ok(Some(files::Retained {
+            active: current.state.active.clone(),
+            files: ownership.files,
+        }))
+    }
+
     fn prepare(&self, stage: &Path, id: &str, revision: Uuid, created: bool) -> Result {
-        let slot = format!("{}-{}", VERSION, &revision.simple().to_string()[..12]);
+        let mut source = None;
+        let mut version = VERSION.to_owned();
+        if let Some(current) = &self.prior {
+            if self.restore {
+                let previous = files::Ownership::read(self.root, &current.state)?
+                    .previous
+                    .filter(|slot| slot.supports(&self.selection))
+                    .ok_or(Failure::Unavailable)?;
+                version = previous.active.version;
+                source = Some(self.root.join("versions").join(previous.active.id));
+            } else if current.state.active.version == VERSION {
+                source = Some(self.root.join("versions").join(&current.state.active.id));
+            }
+        }
+        let slot = format!("{}-{}", version, &revision.simple().to_string()[..12]);
         let target = stage.join("versions").join(&slot);
         fs::create_dir_all(&target)?;
-        let previous = self
-            .prior
-            .as_ref()
-            .filter(|current| current.state.active.version == VERSION)
-            .map(|current| current.root.join("versions").join(&current.state.active.id));
-        let program = components::stage_from(
-            self.source,
-            self.offline,
-            &self.selection,
-            &target,
-            previous.as_deref(),
-        )
-        .map_err(|e| {
-            if e.is::<components::NeedArchive>() {
-                Failure::Download
-            } else {
-                Failure::Payload
+        let mut program = if self.restore {
+            let mut saved = components::restore(
+                self.source,
+                source.as_deref().ok_or(Failure::Unavailable)?,
+                &version,
+                &self.selection,
+                &target,
+            )
+            .map_err(|_| Failure::Unavailable)?;
+            saved.setup["holdVersion"] = VERSION.into();
+            saved
+        } else {
+            components::stage_from(
+                self.source,
+                self.offline,
+                &self.selection,
+                &target,
+                source.as_deref(),
+            )
+            .map_err(|e| {
+                if e.is::<components::NeedArchive>() {
+                    Failure::Download
+                } else {
+                    Failure::Payload
+                }
+            })?
+        };
+        if let Some(prior) = &self.prior {
+            let path = self.root.join(files::CHANNEL);
+            if files::real(&path, false)? {
+                let pinned: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&path)?).map_err(|_| Failure::Existing)?;
+                if pinned["channel"]["publicKey"] != program.setup["channel"]["publicKey"] {
+                    return Err(Failure::Channel);
+                }
+                if !self.restore
+                    && prior.state.active.version == version
+                    && let Some(hold) = pinned.get("holdVersion")
+                {
+                    program.setup["holdVersion"] = hold.clone();
+                }
+            } else if self.restore || prior.state.active.version != version {
+                return Err(Failure::Channel);
             }
-        })?;
+        }
+        fs::write(target.join("catalog.json"), program.envelope.to_string())?;
         fs::create_dir(stage.join("bin"))?;
         for (src, dst) in [(GUI, GUI), (CLI, CLI), (CLI, "bin/ivoraige.exe")] {
             if fs::copy(self.source.join(src), stage.join(dst))? == 0 {
@@ -180,9 +242,10 @@ impl Request<'_> {
         }
         let record = serde_json::json!({
             "product": "ivoraige", "format": 2, "scope": self.scope, "installId": id,
-            "revision": revision.to_string(), "active": { "version": VERSION, "id": slot, "entries": self.selection }
+            "revision": revision.to_string(), "active": { "version": version, "id": slot, "entries": self.selection }
         });
-        files::write_receipt(stage, &record, program.files, created)?;
+        files::write_receipt(stage, &record, program.files, created, self.retain()?)?;
+        fs::write(stage.join(files::CHANNEL), program.setup.to_string())?;
         let mut result = OpenOptions::new()
             .write(true)
             .create(true)
@@ -190,7 +253,7 @@ impl Request<'_> {
             .open(self.source.join("result.ini"))?;
         write!(
             result,
-            "[Install]\r\nInstallId={id}\r\nRevision={revision}\r\nBefore={}\r\nCreated={}\r\n",
+            "[Install]\r\nInstallId={id}\r\nRevision={revision}\r\nBefore={}\r\nCreated={}\r\nVersion={version}\r\n",
             self.prior
                 .as_ref()
                 .map_or("-", |i| i.state.revision.as_str()),
@@ -337,11 +400,16 @@ fn inspect(source: &Path, root: &Path, scope: Scope, id: &OsStr, applied: &OsStr
     if numeric(&state.active.version) > numeric(VERSION) {
         return Err(Failure::Newer);
     }
+    let saved = files::Ownership::read(root, &state)?.previous;
+    let rollback = saved
+        .as_ref()
+        .filter(|saved| saved.supports(&state.active.entries))
+        .map_or("", |saved| saved.active.version.as_str());
     let entries = state.active.entries;
     fs::write(
         source.join("existing.ini"),
         format!(
-            "[Install]\r\nRevision={}\r\nVersion={}\r\nEntries={}{}{}\r\n",
+            "[Install]\r\nRevision={}\r\nVersion={}\r\nEntries={}{}{}\r\nRollback={rollback}\r\n",
             state.revision,
             state.active.version,
             u8::from(entries.web),
@@ -367,6 +435,10 @@ fn install(source: &Path, action: &str, args: &[OsString]) -> Result {
         if install.state.revision != install_id(revision)? || !change::pending(root)? {
             return Err(Failure::Existing);
         }
+        fs::write(
+            source.join("result.ini"),
+            format!("[Install]\r\nVersion={}\r\n", install.state.active.version),
+        )?;
         return Ok(());
     }
     if action == "inspect" {
@@ -402,12 +474,22 @@ fn install(source: &Path, action: &str, args: &[OsString]) -> Result {
         }
         _ => return Err(Failure::Existing),
     };
+    let selection = entries(flags)?;
+    if matches!(action, "update" | "restore") {
+        let current = &prior.as_ref().ok_or(Failure::Existing)?.state.active;
+        if selection != current.entries
+            || (action == "update" && numeric(VERSION) <= numeric(&current.version))
+        {
+            return Err(Failure::Existing);
+        }
+    }
     let request = Request {
         source,
+        restore: action == "restore",
         prior,
         root,
         scope,
-        selection: entries(flags)?,
+        selection,
         offline: match mode.to_str() {
             Some("online") => false,
             Some("offline") => true,
@@ -433,7 +515,14 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
     if exe.file_name() == Some(OsStr::new("worker.exe"))
         && matches!(
             action,
-            "install" | "resume" | "rollback" | "inspect" | "finalize" | "integration"
+            "install"
+                | "update"
+                | "restore"
+                | "resume"
+                | "rollback"
+                | "inspect"
+                | "finalize"
+                | "integration"
         )
     {
         return install(directory, action, rest);
@@ -456,11 +545,20 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
         ("login-add", []) => session::start(root, Some("--setup-login")),
         ("login-check", []) => session::start(root, Some("--check-login")),
         ("login-remove", []) => session::start(root, Some("--remove-login")),
+        ("discard-cache", [id]) => {
+            let local = std::env::var_os("LOCALAPPDATA").ok_or(Failure::Location)?;
+            cache::discard(Path::new(&local), id)
+        }
         ("check" | "remove", [mode, path, id]) if Path::new(path) == root => {
             let install = registered(root, scope(mode)?, &install_id(id)?)?;
             change::reap(&install)?;
             if action == "remove" {
-                change::remove(&install)
+                change::remove(&install)?;
+                // Cache cleanup is best effort, after program removal. Use
+                // the same filtered user token as other personal actions.
+                let argument = format!("discard-cache {}", install.state.install_id);
+                let _ = session::run_normal(exe, Some(&argument));
+                Ok(())
             } else {
                 files::Inventory::read(&install)?;
                 if change::pending(root)? {
