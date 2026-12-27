@@ -23,7 +23,7 @@ const modelSettings = { selected: null, savedModels: [], routes: {}, credentials
   revisions: { routes: 1, selected: 1 } }
 
 function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
-  deferWrite, trialReply,
+  deferWrite, trialReply, updateStatus,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -70,6 +70,7 @@ function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project
       overrideMs: 23456, effectiveMs: 23456, builtInMs: 120000, maximumMs: 2147483647,
     } } }
     else if (path === '/settings/locale') data = { preference: null }
+    else if (path === '/desktop-updates') data = updateStatus ?? { available: false }
     else if (path === '/desktop-preferences') {
       if (options.method === 'POST') Object.assign(desktopPreferences, JSON.parse(options.body))
       data = { preferences: desktopPreferences }
@@ -294,17 +295,6 @@ test('PDF component detail uses the same overlay history and returns to projects
     await until(() => window.location.hash === '#/projects' && !window.document.querySelector('dialog[open]'), 'Back did not return to projects')
     assert.ok(window.document.querySelector('.projects-page'))
   } finally { app.close() }
-})
-
-test('settings categories show only available preferences and keep unknown contribution order', () => {
-  const future = Array.from({ length: 12 }, (_, order) => ({ id: `future-${order}`, label: `Future ${order}`, order }))
-  const pages = Object.freeze([...future, capabilities.settingsPages[0],
-    { id: 'data', label: 'Data' }, { id: 'runtime', label: '全局运行' }])
-  const items = settingsNavigationItems(pages, { appearance: true })
-  assert.deepEqual(items.slice(0, 3).map(item => [item.id, item.label]),
-    [['appearance', '外观与界面'], ['runtime', '连接与运行'], ['data', '数据与存储']])
-  assert.deepEqual(items.slice(3), future)
-  assert.deepEqual(settingsNavigationItems([]), [])
 })
 
 // Exercise future contributions through the real window and DSH runtime without
@@ -891,22 +881,6 @@ test('two queued service preference changes guard closing until the last respons
   } finally { first.resolve(); second.resolve(); app.close() }
 })
 
-test('current preview settings route opens the preview category without a separate model chooser', async () => {
-  const app = fixture({ hash: '#/settings/translation/preview', operations: translationOps, features: translationFeatures,
-    initialSettings: translationServiceFixtures })
-  const { window, calls } = app
-  const doc = window.document
-  try {
-    const dialog = await until(() => doc.querySelector('dialog[open] [aria-label="新文本即时预览"]'), 'preview settings did not open')
-    assert.equal(dialog.querySelectorAll('select').length, 0)
-    assert.ok(doc.querySelector('button.settings-subcategory[aria-current="page"]'))
-    assert.equal(dialog.querySelectorAll('[role="switch"]').length, 1)
-    assert.equal(doc.querySelector('dialog[open] .model-settings'), null)
-    assert.equal([...doc.querySelectorAll('dialog button')].some(button => button.textContent === '配置预览模型'), false)
-    assert.deepEqual(writes(calls), [])
-  } finally { app.close() }
-})
-
 test('English translation settings localize the preview and fixed-service controls', async () => {
   const app = fixture({ hash: '#/settings/translation', languages: ['en-US'], operations: translationOps,
     features: translationFeatures, initialSettings: translationServiceFixtures,
@@ -927,6 +901,8 @@ test('English translation settings localize the preview and fixed-service contro
       && doc.querySelector('[aria-label="Live preview for new text"]'), 'English preview did not describe its destination')
     assert.match(section.textContent, /Only for new text/)
     assert.match(section.textContent, /same\/model/)
+    assert.ok(section.querySelector('[role="switch"]'))
+    assert.equal(section.querySelector('.model-settings, select'), null)
     assert.deepEqual(writes(calls), [])
   } finally { app.close() }
 })
@@ -1428,6 +1404,29 @@ test('service sidebar opens a full workspace page, not the settings dialog', asy
   } finally { app.close() }
 })
 
+
+test('installed update settings separate downloading again from starting installation', async () => {
+  const write = Promise.withResolvers()
+  const updateStatus = { available: true, phase: 'ready', scope: 'user', version: '0.1.1', remind: true }
+  const app = fixture({ hash: '#/settings/interfaces', updateStatus, deferWrite: () => write.promise })
+  const { window, calls } = app
+  try {
+    const section = await until(() => window.document.querySelector('section[aria-label="应用更新"]'), 'update settings')
+    const [install, retry] = section.querySelectorAll('.update-notice button')
+    assert.match(install.textContent, /现在更新.*0\.1\.1/)
+    assert.equal(retry.textContent, '重新下载更新')
+    assert.equal(window.document.body.textContent.split('重新下载更新').length, 2)
+    click(window, retry)
+    await until(() => retry.disabled && install.disabled && writes(calls).length, 'pending download')
+    write.resolve()
+    await until(() => !retry.disabled && !install.disabled, 'download finished')
+    assert.equal(writes(calls).length, 1)
+    click(window, install)
+    await until(() => writes(calls).length === 2, 'manual update')
+    assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]),
+      [['/desktop-updates', { action: 'download' }], ['/desktop-updates', { action: 'install' }]])
+  } finally { write.resolve(); app.close() }
+})
 
 test('interface settings reports the actual loopback MCP status and only changes it on an explicit action', async () => {
   const write = Promise.withResolvers()

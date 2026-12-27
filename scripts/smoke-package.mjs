@@ -150,7 +150,7 @@ try {
   }
   assert.deepEqual([...files].filter(path => /^(?:scripts|tray)\//.test(path)).sort(), [...launchers].sort())
   for (const path of files) {
-    assert.doesNotMatch(path, /^(?:dist\/test|test|native)\/|\.(?:ps1|cs)$/i)
+    assert.doesNotMatch(path, /^(?:dist\/test|test|native|plugins)\/|\.(?:ps1|cs)$/i)
     assert.equal(isShellBuildArtifact(path), false, `Unexpected shell build artifact: ${path}`)
     if (/^(?:experiments|vendor|evaluation\/private|evaluation\/runs)(?:\/|$)/.test(path)) {
       throw new Error(`Package unexpectedly includes excluded path: ${path}`)
@@ -160,7 +160,6 @@ try {
     }
   }
 
-  assert.ok(![...files].some(path => path.startsWith('plugins/mineru/')), 'Core must not embed MinerU source package')
   const pluginResult = JSON.parse(run(process.execPath, [npmCli, 'pack', '--json', '--ignore-scripts',
     '--pack-destination', work], join(root, 'plugins/mineru')))
   const [pluginPack] = Object.values(pluginResult)

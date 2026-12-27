@@ -83,7 +83,7 @@ test('project deep links reject foreign tasks while legacy task bookmarks and fa
   assert.equal(foreign.doc.querySelector('[aria-label="项目任务"] .task-card'), null)
   assert.equal(foreign.doc.querySelector('[aria-label="项目文档"] .doc-card'), null)
   foreign.close()
-  await f.app.records.updateTask(taskId, task => ({ ...task, state: 'failed',
+  await f.app.records.updateTask(taskId, task => ({ ...task, state: 'failed', docId: 'uncommitted',
     error: { stage: 'import', message: 'Controlled failure before document commit' } }))
   const failed = f.mount(`#/projects/${a.id}/tasks/${taskId}`)
   await until(() => failed.doc.querySelector('.task-detail .task-card')?.textContent.includes('Controlled failure'))
@@ -416,6 +416,10 @@ test('real project documents keep ownership and data while retired routes serve 
   const wrong = f.mount(`#/projects/${b.id}/documents/${own.id}/review`)
   await until(() => wrong.doc.querySelector('[role="alert"]')?.textContent.includes('没有该文档'))
   assert.doesNotMatch(wrong.doc.body.textContent, /A scoped document/)
+  // A lookup by ID can establish membership. A rejected route cannot list
+  // documents or load a foreign document's units and artifacts.
+  const reads = wrong.reads.filter(path => /^\/api\/documents(?:\/|\?|$)/.test(path))
+  assert.ok(reads.every(path => path.split('?')[0] === '/api/documents/' + encodeURIComponent(own.id)), reads.join(', '))
   for (const route of ['#/documents', '#/workbench/' + independent.id]) {
     const retired = f.mount(route)
     await until(() => retired.doc.querySelector('.welcome-page'))

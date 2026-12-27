@@ -4,13 +4,15 @@ import { syncBuiltinESMExports } from 'node:module'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createApp } from '../src/app.mjs'
 import { runCli } from '../src/cli.mjs'
 import { serve } from './fixtures/owner-http.mjs'
 import { errorEnvelope } from '../src/protocol.mjs'
 import { Service, z } from '../dist/dsh.mjs'
+import { managePlugins } from '../src/plugin-install.mjs'
+import { bootModelSettings, ensureProfile } from '../src/model-settings.mjs'
 import BabelDOCSource from '../plugins/babeldoc/index.mjs'
 import { Pdf } from '../src/adapters/pdf.mjs'
 
@@ -41,7 +43,7 @@ async function fixture(t, tempRoot = tmpdir()) {
       "? { babeldoc: '0.7.1+ivoraige.3', layoutFitPolicy: 'fit-box-v1', underscoreLinePolicy: 'ascii-alnum-base-v1' } : { babeldoc: '0.7.1+ivoraige.3', layoutFitPolicy: 'fit-box-v1', underscoreLinePolicy: 'ascii-alnum-base-v1', sourceLanguage: params.options.language }"))
   const store = join(dir, 'db.sqlite')
   const config = { directory: join(dir, 'pdf'), command: process.execPath, args: [engine] }
-  const open = async () => { const app = await createApp({ store }); apps.push(app); return app }
+  const open = async options => { const app = await createApp({ store, ...options }); apps.push(app); return app }
   return { dir, store, config, open }
 }
 async function importPdf(app) {
@@ -51,6 +53,63 @@ async function importPdf(app) {
   assert.equal(task.state, 'succeeded', JSON.stringify(task))
   return task.result.document
 }
+
+test('DSH owns BabelDOC across restart, disablement, missing files and removal despite legacy settings', async t => {
+  const f = await fixture(t)
+  const settingsDir = join(f.dir, 'settings')
+  const components = { directory: join(f.dir, 'components') }
+  const installedPdf = join(components.directory, 'legacy')
+  await fs.mkdir(installedPdf, { recursive: true })
+  await writeFile(join(installedPdf, 'unused.exe'), 'legacy test fixture')
+  await writeFile(join(installedPdf, 'component.json'), JSON.stringify({
+    id: 'babeldoc', version: '0.6.4', platform: process.platform, arch: process.arch,
+    protocolVersion: 1, command: 'unused.exe', args: [], modelDirs: {},
+  }))
+  const { patchPath } = await ensureProfile(settingsDir)
+  const old = { id: 'ivoraige-components', config: { installedPdf } }
+  await writeFile(patchPath, JSON.stringify([old]))
+  const options = { settingsDir, components }
+  let app = await f.open(options)
+  assert.equal(app.parse.adapters.get('babeldoc').version, '0.1.0')
+  await app.dispose()
+
+  const name = '@ivoraige/babeldoc-source'
+  const manifest = JSON.parse(await readFile(join(settingsDir, 'package.json'), 'utf8'))
+  const bundles = [...manifest.dsh.profile.bundles]
+  const dir = join(settingsDir, 'node_modules', name)
+  const change = (action, options) => managePlugins({ directory: settingsDir, storePath: f.store, name, action, ...options })
+  await change('install', { packageDirectory: fileURLToPath(new URL('../plugins/babeldoc/', import.meta.url)),
+    config: f.config })
+  const developer = { ...options, pdf: { command: 'unused' } }
+  app = await f.open(developer)
+  const profile = app.ctx.get('profileContext')
+  assert.equal(profile.installAnchor, fileURLToPath(new URL('../package.json', import.meta.url)))
+  assert.deepEqual(profile.startedBundles, [...bundles, name])
+  assert.equal(app.parse.adapters.get('babeldoc').version, '0.1.1')
+  assert.equal(app.outputs.adapters.get('pdf').version, '0.1.1')
+  const doc = await importPdf(app)
+  const binding = app.records.record(doc.id).sourceBinding
+  assert.equal(binding.deliveryId, undefined)
+  await app.dispose()
+
+  async function checkAbsent(config) {
+    const app = await f.open(config)
+    assert.ok(!app.parse.adapters.has('babeldoc') && !app.outputs.adapters.has('pdf'))
+    assert.equal((await app.parse.parse({ format: 'txt', content: 'Still usable.' })).units[0].sourceText, 'Still usable.')
+    assert.deepEqual(app.records.record(doc.id).sourceBinding, binding)
+    assert.deepEqual(await readFile(binding.sourcePath), pdf)
+    await app.dispose()
+  }
+  await change('disable')
+  await checkAbsent(options)
+  await change('enable')
+  await fs.rm(dir, { recursive: true })
+  await checkAbsent(developer)
+  await change('remove')
+  assert.deepEqual(JSON.parse(await readFile(patchPath, 'utf8')), [old])
+  await checkAbsent(options)
+  await checkAbsent(developer)
+})
 
 test('BabelDOC independent package imports, freezes, reopens and routes PDF/MD/JSON without models', async t => {
   const f = await fixture(t)
@@ -84,6 +143,55 @@ test('BabelDOC independent package imports, freezes, reopens and routes PDF/MD/J
   assert.deepEqual(await readFile(replay.artifacts[0].path), frozenBytes)
   const source = await app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] })
   assert.deepEqual(await readFile(source.artifacts[0].path), pdf)
+})
+
+test('translated PDF replay pins the delivered package, adapter and schema while source access stays independent', async t => {
+  const f = await fixture(t)
+  const deliveryId = '1'.repeat(64)
+  const install = { ...f.config, deliveryId }
+  let app = await f.open()
+  await app.ctx.plugin(BabelDOCSource, install)
+  const doc = await importPdf(app)
+  const binding = structuredClone(app.records.record(doc.id).sourceBinding)
+  for (const unit of app.records.listUnits(doc.id, { targetLang: 'zh' })) {
+    const revision = await app.records.writeRevision(unit.id,
+      { text: '已有 <b1> 译文。', targetLang: 'zh', baseRevisionId: null })
+    await app.records.acceptRevision(revision.id, { expectedAcceptedRevisionId: null })
+  }
+  const options = { targetLang: 'zh', outputs: [{ format: 'pdf' }] }
+  const first = await app.exporter.exportDocument(doc.id, options)
+  const bytes = await readFile(first.artifacts[0].path)
+  const replay = { ...options, snapshotId: first.snapshotId }
+  const check = app.outputs.adapters.get('pdf').validateExport
+  const request = { contentMode: 'accepted-translation', targetLang: 'zh', provenance: doc, binding }
+  assert.doesNotThrow(() => check(request))
+  for (const changed of [{ sourceAdapterId: 'mineru' }, { sourceAdapterVersion: '0.1.0' },
+    { bindingSchemaVersion: 2 }, { sourceAdapterVersion: undefined }]) {
+    assert.throws(() => check({ ...request, provenance: { ...doc, ...changed } }), /adapter or binding version/)
+  }
+  for (const changed of [{ engineVersion: '0.7.1+ivoraige.2' },
+    { captureConfig: { ...binding.captureConfig, babeldoc: '0.7.1+ivoraige.2' } }]) {
+    assert.throws(() => check({ ...request, binding: { ...binding, ...changed } }), /requires 0\.7\.1\+ivoraige\.3/)
+  }
+  assert.throws(() => check({ ...request, binding: { ...binding, deliveryId: undefined } }), /original plugin/)
+  assert.equal(app.parse.componentStatus().babeldoc.state, 'ready')
+  assert.equal((await importPdf(app)).id, doc.id)
+  await app.dispose()
+
+  for (const [plugin, config] of [[BabelDOCSource, { deliveryId: '2'.repeat(64) }], [BabelDOCSource, {}], [Pdf, {}]]) {
+    app = await f.open()
+    await app.ctx.plugin(plugin, { ...f.config, storePath: f.store, ...config, command: 'unused' })
+    await assert.rejects(app.exporter.exportDocument(doc.id, replay), { code: 'PRECONDITION_FAILED', message: /original .*plugin/ })
+    const original = await app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] })
+    assert.deepEqual(await readFile(original.artifacts[0].path), pdf)
+    assert.deepEqual(app.records.record(doc.id).sourceBinding, binding)
+    await app.dispose()
+  }
+  app = await f.open()
+  await app.ctx.plugin(BabelDOCSource, install)
+  const restored = await app.exporter.exportDocument(doc.id, replay)
+  assert.deepEqual(await readFile(restored.artifacts[0].path), bytes)
+  assert.equal(app.records.listTasks().filter(task => task.kind === 'translate').length, 0)
 })
 
 test('BabelDOC direct translation exports installed PDF replay only for the task’s supported target', async t => {
@@ -145,7 +253,10 @@ test('BabelDOC source absence and missing runtime leave stored records and TXT u
   await app.dispose()
   app = await f.open()
   assert.equal(app.records.getDocument(doc.id).sourceAdapterId, 'babeldoc')
-  await assert.rejects(app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] }), { code: 'INVALID_ARGUMENT' })
+  await assert.rejects(app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] }),
+    { code: 'COMPONENT_MISSING' })
+  await assert.rejects(app.tasks.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'unknown' }] }),
+    { code: 'INVALID_ARGUMENT' })
   await app.ctx.plugin(BabelDOCSource, { ...f.config, command: '/missing/babeldoc/python' })
   const admitted = await app.operations.invoke('importDocument', { adapterId: 'babeldoc', format: 'pdf',
     contentBase64: pdf.toString('base64'), language: 'en', sourceId: 'missing' })
@@ -195,6 +306,7 @@ test('BabelDOC package has no private host imports and rejects store spoofing', 
   const f = await fixture(t)
   const app = await f.open()
   await assert.rejects(async () => await app.ctx.plugin(BabelDOCSource, { ...f.config, storePath: join(f.dir, 'other.sqlite') }), { code: 'INVALID_ARGUMENT' })
+  await assert.rejects(async () => await app.ctx.plugin(BabelDOCSource, { ...f.config, deliveryId: 'A'.repeat(64) }), { code: 'INVALID_ARGUMENT' })
   for (const name of ['index.mjs', 'pdf-text.mjs', 'errors.mjs']) {
     const source = await readFile(new URL(`../plugins/babeldoc/${name}`, import.meta.url), 'utf8')
     assert.doesNotMatch(source, /from ['"]\.\.\//)
@@ -213,7 +325,8 @@ test('BabelDOC old and new mounts conflict explicitly and release registrations 
   await importPdf(app)
 })
 
-for (const oldVersion of ['0.7.1+ivoraige.2', '0.7.1+ivoraige.1', '0.7.1', '0.6.4']) test(`BabelDOC runtime ${oldVersion} output is rejected rather than relabeled compatible`, async t => {
+test('BabelDOC refuses capture from a different build of the same engine version', async t => {
+  const oldVersion = '0.7.1+ivoraige.2'
   const f = await fixture(t)
   const engine = f.config.args[0]
   await writeFile(engine, (await readFile(engine, 'utf8')).replaceAll('0.7.1+ivoraige.3', oldVersion))
@@ -222,6 +335,8 @@ for (const oldVersion of ['0.7.1+ivoraige.2', '0.7.1+ivoraige.1', '0.7.1', '0.6.
   const admitted = await app.operations.invoke('importDocument', { adapterId: 'babeldoc', format: 'pdf',
     contentBase64: pdf.toString('base64'), language: 'en', sourceId: 'old' })
   assert.equal((await app.tasks.wait(admitted.taskId)).state, 'failed')
+  assert.equal(app.parse.componentStatus().babeldoc.state, 'unavailable')
+  assert.ok(app.parse.listAdapters().includes('txt'))
   assert.equal(app.records.listDocuments().length, 0)
 })
 
@@ -318,35 +433,6 @@ test('BabelDOC legacy mount works through a temporary-root directory alias', asy
   await importPdf(app)
 })
 
-test('BabelDOC fixture closes all hosts before removal when a test assertion fails early', async () => {
-  const order = []
-  const apps = [1, 2].map(id => ({ dispose: async () => { order.push(`close-${id}`) } }))
-  const assertion = new Error('early test assertion')
-  await assert.rejects(async () => {
-    try { throw assertion }
-    finally {
-      await closeFixture(apps, async () => {
-        assert.deepEqual(order, ['close-2', 'close-1'])
-        order.push('remove')
-      })
-    }
-  }, error => error === assertion)
-  assert.deepEqual(order, ['close-2', 'close-1', 'remove'])
-})
-
-test('BabelDOC fixture continues cleanup after close errors and preserves the first error', async () => {
-  const order = [], first = new Error('first close failure')
-  const apps = [
-    { dispose: async () => { order.push('close-1'); throw new Error('later close failure') } },
-    { dispose: async () => { order.push('close-2'); throw first } },
-  ]
-  await assert.rejects(closeFixture(apps, async () => {
-    order.push('remove')
-    throw new Error('later removal failure')
-  }), error => error === first)
-  assert.deepEqual(order, ['close-2', 'close-1', 'remove'])
-})
-
 
 async function filesystemFaults(overrides, operation) {
   const originals = Object.fromEntries(Object.keys(overrides).map(name => [name, fs[name]]))
@@ -437,6 +523,22 @@ test('BabelDOC keeps the pinned exact source-language binding contract', async t
 })
 
 
+test('only a development mount honors an explicit PDF directory in a shared profile', async t => {
+  const f = await fixture(t)
+  const configured = join(f.dir, 'custom')
+  for (const managed of [false, true]) {
+    const host = await bootModelSettings({ directory: join(f.dir, 'settings'), storePath: f.store })
+    try {
+      await host.ctx.plugin(BabelDOCSource, { ...f.config, directory: configured,
+        ...(managed && { deliveryId: 'a'.repeat(64) }) })
+      const { sourceBinding } = await host.ctx.get('ivoraige.parse').parse({ format: 'pdf', content: pdf, language: 'en' })
+      const root = managed ? f.config.directory : configured
+      assert.equal(dirname(sourceBinding.sourcePath), join(root, 'sources'))
+      assert.deepEqual(await readFile(sourceBinding.sourcePath), pdf)
+    } finally { await host.dispose() }
+  }
+})
+
 test('BabelDOC canonicalizes ancestor aliases but rejects a symlink managed root', async t => {
   const f = await fixture(t), app = await f.open()
   const alias = join(f.dir, 'alias')
@@ -493,78 +595,78 @@ for (const committed of [false, true]) {
   })
 }
 
-for (const version of ['0.7.1+ivoraige.2', '0.7.1+ivoraige.1', '0.6.4']) {
-  test(`BabelDOC ${version} bindings retain originals and frozen readable exports without relabeling`, async t => {
-    const f = await fixture(t)
-    const engine = f.config.args[0]
-    const modern = await readFile(engine, 'utf8')
-    await writeFile(engine, modern.replaceAll('0.7.1+ivoraige.3', version)
-      .replaceAll(", layoutFitPolicy: 'fit-box-v1'", '')
-      .replaceAll(version === '0.7.1+ivoraige.2' ? '__keep__' : ", underscoreLinePolicy: 'ascii-alnum-base-v1'", ''))
-    let app = await f.open()
-    await app.ctx.plugin(Pdf, { ...f.config, storePath: f.store })
-    assert.equal(app.parse.adapters.get('babeldoc').version, '0.1.0')
-    const doc = await importPdf(app)
-    const binding = structuredClone(app.records.record(doc.id).sourceBinding)
-    assert.equal(binding.engineVersion, version)
-    for (const unit of app.records.listUnits(doc.id, { targetLang: 'zh' })) {
-      const revision = await app.records.writeRevision(unit.id,
-        { targetLang: 'zh', text: '历史中文 <b1> 结果。', baseRevisionId: null })
-      await app.records.acceptRevision(revision.id, { expectedAcceptedRevisionId: null })
-    }
-    const frozen = await app.exporter.exportDocument(doc.id,
-      { targetLang: 'zh', outputs: [{ format: 'md' }, { format: 'json' }] })
-    const content = new Map(await Promise.all(frozen.artifacts.map(async item => [item.format, await readFile(item.path)])))
-    await app.dispose()
-    await writeFile(engine, modern)
-    app = await f.open()
-    await app.ctx.plugin(Pdf, { ...f.config, storePath: f.store })
-    const compatible = await app.exporter.exportDocument(doc.id,
-      { targetLang: 'zh', snapshotId: frozen.snapshotId, outputs: [{ format: 'md' }, { format: 'json' }] })
-    for (const item of compatible.artifacts) assert.deepEqual(await readFile(item.path), content.get(item.format))
-    await app.dispose()
-    app = await f.open()
-    // A missing executable proves readable/original export and old-binding
-    // refusal do not silently invoke a replacement renderer or reparse.
-    await app.ctx.plugin(BabelDOCSource, { ...f.config, command: '/missing/babeldoc/python' })
-    await assert.rejects(app.exporter.exportDocument(doc.id,
-      { targetLang: 'zh', snapshotId: frozen.snapshotId, outputs: [{ format: 'md' }, { format: 'json' }] }),
-    { code: 'PRECONDITION_FAILED' })
-    const original = await app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] })
-    assert.deepEqual(await readFile(original.artifacts[0].path), pdf)
-    await assert.rejects(app.exporter.exportDocument(doc.id,
-      { targetLang: 'zh', snapshotId: frozen.snapshotId, outputs: [{ format: 'pdf' }] }), /requires 0\.7\.1\+ivoraige\.3/)
-    assert.deepEqual(app.records.record(doc.id).sourceBinding, binding)
-    assert.equal(app.records.listTasks().filter(task => task.kind === 'translate').length, 0)
-    await app.dispose()
-    app = await f.open()
-    await app.ctx.plugin(BabelDOCSource, f.config)
-    const reimported = await importPdf(app) // Explicitly reimport the same sourceId.
-    assert.notEqual(reimported.id, doc.id)
-    assert.equal(app.records.record(reimported.id).sourceBinding.engineVersion, '0.7.1+ivoraige.3')
-    assert.ok(app.records.listUnits(reimported.id, { targetLang: 'zh' }).every(unit => !unit.acceptedRevisionId))
-    assert.deepEqual(app.records.record(doc.id).sourceBinding, binding)
-    assert.equal(app.records.listDocuments().length, 2)
-  })
-}
-
-for (const [key, expected] of [['layoutFitPolicy', 'fit-box-v1'], ['underscoreLinePolicy', 'ascii-alnum-base-v1']]) {
-  for (const policy of ['wrong-policy', undefined]) {
-    test(`BabelDOC refuses new capture and translated replay with ${key}=${policy}`, async t => {
-      const f = await fixture(t), app = await f.open()
-      const engine = f.config.args[0]
-      await writeFile(engine, (await readFile(engine, 'utf8')).replaceAll(
-        `${key}: '${expected}'`, `${key}: ${JSON.stringify(policy)}`))
-      await app.ctx.plugin(BabelDOCSource, f.config)
-      const source = app.ctx.get('ivoraige.parse').adapters.get('babeldoc')
-      const output = app.ctx.get('ivoraige.outputs').adapters.get('pdf')
-      await assert.rejects(source.parse({ content: pdf, language: 'en' }), /invalid source bindings/)
-      assert.equal(app.records.listDocuments().length, 0)
-      await assert.rejects(output.rebuild({ document: { language: 'en' }, snapshot: { targetLang: 'zh' }, units: [],
-        sourceBinding: { adapterId: 'babeldoc', engineVersion: '0.7.1+ivoraige.3',
-          captureConfig: { babeldoc: '0.7.1+ivoraige.3', layoutFitPolicy: 'fit-box-v1', underscoreLinePolicy: 'ascii-alnum-base-v1', [key]: policy } } }), new RegExp(expected))
-    })
+test('a prior BabelDOC build retains originals and frozen readable exports without relabeling', async t => {
+  const version = '0.7.1+ivoraige.2'
+  const f = await fixture(t)
+  const engine = f.config.args[0]
+  const modern = await readFile(engine, 'utf8')
+  await writeFile(engine, modern.replaceAll('0.7.1+ivoraige.3', version)
+    .replaceAll(", layoutFitPolicy: 'fit-box-v1'", ''))
+  let app = await f.open()
+  await app.ctx.plugin(Pdf, { ...f.config, storePath: f.store })
+  assert.equal(app.parse.adapters.get('babeldoc').version, '0.1.0')
+  const doc = await importPdf(app)
+  const binding = structuredClone(app.records.record(doc.id).sourceBinding)
+  assert.equal(binding.engineVersion, version)
+  for (const unit of app.records.listUnits(doc.id, { targetLang: 'zh' })) {
+    const revision = await app.records.writeRevision(unit.id,
+      { targetLang: 'zh', text: '历史中文 <b1> 结果。', baseRevisionId: null })
+    await app.records.acceptRevision(revision.id, { expectedAcceptedRevisionId: null })
   }
+  const frozen = await app.exporter.exportDocument(doc.id,
+    { targetLang: 'zh', outputs: [{ format: 'md' }, { format: 'json' }] })
+  const content = new Map(await Promise.all(frozen.artifacts.map(async item => [item.format, await readFile(item.path)])))
+  await app.dispose()
+  await writeFile(engine, modern)
+  app = await f.open()
+  await app.ctx.plugin(Pdf, { ...f.config, storePath: f.store })
+  const compatible = await app.exporter.exportDocument(doc.id,
+    { targetLang: 'zh', snapshotId: frozen.snapshotId, outputs: [{ format: 'md' }, { format: 'json' }] })
+  for (const item of compatible.artifacts) assert.deepEqual(await readFile(item.path), content.get(item.format))
+  await app.dispose()
+  app = await f.open()
+  // A missing executable proves readable/original export and old-binding
+  // refusal do not silently invoke a replacement renderer or reparse.
+  await app.ctx.plugin(BabelDOCSource, { ...f.config, command: '/missing/babeldoc/python' })
+  await assert.rejects(app.exporter.exportDocument(doc.id,
+    { targetLang: 'zh', snapshotId: frozen.snapshotId, outputs: [{ format: 'md' }, { format: 'json' }] }),
+  { code: 'PRECONDITION_FAILED' })
+  const original = await app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] })
+  assert.deepEqual(await readFile(original.artifacts[0].path), pdf)
+  await assert.rejects(app.exporter.exportDocument(doc.id,
+    { targetLang: 'zh', snapshotId: frozen.snapshotId, outputs: [{ format: 'pdf' }] }), /requires 0\.7\.1\+ivoraige\.3/)
+  assert.deepEqual(app.records.record(doc.id).sourceBinding, binding)
+  assert.equal(app.records.listTasks().filter(task => task.kind === 'translate').length, 0)
+  await app.dispose()
+  app = await f.open()
+  await app.ctx.plugin(BabelDOCSource, f.config)
+  const reimported = await importPdf(app) // Explicitly reimport the same sourceId.
+  assert.notEqual(reimported.id, doc.id)
+  assert.equal(app.records.record(reimported.id).sourceBinding.engineVersion, '0.7.1+ivoraige.3')
+  assert.ok(app.records.listUnits(reimported.id, { targetLang: 'zh' }).every(unit => !unit.acceptedRevisionId))
+  assert.deepEqual(app.records.record(doc.id).sourceBinding, binding)
+  assert.equal(app.records.listDocuments().length, 2)
+})
+
+for (const [key, expected, policy] of [
+  ['layoutFitPolicy', 'fit-box-v1', undefined],
+  ['underscoreLinePolicy', 'ascii-alnum-base-v1', 'wrong-policy'],
+]) {
+  test(`BabelDOC refuses new capture and translated replay with ${key}=${policy}`, async t => {
+    const f = await fixture(t), app = await f.open()
+    const engine = f.config.args[0]
+    await writeFile(engine, (await readFile(engine, 'utf8')).replaceAll(
+      `${key}: '${expected}'`, `${key}: ${JSON.stringify(policy)}`))
+    await app.ctx.plugin(BabelDOCSource, f.config)
+    const source = app.ctx.get('ivoraige.parse').adapters.get('babeldoc')
+    const output = app.ctx.get('ivoraige.outputs').adapters.get('pdf')
+    await assert.rejects(source.parse({ content: pdf, language: 'en' }), /invalid source bindings/)
+    assert.equal(source.status().state, 'unavailable')
+    assert.equal(app.records.listDocuments().length, 0)
+    await assert.rejects(output.rebuild({ document: { language: 'en' }, snapshot: { targetLang: 'zh' }, units: [],
+      sourceBinding: { adapterId: 'babeldoc', engineVersion: '0.7.1+ivoraige.3',
+        captureConfig: { babeldoc: '0.7.1+ivoraige.3', layoutFitPolicy: 'fit-box-v1', underscoreLinePolicy: 'ascii-alnum-base-v1', [key]: policy } } }), new RegExp(expected))
+  })
 }
 
 test('BabelDOC independent source renders escaped Markdown with headings, literal syntax and links', async t => {

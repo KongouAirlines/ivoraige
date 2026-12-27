@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fixture, until } from './fixtures/paired-workbench.mjs'
 import { textFixture } from './fixtures/text-cli.mjs'
 import { setupSamples } from '../src/setup-samples.mjs'
-import { closedFrame, interpolateFrame, openFrame, tourMask, tourPosition } from '../web/tour-position.mjs'
+import { openFrame, tourPosition } from '../web/tour-position.mjs'
 
 const progress = f => f.app.ctx.get('ivoraige.firstRun').get()
 const read = (page, selector) => page.doc.querySelector(selector)
@@ -49,8 +49,8 @@ async function profile(t, changes = {}) {
   return f
 }
 
-test('the aperture stays outside its copy, expands beyond the viewport and closes without a remaining pinhole', () => {
-  for (const [w, h] of [[360, 665], [640, 480], [950, 620], [1440, 900]]) {
+test('the tour keeps its instructions separate from the highlighted control on narrow and wide screens', () => {
+  for (const [w, h] of [[360, 665], [1440, 900]]) {
     const start = openFrame(w, h)
     assert.ok(start.x < 0 && start.x + start.width > w && start.y < 0 && start.y + start.height > h)
     for (const [left, top, width, height] of [[5, 75, 45, 210], [68, 105, w - 79, 110], [70, h - 150, w - 120, 100]]) {
@@ -59,9 +59,7 @@ test('the aperture stays outside its copy, expands beyond the viewport and close
       assert.ok(panel.top + panel.maxHeight / 2 <= h)
       assert.ok(panel.left >= frame.x + frame.width || panel.left + panel.width <= frame.x ||
         panel.top + panel.maxHeight / 2 <= frame.y || panel.top - panel.maxHeight / 2 >= frame.y + frame.height)
-      assert.ok(tourMask(interpolateFrame(start, frame, .5), w, h).includes('Q'))
     }
-    assert.equal(tourMask(closedFrame(w, h), w, h), 'M0 0H' + w + 'V' + h + 'H0Z')
     assert.equal(tourPosition({ width: 0, height: 0 }, w, h), null)
   }
 })

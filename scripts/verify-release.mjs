@@ -1,14 +1,15 @@
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, createPublicKey } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, join, posix, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
-import { guideFiles, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
+import { guideFiles, guideHtml, licenseNames, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
+import { verifySetupKit } from './verify-setup-kit.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
 import { clearReleaseWeb } from './release-web-output.mjs'
-import { readPortablePluginFiles } from './portable-plugins.mjs'
+import { readPluginToolFiles, readPortablePluginFiles } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
 import { applicationEntryFiles, hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
@@ -88,7 +89,7 @@ async function verifyNpmArchive(root, info, archive, registry) {
 
 function archiveCommand(args) {
   const command = process.platform === 'win32' ? 'tar.exe' : 'tar'
-  const result = spawnSync(command, args, { encoding: args.includes('-tf') ? 'utf8' : null, maxBuffer: 64 * 1024 * 1024 })
+  const result = spawnSync(command, args, { encoding: args.includes('-tf') ? 'utf8' : null, maxBuffer: 64 * 1024 * 1024, windowsHide: true })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(`Cannot inspect release ZIP: ${result.stderr?.toString() ?? ''}`)
   return result.stdout
@@ -126,12 +127,13 @@ async function checkArchiveDocs(root, info, archive, names) {
   }
 }
 
-async function checkArchivePlugins(root, archive, names) {
-  const expected = await readPortablePluginFiles(root)
-  const directories = new Set(['app/plugins', 'app/plugins/babeldoc', 'app/plugins/mineru'])
+export async function checkArchivePlugins(root, archive, names = archiveMembers(archive)) {
+  const expected = new Map([...await readPortablePluginFiles(root), ...await readPluginToolFiles()])
+  const directories = new Set(['app/plugins', 'app/plugins/babeldoc', 'app/plugins/mineru',
+    'app/node_modules/pnpm', 'app/node_modules/pnpm/bin', 'app/node_modules/pnpm/dist'])
   const members = []
   for (const [name, original] of names) {
-    if (!/^(?:app\/)?plugins(?:\/|$)/i.test(name)) continue
+    if (!/^(?:app\/)?plugins(?:\/|$)/i.test(name) && !/(?:^|\/)node_modules\/pnpm(?:\/|$)/i.test(name)) continue
     const directory = directories.has(name)
     if (!directory && (!name.startsWith('app/') || !expected.has(name.slice(4))))
       throw new Error('Release ZIP contains an unexpected portable plugin member: ' + name)
@@ -157,7 +159,7 @@ async function checkArchiveWeb(root, archive, names) {
   const work = await mkdtemp(join(tmpdir(), 'ivoraige-release-web-'))
   try {
     for (const file of ['package.json', 'scripts/build-web.mjs', 'scripts/web-client-build.mjs',
-      'scripts/release-docs.mjs', 'src', 'web', ...guideFiles.map(file => file.source), 'docs/assets/0.1.x/ui']) {
+      'scripts/release-docs.mjs', 'scripts/release-web-output.mjs', 'src', 'web', ...guideFiles.map(file => file.source), 'docs/assets/0.1.x/ui']) {
       const source = join(root, file)
       if (!existsSync(source)) continue
       const target = join(work, file)
@@ -185,27 +187,34 @@ async function cleanSource(root) {
   return info
 }
 
-export async function verifyCandidate(root, commit, evidencePath) {
+export async function verifyCandidate(root, commit, evidencePath, trustedKey) {
   if (!/^[0-9a-f]{40}$/.test(commit) || !evidencePath)
     throw new Error('Candidate verification requires a full source commit and artifact build evidence')
   const info = await cleanSource(root)
   if (commit !== info.sourceCommit) throw new Error('Candidate commit differs from the source checkout')
-  return { scope: 'build-candidate', ...await verifyArtifact(root, info, evidencePath) }
+  return { scope: 'build-candidate', ...await verifyArtifact(root, info, evidencePath, trustedKey) }
 }
 
-export async function verifyRelease(root, tag, evidencePath) {
+export async function verifyRelease(root, tag, evidencePath, trustedKey) {
   if (!tag || !evidencePath) throw new Error('Usage: verifyRelease(root, v<package-version>, build-evidence.json)')
   const info = await cleanSource(root)
   if (tag !== `v${info.version}`) throw new Error(`Release tag ${tag} differs from package version ${info.version}`)
   const tagCommit = execFileSync('git', ['rev-list', '-n', '1', `refs/tags/${tag}`], { cwd: root, encoding: 'utf8' }).trim()
   if (tagCommit !== info.sourceCommit) throw new Error(`Tag ${tag} points to ${tagCommit}, but source is ${info.sourceCommit}`)
-  return { tag, ...await verifyArtifact(root, info, evidencePath) }
+  return { tag, ...await verifyArtifact(root, info, evidencePath, trustedKey) }
 }
 
-async function verifyArtifact(root, info, evidencePath) {
+async function verifyArtifact(root, info, evidencePath, trustedKey) {
+  const evidence = JSON.parse(await readFile(resolve(evidencePath), 'utf8'))
+  if (evidence.format === 'windows-setup-release') {
+    const directory = dirname(resolve(evidencePath))
+    const keyPath = trustedKey ?? process.env.IVORAIGE_RELEASE_PUBLIC_KEY_FILE
+    if (!keyPath || resolve(evidencePath) !== join(directory, 'build-evidence.json'))
+      throw new Error('Windows release verification requires build-evidence.json and an independent public key')
+    return verifySetupKit(directory, createPublicKey(await readFile(keyPath)), info)
+  }
   const metadata = JSON.parse(await readFile(join(root, 'dist/web/release-info.json'), 'utf8'))
   if (JSON.stringify(metadata) !== JSON.stringify(info)) throw new Error('Bundled guide metadata differs from release source; rebuild on the selected clean commit')
-  const evidence = JSON.parse(await readFile(resolve(evidencePath), 'utf8'))
   if (evidence.version !== info.version || JSON.stringify(evidence.source) !== JSON.stringify(info))
     throw new Error('Artifact build evidence differs from release source/version')
   const archive = resolve(dirname(resolve(evidencePath)), evidence.output)
@@ -223,7 +232,6 @@ async function verifyArtifact(root, info, evidencePath) {
   if (!['win32', 'darwin'].includes(process.platform)) throw new Error('ZIP release verification requires Windows or macOS bsdtar')
   if (!bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error('Artifact is not a ZIP archive')
   const names = archiveMembers(archive)
-  await checkArchivePlugins(root, archive, names)
   const launchers = new Set(shellLauncherFiles())
   // Include new protocol and platform modules without maintaining a second
   // list. An old adapter next to a current binary is not a valid release.
@@ -246,13 +254,14 @@ async function verifyArtifact(root, info, evidencePath) {
   }
   if (!archived(archive, names, 'ivoraige.cmd').equals(Buffer.from(portableLauncher)))
     throw new Error('Release ZIP differs from the portable launcher: ivoraige.cmd')
-  for (const file of [...launchers, ...hostSources, 'src/windows-native.mjs', 'src/data-directory.mjs',
+  const nativeDigest = createHash('sha256').update(archived(archive, names, portableAddon)).digest('hex')
+  if (nativeDigest !== evidence.nativeHostSha256) throw new Error('Release ZIP host binding differs from build evidence')
+  for (const file of [...licenseNames, ...launchers, ...hostSources, 'src/windows-native.mjs', 'src/data-directory.mjs',
     'src/store-lock.mjs', 'src/http.mjs', 'src/records.mjs', 'src/app.mjs', ...applicationEntryFiles(), 'src/mcp.mjs']) {
     const packaged = archived(archive, names, 'app/' + file)
     if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
   }
-  const nativeDigest = createHash('sha256').update(archived(archive, names, portableAddon)).digest('hex')
-  if (nativeDigest !== evidence.nativeHostSha256) throw new Error('Release ZIP host binding differs from build evidence')
+  await checkArchivePlugins(root, archive, names)
   const rebuilt = await rebuildHost(root)
   if (rebuilt && createHash('sha256').update(rebuilt).digest('hex') !== nativeDigest)
     throw new Error('Release ZIP host binding differs from release source/build')
@@ -277,7 +286,7 @@ async function verifyArtifact(root, info, evidencePath) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  const [tag, evidencePath] = process.argv.slice(2)
-  const result = await verifyRelease(resolve(import.meta.dirname, '..'), tag, evidencePath)
+  const [tag, evidencePath, trustedKey] = process.argv.slice(2)
+  const result = await verifyRelease(resolve(import.meta.dirname, '..'), tag, evidencePath, trustedKey)
   console.log(JSON.stringify(result, null, 2))
 }

@@ -1,33 +1,43 @@
 # 0.1.0 提示词库
 
-本地提示词库目前接入逐单位机器翻译，功能标识为 `ivoraige.translationModel` / `translate-unit`。无需额外配置即可使用内置默认模板 `builtin:scientific-translation`（版本 3）。审校、改写、术语提取目前尚无运行时功能，不会借用翻译提示词；项目对象与工作台提示词编辑页尚未交付，当前支持全局、文档及单次任务三个范围。
+提示词库用于逐段机器翻译。可以沿用内置模板，也可以复制一份，为指定模型连接设定译文风格。当前通过命令行管理，支持单次任务、单份文档和整个库三个范围。
 
 ## CLI 常用操作与优先级
 
-可通过 CLI 查看当前模型连接标识（`selectedModel.configurationId`）并管理提示词模板：
+以下示例用 `ivoraige` 表示[本机命令行入口](../0.1.x/host-control-guide.md)。如果另选了数据库，每条命令都要使用同一个 `--store`。示例采用 Bash 的引号写法。请把大写占位符替换为上一条命令返回的实际标识，传给 `--set` 的 JSON 要作为一个参数。
+
+1. 查看模板和已选模型。记下 `selectedModel.configurationId`。没有已选模型时，先在[服务](settings-guide.md)中设置默认模型。
+2. 复制内置模板，再按返回的模板 ID 和版本修改副本。
 
 ```sh
 ivoraige prompts
-ivoraige prompts copy --set '{"name":"My translation style"}'
-ivoraige prompts update --set '{"id":"<copied-id>","expectedVersion":"1","style":"Use concise academic prose."}'
-ivoraige prompts bind --set '{"pluginId":"ivoraige.translationModel","featureId":"translate-unit","configurationId":"<selectedModel.configurationId>","templateId":"<copied-id>"}'
-ivoraige prompts resolve --set '{"pluginId":"ivoraige.translationModel","featureId":"translate-unit","configurationId":"<selectedModel.configurationId>"}'
-ivoraige translate <document-id> --target-lang zh-CN --prompt <copied-id>
-ivoraige prompts restore --set '{"pluginId":"ivoraige.translationModel","featureId":"translate-unit","configurationId":"<selectedModel.configurationId>"}'
+ivoraige prompts copy --set '{"name":"我的学术译稿"}'
+ivoraige prompts update --set '{"id":"TEMPLATE_ID","expectedVersion":"1","style":"使用简洁的学术表达。"}'
 ```
 
-- **连接标识计算**：`selectedModel.configurationId` 由提供商、模型 ID、端点／路由和该模型配置共同计算，而非显示名称；模型连接改变后不会误用旧绑定。
-- **作用范围与优先级**：`bind` 可额外传入 `docId` 将选择限定到指定文档。解析优先级从高到低依次为：**单次 `--prompt` 覆盖 → 文档绑定 → 全局绑定 → 兼容内置默认**。普通翻译命令无需新增参数；未指定 `--prompt` 时自动采用适用的文档或全局绑定，无自定义绑定时使用内置默认。
-- **恢复与版本控制**：`restore` 删除对应范围的绑定（若只恢复文档绑定，全局绑定继续生效）。内置模板须先 `copy` 生成副本后才能编辑；`update` 需传入当前 `expectedVersion`，每次保存都会创建新版本而不覆盖旧版。提示词库与文档记录保存在同一受管 SQLite 存储中，可跨文档显式复用。
-- **远程与通用调用**：`prompts` 子命令通过相同的 `--store` 连接常驻宿主，`--url` 可核对服务地址；所有操作也可通过 `call OPERATION --set JSON` 和 HTTP 动态操作入口调用。提示词库不含凭据，`style` 中请勿填入密钥或未授权的个人资料。
+3. 将副本绑定到这个连接，检查实际生效的模板。只给一份文档使用时，在两个 JSON 对象里都加入 `"docId":"DOCUMENT_ID"`。
 
-## 模板解析、修订追溯与复用规则
+```sh
+ivoraige prompts bind --set '{"pluginId":"ivoraige.translationModel","featureId":"translate-unit","configurationId":"CONFIGURATION_ID","templateId":"TEMPLATE_ID"}'
+ivoraige prompts resolve --set '{"pluginId":"ivoraige.translationModel","featureId":"translate-unit","configurationId":"CONFIGURATION_ID"}'
+```
 
-- **解析与回退（`resolve`）**：显示实际生效模板、来源、内容摘要及回退原因。已绑定模板丢失或不兼容时，仅回退到同一插件功能的兼容内置默认并记录原因；而单次显式指定的 `--prompt` 若丢失或不兼容则直接报错。插件功能缺失报 `COMPONENT_MISSING`。
-- **请求边界保护**：可自定义的 `style` 作为请求 `effectiveTarget` 中的数据传给模型，不能替换翻译功能持有的必要输入／输出协议；原文与上下文始终作为数据处理。内置翻译预设包含 v3 请求边界和完整内部请求 JSON 回显拒绝规则。模板的 `variables`（输入字段说明）与 `output`（输出约定）在自定义副本中不可修改。
-- **修订追溯与任务固定**：每次机器翻译修订均记录 `promptVersion` 与 `promptTrace`（含模板 ID、版本、有效内容摘要、来源、连接标识和协议版本）。翻译任务从处理第一个单元起即固定本次实际提示词内容；暂停后恢复不会改用后来编辑的新版本。若模型连接在任务运行期间发生变化，任务会报错停止，核对后可重试，不会静默改用其他连接。
-- **复用判定**：修改 `style` 内容或切换模型连接后，不会复用旧机器译文；仅修改模板名称或复制相同 `style` 不会增加额外模型调用。已有人工修订仍按原适用性规则复用——即使尚未配置模型或设置了尚不支持模型装配的术语约束，完整适用的人工修订也能零调用复用（仅当无适用修订、确需调用模型时，未配置模型或不支持的术语约束才会使任务在发送请求前失败）。已接受修订与冻结导出不会因后续编辑模板而改变。
+4. 只想本次使用时，跳过绑定，直接给翻译命令指定 `--prompt`。这会提交翻译任务，可能产生费用。
 
-## 存储版本升级与备份
+```sh
+ivoraige translate DOCUMENT_ID --target-lang zh-CN --prompt TEMPLATE_ID
+```
 
-首次创建带单次模板选择的翻译任务，或首次保存任务的实际模板选择／修订追溯时，内核会将现有 SQLite 中 `ivoraige_records` 存储域版本提升到 **3**。旧版程序随后会拒绝打开该库，以防旧代码重写记录时丢失追溯字段（不含新字段的旧库仍保持原存储版本）。升级操作前请备份完整 SQLite 文件及相关导出文件；若需回退到旧版程序，必须恢复升级前的完整备份。
+5. 用 `restore` 解除绑定。文档级绑定需要带上原来的 `docId`，解除后仍可使用全局绑定。
+
+```sh
+ivoraige prompts restore --set '{"pluginId":"ivoraige.translationModel","featureId":"translate-unit","configurationId":"CONFIGURATION_ID"}'
+```
+
+## 修改和恢复
+
+- 单次指定的模板优先，其次是文档绑定、全局绑定和内置默认。连接标识随模型和连接配置变化。换过端点或模型后，重新运行 `prompts` 和 `prompts resolve` 核对。
+- 显式指定的模板丢失或不兼容时，任务会报错。已绑定的模板失效时，可用 `resolve` 查看实际采用的默认模板及回退原因。
+- 保存时需提供当前 `expectedVersion`。遇到冲突，重新读取并核对其他编辑后再保存。风格内容会随请求发送给模型，切勿填入密钥或无权分享的信息。
+- 暂停后恢复的任务沿用原先确定的提示词。修改风格可能使旧机译不再适用，改名不会改变译文内容。已有人工修订和导出快照不会被改写。
+- 模板和文档记录保存在同一数据库。升级前先保存工作、停止后台并完整备份数据目录。

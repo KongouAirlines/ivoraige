@@ -89,24 +89,29 @@ test('OwnerIPC fixture requests match runtime validation and real error formatte
     params: { dataDomainRef: 'd', requiredLifetime: 'resident' } }), { details: { reason: 'invalid-request' } })
 })
 
-test('socket-free exchange keeps business response unbounded and distinguishes cancellation from uncertain result', async () => {
+test('socket-free exchange distinguishes an unbounded response, timeout and cancellation', async t => {
   const frame = { action: 'business' }
-  const fakeSocket = (delay, response) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  function createSocket() {
     const socket = new Duplex({
       read() {},
       write(_chunk, _encoding, callback) {
-        if (response) setTimeout(() => this.push(Buffer.from(`${JSON.stringify(response)}\n`)), delay)
+        setTimeout(() => this.push('{"ok":true,"result":{"done":true}}\n'), 5100)
         callback()
-      }
+      },
     })
     queueMicrotask(() => socket.emit('connect'))
     return socket
   }
-  assert.deepEqual(await exchangeHostFrame('unused', frame, {
-    createSocket: () => fakeSocket(5100, { ok: true, result: { done: true } }) }), { done: true })
-  await assert.rejects(exchangeHostFrame('unused', frame, {
-    createSocket: () => fakeSocket(100, { ok: true, result: {} }), timeoutMs: 10 }),
-  { code: 'CONFLICT', details: { reason: 'outcome-unknown' } })
+  const response = exchangeHostFrame('unused', frame, { createSocket })
+  await new Promise(setImmediate) // Complete the handshake before advancing the response timer.
+  t.mock.timers.tick(5100)
+  assert.deepEqual(await response, { done: true })
+  const timed = assert.rejects(exchangeHostFrame('unused', frame, { createSocket, timeoutMs: 1000 }),
+    { code: 'CONFLICT', details: { reason: 'outcome-unknown' } })
+  await new Promise(setImmediate)
+  t.mock.timers.tick(1000)
+  await timed
   const controller = new AbortController()
   let connecting
   const neverConnect = () => {

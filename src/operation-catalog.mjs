@@ -116,7 +116,7 @@ export class OperationCatalog extends Service {
     }
   }
 
-  async invoke(id, input = {}, { signal } = {}) {
+  async invoke(id, input = {}, { signal, dispose } = {}) {
     const releaseAdmission = this.hostControl?.beginAdmission()
     try {
       if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Operation catalog is closing')
@@ -145,7 +145,7 @@ export class OperationCatalog extends Service {
         // active-call set, not admission, owns the handler's remaining lifetime;
         // otherwise drain would wait forever before close() could abort it.
         releaseAdmission?.()
-        const result = await entry.handler(parsed.data, { signal: controller.signal })
+        const result = await entry.handler(parsed.data, { signal: controller.signal, dispose })
         assertData(result)
         if (!result || Array.isArray(result) || typeof result !== 'object' ||
             !entry.resultSchema.safeParse(result).success) {
@@ -164,6 +164,9 @@ export class OperationCatalog extends Service {
 
   changedDrain() {
     for (const wake of this.waiters ?? []) wake()
+  }
+  hasActivity() {
+    return this.active.size > 0
   }
   stopAccepting() { this.closing = true }
   async drain(select = () => true, { deadline } = {}) {

@@ -49,41 +49,27 @@ test('events-disabled owner remains control-only, drains, and exits under same o
   assert.equal(control.state().storeOwnership, 'released')
 })
 
-test('resource-stage fault keeps lease and retries only the unfinished stage', async t => {
+test('resource and storage failures retain the lease until the unfinished stages are retried', async t => {
   const { app, options } = await fixture(t)
   const control = app.host.control
-  let calls = 0
-  const resources = control.stages.resources
-  control.stages.resources = async deadline => {
-    calls++
-    if (calls === 1) throw new Error('injected resource fault')
-    return resources(deadline)
+  const attempts = []
+  for (const stage of ['resources', 'storage']) {
+    const finish = control.stages[stage]
+    let fail = true
+    control.stages[stage] = async deadline => {
+      attempts.push(stage)
+      if (!fail) return finish(deadline)
+      fail = false
+      throw new Error('injected ' + stage + ' fault')
+    }
+    await assert.rejects(app.dispose(), { code: 'PRECONDITION_FAILED' })
+    assert.equal(control.operation(control.state().operationId, { expectedGeneration: app.generation }).phase, stage)
+    assert.equal(control.state().storeOwnership, 'held')
+    await assert.rejects(createApp(options), { code: 'CONFLICT' })
   }
-  await assert.rejects(app.dispose(), { code: 'PRECONDITION_FAILED' })
-  const accepted = control.operation(control.state().operationId, { expectedGeneration: app.generation })
-  assert.equal(accepted.phase, 'resources')
-  assert.equal(control.state().storeOwnership, 'held')
-  await assert.rejects(createApp(options), { code: 'CONFLICT' })
   await app.dispose()
-  assert.equal(calls, 2)
+  assert.deepEqual(attempts, ['resources', 'resources', 'storage', 'storage'])
   assert.equal(control.state().storeOwnership, 'released')
-})
-
-test('storage-stage fault keeps lease and successful restart preserves domain ID, not generation', async t => {
-  const { app, options } = await fixture(t)
-  const control = app.host.control
-  let calls = 0
-  const storage = control.stages.storage
-  control.stages.storage = async deadline => {
-    calls++
-    if (calls === 1) throw new Error('injected storage fault')
-    return storage(deadline)
-  }
-  await assert.rejects(app.dispose(), { code: 'PRECONDITION_FAILED' })
-  assert.equal(control.operation(control.state().operationId, { expectedGeneration: app.generation }).phase, 'storage')
-  assert.equal(control.state().storeOwnership, 'held')
-  await assert.rejects(createApp(options), { code: 'CONFLICT' })
-  await app.dispose()
   const next = await createApp(options)
   assert.equal(next.dataDomainRef, app.dataDomainRef)
   assert.notEqual(next.generation, app.generation)

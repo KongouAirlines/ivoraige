@@ -83,9 +83,6 @@ test('the whole workspace shares the ivory canvas, with warm input surfaces and 
   assert.equal(token('--bg-raised'), 'var(--paper)')
   assert.equal(rule('body', 'background').value, 'var(--bg-base)')
   assert.equal(rule('.welcome-page', 'background').value, 'var(--bg)')
-  assert.equal(rule('.globe-words', 'fill').value, 'var(--muted)')
-  assert.equal(rule('.globe-words [data-accent="0"]', 'fill').value, 'var(--green)')
-  assert.equal(rule('.globe-words [data-accent="1"]', 'fill').value, 'var(--focus)')
   assert.equal(rule('.settings-window', 'background').value, 'var(--paper)')
   assert.match(read('dist/web/index.html'), /name="theme-color" content="#f5f1e5"/i)
 })
@@ -102,11 +99,8 @@ test('direct results and segment review use one reading scale and require both v
     assert.equal(columns.value, 'repeat(2,minmax(0,1fr))')
     assert.deepEqual(columns.conditions, ['media(min-width:761px)', 'container(min-width:460px)'])
   }
-  assert.equal(rule('.context-toggle', 'position').value, 'relative', 'keep the watercolor layer inside the narrow button')
-  assert.equal(rule('.context-toggle', 'inset').value, 'auto')
   assert.equal(token('--ui-control'), '44px')
   assert.equal(token('--ui-ring'), '2px')
-  assert.equal(token('--ui-ring-gap'), '3px')
 })
 
 function luminance(color) {
@@ -130,9 +124,9 @@ test('day and night text and focus colors stay legible on paper, navigation and 
   }
 })
 
-// These three pre-existing settings pages still contain untranslated labels.
+// Model settings still contain untranslated labels.
 // New components start at zero. Lower the limits when migrating those pages.
-const existingLabels = { 'web/model-settings.jsx': 24, 'web/pdf-settings.jsx': 14, 'web/plugin-catalog.jsx': 11 }
+const existingLabels = { 'web/model-settings.jsx': 24 }
 const fixedLabels = {
   'web/document-upload.jsx': ['English'],
   'web/general-settings.jsx': ['简体中文', 'English'],

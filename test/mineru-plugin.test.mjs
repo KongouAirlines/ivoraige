@@ -42,6 +42,7 @@ async function fakeRunner(dir, { nested = false, producerVersion = '4.0.10', ric
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
+const documents = ${JSON.stringify(rich ?? null)};
 for await (const line of createInterface({input:process.stdin})) {
 const request = JSON.parse(line);
 const send = result => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result})+'\\n');
@@ -62,7 +63,7 @@ if (request.method === 'rebuild') {
  continue;
 }
 const output = request.params.options.outputDir;
-const rich = ${JSON.stringify(rich) ?? 'null'};
+const rich = Array.isArray(documents) ? documents.shift() : documents;
 await mkdir(join(output, 'images'), {recursive:true});
 await writeFile(join(output, 'images', 'page_0_image_1.png'), Buffer.from([1,2,3]));
 const blocks = [{type:'doc_title',index:0,content:[{type:'text',content:'A'}]},{type:'image',index:1,content:[]},{type:'text',index:2,content:[{type:'text',content:'B'}]}${nested ? ",{type:'chart',index:3,content:[{type:'chart_caption',index:4,content:[{type:'text',content:'Chart caption'}]},{type:'chart_body',index:5,content:'<table><tr><td>A</td></tr></table>'},{type:'chart_footnote',index:6,content:[{type:'text',content:'Chart source'}]}]}" : ''}].map((block,i)=>({...block,bbox:[1,2,3+i,4+i]}));
@@ -498,9 +499,7 @@ for await (const line of createInterface({input:process.stdin})) {
   await app.ctx.plugin(MinerUSource, { directory: join(dir, 'mineru-data'), storePath: join(dir, 'db.sqlite'),
     command: process.execPath, runner })
   let logged = ''
-  const originalLog = console.error
-  console.error = (...parts) => { logged += parts.join(' ') }
-  fixtures.get(t).cleanups.push(() => { console.error = originalLog })
+  t.mock.method(console, 'error', (...parts) => { logged += parts.join(' ') })
   const admitted = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
     contentBase64: pdf.toString('base64'), language: 'en' })
   const task = await app.tasks.wait(admitted.taskId)
@@ -1169,28 +1168,33 @@ test('MinerU retains unsafe grids, rejects shifted values and preserves unambigu
   assert.equal(app.records.getCurrentTranslation(docId, { targetLang }).items[table.order].text, translated)
 })
 
-test('MinerU v3 rejects invalid page positions, inconsistent OCR and plan disagreement', async t => {
-  for (const mismatch of ['disagreement', 'range', 'duplicate', 'unscanned', 'tagged', 'overlap']) {
-    const dir = await fixture(t)
-    const rich = complexPdf()
-    if (mismatch === 'disagreement') rich.plan = { ...rich.projection.pagePlan, normalized: false }
-    else if (mismatch === 'range') rich.projection.pagePlan.ocr = [2]
-    else if (mismatch === 'tagged') rich.projection.pagePlan.tagged = [0]
-    else if (mismatch === 'overlap') rich.projection.pagePlan.overlap = [2]
-    else rich.projection.pagePlan.deskewed = mismatch === 'duplicate' ? [0, 0] : [1]
-    const runner = await fakeRunner(dir, { rich })
-    const app = await createFixtureApp(t, { store: join(dir, 'db.sqlite') })
-    await app.ctx.plugin(MinerUSource, { directory: join(dir, 'mineru-data'), command: process.execPath, runner })
+test('MinerU v3 rejects inconsistent or invalid page plans before saving a document', async t => {
+  const dir = await fixture(t)
+  const mismatch = complexPdf()
+  mismatch.plan = { ...mismatch.projection.pagePlan, normalized: false }
+  const invalid = [{ ocr: [2] }, { deskewed: [0, 0] }, { deskewed: [1] }, { tagged: [0] }].map(change => {
+    const sample = complexPdf()
+    Object.assign(sample.projection.pagePlan, change)
+    return sample
+  })
+  const samples = [mismatch, ...invalid]
+  const runner = await fakeRunner(dir, { rich: samples })
+  const app = await createFixtureApp(t, { store: join(dir, 'db.sqlite') })
+  await app.ctx.plugin(MinerUSource, { directory: join(dir, 'mineru-data'), command: process.execPath, runner })
+  let logged
+  t.mock.method(console, 'error', (...parts) => { logged += parts.join(' ') })
+  for (const sample of samples) {
+    logged = ''
     const ticket = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
       contentBase64: pdf.toString('base64'), language: 'en' })
     const task = await app.tasks.wait(ticket.taskId)
     assert.equal(task.state, 'failed')
     assert.equal(task.error.stage, 'import')
-    assert.deepEqual(await readdir(join(dir, 'mineru-data', 'work')), [])
-    assert.deepEqual(app.records.listDocuments(), [])
+    assert.match(logged, sample === mismatch ? /does not match/ : /invalid page plan/)
   }
+  assert.deepEqual(await readdir(join(dir, 'mineru-data', 'work')), [])
+  assert.deepEqual(app.records.listDocuments(), [])
 })
-
 
 test('MinerU page confidence, range merging and editable projection work without model weights', t => {
   const python = process.platform === 'win32' ? 'python' : 'python3'

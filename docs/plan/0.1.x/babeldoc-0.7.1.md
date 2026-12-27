@@ -43,23 +43,57 @@ evaluation/runs/babeldoc-runtime-0.7.1/.venv/bin/python scripts/build-babeldoc-r
 uv pip install --python evaluation/runs/babeldoc-runtime-0.7.1/.venv/bin/python --index-url https://pypi.org/simple --find-links evaluation/runs/babeldoc-runtime-0.7.1/wheels -r sidecars/babeldoc/requirements.lock
 ```
 
-On Windows use `Scripts/python.exe` instead of `bin/python`; prepare the wheel
-first, then run `node scripts/setup-pdf.mjs --wheel-dir "<wheel-directory>"`. That helper
-installs the full lock and prepares assets. Use `--check-only` to verify the derived
-package version, native bridge marker and asset presence. The Windows builder
-has been updated but has not been run for this derived version. Do not reuse a
-0.6.4 PyInstaller output. No release binaries are provided by this change.
+On Windows x64, use a Developer PowerShell for the x64 MSVC toolchain.
+Use `Scripts/python.exe` in place of `bin/python`. The wheel build also creates
+`babeldoc-source.zip` and `build-provenance.json`. Keep all three together.
+If an older checkout still has CRLF in the source patch, refresh the clean
+patch from Git with the repository's LF attributes before building. The
+temporary generator uses the active Python and the zlib headers resolved by
+the pinned Rust workspace.
+
+For source development, `node scripts/setup-pdf.mjs` prepares a separate runtime
+and the current user's BabelDOC cache. `--check-only` checks versions, native
+markers and the presence of the required data.
+
+### Windows component build
+
+For packaging, use an explicit resource root containing `fonts`, `cmap`,
+`models` and `tiktoken`. It defaults to `evaluation/runs/babeldoc-assets-0.7.1`.
+The packager selects and verifies files from the wheel's active inventory.
+It never calls the downloader. To populate a separate build cache with the
+upstream warmup, run this from the repository root after building the wheel.
+
+```powershell
+$cacheHome = Join-Path (Get-Location) 'evaluation/runs/pdf-warmup'
+New-Item -ItemType Directory -Force -Path $cacheHome | Out-Null
+$oldHome, $oldProfile = $env:HOME, $env:USERPROFILE
+try {
+    $env:HOME = $env:USERPROFILE = $cacheHome
+    node scripts/setup-pdf.mjs --runtime-dir evaluation/runs/pdf-build-runtime-0.1.0/.venv
+    if ($LASTEXITCODE) { throw 'BabelDOC warmup failed' }
+} finally {
+    $env:HOME, $env:USERPROFILE = $oldHome, $oldProfile
+}
+node scripts/build-pdf-component.mjs --assets-dir "$cacheHome/.cache/babeldoc"
+```
+
+The two archives and their manifest are under
+`evaluation/runs/distribution-0.1.0/components`. A custom `--wheel-dir` must
+contain the matching wheel, source ZIP and build receipt. Existing copies made
+before the receipt included the source ZIP need a rebuild. See the
+[offline check and outstanding distribution work](evidence/windows-pdf-component.md).
+No component has been published.
 
 The tested Linux wheel requires glibc 2.34 or newer. The official wheel's glibc
 2.28 requirement does not apply to this local build. A reproducible manylinux
-release container and Windows/macOS packaging require their own acceptance.
+release container and macOS packaging require their own acceptance.
 Node and DSH remain on the repository's existing baseline.
 
 ## Pillow security update
 
 The active runtime lock pins **Pillow 13.0.0**. Reinstall the entire lock in
 existing environments, then rebuild frozen components. Use
-`node scripts/build-pdf-component.mjs --wheel-dir "<derived-wheel-directory>"` on Windows.
+the [Windows component build](#windows-component-build) with the matching resource root.
 The build checks Python 3.13 and the loaded dependency versions in both the
 build interpreter and the actual frozen executable, including native policy markers.
 `--reuse-pyinstaller-build` is rejected for this policy migration. Newly built
@@ -70,8 +104,7 @@ source-binding version remain unchanged.
 With the installed runtime's Python, run `scripts/check-pdf-image-runtime.py`
 and `sidecars/babeldoc/server.py --runtime-versions`. The first exercises normal
 PIL/imageio/scikit-image paths without models or PDFs. These checks do not
-replace selected real-PDF capture/render/frozen-replay acceptance. Windows/macOS
-build and runtime validation remain separate; see the
+replace selected real-PDF capture/render/frozen-replay acceptance. For the earlier platform coverage, see the
 [versioned evidence](evidence/pillow-13.0.0.md). Historical environment snapshots
 remain unchanged and are not installation inputs.
 
@@ -123,8 +156,7 @@ styles/formula 路径或 PDF 都如此。不接受外部预制 IR；未调用段
 
 构建需 Python 3.13、Rust 1.99.1、maturin 1.15.0 与平台链接器；先运行
 上述源码构建脚本，再用 `--find-links` 安装 lock。已测 Linux 构建基线为
-x86_64/glibc 2.34；Windows/macOS、完整原生依赖许可闭包与二进制发布
-尚需单独验收。当前只交付源码与构建配方，不发布二进制包。
+x86_64/glibc 2.34。[Windows x64 独立组件](evidence/windows-pdf-component.md)已用合成单页验证离线解析和回放。macOS、完整原生依赖许可闭包与二进制发布尚需单独验收。
 
 早期真实 PDF 测试与资源数据保留在[来源桥阶段证据](evidence/babeldoc-0.7.1.md)；
 `.3` 的原生回归、完整依赖与冻结程序验证及验收缺口见[原生集成记录](evidence/babeldoc-native-fit-0.1.x.md)。

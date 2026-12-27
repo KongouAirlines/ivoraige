@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 import './fixtures/host-test-env.mjs'
 import test from 'node:test'
+import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { createApp } from '../src/app.mjs'
 import { serve } from '../src/http.mjs'
 import { KernelError } from '../src/errors.mjs'
@@ -49,35 +50,49 @@ test('stdio configuration checks local files without creating a host and diagnos
   try { await attempt() } finally { await app.dispose() }
 })
 
-test('installed clients use the stable path and refuse stale or incomplete slots when copying again', async t => {
+test('format 2 MCP configuration stays on the stable CLI across versions without optional entries', async t => {
   const { directory, store } = await textFixture(t)
-  const id = 'release-00000000-0000-0000-0000-000000000000'
-  const slot = join(directory, id)
-  const folder = join(slot, 'app')
-  const command = join(directory, 'ivoraige-cli.exe')
-  await mkdir(join(folder, 'src'), { recursive: true })
-  for (const file of [command, join(slot, 'node.exe'), join(folder, 'src/cli.mjs'), join(folder, 'src/mcp.mjs')])
-    await writeFile(file, '', { mode: 0o755 })
-  const receipt = active => writeFile(join(directory, 'installation.json'), JSON.stringify({
-    product: 'ivoraige', format: 1, active,
-  }))
-  const copy = () => mcpConfiguration(store, { folder })
-  const unavailable = () => assert.rejects(copy(), { code: 'COMPONENT_MISSING' })
-  await receipt({ id, mcp: true })
-  await unavailable()
-  await writeFile(join(folder, 'desktop-channel.json'), JSON.stringify({ managed: true, mcp: true }))
-  assert.deepEqual((await copy()).mcpServers.ivoraige, { command,
+  const root = join(directory, '自定义 & 路径')
+  const command = join(root, 'ivoraige-cli.exe')
+  const maintenance = join(root, 'maintenance')
+  await mkdir(maintenance, { recursive: true })
+  await writeFile(command, 'fixture', { mode: 0o755 })
+  const installId = randomUUID()
+  const install = async version => {
+    const entries = { web: false, desktop: false, tray: false }
+    const active = { id: version + '-123456abcdef', version, entries }
+    const versionDir = join(root, 'versions', active.id)
+    const folder = join(versionDir, 'app')
+    await mkdir(join(folder, 'src'), { recursive: true })
+    await mkdir(join(versionDir, 'runtime'))
+    const files = ['runtime/node.exe', 'app/src/cli.mjs', 'app/src/mcp.mjs'].map(name => join(versionDir, name))
+    for (const file of files) await writeFile(file, 'fixture', { mode: 0o755 })
+    await writeFile(join(maintenance, 'installation.json'), JSON.stringify({
+      product: 'ivoraige', format: 2, installId, scope: 'user', revision: randomUUID(), active,
+    }))
+    return { files, copy: () => mcpConfiguration(store, { folder, managedOnly: true }) }
+  }
+  const { copy: first } = await install('0.1.0')
+  const configuration = await first()
+  assert.deepEqual(configuration.mcpServers.ivoraige, { command,
     args: ['mcp', '--stdio', '--store', store, '--registry-root', process.env.IVORAIGE_HOST_REGISTRY_ROOT] })
-  await receipt({ id: 'other', mcp: true })
-  await unavailable()
-  await receipt({ id, mcp: false })
-  await unavailable()
-  await receipt({ id, mcp: true })
+  const { copy: second, files } = await install('0.1.1')
+  await assert.rejects(first(), { code: 'COMPONENT_MISSING' })
+  assert.deepEqual(await second(), configuration)
+  for (const file of [command, ...files]) {
+    await t.test('reject an empty ' + basename(file), async () => {
+      await writeFile(file, '')
+      try { await assert.rejects(second(), { code: 'COMPONENT_MISSING' }) }
+      finally { await writeFile(file, 'fixture') }
+      assert.deepEqual(await second(), configuration)
+    })
+  }
   await rename(command, command + '.off')
-  await unavailable()
+  await assert.rejects(second(), { code: 'COMPONENT_MISSING' })
+  assert.equal(existsSync(store), false)
 })
 
-test('MCP not installed has no copyable configuration and does not implicitly start a transport', async t => {
+test('a host with MCP disabled provides no client configuration or transport', async t => {
   const f = await textFixture(t)
   const app = await f.start({ mcp: false })
   const get = await paired(t, app)
@@ -86,7 +101,8 @@ test('MCP not installed has no copyable configuration and does not implicitly st
   assert.equal((await reply.json()).error.code, 'COMPONENT_MISSING')
   const attempt = await f.cli(['mcp', '--stdio'])
   assert.equal(attempt.stdout, '')
-  assert.match(attempt.stderr, /MCP component/)
+  assert.notEqual(attempt.code, 0)
+  assert.match(attempt.stderr, /MCP.*--store/)
   assert.equal((await (await get('/api/entries')).json()).mcp.enabled, false)
 })
 

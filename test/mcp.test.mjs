@@ -335,14 +335,16 @@ test('SDK HTTP clients share documents, frozen outputs, and durable tasks', asyn
   for (const [name, input] of [
     ['settings_update', { provider: 'synthetic', model: 'synthetic' }],
     ['credential_set', { ref: 'SYNTHETIC_KEY', value: 'synthetic-no-network' }],
-    ['component_install', { id: 'babeldoc' }],
   ]) {
     assert.ok(names.includes(`ivoraige_${name}`), name)
     await failure(first, name, input, 'COMPONENT_MISSING')
   }
 
   const capabilities = await call(first, 'capabilities')
-  for (const id of ['updateSettings', 'setCredential', 'componentInstall'])
+  assert.deepEqual((await call(first, 'plugins_list')).plugins, capabilities.plugins)
+  for (const name of ['op_pluginChange', 'component_install', 'component_local', 'component_cancel'])
+    assert.ok(!names.includes(`ivoraige_${name}`), name)
+  for (const id of ['updateSettings', 'setCredential', 'componentInstall', 'pluginChange'])
     assert.equal(capabilities.operations.find(operation => operation.id === id).available, false, id)
   assert.ok(capabilities.inputFormats.includes('txt'))
   assert.ok(capabilities.outputFormats.includes('md'))

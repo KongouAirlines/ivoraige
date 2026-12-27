@@ -430,7 +430,9 @@ inline std::string query(const std::wstring& dataDir, const Deadline& deadline, 
   const auto publication = readPrivate(prefix + L".json", 4096);
   if (!publication) return unpublished("absent");
   const auto record = JsonObject::Parse(winrt::to_hstring(*publication));
-  require(record.Size() == 5 && id(record, L"dataDomainRef") == selected.domain);
+  const bool installed = record.HasKey(L"installId");
+  require(record.Size() == (installed ? 6u : 5u) && id(record, L"dataDomainRef") == selected.domain);
+  if (installed) id(record, L"installId");
   const auto generation = id(record, L"generation");
   if (record.GetNamedString(L"lifetime") == L"ephemeral") {
     require(record.GetNamedString(L"kind") == L"in-process" &&

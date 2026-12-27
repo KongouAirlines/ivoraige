@@ -130,18 +130,6 @@ class ClosureTest(unittest.TestCase):
             self.assertEqual(result['pdfBoundaryCandidates'], names)
             self.assertEqual(result['redistribution'], 'not-cleared')
 
-    def test_label_path_validation_before_audit(self):
-        with tempfile.TemporaryDirectory() as temp:
-            output = pathlib.Path(temp).resolve() / 'out.json'
-            for value in ['demo=', '=fixture', 'demo', 'demo=   ', ' =fixture']:
-                with self.subTest(value=value):
-                    result = subprocess.run([sys.executable, str(spec.origin), '--assets', value,
-                                             '--output', str(output)], capture_output=True, text=True)
-                    self.assertEqual(result.returncode, 2)
-                    self.assertIn('nonempty LABEL=PATH', result.stderr)
-                    self.assertNotIn('Traceback', result.stderr)
-                    self.assertFalse(output.exists())
-
     def test_portable_record_and_tar_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp).resolve()

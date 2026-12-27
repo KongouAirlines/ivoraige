@@ -1,86 +1,163 @@
 name: Kernel distribution smoke
 
 on:
-  # A PR validates its merge candidate once on each platform. Feature-branch
-  # pushes no longer duplicate that matrix. Keep integration/release checks.
   push:
     branches: [main, 'release/**']
     tags: ['v*']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      interact:
+        description: Exercise WebView2 on a runner with an interactive desktop
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  # Never cancel a main/release/tag or merge-queue integration run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    # No runner for drafts. Classify the merge candidate when it becomes ready.
+    if: >-
+      vars.IVORAIGE_CI_FULL != 'true' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.draft != true) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      platforms: ${{ steps.select.outputs.platforms }}
+      python: ${{ steps.select.outputs.python }}
+      smoke: ${{ steps.select.outputs.smoke }}
+      installer: ${{ steps.select.outputs.installer }}
+      desktop: ${{ steps.select.outputs.desktop }}
+      tray: ${{ steps.select.outputs.tray }}
+      mac: ${{ steps.select.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Select platforms and check planning-only changes
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci-scope.mjs
+
   package-smoke:
-    # Keep the existing status context until branch protection is confirmed; setup-node below is the actual runtime pin.
-    name: ${{ matrix.os }} / Node 26.13.0
+    # No scope means a full run, including release, merge queue and manual jobs.
+    needs: scope
+    if: >-
+      !cancelled() && needs.scope.outputs.mode != 'planning' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.draft != true || vars.IVORAIGE_CI_FULL == 'true')
+    name: ${{ matrix.os }} / Node 26.15.1
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: ${{ matrix.os == 'windows-latest' && 'cmd' || 'bash' }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.scope.outputs.platforms || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: '26.15.1'
           cache: npm
       - uses: actions/setup-python@v5
+        if: needs.scope.outputs.python != 'false'
         with:
           python-version: '3.13'
-      - name: PDF distribution inventory fixtures
+      - name: Distribution, archive and sidecar fixtures
+        if: needs.scope.outputs.python != 'false'
         timeout-minutes: 3
-        run: python -m unittest discover -s test -p audit_pdf_closure_test.py
-      - name: PDF sidecar unit tests (no engine)
-        timeout-minutes: 3
-        run: python -m unittest discover -s sidecars/babeldoc -p test_server.py
-      - name: BabelDOC source and frozen runtime fixtures
-        timeout-minutes: 3
-        run: python -m unittest discover -s test -p build_babeldoc_runtime_test.py
-      - name: Release archive audit fixtures
-        timeout-minutes: 3
-        run: python -m unittest discover -s test -p audit_release_archives_test.py
-      - name: Install locked dependencies
+        run: >-
+          python -m unittest discover -s test -p "*_test.py" &&
+          python -m unittest discover -s sidecars/babeldoc -p test_server.py
+      - run: npm ci
         timeout-minutes: 5
-        run: npm ci
-      - name: Prepare pinned DSH source
+      - run: npm run setup:dsh
         timeout-minutes: 5
-        run: npm run setup:dsh
-      - name: Build kernel and web assets
+      - run: npm run build
         timeout-minutes: 5
-        run: npm run build
-      - name: Kernel and cross-platform regression tests
+      - name: Kernel and entry regression
         timeout-minutes: 10
         run: npm run test:ci
-      - name: Check native Windows builds from a second source path
-        if: runner.os == 'Windows'
+      - name: Isolated package install and reinstall
+        if: needs.scope.outputs.smoke != 'false'
+        timeout-minutes: 5
+        run: npm run smoke:package
+
+      # The Windows test suite already compiled the tray and native probes.
+      - name: Volume roots and reproducible Windows builds
+        if: runner.os == 'Windows' && needs.scope.outputs.tray != 'false'
         timeout-minutes: 3
         run: node test/native/host-build-windows.mjs
-      - name: Standalone tray pairing with a real owner and automatic status updates
-        if: runner.os == 'Windows'
-        timeout-minutes: 3
-        run: node test/native/tray-pairing-windows.mjs
-      - name: Resident tray refresh, process handoff and cancellation
-        if: runner.os == 'Windows'
-        timeout-minutes: 2
-        run: node test/native/tray-resident-windows.mjs
-      - name: Windows native tray commands and authenticated MCP readback
-        if: runner.os == 'Windows'
-        timeout-minutes: 3
-        run: node test/native/tray-actions-windows.mjs
-      - name: Isolated package install and reinstall acceptance
-        timeout-minutes: 10
-        run: npm run smoke:package
+      - name: Independent tray, pairing, idle refresh, exit and recovery
+        if: runner.os == 'Windows' && needs.scope.outputs.tray != 'false'
+        timeout-minutes: 8
+        run: >-
+          node scripts/tray.mjs --smoke --binary dist/tray/ivoraige-tray.exe --data-dir "%RUNNER_TEMP%\ivoraige-tray-%GITHUB_RUN_ID%" &&
+          node test/native/tray-pairing-windows.mjs &&
+          node test/native/tray-resident-windows.mjs &&
+          node test/native/tray-actions-windows.mjs
+      - name: Windows installation, maintenance and stable entry points
+        if: runner.os == 'Windows' && needs.scope.outputs.installer != 'false'
+        timeout-minutes: 8
+        run: >-
+          cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features maintenance --lib --bin ivoraige-maintenance &&
+          cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --bin ivoraige --bin ivoraige-cli &&
+          node test/native/windows-installed-entries.mjs installer/target/release
+      - name: Workbench and settings windows with one owner
+        if: runner.os == 'Windows' && needs.scope.outputs.desktop != 'false'
+        timeout-minutes: 15
+        run: cargo build --locked --manifest-path desktop/Cargo.toml && node test/native/owner-window-windows.mjs
+      - name: AppKit and WKWebView quit control
+        if: runner.os == 'macOS' && needs.scope.outputs.mac != 'false'
+        timeout-minutes: 15
+        run: |
+          cargo test --locked --manifest-path desktop/Cargo.toml --bin ivoraige-desktop quit_flow::tests
+          IVORAIGE_QUIT_TEST_DIR="$(mktemp -d)"
+          export IVORAIGE_QUIT_TEST_DIR
+          trap 'rm -rf -- "$IVORAIGE_QUIT_TEST_DIR"' EXIT
+          cargo test --locked --manifest-path desktop/Cargo.toml --test macos-quit-appkit
+
+      - name: Interact with the native WebView2 windows
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.interact
+        timeout-minutes: 4
+        run: node test/native/welcome-windows.mjs
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.interact
+        with:
+          name: desktop-welcome
+          path: desktop-welcome.png
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main'))
+        with:
+          name: ivoraige-desktop-preview
+          path: desktop/target/debug/ivoraige-desktop.exe
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main'))
+        with:
+          name: ivoraige-windows-tray-preview
+          path: dist/tray/ivoraige-tray.exe
+          retention-days: 3

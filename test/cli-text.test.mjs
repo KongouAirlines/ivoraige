@@ -70,7 +70,7 @@ test('real CLI reads split UTF-8, waits for a temporary kernel, emits text only 
 })
 
 test('attached text uses saved languages but overrides do not replace them or the open editor preference', async t => {
-  const f = await textFixture(t)
+  const f = await textFixture(t, 'v0.1.0')
   await f.configure()
   const app = await f.start()
   const languages = { source: 'fr', target: 'zh-TW' }

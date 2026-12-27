@@ -20,11 +20,12 @@ in the separate PDF component with its own AGPL notice. The upstream BabelDOC 0.
 `AGPL-3.0`; PyMuPDF 1.26.7 declares dual `GNU AFFERO GPL 3.0 or Artifex
 Commercial License`. Before redistributing a bundled sidecar or Python
 dependencies, review the upstream license texts, notices and distribution
-obligations. The Windows installation stage packages a separate PyInstaller
-6.22.3 directory runtime and a separate asset archive. Runtime distribution
-metadata and license files accompany the component; asset provenance and
-full notices are in `sidecars/babeldoc/asset-licenses/`. These artifacts remain
-separate from the base application and are installed only when PDF is selected.
+obligations. The separate Windows x64 BabelDOC test bundle combines the
+self-contained Cordis adapter, a PyInstaller 6.22.3 runtime and an asset archive.
+Runtime metadata and license files accompany the engine. Asset provenance and
+notices are in `sidecars/babeldoc/asset-licenses/`. The base application does
+not install the engine or the model assets. Binary redistribution still depends
+on the [distribution review](docs/plan/0.1.x/pdf-distribution-closure.md).
 
 The derived source bridge and exact official base revision are recorded in
 [its patch notice](sidecars/babeldoc/patches/0.7.1/README.md). Rust parser limits
@@ -63,6 +64,34 @@ package and transitive notices remain in the production dependency tree. The
 lockfile also pins `undici` 7.30.4; its upstream MIT notice remains in the
 installed dependency. Build scripts and pinned lockfiles are included in the source repository;
 private release recipients must retain access to that corresponding source.
+
+The Windows desktop component carries `app/dist/native/DESKTOP-NOTICES.txt`.
+It includes the Rust package versions and notices, a link to the
+[selectors source](https://github.com/servo/stylo/tree/572ecba2d1600e7c3d490586692a209faf703baa/selectors),
+and the license and notices for the statically linked WebView2 loader from
+[Microsoft.Web.WebView2 1.0.3800.47](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47).
+The loader is part of the desktop build even when the installer leaves out the
+optional Evergreen Runtime installer. The latter has separate Microsoft terms.
+
+On Windows, the portable ZIP and the installer's CLI component carry a private
+copy of [pnpm 11.25.0](https://www.npmjs.com/package/pnpm/v/11.25.0) for offline
+addition and removal of local, self-contained plugin packages. The npm release of
+ivoraige excludes this tool. The Windows build copies six files unchanged from
+the npm package pinned in `package-lock.json` to `app/node_modules/pnpm/`. These are
+`package.json`, `LICENSE`, `bin/pnpm.mjs`, `dist/pnpm.mjs`, `dist/pnpmrc`
+and `dist/worker.js`. The build omits native copy helpers, build tools and
+system-wide command shims.
+
+pnpm's MIT license and copyright notices are in its `LICENSE`. Both JavaScript
+bundles retain their upstream “Bundled license information” sections. These
+include separate notices for MIT and Apache-2.0 code and for
+[OpenPGP.js 6.3.1](https://github.com/openpgpjs/openpgpjs/tree/v6.3.1) under the
+LGPL. See `COPYING` and `COPYING.LESSER` in the application directory.
+The [pnpm source and build recipe](https://github.com/pnpm/pnpm/blob/v11.25.0/pnpm11/pnpm/bundle.ts)
+and [lockfile](https://github.com/pnpm/pnpm/blob/v11.25.0/pnpm-lock.yaml)
+identify the JavaScript build inputs for this pnpm version. Before public
+redistribution, verify coverage of the bundled dependencies, corresponding
+source and build materials for the precise versions in these files.
 
 The current records service mounts the same pinned DSH storage hub,
 storage-domain and storage-sqlite plugins. SQLite comes from Node's built-in

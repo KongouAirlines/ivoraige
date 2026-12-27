@@ -23,7 +23,7 @@ function language(code) {
 
 export async function readText(args, options, stdin, signal) {
   if (args.length > 1 || Object.keys(options).some(key =>
-    !['store', 'registry-root', 'settings-dir', 'url', 'from', 'to', 'task'].includes(key)))
+    !['store', 'registry-root', 'settings-dir', 'plugin-release', 'url', 'from', 'to', 'task'].includes(key)))
     invalid(textUsage.trimEnd())
   if (options.task && (options.from || options.to || args.length || !/^[a-z0-9._-]+$/i.test(options.task)))
     invalid('Use ivoraige text --task ID without text or language overrides.')

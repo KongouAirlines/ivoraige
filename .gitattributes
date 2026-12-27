@@ -1,0 +1,2 @@
+# Keep git apply input and its recorded digest identical across Windows and Unix.
+sidecars/babeldoc/patches/**/*.patch text eol=lf

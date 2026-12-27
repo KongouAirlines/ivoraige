@@ -1,6 +1,7 @@
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile, copyFile, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
+import { parseArgs } from 'node:util'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pathToFileURL } from 'node:url'
@@ -8,20 +9,26 @@ import { spawnSync } from 'node:child_process'
 import { copyUserDocs, releaseInfo } from './release-docs.mjs'
 import { stagePortablePlugins } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
+import { nodeVersionRequired, nodeSha256Required } from './windows-node.mjs'
 import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const version = packageJson.version
-const nodeVersionRequired = '26.15.1'
-// Official https://nodejs.org/dist/v26.15.1/SHASUMS256.txt, win-x64/node.exe.
-const nodeSha256Required = 'b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e'
+const { values } = parseArgs({ options: { 'plugin-manifest': { type: 'string' } } })
+const manifest = values['plugin-manifest']
 if (process.platform !== 'win32' || process.arch !== 'x64') {
   throw new Error('Windows distribution builds must run on Windows x64')
 }
 if (process.versions.node !== nodeVersionRequired) throw new Error(`Distribution build requires validated Node.js ${nodeVersionRequired}; found ${process.versions.node}`)
 if (await digest(process.execPath) !== nodeSha256Required) {
   throw new Error('Distribution build requires the official Windows x64 Node.js executable; SHA-256 mismatch')
+}
+
+// Only the staged Windows package declares an optional official plugin source.
+if (manifest !== undefined) {
+  const { pluginRelease } = await import('../src/plugin-delivery.mjs')
+  packageJson.ivoraige = { ...packageJson.ivoraige, pluginRelease: await pluginRelease(manifest, version) }
 }
 
 const runsRoot = resolve(root, 'evaluation', 'runs')
@@ -60,7 +67,9 @@ try {
   await rm(stage, { recursive: true, force: true })
   await mkdir(appDir, { recursive: true })
   await mkdir(runtimeDir, { recursive: true })
-  for (const name of ['package.json', 'package-lock.json']) await copyFile(join(root, name), join(appDir, name))
+  await copyFile(join(root, 'package-lock.json'), join(appDir, 'package-lock.json'))
+  if (manifest === undefined) await copyFile(join(root, 'package.json'), join(appDir, 'package.json'))
+  else await writeFile(join(appDir, 'package.json'), JSON.stringify(packageJson, null, 2) + '\n')
   const installEnv = { ...process.env }
   delete installEnv.npm_config_allow_scripts
   delete installEnv.NPM_CONFIG_ALLOW_SCRIPTS
@@ -110,6 +119,9 @@ try {
   }
   const nodeVersion = run(runtime, ['--version'], { cwd: stage, env }).trim()
   if (nodeVersion !== `v${process.versions.node}`) throw new Error(`Bundled runtime version mismatch: ${nodeVersion}`)
+  const pnpm = run(runtime, [join(appDir, 'node_modules/pnpm/bin/pnpm.mjs'), '--version'],
+    { cwd: probe, env: { ...env, NODE_DISABLE_COMPILE_CACHE: '1' } }).trim()
+  if (pnpm !== packageJson.devDependencies.pnpm) throw new Error('Unexpected bundled pnpm version: ' + pnpm)
   const wrapperProbe = join(probe, 'launcher-smoke.cmd')
   await writeFile(wrapperProbe, `@call "${launcher}" help\r\n@exit /b %errorlevel%\r\n`)
   const help = run(env.COMSPEC, ['/d', '/c', wrapperProbe], { cwd: probe, env })
@@ -141,7 +153,7 @@ try {
     format: 'portable-folder-zip',
     nativeHostSha256: await digest(portableAddon),
     runtime: `Node.js ${process.versions.node} bundled as runtime/node.exe; official upstream license at runtime/NODE-LICENSE.txt`,
-    nodeVersion,
+    nodeVersion, pnpm,
     nodeSha256: await digest(runtime),
     nodeSource: `https://nodejs.org/dist/v${nodeVersionRequired}/win-x64/node.exe`,
     entry: 'ivoraige.cmd -> runtime/node.exe app/src/launch.mjs',
@@ -149,8 +161,8 @@ try {
     output: archive,
     bytes: archiveStatAfter.size,
     sha256: await digest(archive),
-    checks: ['bundled runtime starts with System32-only PATH', 'cmd wrapper help with isolated user profile', 'DSH settings and SQLite boot/dispose with isolated user profile'],
-    contents: ['app/src', 'app/dist including web assets and licenses', 'app/node_modules (production only)', 'app/docs/plan user guides', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt', 'ivoraige.cmd'],
+    checks: ['bundled runtime and pnpm start with System32-only PATH', 'cmd wrapper help with isolated user profile', 'DSH settings and SQLite boot/dispose with isolated user profile'],
+    contents: ['app/src', 'app/dist including web assets and licenses', 'app/node_modules (production dependencies and private pnpm)', 'app/docs/plan user guides', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt', 'ivoraige.cmd'],
   }
   await writeFile(join(distribution, 'build-evidence.json'), JSON.stringify(evidence, null, 2) + '\n')
   console.log(JSON.stringify(evidence, null, 2))

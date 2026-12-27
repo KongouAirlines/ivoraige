@@ -1,59 +1,59 @@
-import { createHash, createPublicKey } from 'node:crypto'
+// SPDX-License-Identifier: MIT
+import { createHash, createPublicKey, hash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
-import { productionChannel, verifyEnvelope } from './release-signing.mjs'
+import { productionChannel } from './release-signing.mjs'
+import { limits, programFiles, verifyDocuments } from './windows-release-channel.mjs'
 
-const maxBytes = 512 * 1024 * 1024
-
-// Use only direct HTTPS responses as the installed updater does; no redirects.
-// This is a read-only post-deploy probe, never a publication operation.
-export async function verifyPagesChannel({ channel, key, version, manifestSha256, fetcher = fetch }) {
+// Read-only post-deploy probe. Only direct HTTPS responses are accepted.
+export async function verifyPagesChannel({ channel, key, version, manifestSha256, updateSha256, fetcher = fetch }) {
   if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519') throw new Error('Expected Ed25519 public key')
   const url = productionChannel(channel)
-  async function body(path) {
-    const response = await fetcher(path, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(120000) })
-    if (response.status !== 200 || !response.body) throw new Error('Update channel did not return direct HTTP 200: ' + path)
+  if (!url.endsWith('/current.json') || new URL(url).search || !version) throw new Error('Expected channel URL and version')
+  async function body(file) {
+    const response = await fetcher(new URL(file, url), { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(120000) })
+    if (response.status !== 200 || !response.body) throw new Error('Update channel did not return direct HTTP 200: ' + file)
     return response.body
   }
-  const chunks = []
-  let size = 0
-  for await (const chunk of await body(url)) {
-    if ((size += chunk.length) > 65536) throw new Error('Update catalog exceeds updater size limit')
-    chunks.push(chunk)
-  }
-  const bytes = Buffer.concat(chunks)
-  const digest = createHash('sha256').update(bytes).digest('hex')
-  if (manifestSha256 && manifestSha256 !== digest) throw new Error('Published catalog differs from the staged candidate')
-  const assets = verifyEnvelope(JSON.parse(bytes), key, { offline: false, version, platform: 'win32', arch: 'x64' })
-  const bootstrap = ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe']
-  const required = ['core', 'web', ...bootstrap]
-  if (required.some(name => !assets[name])) throw new Error('Update catalog lacks a required asset')
-  const names = new Set()
-  for (const [name, asset] of Object.entries(assets)) {
-    if (![...required, 'desktop', 'mineru'].includes(name) ||
-        !(bootstrap.includes(name) ? asset.file === name : /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}\.tgz$/.test(asset.file)) ||
-        names.has(asset.file) || !/^[a-f0-9]{64}$/.test(asset.sha256) ||
-        !Number.isSafeInteger(asset.bytes) || asset.bytes <= 0 || asset.bytes > maxBytes)
-      throw new Error('Invalid update asset descriptor')
-    names.add(asset.file)
-    const hash = createHash('sha256')
-    let length = 0
-    for await (const chunk of await body(new URL(asset.file, url))) {
-      if ((length += chunk.length) > asset.bytes) throw new Error('Published asset exceeds signed size: ' + asset.file)
-      hash.update(chunk)
+  const expected = { 'current.json': manifestSha256, 'update.json': updateSha256 }
+  const documents = {}, digests = {}
+  for (const [file, limit] of Object.entries(limits)) {
+    const chunks = []
+    let size = 0
+    for await (const chunk of await body(file)) {
+      if ((size += chunk.length) > limit) throw new Error('Published document exceeds updater size limit: ' + file)
+      chunks.push(chunk)
     }
-    if (length !== asset.bytes || hash.digest('hex') !== asset.sha256)
+    const bytes = Buffer.concat(chunks)
+    documents[file] = bytes
+    digests[file] = hash('sha256', bytes)
+    if (expected[file] !== undefined && expected[file] !== digests[file])
+      throw new Error('Published document differs from the staged candidate: ' + file)
+  }
+  const { current, update } = verifyDocuments(documents, key, { version })
+  const assets = [...programFiles(current), update.installer]
+  for (const asset of assets) {
+    const digest = createHash('sha256')
+    let length = 0
+    for await (const chunk of await body(asset.file)) {
+      if ((length += chunk.length) > asset.bytes) throw new Error('Published asset exceeds signed size: ' + asset.file)
+      digest.update(chunk)
+    }
+    if (length !== asset.bytes || digest.digest('hex') !== asset.sha256)
       throw new Error('Published asset differs from signed digest: ' + asset.file)
   }
-  return { channel: url, version, manifestSha256: digest, files: [...names] }
+  return { channel: url, version, manifestSha256: digests['current.json'], updateSha256: digests['update.json'],
+    files: assets.map(asset => asset.file) }
 }
 
 if (import.meta.main) {
   const { values } = parseArgs({ options: {
-    channel: { type: 'string' }, key: { type: 'string' }, version: { type: 'string' }, 'manifest-sha256': { type: 'string' },
+    channel: { type: 'string' }, key: { type: 'string' }, version: { type: 'string' },
+    'manifest-sha256': { type: 'string' }, 'update-sha256': { type: 'string' },
   } })
   if (!values.channel || !values.key || !values.version)
-    throw new Error('Usage: verify-pages-channel.mjs --channel URL --key TRUSTED_PUBLIC_KEY --version VERSION [--manifest-sha256 SHA256]')
+    throw new Error('Usage: verify-pages-channel.mjs --channel URL --key TRUSTED_PUBLIC_KEY --version VERSION [--manifest-sha256 SHA256 --update-sha256 SHA256]')
   console.log(JSON.stringify(await verifyPagesChannel({ channel: values.channel,
-    key: createPublicKey(await readFile(values.key)), version: values.version, manifestSha256: values['manifest-sha256'] }), null, 2))
+    key: createPublicKey(await readFile(values.key)), version: values.version,
+    manifestSha256: values['manifest-sha256'], updateSha256: values['update-sha256'] }), null, 2))
 }

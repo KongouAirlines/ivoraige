@@ -1,12 +1,12 @@
 # 0.1.0 PDF 开发参考
 
-本页面向源码开发、组件构建与回归验收；环境准备完成后的日常操作请看 [PDF 使用指南](pdf-guide.md)。
+本页面向从源码调试 BabelDOC 的开发者。这里的预热命令会联网并写入当前账户的缓存。构建可分发的独立组件请按[发行维护](installation-maintenance.md)显式提供依赖与资源目录。日常使用见 [PDF 使用指南](pdf-guide.md)。
 
 ## 架构与运行时基线
 
 ### 派生运行时与捕获策略
 
-当前 PDF 路线处理**原生文本英文 PDF ↔ 中文单语 PDF**（导入后在同一工作台翻译、人工修改和接受译文，再从冻结快照生成 PDF、Markdown、JSON；PDF 来源绑定由 BabelDOC 自身捕获，导出回放只读取已接受译文，绝不调用翻译模型）。扫描件 OCR、双语 PDF、MinerU 跨引擎映射及三系统独立打包仍待验证。
+当前支持原生文本英文 PDF 与中文 PDF 之间的单语翻译。BabelDOC 在导入时记录来源。用户可在工作台翻译、修改和接受译文，从同一份冻结快照导出 PDF、Markdown 和 JSON。回放使用选定快照，不调用翻译模型。命令行未指定内容模式时默认导出已接受的译文，其他模式见 [PDF 使用指南](pdf-guide.md)。扫描件 OCR、双语 PDF、MinerU 跨引擎映射及三系统独立打包仍待验证。
 
 - **派生版本 `0.7.1+ivoraige.3`**：配套源码使用 `0.7.1+ivoraige.3` 原生派生运行时。新捕获同时固定 `captureConfig.underscoreLinePolicy: ascii-alnum-base-v1` 和 `captureConfig.layoutFitPolicy: fit-box-v1`；相同标记用于捕获与回放，运行时必须提供匹配的原生能力标记。
   - **下划线策略（`ascii-alnum-base-v1`）**：使用邻近同字体、字号、名义基线的 ASCII 字母或数字墨迹范围，仅调整临时分行范围，不移动字形。
@@ -23,7 +23,7 @@
 
 本节适用于 **Windows x64 开发环境**。当前仓库尚未提供并验证 Linux/macOS 对应的 PDF 准备脚本或发行流程；三平台 Node 内核支持不代表三平台 PDF 组件均已验证。
 
-需要 Node.js `>=24.24.0 <25 || >=26.15.1 <27`（源码运行可使用这两个受支持主版本内更新的稳定补丁版）和 [uv](https://docs.astral.sh/uv/)。先按 [0.7.1 源码构建与迁移指南](../0.1.x/babeldoc-0.7.1.md)准备派生 wheel（官方原样 wheel 不支持本 sidecar 的位置桥；Windows/macOS 派生成包尚未验收），然后在仓库根目录执行。
+需要 Node.js `>=24.24.0 <25 || >=26.15.1 <27`（源码运行可使用这两个受支持主版本内更新的稳定补丁版）和 [uv](https://docs.astral.sh/uv/)。先按 [0.7.1 源码构建与迁移指南](../0.1.x/babeldoc-0.7.1.md)准备派生 wheel。官方原样 wheel 不支持本 sidecar 的位置桥。[Windows 独立成包](../0.1.x/babeldoc-0.7.1.md#windows-component-build)使用单独的资源根目录，按下面的开发流程会预热当前用户缓存。在仓库根目录执行以下命令。
 
 ```cmd
 npm ci

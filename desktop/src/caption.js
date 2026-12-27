@@ -75,6 +75,14 @@ if (window.top === window && location.origin === ownerOrigin) {
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] })
     document.documentElement.dataset.desktopChrome = 'integrated'
     signal('ready')
+    // DOMContentLoaded only proves that the frame exists. A paired React view
+    // may mount before or after us. Pick up both orders and later session loss.
+    const report = () => {
+      const state = document.documentElement.dataset.workbenchState
+      if (state === 'paired' || state === 'unpaired') signal(state)
+    }
+    new MutationObserver(report).observe(document.documentElement, { attributes: true, attributeFilter: ['data-workbench-state'] })
+    setTimeout(report, 0)
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true })
   else mount()

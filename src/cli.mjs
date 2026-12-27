@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { defaultDataDirectory } from './data-directory.mjs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { webDirectory } from './web-assets.mjs'
+import { installedWindowsApp, windowsEntry } from './windows-installation.mjs'
 import { realpathSync } from 'node:fs'
 import { attachHost, exitAndObserve, hostConfigBinding, observeHost, observeHostSummary, persistentHostBinding, residentHttp } from './host-client.mjs'
 import { inspectHostDomain, recoverHostDomain } from './host-domain.mjs'
@@ -16,6 +17,14 @@ ivoraige web      Open a paired browser workbench
 ivoraige help     Show all commands
 `
 
+const updateHelp = `ivoraige update [status|check|download|install] [--json]
+ivoraige update install --silent [--json]  (current user only)
+ivoraige update download-on|download-off|remind-on|remind-off
+ivoraige update nextStart-on|nextStart-off|windows-on|windows-off
+Only the Windows wizard installation has a managed update channel.
+Install hands off to setup. Check the installed version after setup exits.
+`
+
 const setupHelp = `ivoraige setup [--store FILE]
 Use an interactive terminal to choose languages and a default translation service.
 Enter keeps a value. Use /back to return or /skip to leave. Review before saving.
@@ -26,16 +35,21 @@ For scripts use ivoraige settings or ivoraige settings --set JSON.
 const usage = `ivoraige [--store FILE] [--url URL] [--pdf-config FILE] [--json] COMMAND [arguments] [options]
 Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
   text, translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
-  setup, settings, prompts, capabilities, components, call, web, serve, mcp, host, desktop, tray, help
+  setup, settings, prompts, capabilities, plugins, components, call, web, serve, mcp, host, desktop, tray, update, help
+Windows installer updates: ivoraige update --help
 Choose languages and a default service in a terminal: ivoraige setup [--store FILE]
 Translate text or UTF-8 stdin: ivoraige text "Hello" [--from en --to zh-CN] (saves text and tasks locally)
 Open a paired browser workbench: ivoraige web [--data-dir DIR | --store FILE]
 Run the host without opening a browser: ivoraige serve [--store FILE]
-Optional Windows x64 entries: desktop|tray --binary FILE [--data-dir DIR] (use --help for options)
+Optional Windows x64 entries: desktop|tray [--data-dir DIR] (supply --binary FILE outside an installation)
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
 Host: host observe|summary|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
-Components: status, catalog, install, local --path MANIFEST, task ID, cancel ID
+Plugins: plugins list | plugins install ID [--file TAR_OR_MANIFEST] | plugins disable|enable|remove ID
+Use trusted packages only. For downloads, use this build's official source if available.
+Otherwise supply the same --plugin-release TAG on the host and attaching CLI.
+Plugin changes apply when the host fully exits. Use components task ID or components cancel ID.
+Legacy components: status, catalog, install, local --path MANIFEST
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
 Fill a document draft: translate DOC --target-lang LANG --mode careful --fill-missing [--retry-failed-from TASK [--units ID,...]]
 Retry draft groups together: translate DOC --target-lang LANG --mode careful --fill-missing --retry-failed-tasks TASK,TASK,...
@@ -46,15 +60,28 @@ Export: --format md,json --content-mode source|current-translation|accepted-tran
 Direct export: --translation-task ID or --snapshot ID
 Import/export: --adapter ID selects a registered source/output adapter
 --url verifies the HTTP origin of the resident owner selected by --store; it is not a standalone remote connection.
-CLI file paths (--path, --out) are resolved against this process's working directory before owner invocation.
+CLI file paths (--path, --out, --file) are resolved against this process's working directory before owner invocation.
 --json-events works only with a self-owned local kernel; attached tasks require polling.
 `
+
+function pluginRecovery(code) {
+  switch (code) {
+    case 'CONFLICT': return 'Close other hosts using this profile and retry the plugin change.'
+    case 'DISK_FULL': return 'Free up disk space and retry the plugin change.'
+    case 'PRECONDITION_FAILED':
+    case 'COMPONENT_MISSING': return 'Check plugins list and use a compatible plugin package with its matching runtime.'
+    case 'NOT_FOUND':
+    case 'INVALID_ARGUMENT': return 'Check the package path and retry with a complete, trusted plugin package.'
+    default: return 'Plugin change failed. Check plugins list before retrying.'
+  }
+}
 
 function parse(argv) {
   const positional = [], options = {}
   const boolean = new Set(['json', 'json-events', 'help', 'no-wait', 'wait', 'stdio', 'no-mcp', 'confirm', 'mcp-enabled', 'fill-missing'])
+  if (argv[0] === 'update') boolean.add('silent')
   const known = new Set([...boolean, 'url', 'store', 'export-dir', 'settings-dir', 'pdf-config', 'host', 'port', 'static-dir',
-    'path', 'format', 'adapter', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
+    'path', 'file', 'plugin-release', 'format', 'adapter', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
     'limit', 'origin', 'filter', 'view', 'text', 'base-revision', 'expected-accepted', 'mode',
     'units', 'retry-failed-from', 'retry-failed-tasks', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
     'from', 'to', 'task', 'prompt', 'file-action', 'content-mode', 'registry-root', 'budget-ms', 'expected-generation', 'expected-diagnostic'])
@@ -91,6 +118,16 @@ function route(command, args, o) {
       if (!input || typeof input !== 'object' || Array.isArray(input))
         throw new KernelError('INVALID_ARGUMENT', '--set must contain a JSON object')
       return [operation, input, 'POST', `/api/operations/${encodeURIComponent(operation)}`]
+    }
+    case 'plugins': {
+      const [action = 'list', id] = args
+      if (args.length > (action === 'list' ? 1 : 2) || o.path || o.set || o.file && (action !== 'install' || !o.file.trim()))
+        throw new KernelError('INVALID_ARGUMENT', 'Use plugins install ID --file TAR_OR_MANIFEST for a local package')
+      if (action === 'list') return ['pluginList', {}, 'GET', '/api/plugins']
+      if (!['install', 'disable', 'enable', 'remove'].includes(action))
+        throw new KernelError('INVALID_ARGUMENT', 'Unknown plugins command')
+      return ['pluginChange', { id: required(id?.trim(), 'plugin ID'), action,
+        path: o.file ? resolve(o.file) : undefined }, 'POST', '/api/plugins/change']
     }
     case 'components': {
       switch (args[0] ?? 'status') {
@@ -261,16 +298,37 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const { positional, options: o } = parse(argv)
     if (!positional.length && !o.help) { stdout.write(quickHelp); return 0 }
     const command = positional.shift() ?? 'help'
+    if (o.file && command !== 'plugins') throw new KernelError('INVALID_ARGUMENT', '--file requires plugins install')
+    const releaseTag = o['plugin-release']
+    if (releaseTag && !/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/.test(releaseTag))
+      throw new KernelError('INVALID_ARGUMENT', 'Invalid plugin release tag')
     if (command === 'desktop' || command === 'tray')
       throw new KernelError('INVALID_ARGUMENT', 'Put the entry name first and select its directory with --data-dir')
     mcpStdio = command === 'mcp' && !!o.stdio
     if (o.wait && (command !== 'host' || positional[0] !== 'exit' || o['no-wait']))
       throw new KernelError('INVALID_ARGUMENT', '--wait is only supported by host exit')
     if (o.stdio && command !== 'mcp') throw new KernelError('INVALID_ARGUMENT', '--stdio is only supported by mcp')
+    if (command === 'update') {
+      if (o.help) { stdout.write(updateHelp); return 0 }
+      const action = positional[0] ?? 'status'
+      if (positional.length > 1 || suppliedApp || Object.keys(o).some(key => !['json', 'silent'].includes(key)) ||
+          (o.silent && action !== 'install') ||
+          !/^(status|check|download|install|(download|remind|nextStart|windows)-(on|off))$/.test(action))
+        throw new KernelError('INVALID_ARGUMENT', updateHelp.trimEnd())
+      const installation = await installedWindowsApp(appRoot)
+      if (!installation) throw new KernelError('COMPONENT_MISSING', 'Managed updates require a Windows installation.')
+      const { openWindowsUpdates } = await import('./windows-updates.mjs')
+      const channel = await openWindowsUpdates({ installation, dataDir: defaultDataDirectory() })
+      const info = await channel.run(action, { silent: !!o.silent, signal: requestSignal })
+      stdout.write(o.json ? serialize(info) + '\n' :
+        `ivoraige ${info.current} · ${info.handedOff ? 'setup started' : info.busy ? 'busy' : info.error ? 'update failed' : info.phase}` +
+        (info.version ? ' · ' + info.version : '') + '\n')
+      return info.error || info.busy ? 1 : 0
+    }
     if (command === 'setup') {
       if (o.help) { stdout.write(setupHelp); return 0 }
       if (positional.length || !stdin.isTTY || !stderr.isTTY || typeof stdin.setRawMode !== 'function' ||
-          Object.keys(o).some(key => !['store', 'registry-root', 'settings-dir'].includes(key)))
+          Object.keys(o).some(key => !['store', 'registry-root', 'settings-dir', 'plugin-release'].includes(key)))
         throw new KernelError('INVALID_ARGUMENT', setupHelp.trimEnd())
     }
     if (command === 'text' && o.help) { stdout.write((await import('./cli-text.mjs')).textUsage); return 0 }
@@ -280,24 +338,22 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (o['data-dir'] && command !== 'web')
       throw new KernelError('INVALID_ARGUMENT', 'Use --store FILE for this command')
     if (command === 'web' && (suppliedApp || positional.length || o.store && o['data-dir'] ||
-        Object.keys(o).some(key => !['data-dir', 'store', 'registry-root'].includes(key))))
+        Object.keys(o).some(key => !['data-dir', 'store', 'registry-root', 'plugin-release'].includes(key))))
       throw new KernelError('INVALID_ARGUMENT', 'Use ivoraige web [--data-dir DIR | --store FILE]')
     if (o.url && !o.store)
       throw new KernelError('INVALID_ARGUMENT', '--url requires an explicit --store to select the resident owner')
     if (suppliedApp && (['serve', 'mcp'].includes(command) ||
-        ['url', 'store', 'settings-dir', 'export-dir', 'pdf-config'].some(key => o[key] !== undefined)))
+        ['url', 'store', 'settings-dir', 'export-dir', 'pdf-config', 'plugin-release'].some(key => o[key] !== undefined)))
       throw new KernelError('INVALID_ARGUMENT', 'A supplied host owns its configuration; use business commands without host options')
     if (command !== 'mcp') {
       process.once('SIGINT', onSignal); process.once('SIGTERM', onSignal)
     }
     if (command === 'web') {
       const store = resolve(o['data-dir'] ? join(o['data-dir'], 'store.sqlite') : storePath(o))
-      if (!await webDirectory(appRoot)) throw new KernelError('COMPONENT_MISSING',
-        'Web workbench unavailable. Install the Web component or the full npm package, then run ivoraige web again.')
       const { launch } = await import('./web-launch.mjs')
       requestSignal.throwIfAborted()
-      const running = await launch({ store, dataDir: dirname(store), registryRoot: o['registry-root'],
-        shell: true, opener, stderr })
+      const running = await launch({ appRoot, store, dataDir: dirname(store), registryRoot: o['registry-root'],
+        components: releaseTag ? { releaseTag } : undefined, shell: true, opener, stderr })
       stdout.write(running.url + '\n')
       // The browser still needs the short-lived page after an attaching
       // process exits. It owns neither the resident host nor its lifecycle.
@@ -317,7 +373,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       const store = storePath(o)
       await mkdir(dirname(store), { recursive: true })
       return { store, exportDir: o['export-dir'], registryRoot: o['registry-root'],
-        components: { directory: join(dirname(resolve(store)), 'components') },
+        components: { directory: join(dirname(resolve(store)), 'components'), releaseTag },
         settingsDir: o['settings-dir'] ?? join(dirname(store), 'settings'), pdf: await readPdfConfig(o['pdf-config']) }
     }
     if (command === 'host') {
@@ -376,25 +432,32 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
               ['ENOENT', 'ECONNREFUSED'].includes(error.code))
             stderr.write('Start the resident host from the tray or run ivoraige serve with the same --store, then reconnect.\n')
           if (error.code === 'COMPONENT_MISSING')
-            stderr.write('Check the MCP component in installation maintenance, then restart the host.\n')
+            stderr.write('Use a resident host with MCP enabled and reconnect with the same --store.\n')
           throw error
         }
         return 0
       }
+      const installed = await installedWindowsApp(appRoot)
+      if (o['static-dir']) windowsEntry(installed, 'web')
+      const browser = !installed || installed.entries.web
       const { startHost } = await import('./app.mjs')
       app = await startHost(await localOptions())
       if (app.reused) {
         const info = await residentHttp(app.client, { signal: requestSignal })
         if (!info.url) throw new KernelError('CONFLICT', 'Resident owner has no HTTP view', { reason: 'owner-http-unavailable' })
-        stderr.write('Run ivoraige web with the same --store to open a paired workbench.\n')
+        if (browser) stderr.write('Run ivoraige web with the same --store to open a paired workbench.\n')
         stdout.write(`${info.url}\n`)
         return 0
       }
+      const staticDir = browser || installed.entries.desktop ? o['static-dir'] ?? await webDirectory(appRoot) : undefined
       const { serve } = await import('./http.mjs')
-      server = await serve(app, { host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,
-        mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir: o['static-dir'] ?? await webDirectory(appRoot) })
+      const updates = installed ? await (await import('./windows-updates.mjs'))
+        .openWindowsUpdates({ installation: installed, dataDir: dirname(resolve(storePath(o))) })
+        .catch(() => undefined) : undefined
+      server = await serve(app, { updates, host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,
+        mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir })
       stdout.write(`${server.url}\n`)
-      stderr.write('Owner access is required. Run ivoraige web with the same --store to open a paired workbench.\n')
+      if (browser) stderr.write('Owner access is required. Run ivoraige web with the same --store to open a paired workbench.\n')
       await Promise.race([app.host.whenClosed, new Promise(resolveStop => {
         stop = resolveStop
         requestSignal.addEventListener('abort', stop, { once: true })
@@ -407,7 +470,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const [name, params, method, path] = textCommand || command === 'setup' ? [] : route(command, positional, o)
     let remote = app?.reused === true
     if (o.url && o['pdf-config']) throw new KernelError('INVALID_ARGUMENT', '--pdf-config only applies to a local kernel')
-    const startsComponent = command === 'components' && ['install', 'local'].includes(positional[0])
+    const pluginChange = command === 'plugins' && name === 'pluginChange'
+    const startsComponent = pluginChange || command === 'components' && ['install', 'local'].includes(positional[0])
     const startsTask = ['translate', 'export', 'import'].includes(command) || startsComponent
     if (startsComponent && o['json-events']) throw new KernelError('INVALID_ARGUMENT', 'Component installation uses task polling; use components task ID')
     if (o['json-events'] && o['no-wait'] && startsTask)
@@ -454,6 +518,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       if (remote) throw new KernelError('PRECONDITION_FAILED', 'Attached CLI task events are unavailable; use task polling')
       observer = await observeEvents(app, stdout)
     }
+    if (command === 'plugins' && name === 'pluginList' && !remote && !suppliedApp)
+      await app.parse?.probeComponents()
     const result = await invoke(name, params, method, path)
     if (command === 'call') { stdout.write(`${serialize(result)}\n`); return 0 }
     if (startsComponent) {
@@ -462,6 +528,22 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       while (true) {
         const state = await invoke('componentTask', { taskId: result.taskId }, 'GET', `/api/components/tasks/${segment(result.taskId)}`)
         if (!['queued', 'running', 'stopping'].includes(state.task.state)) {
+          if (pluginChange && state.task.state === 'completed') {
+            if (!remote && !suppliedApp) {
+              // A one-shot CLI owns a profile read lease until shutdown.
+              const owner = app
+              app = undefined
+              await owner.dispose()
+              const activation = owner.components.activationResult
+              if (!activation || activation.id !== params.id || activation.action !== params.action)
+                throw new KernelError('PRECONDITION_FAILED', 'Plugin change could not be confirmed. Check plugins list.')
+              stdout.write(`${serialize({ ...state, activationResult: activation })}\n`)
+              if (!activation.applied) stderr.write(pluginRecovery(activation.code) + '\n')
+              return activation.applied ? 0 : 4
+            }
+            if (!o.json) stderr.write('Plugin change prepared. Fully exit the host and reopen it to apply.\n')
+          }
+          if (pluginChange && state.task.state === 'failed') stderr.write(pluginRecovery(state.task.errorCode) + '\n')
           stdout.write(`${serialize(state)}\n`)
           return state.task.state === 'completed' ? 0 : state.task.state === 'killed' ? 5 : 4
         }
@@ -493,6 +575,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   } catch (error) {
     if (error.name === 'AbortError') error = new KernelError('UPSTREAM_FAILURE', 'Request canceled', { canceled: true })
     const mapped = errorEnvelope(error)
+    if (mapped.body.error.code === 'COMPONENT_MISSING' && mapped.body.error.details.reason === 'output-adapter-missing')
+      mapped.body.error.message = 'Enable or reinstall the matching plugin, restart ivoraige, and retry the export.'
     const flags = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv
     if (flags.includes('--json') && !mcpStdio) stdout.write(`${serialize(mapped.body)}\n`)
     stderr.write(`${mapped.body.error.message}\n`)

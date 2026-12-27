@@ -1,17 +1,16 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { pipeline } from 'node:stream/promises'
-import { Transform } from 'node:stream'
-import { lt } from 'semver'
+import { compareBuild } from 'semver'
+import packageInfo from '../package.json' with { type: 'json' }
+import { PluginReceipt, pluginFailureCode } from './plugin-receipt.mjs'
 import { Service } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
 import { waitForDeadline } from './host-deadline.mjs'
 import { waitForJob } from './job-wait.mjs'
 import { COMPONENT_SETTINGS_NS } from './component-settings.mjs'
-import { downloadAsset, extractVerifiedArchive, fetchRelease, findAsset, findComponent,
-  inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath } from './component-package.mjs'
+import { findComponent, inspectComponent, loadManifest, repositoryPath } from './component-package.mjs'
+import { loadComponentRelease, stageComponent } from './component-stage.mjs'
 
 const terminal = new Set(['completed', 'failed', 'killed'])
 
@@ -33,8 +32,13 @@ export class Components extends Service {
       throw new KernelError('INVALID_ARGUMENT', 'Component installation directory is required')
     }
     this.directory = resolve(config.directory)
+    this.settingsDir = config.settingsDir && resolve(config.settingsDir)
+    this.storePath = config.storePath
+    this.explicitSource = config.explicitSource
+    if (this.settingsDir && config.storePath) this.receipt = new PluginReceipt(this.settingsDir, config.storePath)
     this.repository = repositoryPath(config.repository)
     this.releaseTag = config.releaseTag
+    this.pluginRelease = packageInfo.ivoraige?.pluginRelease
     this.fetcher = config.fetcher ?? fetch
     this.jobs = ctx.jobs
     this.tasks = new Map()
@@ -44,6 +48,10 @@ export class Components extends Service {
     }))
     this.detachController = this.jobs.attachController('ivoraige component installs')
     ctx.effect(() => () => this.detachController(), 'component install controller')
+  }
+
+  async startProfile() {
+    if (this.receipt) this.pluginError = await this.receipt.read().catch(() => undefined)
   }
 
   async getInstalledPdf() {
@@ -70,21 +78,7 @@ export class Components extends Service {
       task: latestTaskId ? this.getTask(latestTaskId) : null }
   }
 
-  async release(signal) {
-    if (!this.releaseTag) throw new KernelError('COMPONENT_MISSING', 'No official public component catalog is configured')
-    const release = await fetchRelease(this.fetcher, this.repository, this.releaseTag, signal)
-    const manifestAsset = release.assets.find(asset => asset.name === MANIFEST_NAME)
-    if (!manifestAsset || !Number.isSafeInteger(manifestAsset.id) ||
-        !Number.isSafeInteger(manifestAsset.size) || manifestAsset.size > 1024 * 1024) {
-      throw new KernelError('UPSTREAM_FAILURE', 'Component release lacks a valid components-manifest.json asset')
-    }
-    const temporary = await mkdtemp(join(this.directory, '.catalog-'))
-    try {
-      const path = join(temporary, MANIFEST_NAME)
-      await downloadAsset(this.fetcher, this.repository, manifestAsset, path, signal)
-      return { release, manifest: await loadManifest(path) }
-    } finally { await rm(temporary, { recursive: true, force: true }) }
-  }
+  release(signal) { return loadComponentRelease(this, signal) }
 
   async catalog() {
     await mkdir(this.directory, { recursive: true })
@@ -109,17 +103,95 @@ export class Components extends Service {
     return this.start({ id, version, platform, arch, source: 'local', manifestPath: resolve(manifestPath) })
   }
 
+  async changePlugin({ id, action, path }, { dispose } = {}) {
+    if (!this.receipt) throw new KernelError('COMPONENT_MISSING', 'Plugin management requires a settings profile')
+    if (path !== undefined && (action !== 'install' || typeof path !== 'string' || !path.trim()))
+      throw new KernelError('INVALID_ARGUMENT', 'Only installation accepts a local package')
+    const { pluginCatalog } = await import('./plugin-catalog.mjs')
+    const choices = await pluginCatalog(this.ctx.get('ivoraige.parse')?.componentStatus() ?? {}, this)
+    const plugin = choices.find(item => item.id === id)
+    if (this.pendingPlugin || this.pluginTaskId) throw this.busy()
+    if (!plugin || (action === 'install' && !plugin.installMethods.includes(path ? 'local' : 'catalog')))
+      throw new KernelError('COMPONENT_MISSING', 'No compatible plugin package is available for this source')
+    if (!plugin.actions.includes(action))
+      throw new KernelError('PRECONDITION_FAILED', 'The plugin cannot be changed in its current state')
+    return this.start({ id, action, source: 'plugin', manifestPath: path && resolve(path), dispose })
+  }
+
+  busy() {
+    const taskId = this.pluginTaskId ?? this.pendingPlugin?.taskId
+    return new KernelError('CONFLICT', 'A change is already running or waiting for restart', taskId ? { taskId } : {})
+  }
+
+  async preparePlugin(input, job, signal, state) {
+    const { id, action, manifestPath } = input
+    const progress = (message, step) => {
+      state.progress = step
+      job.updateProgress(message)
+    }
+    let prepared
+    try {
+      this.pluginError = undefined
+      progress('Preparing plugin change', { phase: 'preparing' })
+      const { preparePluginDelivery } = await import('./plugin-delivery.mjs')
+      if (action !== 'install') await this.receipt.record(input, 'INTERRUPTED')
+      prepared = await preparePluginDelivery({ id, action, manifestPath, signal, progress,
+        directory: this.settingsDir, storePath: this.storePath, releaseTag: this.releaseTag,
+        pluginRelease: this.pluginRelease, repository: this.repository, fetcher: this.fetcher,
+        onStage: stage => this.receipt.record(input, 'INTERRUPTED', stage) })
+      signal.throwIfAborted()
+      state.committing = true
+      progress('Prepared. Exit ivoraige to apply the change.', { phase: 'prepared' })
+      this.pendingPlugin = { id, action, taskId: this.pluginTaskId, prepared }
+      return { id, action, restartRequired: true }
+    } catch (error) {
+      await prepared?.dispose().catch(() => {})
+      await this.receipt.clear().catch(() => {})
+      state.errorCode = signal.aborted ? 'CANCELED' : pluginFailureCode(error)
+      state.progress = { phase: signal.aborted ? 'canceled' : 'failed' }
+      throw error
+    } finally {
+      // The browser upload belongs to the operation only after admission.
+      // A CLI package path is caller-owned and never gets a disposer.
+      try { await input.dispose?.() } catch { /* already detached from preparation */ }
+      this.pluginTaskId = undefined
+    }
+  }
+
+  async applyPending() {
+    if (!this.pendingPlugin) return
+    const { id, action, prepared } = this.pendingPlugin
+    this.pendingPlugin = undefined
+    try {
+      await prepared.apply({ verifyRuntime: true })
+      this.activationResult = { id, action, applied: true }
+      await this.receipt.clear().catch(() => {})
+    } catch (error) {
+      const code = pluginFailureCode(error)
+      this.activationResult = { id, action, applied: false, code }
+      // A failed activation must not strand a closed store's writer lease.
+      // If persisting the reason fails, the interrupted receipt remains.
+      await this.receipt.record({ id, action }, code).catch(() => {})
+    } finally {
+      await prepared.dispose().catch(() => {})
+    }
+  }
+
+  hasActivity() {
+    return [...this.tasks.keys()].some(taskId => !terminal.has(this.jobs.get(taskId).status))
+  }
+
   start(input) {
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
-    if ([...this.tasks.keys()].some(taskId => !terminal.has(this.jobs.get(taskId).status))) {
-      throw new KernelError('CONFLICT', 'A component installation is already running')
-    }
+    if (this.pendingPlugin || this.hasActivity()) throw this.busy()
     const controller = new AbortController()
     const state = { restartRequired: false, result: null, error: null, committing: false }
+    const plugin = input.source === 'plugin'
+    if (plugin) Object.assign(state, { pluginId: input.id, action: input.action, progress: { phase: 'preparing' } })
     let taskId
     try {
       taskId = this.jobs.start({ kind: 'component-install',
-        label: `Install ${input.id} ${input.platform}/${input.arch}`,
+        label: plugin ? `${input.action} ${input.id}` : `Install ${input.id} ${input.platform}/${input.arch}`,
         run: job => ({ cancel: () => controller.abort(),
           done: this.runInstall(input, job, controller.signal, state) }) })
     } catch (error) {
@@ -131,23 +203,25 @@ export class Components extends Service {
       throw error
     }
     this.tasks.set(taskId, state)
+    if (plugin) this.pluginTaskId = taskId
     this.changed(taskId)
     return { taskId }
   }
 
   changed(taskId) {
     this.ctx.emit('ivoraige/component-event', { type: 'component.changed',
-      data: { componentId: 'babeldoc', ...(taskId ? { taskId } : {}) } })
+      data: { componentId: this.tasks.get(taskId)?.pluginId ?? 'babeldoc', ...(taskId ? { taskId } : {}) } })
   }
 
   async runInstall(input, job, signal, state) {
     try {
-      const result = await this.performInstall(input, job, signal, state)
+      const result = input.source === 'plugin'
+        ? await this.preparePlugin(input, job, signal, state) : await this.performInstall(input, job, signal, state)
       state.result = result
       state.restartRequired = result.restartRequired
       return { status: 'completed', result }
     } catch (error) {
-      state.error = signal.aborted ? 'Installation canceled' :
+      state.error = input.source === 'plugin' ? state.errorCode : signal.aborted ? 'Installation canceled' :
         error instanceof KernelError ? error.message : error.code === 'ENOENT' ?
           '找不到组件清单、归档或启动程序，请检查包是否完整以及路径是否正确。' :
           error.code === 'ENOSPC' ? '磁盘空间不足，请释放空间后重试安装。' :
@@ -155,24 +229,6 @@ export class Components extends Service {
           'Component installation failed'
       return { status: signal.aborted ? 'killed' : 'failed', detail: state.error }
     }
-  }
-
-  async stageLocal(path, destination, descriptor, signal) {
-    const hash = createHash('sha256')
-    let size = 0
-    const meter = new Transform({ transform(chunk, _encoding, callback) {
-      size += chunk.length
-      if (size > descriptor.size) return callback(new KernelError('INVALID_ARGUMENT',
-        `Local asset ${descriptor.name} exceeds its declared size`))
-      hash.update(chunk)
-      callback(null, chunk)
-    } })
-    await pipeline(createReadStream(path, { signal }), meter,
-      createWriteStream(destination, { flags: 'wx' }), { signal })
-    if (size !== descriptor.size || hash.digest('hex') !== descriptor.sha256.toLowerCase()) {
-      throw new KernelError('INVALID_ARGUMENT', `Local asset ${descriptor.name} failed SHA-256 verification`)
-    }
-    return destination
   }
 
   async performInstall(input, job, signal, state) {
@@ -183,7 +239,7 @@ export class Components extends Service {
     else ({ manifest, release } = await this.release(signal))
     const component = findComponent(manifest, input)
     const installed = await this.getInstalledPdf()
-    if (installed && lt(component.version, installed.version)) {
+    if (installed && compareBuild(component.version, installed.version) < 0) {
       throw new KernelError('PRECONDITION_FAILED',
         `Cannot downgrade PDF component from ${installed.version} to ${component.version}; install the same or a newer version`)
     }
@@ -191,22 +247,9 @@ export class Components extends Service {
       `${component.platform}-${component.arch}`)
     const stage = await mkdtemp(join(this.directory, '.install-'))
     try {
-      for (const [label, descriptor] of [['package', component.package], ['assets', component.assets]]) {
-        if (!descriptor) continue
-        if (signal.aborted) throw signal.reason ?? new Error('Canceled')
-        const display = label === 'package' ? '组件' : '资源'
-        job.updateProgress(`正在校验${display}包`)
-        const archive = join(stage, descriptor.name)
-        if (input.source === 'local') await this.stageLocal(
-          join(dirname(input.manifestPath), descriptor.name), archive, descriptor, signal)
-        else await downloadAsset(this.fetcher, this.repository, findAsset(release, descriptor),
-          archive, signal, descriptor, bytes => job.updateProgress(
-            `${display}下载与校验：${(bytes / 1024 ** 2).toFixed(1)} / ${(descriptor.size / 1024 ** 2).toFixed(1)} MiB`))
-        job.updateProgress(`正在解压${display}包`)
-        await extractVerifiedArchive(archive, join(stage, 'root'), signal,
-          { assetsOnly: label === 'assets' })
-      }
-      const extracted = join(stage, 'root')
+      const extracted = await stageComponent({ stage, component, manifestPath: input.manifestPath,
+        release, repository: this.repository, fetcher: this.fetcher, signal,
+        progress: value => job.updateProgress(value) })
       await inspectComponent(extracted, component)
       if (signal.aborted) throw signal.reason ?? new Error('Canceled')
       state.committing = true
@@ -261,7 +304,9 @@ export class Components extends Service {
     if (!state) throw new KernelError('NOT_FOUND', 'Component installation task not found')
     const job = this.jobs.get(taskId)
     return { taskId, state: job.status, progress: job.progress ?? null, result: state.result,
-      error: state.error, restartRequired: state.restartRequired }
+      error: state.error, restartRequired: state.restartRequired,
+      ...(state.pluginId && { pluginId: state.pluginId, action: state.action, ...state.progress,
+        ...(state.errorCode && { errorCode: state.errorCode }) }) }
   }
 
   cancel(taskId) {

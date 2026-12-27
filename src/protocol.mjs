@@ -26,6 +26,10 @@ const firstRunResult = shape({ progress: shape({ ...progressFields, revision: pr
   busy: z.boolean(), translated: z.boolean().nullable() }) })
 export const parameters = {
   capabilities: shape({}),
+  pluginList: shape({}),
+  pluginChange: shape({ id: z.string().trim().min(1), action: z.enum(['install', 'disable', 'enable', 'remove']),
+    path: z.string().regex(/\S/).optional() }).refine(p => p.path === undefined || p.action === 'install',
+    { message: 'Only installation accepts a local package' }),
   componentStatus: shape({}), componentCatalog: shape({}),
   componentInstall: shape({ id: z.literal('babeldoc') }),
   componentLocal: shape({ path: id }),
@@ -176,6 +180,7 @@ const componentTaskResult = result({ task: z.object({ taskId: id, state: z.strin
 export const results = {
   capabilities: result({ features: z.array(z.string()), settingsPages: z.array(z.unknown()),
     inputFormats: z.array(z.string()), outputFormats: z.array(z.string()) }),
+  pluginList: result({ plugins: z.array(result({ id })) }), pluginChange: result({ taskId: id }),
   componentStatus: result({ installed: anyObject.nullable() }),
   componentCatalog: result({ catalog: result({ components: z.array(z.unknown()) }) }),
   componentInstall: result({ taskId: id }), componentLocal: result({ taskId: id }),

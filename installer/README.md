@@ -1,286 +1,209 @@
-# Windows installation preview
+# Windows x64 installer
 
-Build on Windows x64 with the repository's Node and MSVC toolchains, a Rust toolchain with Cargo (tested with 1.100.1), and the normal development dependencies. Use a private test directory as TEMP and TMP. Use a separate interactive session for the last three checks in the first block. They briefly display setup and real tray icons. The startup probe writes a volatile HKCU preference key for a fresh randomized test domain and removes it on normal exit. It does not register a login item.
+ivoraige 0.1.0 is preparing for its first release. No public installers, npm package or update service are available. Use local builds and an isolated test channel. See the [installation guide](../docs/plan/0.1.0/installation-guide.md) for user instructions and [release verification](../docs/plan/0.1.0/installation-maintenance.md) for the complete candidate.
 
-```powershell
+## Install and remove
+
+Open one EXE. The online installer downloads the selected program components. The full offline installer includes them and the Microsoft WebView2 standalone installer. Choose **Current user** (`%LOCALAPPDATA%\Programs\ivoraige`) or **All users** (`%ProgramFiles%\ivoraige`, elevation required), then a new or empty directory on a fixed local drive.
+
+Desktop and tray are selected by default in the full build. Web is a separate browser entry. Clearing all optional entries leaves the CLI and MCP. Only desktop needs WebView2. If missing, review Microsoft's terms before installing it or deselect desktop. The online bootstrapper also needs a connection to Microsoft. Shared runtime sizes are separate from the program estimate.
+
+Graphical installs default to a Start menu shortcut. The desktop shortcut, PATH and current-user sign-in startup are optional. Sign-in requires the tray. Review the summary before installing. The selected entry opens only after Finish and only if the launch box stays checked.
+
+### Change or repair an installation
+
+Choose **Modify** in Windows Installed apps or **修改或修复安装…** in the tray. Both open the installed maintenance wizard. Reopening an installer for the same scope also finds the existing copy and keeps its location.
+
+- **Change** starts from the installed choices. An intact, matching version can reuse local files when removing entries or changing shortcuts. New or damaged components may need a download.
+- **Repair** replaces program files and launchers while keeping the selected entries and personal data. For offline maintenance or after a rollback, use the full installer matching the active version and components.
+- **Uninstall** removes the registered program and its own integration. It retains unrelated files, personal data, plugins and the shared WebView2 runtime.
+
+Save edits, close the standalone settings window and browser workbench tabs and let active tasks finish. Setup checks before asking the desktop, tray and service to exit. If busy, check other sessions and applications holding files open. Reopen setup in the same scope to recover an interrupted switch. If initial registration was interrupted after the files were prepared, reopen the same installer in the original scope. Keep the installed records intact.
+
+Two copies sharing a data directory can have only one sign-in shortcut per account. To switch, disable sign-in in the first tray before enabling it in the other.
+
+### Update or return to a previous version
+
+Use the workbench, tray or installed command line with a working update source. The install command hands off to setup. Check status after the wizard exits.
+
+~~~powershell
+.\ivoraige-cli.exe update check
+.\ivoraige-cli.exe update download
+.\ivoraige-cli.exe update install
+.\ivoraige-cli.exe update status
+~~~
+
+An unexpired complete download works offline with the existing choices. Adding an entry can require more files. Repeat `update download` to repair a damaged archive. Reminders start enabled. Automatic downloads and installation on the next normal workbench launch are opt-in. All-users changes require an interactive administrator decision.
+
+For a synchronous upgrade, wait for a newer full installer with the original scope and `/ACTION=update`. To return to the one retained program version, choose **Modify** then **Return to** if it supports the current selection. Back up first. The newer maintenance program and launchers remain, and projects, settings and plugins do not revert. The older application may not read newer data.
+
+### Silent setup
+
+This PowerShell example installs the CLI and tray without starting a workbench or enabling sign-in.
+
+~~~powershell
+$setup = '.\ivoraige-0.1.0-windows-x64-offline.exe'
+$options = '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=en /COMPONENTS=base,tray /TASKS=startmenu,addpath'
+$p = Start-Process -FilePath $setup -ArgumentList $options -WindowStyle Hidden -PassThru -Wait
+if ($p.ExitCode -ne 0) { throw "Setup failed ($($p.ExitCode))" }
+~~~
+
+- On an existing copy, use `/ACTION=modify` to change the selected entries or tasks. Use `/ACTION=repair` to reinstall the existing selection. Leave the location unchanged. A busy installation returns a nonzero result. Inspect the setup log and retry after the work finishes.
+- `/ALLUSERS` selects a machine install. `/DIR="D:\Apps\ivoraige"` overrides the destination. The language codes are `en` and `zh`.
+- `/COMPONENTS=base` selects CLI only. Add `desktop`, `web` and `tray` as available in the build. `/TASKS=""` clears optional tasks. Available tasks are `startmenu`, `desktopicon`, `addpath`, `login` (tray) and `webview2` (desktop with dependency support).
+- Silent setup skips the post-install launch. Prefer a preinstalled WebView2 for unattended desktop tests. If it is missing, installation requires the `webview2` task and explicit authorization via `/ACCEPTWEBVIEW2=1` after reviewing and accepting the applicable Microsoft terms. The tests below never supply this flag.
+- Check the resulting registration and shortcuts as well as the exit code. Sign-in setup can fail after file installation. For silent removal use the registered uninstaller for that scope with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
+
+## Windows x64 component inputs
+
+Use the official Node.js 26.15.1 x64 distribution with npm, Git, MSVC x64, Windows SDK and Rust with Cargo. Run `npm ci` in the repository root. Use private TEMP and TMP directories. Building recreates the stage under `evaluation/runs/distribution-0.1.0/windows-x64`. Preserve previous candidates separately.
+
+- Set `$iscc` to the reviewed Inno Setup 7.1.1 x64 `ISCC.exe` with its language files and `license.txt`. The [compiler driver](../scripts/build-windows-installer.mjs) checks the compiler hash and version and disables IDE sign tools.
+- Put Microsoft's original `MicrosoftEdgeWebview2Setup.exe` and `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` in `$webView2`. Check Microsoft signatures and versions at intake. The builder checks size and SHA-256 against the [lock](../scripts/windows-webview2.json). See [Microsoft distribution guidance](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) and [intake requirements](../docs/plan/0.1.x/evidence/windows-component-inputs.md#webview2).
+- Include `evergreen-terms-en-us.json` in that folder. Set `source` to `https://developer.microsoft.com/microsoft-edge/api/eula/webview2?locale=en-us` and `evergreenHtml` to the reviewed Evergreen section HTML. The compiler checks both before generating the terms.
+
+For a complete candidate go directly to [the release command](#preparing-a-production-release-candidate). For wizard development only, build the inputs and EXEs separately. Use new output paths with existing parents.
+
+~~~powershell
+$iscc = 'C:\BuildTools\Inno Setup 7\ISCC.exe'  # adjust to the reviewed distribution
+$webView2 = 'evaluation\runs\webview2-0.1.0'
+$inputs = 'evaluation\runs\windows-inputs-0.1.0'
+$output = 'evaluation\runs\windows-wizard-0.1.0'
+$bin = 'installer\target\release'
+
+npm run setup:dsh
 npm run build
 node scripts/build-windows-host.mjs --tray
-node scripts/build-windows-host.mjs --setup-startup-test
-node scripts/build-windows-host.mjs --tray-driver
+cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings
+Copy-Item -LiteralPath "$bin\ivoraige-settings.exe" -Destination dist/tray/
+node scripts/windows-notices.mjs settings
 node scripts/build-distribution.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
-node scripts/build-setup.mjs desktop/target/release/ivoraige-desktop.exe C:\path\to\another-supported\node.exe
-node test/native/setup-kit.mjs "PATH_PRINTED_AFTER_READY" --ui --startup
-node test/native/setup-scope.mjs "PATH_PRINTED_AFTER_READY"
-node test/native/managed-install.mjs --menu
-```
+node scripts/windows-notices.mjs desktop
+cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --bin ivoraige --bin ivoraige-cli
+cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --features maintenance --bin ivoraige-maintenance
+node scripts/build-setup.mjs --output $inputs --webview2 $webView2 --test-port 19876
+node scripts/build-windows-installer.mjs --inputs $inputs --output $output --compiler $iscc --bin $bin --webview2 $webView2
+~~~
 
-Omit both optional paths for core and Web only. The second path enables extra fixtures for switching the runtime and rejecting a signed invalid runtime. Use a trusted, compatible Windows x64 binary. Never distribute the fixtures. The first path must point at the desktop built from the same checkout.
+Adjust `$bin` and pass `--desktop FILE` to the input builder if overriding `CARGO_TARGET_DIR`. Notices use offline Cargo metadata. Keep the populated Cargo cache and regenerate notices after dependency changes. Review [Slint's desktop license](LicenseRef-Slint-Royalty-free-2.0.md) for the separate settings executable and [supplemental notices](../scripts/licenses/0.1.0/) before redistribution.
 
-For headless checks, run the following after building a desktop kit. Cargo uses a Slint software window in memory. The real-media test installs from the kit in a temporary directory and reads the installed maintenance entry's catalog through `--request`. The legacy CLI test skips the tray and checks the selected Web variant across two boots. Use a separate interactive session for the window, tray menu and startup probes above.
+### Optional builds
 
-```powershell
-$env:IVORAIGE_TEST_KIT = "PATH_PRINTED_AFTER_READY"
-cargo test --locked --release --manifest-path installer/Cargo.toml -- --include-ignored --nocapture
-node test/native/managed-install.mjs --headless
-```
+Pass the switches below to [build-setup.mjs](../scripts/build-setup.mjs). Omit build steps for excluded binaries.
 
-The kit builder runs MSVC x64 `dumpbin /dependents` on both Rust launchers before printing `Ready`. They use the Windows Universal CRT and link the VC runtime statically. Test a fresh installation without the VC redistributable as well. A successful launch on a development machine can hide this dependency. The installed desktop must use the Windows GUI subsystem. Verify that opening the workbench from the tray creates no extra console window.
+| Option | Effect |
+| --- | --- |
+| `--stage PATH` | Read the prepared `app` and `runtime` trees here. |
+| `--desktop FILE`, `--tray FILE` | Use matching native binaries at the specified paths. The desktop needs `DESKTOP-NOTICES.txt` alongside its EXE. The tray needs `ivoraige-settings.exe` and `SETTINGS-NOTICES.txt` beside it. |
+| `--no-tray` | Omit the tray and skip its build, settings build, copy and settings notices steps. |
+| `--no-web` | Omit the browser entry. Desktop still includes the shared pages. |
+| `--no-desktop` | Skip the desktop build and omit `--webview2` from both commands. Web becomes the recommended workbench if included. |
+| `--no-webview2` | Replace `--webview2 $webView2` with this switch on the input command and omit `--webview2` from the compiler command. Desktop then requires an existing Evergreen Runtime. |
 
-## Using a test kit
+### Outputs and trust
 
-The kit includes a console executable, `ivoraige-cli.exe`, next to the GUI launcher. It reads the active slot each time it starts and passes arguments and streams directly to the selected runtime. Use `node test/native/setup-kit.mjs "PATH_PRINTED_AFTER_READY" --headless` for a temporary installation, CLI, repair, rollback and removal check without a window or tray icon. Supply a second supported Node executable to the build command to exercise a runtime change.
+The compiler writes `ivoraige-0.1.0-windows-x64-online.exe` and `ivoraige-0.1.0-windows-x64-offline.exe`. Pair the online EXE with `$inputs\channel` from the same run. Each run generates a fresh test key. The component build uses a one-hour catalog and `--test-port 19876` selects `http://127.0.0.1:19876/current.json`. Building does not start a server.
 
-The core package ships the launcher modules in `src`, including `web-assets.mjs`. It does not need a `dist/web` directory. The headless test interrupts CLI setup after the route write, restarts the host and completes the original connection from the tray client. It also removes the shared module from the previous core slot, verifies that rollback leaves the Web slot active and restores the module before retrying.
+The online EXE embeds the Microsoft bootstrapper when enabled. The channel contains no Microsoft installer. The offline EXE has its own signed inventory and archives. The worker checks the selected inventory and components during staging. Ed25519 signatures provide no Windows Authenticode signature or SmartScreen reputation.
 
-The GUI preselects the best bundled workbench on fresh media, waits for a choice on online-only media, and keeps an explicit or installed choice on refresh. Only the final Open button starts the selected entry. Startup settings on tray-only installs use a short-lived native mode. Managed sign-in shortcuts pass `--login`, separate from manual `--launch` and explicit overrides.
+### Local checks
 
-Keep `ivoraige-setup.exe`, `setup.json` and `tools` together. Start the executable for a bilingual Slint window. Choose an available workbench or tray only, select optional components and review the paths. Setup lists complete local combinations first and also probes the configured catalog. This build uses an ephemeral Ed25519 key and a reserved invalid HTTPS origin. Local media works without a website. There is no production download channel.
+~~~powershell
+node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs test/windows-notices.test.mjs
+cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings
+cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features maintenance --bin ivoraige-maintenance
+~~~
 
-On a managed tray-only installation, the first manual open can show the native basic settings window. Use the tray menu to reopen it. This mode of the same executable reads the active slot for each operation. The native observer checks presence, and an explicit start action uses the tray bridge. The short-lived client passes settings over private pipes to the existing owner. Saving does not send a translation request. The example has its own confirmation. Closing the window leaves the owner running.
+For a full build, the following opt-in test stages the actual offline inputs in a temporary directory without launching them.
 
-If a connection was created but its key was not saved, choose **Finish** beside the same provider and short ID. Check the model and full preset address before saving. Enter a replacement key only on that screen. Ollama accepts a blank key for the local preset. Redirected or shared credentials need service management. If you stop a trial, use the result button or the displayed `text --task` command to read the original translation.
+~~~powershell
+$env:IVORAIGE_TEST_COMPONENTS = (Resolve-Path "$inputs\offline").Path
+cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features maintenance --bin ivoraige-maintenance -- stages_real_node_archives --ignored --nocapture
+~~~
 
-The installed copy of `ivoraige-setup.exe` opens maintenance. For changes and repair, enter the original `media` directory and refresh. Refreshing preserves the installed workbench, MCP and MinerU, or the changes you explicitly selected for that installation. If the selection is incomplete, Apply stays disabled. Supply the missing package or explicitly choose the components you want to keep. Reapplying a selection stages clean files. Rollback and removal need no media. Keep application and data directories separate. Quit all copies of the app before maintenance. The launcher `ivoraige.cmd` runs `ivoraige-setup.exe --launch`, which opens the active native tray. A managed login shortcut uses the same executable with `--login`. For a one-time launch override use `--launch --tray-only --no-host`.
+## Windows Sandbox checks
 
-The GUI and `ivoraige-setup.exe --request FILE.json` use the same controller. Replace these example paths with absolute paths. Use a new program directory with an existing parent for the first installation.
+Use a fresh, disconnected Sandbox per command with `<Networking>Disable</Networking>`. Run only inside the 64-bit guest as `WDAGUtilityAccount`, without an existing install, data or `IVORAIGE_DATA_DIR` override. Map only dedicated input and results directories to `C:\Input` (read-only) and `C:\Results` (empty and writable).
 
-```json
-{
-  "action": "install",
-  "destination": "C:\\Users\\example\\AppData\\Local\\ivoraige-program",
-  "dataDir": "C:\\Users\\example\\Documents\\ivoraige-data",
-  "bundle": "C:\\kit\\media",
-  "scope": "user",
-  "online": false,
-  "selection": { "variant": "core", "mcp": false, "mineru": false }
-}
-```
+Copy the full EXEs as `offline.exe` and `online.exe`. Include the matching `channel` directory with `current.json` and all program archives. Use the loopback build on port 19876. Keep the original EXEs with their evidence outside the guest. Include `windows-setup-*.ps1`, `windows-workbench.ps1` and `setup-journey-windows.cs` from [test/native](../test/native/), preserving encoding. Desktop cases require a working WebView2 runtime in the guest.
 
-- Actions include `list`, `status`, `install`, `modify`, `rollback` and `uninstall`. A modify request supplies the complete desired selection. The desktop variant includes Web assets. MCP is a registration switch. MinerU supplies the adapter, including its recovery script. Python and external engines need separate configuration.
-- For a pre-authorized machine-scope VM test only, use `"scope": "machine"`, omit `dataDir` and choose a new direct child of Program Files. Check access denial first as a standard user. Run authorized installation separately on a disposable VM snapshot. Verify that two logins resolve different local profiles and that attempted shared maintenance refuses to change the installation. Restore the snapshot afterwards. Shared modification, removal and elevation are still unavailable.
-- The maintenance entry verifies its pinned configuration and tool digests. Only trusted media or signed catalog assets can supply program files. The staged candidate must load the native addon and app under its own runtime before committing under the host maintenance lease. Before rollback, setup checks the recorded release digest, selected entry points and runtime. A missing, modified or unsealed previous version cannot be activated. Use signed media to repair older previews. Normal launch does not hash the release. Rollback selects the previous program directory. It cannot undo data migrations. Do not test with irreplaceable user data.
-- Web is an add-on for a tray-only installation. Replacing a desktop release with Web requires an explicit local media choice.
-- The program inventory rejects unrelated files on removal. Self-removal copies a temporary helper outside the installation and retires only the matching executable. The helper file may remain in the temporary directory. Old release directories are retained until removal. The maintenance runtime stays pinned across application updates.
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language en
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language zh -NoLaunch -TestSignIn
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Explorer -Language zh -Screenshots
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-silent.ps1 -Setup C:\Input\offline.exe -Results C:\Results -MachineDesktop
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-maintenance-ui.ps1 -Setup C:\Input\offline.exe -Results C:\Results
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-online.ps1 -Setup C:\Input\online.exe -Channel C:\Input\channel -Results C:\Results
+~~~
 
-The earlier CLI layout has no per-file digest record for a previous release. It checks the application's version, required dependencies and nonempty entry files under the maintenance lock before switching. A missing Web script leaves the active installation and rollback choice intact. Restore the previous files from trusted media before retrying.
+For all 32 installation choices, run the last command in each scope with
+both installers. Add `-Machine` for all users. For the offline cases, pass
+`-Setup C:\Input\offline.exe -Offline` and the same matching `-Channel`
+as a reference. Only the online user run exercises download faults and
+incremental repairs. Inspect the application after launch separately.
 
-See [test evidence and remaining release criteria](../docs/plan/0.1.x/evidence/managed-update-0.1.x.md).
+Require exit code zero and `success: true` in the matching report. Inspect `stage` on failure. Keep partial results separate.
 
+| Report | Checks |
+| --- | --- |
+| `first.json` | Change choices, go back, check summary, shortcuts and launch after Finish. Confirm a usable paired page, close and reopen from the actual tray. `-Explorer` double-clicks with no arguments and uses guest language defaults. Match `-Language` to the guest. With launch enabled it reopens the same EXE from new download folders, removes the desktop, verifies an idle tray, then restores the desktop. Review the Chinese component list and wizard screenshots. `-NoLaunch -TestSignIn` checks quiet completion and invokes the sign-in shortcut separately. |
+| `silent.json` | Use the elevated guest account. Check unsafe destinations, both scopes, integration, uninstall and data retention. `-MachineDesktop` needs a shared runtime. |
+| `maintenance-ui.json` | Open from Start and tray, remove the tray, repair desktop alone and check that unsaved edits block repair and removal. |
+| `online.json` | Before catalog expiry, test missing and corrupted inputs, all eight selections, incremental transfers, Modify, repair and removal on guest loopback. |
+| `online-machine.json`, `offline.json`, `offline-machine.json` | Verify the same eight selections, registry scope, payload and uninstall. The offline runs must make zero requests to the test channel. |
+| `maintenance.json` | Separately follow the [two-session procedure](../docs/plan/0.1.x/evidence/windows-maintenance.md#sessions) for occupied files and cross-session use. |
+
+Verify standard-user elevation prompts, public HTTPS delivery and installation of a missing Microsoft runtime separately.
+
+## Windows x64 installed launchers
+
+Use `ivoraige.exe` for the selected workbench, `ivoraige-cli.exe` for stable console and MCP commands, and `bin\ivoraige.exe` for optional PATH integration. The launchers read the active version from `maintenance\installation.json`. Use `--tray-only` on the graphical executable for an icon or `--settings` for basic settings in a tray-only installation.
+
+~~~powershell
+cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --lib
+cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --bin ivoraige --bin ivoraige-cli
+node test/native/windows-installed-entries.mjs installer/target/release
+~~~
+
+Use the actual Cargo release directory if overriding `CARGO_TARGET_DIR`. The [entry checks](../docs/plan/0.1.x/evidence/windows-installed-entries.md) exercise diagnostic scripts, arguments, streams and version switches. A successful `ivoraige-desktop.exe --check-webview2` confirms runtime discovery for that user. Confirm a paired, usable desktop separately. A browser launch acknowledges only the handoff to Windows. See [launch acceptance](../docs/plan/0.1.x/evidence/windows-launch-lifecycle.md).
 
 ## Preparing a production release candidate
 
-The fixture commands above remain unchanged. They are not production media.
-For a release candidate, use a fresh clean checkout at the reviewed commit on
-Windows x64, the official Node.js executable pinned in .node-version (with npm), the MSVC and Rust
-toolchains, and run `npm ci`. Use a clean build directory, not an earlier dist
-tree. The orchestrator clears generated dist/web before building; it leaves other
-outputs alone. Do not invoke build-setup.mjs --production directly on a retained
-stage; matching metadata alone does not establish artifact provenance. No command
-below creates a tag, uploads a Release or publishes to npm.
-
-The production builder requires an externally managed Ed25519 signing key and
-the separately established matching public key. Use an authorized key for the
-chosen channel; test keys must stay on test channels. Keep the private key
-outside the checkout, generated kit, CI artifact, and logs. The application
-ships only the public key. The release manifest's signature is not Windows
-Authenticode signing and does not establish SmartScreen reputation.
-
-Set the two file paths in the signing environment, and set the actual HTTPS
-manifest address in `$releaseChannel` before running:
-
-```powershell
-$env:IVORAIGE_RELEASE_KEY_FILE = $approvedPrivateKeyPath
-$env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
-node scripts/build-release.mjs --channel $releaseChannel --desktop
-```
-
-The entry point builds the pinned application, Web assets, native host, tray,
-portable ZIP, npm tarball and setup kit from the same clean source commit.
-Omit `--desktop` for core and Web media. Desktop builds remain a preview; this
-is not a declaration of Tauri 3 stability. MinerU bridge media is opt-in with
-`--mineru` only after that component's distribution approval; the engine,
-its Python environment, model weights, and font assets are not provided by
-this switch.
-
-The produced `media/offline.json` is a signed offline inventory for the entire
-kit. Copy the entire setup directory for offline use: do not distribute the
-launcher by itself. `media/current.json` is the separate signed online
-inventory, valid for 30 days from assembly. The files named by it must be
-served beside the manifest when the chosen channel is published. Refresh it
-with the same approved signing identity before expiry; do not relax expiry
-checks or point production to fixture URLs. The builder verifies local
-signatures and content but does not contact the channel or verify hosting.
-The current updater rejects redirects: the manifest and sibling assets must be
-served by direct HTTPS 200 responses. Do not assume GitHub Release download URLs
-work without confirming the actual channel behavior.
-
-Append `--registry` only when preparing an npm registry candidate. It removes
-the private flag from the staged tarball manifest, never from the checkout.
-Otherwise the tarball remains a local installation candidate. Validate the
-name/version, maintainers' publishing access and registry choice separately
-before release. Registry candidate assembly does not reserve the name, login,
-upload, or change a dist-tag.
-
-The production builder also prints a separate setup archive directory. It
-contains the full offline ZIP, an online bootstrap ZIP (setup executables,
-setup.json, tools and signed evidence only, without application components or
-media), and detached Ed25519-signed archive evidence (build-evidence.json and
-build-evidence.sig). Verify either ZIP independently before extraction, with
-both evidence files next to the ZIP and the trusted public key obtained
-separately. The online ZIP depends on the authorized channel; it is not an
-offline installer.
-
-The setup builder prints the Ready directory. Verify the full kit there, or
-the extracted offline kit, and explicitly select online verification when
-checking an extracted online ZIP. Use a disposable Windows user/VM and private
-temporary directory for native offline tests.
+Use a fresh Windows x64 checkout and the [component prerequisites](#windows-x64-component-inputs). The release command builds npm, portable ZIP, both EXEs and the signed channel together. For a rehearsal run the following command and use the printed Windows output path as `$windowsOutput`.
 
 ~~~powershell
-node scripts/verify-setup-kit.mjs $offlineZip $approvedPublicKeyPath --archive-offline
-node scripts/verify-setup-kit.mjs $onlineZip $approvedPublicKeyPath --archive-online
-node scripts/verify-setup-kit.mjs $kit $approvedPublicKeyPath
-node scripts/verify-setup-kit.mjs $extractedOnlineKit $approvedPublicKeyPath --online
-$env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
-node test/native/setup-kit.mjs $kit --production --headless
-node scripts/verify-candidate.mjs $commit $portableEvidence $npmEvidence
+node scripts/build-release.mjs --compiler $iscc --webview2 $webView2 --test-port 19876
+$testPublicPem = Join-Path (Split-Path -Parent $windowsOutput) 'test-public.pem'
+node scripts/verify-setup-kit.mjs $windowsOutput $testPublicPem --test
 ~~~
 
-The signed kit evidence authenticates exact serialized bytes under the trusted
-release public key, including source commit, channel, setup.json, both EXEs,
-tools and media; it cannot be replaced along with a malicious executable.
-The detached signature and evidence themselves are excluded from their file
-inventory. The online verifier checks the exact signed bootstrap subset; the
-default offline verifier requires the complete kit and both signed media
-envelopes. The production native test verifies the complete kit again before
-running the installer. This verifies the Ivoraige release identity, not
-Authenticode or Windows publisher trust.
-The npm and portable evidence retain
-their existing format and exact-source verification. Run installed-package
-smoke for both after final assembly; exercise real clean Windows installation
-without VC redistributable, and check missing WebView2 behavior. The existing
-fixture tests still cover runtime replacement and invalid media. Production
-headless tests do not contact the real channel or alter user startup settings.
+The rehearsal catalog lasts one day. Set `$windowsOutput` to the new `windows` directory printed by each build before verifying it. Independent builds have different signing keys. Use the [two-version procedure](../docs/plan/0.1.x/evidence/windows-update-channel.md) for an update test. Reduced builds accept `--no-web`, `--no-tray`, `--no-desktop` or `--no-webview2`. Omit `--webview2` when excluding WebView2 or desktop.
 
-Before public distribution, review the actual artifact inventories, component
-licenses and corresponding source, include SHA-256 checksums and release notes,
-and choose the intended update channel and install combinations. Test the
-public download and cross-version update only after the relevant release
-operator has approved the channel and uploaded the matching signed files.
+For a Windows build that offers a separate official plugin download, supply `--plugin-manifest FILE` with the [matching manifest and release assets](../docs/plan/0.1.x/plugin-delivery-development.md#optional-official-downloads). Omit the option when those files are unavailable. The installed app and portable ZIP share this choice.
+
+For a production candidate use a clean, reviewed commit and a direct HTTPS `$releaseChannel` ending in `/current.json` without credentials, query or fragment. The signing environment supplies `IVORAIGE_RELEASE_KEY_FILE` and `IVORAIGE_RELEASE_PUBLIC_KEY_FILE`. Keep private keys outside source, logs, archives, CI and deployment. Verify with an independently trusted public key. Add `--registry` only to prepare a publishable npm tarball. Building publishes nothing.
+
+~~~powershell
+node scripts/build-release.mjs --channel $releaseChannel --compiler $iscc --webview2 $webView2
+node scripts/verify-setup-kit.mjs $windowsOutput $approvedPublicKeyPath
+~~~
+
+To verify a single file, retain its original filename, adjacent `build-evidence.json` and `build-evidence.sig`. Replace the directory argument with the file and append `--online`, `--offline` or `--channel`. Verify [all three candidate outputs](../docs/plan/0.1.0/installation-maintenance.md#版本源码与随包指南绑定) and run the [guest checks](#windows-sandbox-checks).
 
 ## GitHub release and Pages update-channel operation
 
-The proposed public update catalog lives at:
+The proposed update URL is `https://kongouairlines.github.io/ivoraige/updates/windows-x64/current.json`. Deployment needs separate approval. Keep the channel URL and public key stable across versions.
 
-    https://kongouairlines.github.io/ivoraige/updates/windows-x64/current.json
-
-The channel URL and Ed25519 public key are embedded in installed setup media.
-Keep the URL directly reachable and the same release identity for later
-versions. GitHub Releases hosts the downloadable versioned ZIPs and npm hosts
-the registry package; Pages hosts only the online signed current catalog and
-its referenced component files. GitHub release download redirects are acceptable
-for the deployment workflow fetching an asset, not for the installed updater,
-which requires direct HTTPS responses and verifies signed byte lengths and hashes.
-
-Before the first public deployment (manual maintainer decisions):
-
-- Merge the reviewed preparation workflow and choose the exact release source
-  commit. In repository Settings / Pages choose GitHub Actions as the source.
-  Configure the github-pages deployment environment before its first run: restrict
-  to main and set an authorized required reviewer. The workflow runs only on
-  manual dispatch and the deploy job requires the environment's approval. An
-  environment created automatically on first use may not have approval rules.
-- Create the long-term Ed25519 release identity under the operator's control,
-  outside the repository, and make a protected backup separately. Do not commit
-  or upload the private key; keep the public key and fingerprint independently
-  verified. For example, the operator can use local OpenSSL to create an Ed25519
-  PEM private key and export its public PEM:
-
-  ~~~powershell
-  openssl genpkey -algorithm ED25519 -out $privateKeyPath
-  openssl pkey -in $privateKeyPath -pubout -out $publicKeyPath
-  node --input-type=module -e "import { createHash, createPublicKey } from 'node:crypto'; import { readFileSync } from 'node:fs'; console.log(createHash('sha256').update(createPublicKey(readFileSync(process.argv[1])).export({type:'spki',format:'der'})).digest('hex'))" $publicKeyPath
-  ~~~
-
-  The creation command is for the operator, not an automated CI step. Use a
-  new private file on an encrypted, access-controlled location and verify the
-  backup can be restored. The current builder takes a readable PEM file; do not
-  put it in the checkout or a temporary upload directory. A future CI secret
-  could be considered only in a separately approved protected signing workflow;
-  the recommended first release keeps the private key offline. Set the
-  repository Actions variable IVORAIGE_RELEASE_PUBLIC_KEY_PEM to the independently
-  verified **public PEM only**, not the private key or package registry token.
-- Build and independently verify production candidates with this key and exact
-  channel. The offline ZIP and both detached archive evidence files must be
-  immutable for that version. In addition to normal release assets, upload the
-  archive evidence JSON and signature under the unambiguous asset names
-  setup-archives-build-evidence.json and setup-archives-build-evidence.sig.
-  They are copied from the archive output directory, not from the extracted kit's
-  different build-evidence files. Preserve original names locally for verification.
-- After explicit release authorization, create the version tag pointing at the
-  verified commit and prepare the corresponding GitHub Release. The manual
-  workflow Publish signed update channel (manual) accepts that release tag on
-  main. It downloads the signed offline ZIP and its detached archive evidence,
-  verifies the precise source and independently established key, creates the
-  static Pages artifact (current.json and the signed assets only), and submits a
-  protected deployment. No binaries are committed to the code branch. If the
-  repository token cannot read draft release assets, do not broaden permissions
-  automatically: publish the approved Release first, deploy Pages immediately
-  afterward, and publish the npm candidate after the live channel verifies in
-  the same release window. These separate services cannot publish atomically.
-
-The workflow's read-only final job checks the live catalog bytes against the
-staged hash, validates its signature and version, and downloads each declared
-payload via direct HTTPS 200 to verify signed byte lengths and digests. A failed
-job may reflect a stale Pages cache rather than a corrupt stored package. Repeat
-the read-only check after the deployment stabilizes; never bypass a hash mismatch
-or switch to following redirects. The same verification can be run manually:
+1. Keep the versioned EXEs, `ivoraige-<version>-windows-x64-channel.tar`, `build-evidence.json` and `build-evidence.sig` together on the immutable release. The TAR contains signed `current.json`, signed `update.json` and program archives. Pages serves the online EXE separately. Keep the offline EXE and Microsoft standalone runtime out of Pages.
+2. Set Pages to GitHub Actions. Restrict the github-pages environment to main with a required reviewer. Set `IVORAIGE_RELEASE_PUBLIC_KEY_PEM` to the independently verified public PEM. The [manual workflow](../.github/workflows/publish-update-pages.yml) verifies the tagged inputs, stages the site, waits for deployment approval and probes published files.
+3. Leave `renewed_manifest` empty on first deployment. Before the 30-day production expiry, the release operator can sign an extension from the same clean checkout and immutable files. Supply the single-line result as `renewed_manifest` for the same tag. The offline EXE stays unchanged.
 
 ~~~powershell
-node scripts/verify-pages-channel.mjs --channel $releaseChannel --key $approvedPublicKeyPath --version $releaseVersion
+node scripts/stage-pages.mjs --archive $channelTar --key $approvedPublicKeyPath --channel $releaseChannel --output $newSite
+node scripts/renew-update-manifest.mjs --archive $channelTar --channel $releaseChannel --output $newRenewal
+node scripts/stage-pages.mjs --archive $channelTar --key $approvedPublicKeyPath --channel $releaseChannel --output $renewedSite --renewed $newRenewal
+node scripts/verify-pages-channel.mjs --channel $releaseChannel --key $approvedPublicKeyPath --version $version
 ~~~
 
-To prepare a local static site without publishing (from the clean release
-checkout, with the offline ZIP and its original archive evidence alongside it):
-
-~~~powershell
-node scripts/stage-pages.mjs --archive $offlineZip --key $approvedPublicKeyPath --channel $releaseChannel --output $newSiteDirectory
-~~~
-
-A catalog expires after 30 days for **online** delivery. The immutable signed
-offline kit remains verifiable and usable after that date; its online catalog
-is authenticated as historical data, not treated as valid online. Keep the
-released ZIP and signed evidence unchanged. Before expiry, renew only the
-public current.json envelope using the original released media and the same
-independently protected release key:
-
-~~~powershell
-node scripts/renew-update-manifest.mjs --media $releasedKitMedia --channel $releaseChannel --output $newCurrentFile
-~~~
-
-Supply the existing private and public key file paths as for build-release.
-This command verifies the original signed media, changes only expires, and
-writes a new signed current envelope to a new file. Dispatch the same release
-tag again with renewed_manifest set to the single-line JSON from that public
-envelope; it must describe exactly the matching immutable assets, not a newly
-built binary. No private key or npm token is sent to the Pages workflow. Renew
-several days before expiry rather than disabling the freshness check.
-
-Pages is appropriate for an initial open-source release, not an unlimited
-binary CDN. Official [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
-include a 1 GB published site ceiling and a 100 GB/month soft bandwidth limit.
-The current full static media set is approximately 125 MB, including the
-bundled Node runtime. Keep versioned complete archives on Releases for
-reinstallation and rollback; the installation's local previous slot also
-supports rollback. Pages serves the current set, so a deployment replaces the
-old catalog and files. Some names (Node and tray binaries) are not versioned;
-a cached old catalog racing a newer deployment may cause a safe digest failure
-and retry. Do not overwrite a version's signed artifacts in Releases or weaken
-client verification to hide that transition. Monitor usage and plan an
-alternative CDN/storage service if needed. Preserve the existing direct
-channel URL and key for installed clients (for example, continue serving the
-old path until a reviewed client migration); redirecting it alone is not a
-compatible migration.
-
-See [Pages workflow configuration](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
-and [deployment environment protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+Retain approved files for offline repair. Keep signing keys and package tokens out of the workflow. Never replace a signed release file in place. Check [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) and [workflow configuration](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) before publication.

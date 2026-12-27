@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { promisify } from 'node:util'
+import * as tar from 'tar'
+import { packPluginAdapter } from '../scripts/build-plugin-delivery.mjs'
+import pkg from '../plugins/babeldoc/package.json' with { type: 'json' }
+import { MANIFEST_NAME } from '../src/component-package.mjs'
+import { pluginRelease } from '../src/plugin-delivery.mjs'
+
+const sha256 = data => createHash('sha256').update(data).digest('hex')
+const script = join(import.meta.dirname, '../scripts/build-plugin-delivery.mjs')
+const run = (manifest, output) => promisify(execFile)(process.execPath,
+  [script, '--manifest', manifest, '--output', output], { windowsHide: true })
+
+async function work(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'ivoraige-插件包-'))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }))
+  return dir
+}
+
+async function checkMembers(file, directory, expected) {
+  const actual = []
+  await tar.t({ file, strict: true, async onEntry(entry) {
+    assert.equal(entry.type, 'File')
+    assert.ok(expected.includes(entry.path))
+    actual.push(entry.path)
+    assert.deepEqual(Buffer.from(await entry.bytes()), await readFile(join(directory, entry.path)))
+  } })
+  assert.deepEqual(actual.sort(), [...expected].sort())
+}
+
+test('adapter is reproducible, flat, allowlisted and never replaces an existing file', async t => {
+  const output = await work(t)
+  const asset = await packPluginAdapter({ id: 'babeldoc', output })
+  const file = join(output, asset.name)
+  const bytes = await readFile(file)
+  assert.equal(asset.size, bytes.length)
+  assert.equal(asset.sha256, sha256(bytes))
+  await checkMembers(file, join(import.meta.dirname, '../plugins/babeldoc'), ['package.json', ...pkg.files])
+  assert.deepEqual(await packPluginAdapter({ id: 'babeldoc', output: await work(t) }), asset)
+  await assert.rejects(packPluginAdapter({ id: 'babeldoc', output }), { code: 'EEXIST' })
+  await assert.rejects(packPluginAdapter({ id: 'mineru', output }), /Unknown plugin/)
+})
+
+test('plugin CLI stages the exact Windows pair and leaves inputs and existing output untouched', async t => {
+  const root = await work(t)
+  const manifest = join(root, MANIFEST_NAME)
+  const output = join(root, 'offline import')
+  async function archive(label) {
+    const name = label + '-0.7.1+ivoraige.3.tar.gz'
+    await writeFile(join(root, label), 'inert ' + label)
+    await tar.c({ cwd: root, file: join(root, name), gzip: true }, [label])
+    const data = await readFile(join(root, name))
+    return { name, size: data.length, sha256: sha256(data) }
+  }
+  const component = { id: 'babeldoc', version: '0.7.1+ivoraige.3', protocolVersion: 1,
+    platform: 'win32', arch: 'x64', package: await archive('engine'), assets: await archive('models') }
+  const serialize = row => JSON.stringify({ schemaVersion: 1, components: [row] })
+  for (const [bad, reason] of [
+    [{ ...component, version: '0.7.1+ivoraige.2' }, /No babeldoc component/],
+    [{ ...component, assets: undefined }, /matching engine/],
+    [{ ...component, package: { ...component.package, size: 1 } }, /declared size/],
+    [{ ...component, assets: { ...component.assets, sha256: '0'.repeat(64) } }, /SHA-256 verification/],
+  ]) {
+    await writeFile(manifest, serialize(bad))
+    const before = await readdir(root)
+    await assert.rejects(run(manifest, output), reason)
+    assert.deepEqual(await readdir(root), before)
+  }
+  await writeFile(manifest, serialize(component))
+  await run(manifest, output)
+  assert.equal(await readFile(manifest, 'utf8'), serialize(component))
+  await assert.rejects(pluginRelease(manifest, '0.1.0'), { code: 'COMPONENT_MISSING' })
+  const catalog = await readFile(join(output, MANIFEST_NAME))
+  assert.deepEqual(await pluginRelease(join(output, MANIFEST_NAME), '0.1.0'),
+    { tag: 'v0.1.0', sha256: sha256(catalog) })
+  const { adapter } = JSON.parse(catalog).components[0]
+  assert.deepEqual(adapter, await packPluginAdapter({ id: 'babeldoc', output: await work(t) }))
+  for (const { name } of [component.package, component.assets])
+    assert.deepEqual(await readFile(join(output, name)), await readFile(join(root, name)))
+  const bundle = 'ivoraige-babeldoc-0.1.1-win32-x64.tar'
+  const files = [MANIFEST_NAME, adapter.name, component.package.name, component.assets.name]
+  assert.deepEqual((await readdir(output)).sort(), [...files, bundle].sort())
+  await checkMembers(join(output, bundle), output, files)
+  await writeFile(join(output, 'unrelated'), 'keep')
+  await assert.rejects(run(manifest, output), /new directory/)
+  assert.equal(await readFile(join(output, 'unrelated'), 'utf8'), 'keep')
+})

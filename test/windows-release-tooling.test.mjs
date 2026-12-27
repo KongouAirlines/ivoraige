@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const scripts = fileURLToPath(new URL('../scripts/', import.meta.url))
@@ -59,24 +59,34 @@ test('PDF helpers resolve paths from the source checkout and reject unsafe build
   })
 })
 
-async function writeFixtureZip(root, input) {
-  const stage = join(root, 'archive fixture')
-  await mkdir(join(stage, 'runtime'), { recursive: true })
-  await copyFile(process.execPath, join(stage, 'runtime', 'node.exe'))
-  const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
-  const archive = join(input, 'ivoraige-fixture-win32-x64.zip')
-  const createArchive = spawnSync(tar, ['-a', '-cf', archive, '-C', stage, '.'], {
-    encoding: 'utf8', windowsHide: true, timeout: 30_000,
-  })
-  assert.ifError(createArchive.error)
-  assert.equal(createArchive.status, 0, createArchive.stderr)
+// The runner only reads its input ZIP. Keep independent smoke files, work
+// directories and evidence, but compress the current Node executable once.
+let zipRoot
+after(async () => {
+  if (zipRoot) await rm(zipRoot, { recursive: true, force: true })
+})
+async function shareFixtureZip(input) {
+  const filename = 'ivoraige-fixture-win32-x64.zip'
+  if (!zipRoot) {
+    zipRoot = await mkdtemp(join(tmpdir(), 'ivoraige-release-zip-'))
+    const stage = join(zipRoot, 'archive fixture')
+    await mkdir(join(stage, 'runtime'), { recursive: true })
+    await copyFile(process.execPath, join(stage, 'runtime', 'node.exe'))
+    const tar = join(process.env.SystemRoot, 'System32', 'tar.exe')
+    const result = spawnSync(tar, ['-acf', join(zipRoot, filename), '-C', stage, '.'], {
+      encoding: 'utf8', windowsHide: true, timeout: 30_000,
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+  }
+  await link(join(zipRoot, filename), join(input, filename))
 }
 
 test('Sandbox runner extracts a ZIP, forwards paths and retains smoke evidence on exit 0 and failure', { skip: !windowsX64 }, async t => {
   const root = await isolatedRoot(t)
   const input = join(root, 'mapped input')
   await mkdir(input)
-  await writeFixtureZip(root, input)
+  await shareFixtureZip(input)
   await copyFile(join(scripts, 'smoke-package-process.mjs'), join(input, 'smoke-package-process.mjs'))
   await writeFile(join(input, 'components-manifest.json'), '{}')
   await writeFile(join(input, 'fixture.pdf'), 'original fixture bytes')
@@ -143,7 +153,7 @@ test('Sandbox runner preflights and loads the real smoke script from isolated in
   const smoke = join(input, 'smoke-distribution.mjs')
   const runner = join(input, 'run-sandbox-acceptance.mjs')
   await mkdir(input)
-  await writeFixtureZip(root, input)
+  await shareFixtureZip(input)
   await copyFile(join(scripts, 'smoke-distribution.mjs'), smoke)
   await copyFile(join(scripts, 'run-sandbox-acceptance.mjs'), runner)
 

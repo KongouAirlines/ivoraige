@@ -17,7 +17,7 @@ function escapeCell(value) {
   return String(value).replaceAll('|', '\\|').replaceAll('\n', ' ').replaceAll('\r', ' ')
 }
 
-function parseRecord(source, filename, ref) {
+export function parseRecord(source, filename, ref) {
   const metadata = new Map()
   for (const line of source.split(/\r?\n/)) {
     const match = /^- (ID|状态|实施分支／PR): (.*)$/.exec(line)

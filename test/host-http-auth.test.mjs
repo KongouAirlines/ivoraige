@@ -57,7 +57,8 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
   let server
   try {
     const updateCalls = []
-    const updates = { run: async action => { updateCalls.push(action); return { available: true } } }
+    const updates = { commands: ['install', 'check', 'download-on'],
+      run: async action => { updateCalls.push(action); return { available: true } } }
     try { server = await serve(app, { port: 0, updates }) }
     catch (error) {
       if (!process.env.CI && ['EPERM', 'EACCES'].includes(error.code)) {
@@ -69,11 +70,11 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     const request = (path, options = {}) => fetch(`${origin}${path}`, { cache: 'no-store', ...options })
     for (const path of ['/api/instance', '/api/host/state?expectedGeneration=generation-a',
       '/api/events', '/api/events/state', '/api/state', '/api/operations',
-      '/api/artifacts/one/download', '/api/desktop-updates', '/mcp']) {
+      '/api/artifacts/one/download', '/api/desktop-updates', '/api/plugins', '/mcp']) {
       assert.equal((await request(path)).status, 401, path)
     }
     for (const path of ['/api/components/install', '/api/components/local', '/api/desktop-updates',
-      '/api/operations/componentInstall', '/api/host-control']) {
+      '/api/operations/componentInstall', '/api/plugins/change', '/api/operations/pluginChange', '/api/host-control']) {
       assert.equal((await request(path, { method: 'POST', headers: { Origin: origin,
         'Content-Type': 'application/json' }, body: '{}' })).status, 401, path)
     }
@@ -87,6 +88,9 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     const { csrfToken } = await exchanged.json()
     assert.equal((await request('/api/host/session', { method: 'POST', headers: { Origin: origin,
       'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) })).status, 401)
+    assert.equal((await request('/api/plugins/change', { method: 'POST', headers: { Cookie: cookie, Origin: origin,
+      'Content-Type': 'application/octet-stream', 'X-Ivoraige-Import': '{"id":"babeldoc","action":"install"}' },
+      body: 'untrusted' })).status, 403)
     const preferences = '/api/desktop-preferences'
     // Even a valid shared cookie must not let an old page consume replacement
     // data, rotate another window's CSRF token or dispatch to its tray.
@@ -125,6 +129,9 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     assert.equal((await update({ action: 'boot' })).status, 400)
     assert.equal((await update({ action: 'rollback' })).status, 400)
     assert.equal((await update({ action: 'core' })).status, 400)
+    assert.equal((await update({ action: 'web' })).status, 400)
+    assert.equal((await update({ action: 'desktop' })).status, 400)
+    assert.equal((await update({ action: 'install', silent: true })).status, 400)
     assert.deepEqual(updateCalls, [])
     assert.equal((await update({ action: 'download-on' })).status, 200)
     assert.deepEqual(updateCalls, ['download-on'])

@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
+import { startWithFeedback } from '../../scripts/shell-domain.mjs'
 import { exitAndObserve, observeHostSummary } from '../../src/host-client.mjs'
 import { createCleanup } from '../fixtures/cleanup.mjs'
 
@@ -16,13 +17,111 @@ assert.equal(process.platform, 'win32')
 const root = resolve(import.meta.dirname, '../..')
 const application = resolve(process.argv[2] ?? root)
 const runtime = resolve(process.argv[3] ?? process.execPath)
-const probe = join(root, 'dist/test/windows-tray-actions.exe')
+const probe = resolve(process.argv[4] ?? join(root, 'dist/test/windows-tray-actions.exe'))
 const execute = promisify(execFile)
 if (!process.argv[2]) {
   execFileSync(process.execPath, ['scripts/build-windows-host.mjs', '--tray-actions-test'],
     { cwd: root, windowsHide: true, stdio: 'inherit' })
   await import('./tray-recovery-windows.mjs')
 }
+
+test('login shortcuts respect the installation and data directory without touching Startup', async t => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'tray login 测试-'))
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
+  const link = join(home, 'ivoraige.lnk'), target = join(home, 'ivoraige.exe')
+  await copyFile(probe, target)
+  const check = mode => execute(probe, [target, link, home, 'login-link', mode],
+    { windowsHide: true, timeout: 10000 })
+  await check('owned')
+  assert.deepEqual(await readdir(home), ['ivoraige.exe'])
+  await writeFile(link, 'user file')
+  await check('foreign')
+  assert.equal(await readFile(link, 'utf8'), 'user file')
+})
+
+test('installed tray opens only the fixed maintenance wizard with the recorded scope', async t => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'tray maintenance 安装-'))
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
+  const id = '0.1.0-0123456789ab'
+  const active = { id, version: '0.1.0', entries: { desktop: false, web: false, tray: true } }
+  const bridge = join(home, 'versions', id, 'app/tray/bridge.mjs')
+  const installId = randomUUID()
+  const request = (scope, expected) => execFileSync(probe, [
+    join(home, 'ivoraige.exe'), bridge, home, 'maintenance', expected,
+  ], {
+    cwd: home, windowsHide: true, timeout: 10000,
+    input: JSON.stringify({ product: 'ivoraige', format: 2, scope, active, installId, revision: randomUUID() }),
+  })
+  // Neither a same-named file in the working directory nor a blank EXE is acceptable.
+  await copyFile(probe, join(home, 'ivoraige-setup.exe'))
+  request('user', 'missing')
+  const folder = join(home, 'maintenance')
+  const wizard = join(folder, 'ivoraige-setup.exe')
+  await mkdir(folder)
+  await writeFile(wizard, '')
+  request('machine', 'missing')
+  await copyFile(probe, wizard)
+  request('user', 'user')
+  request('machine', 'machine')
+  request('machine /OTHER', 'invalid')
+})
+
+test('installed tray registration reply reaches the detached GUI caller over its private pipe', async () => {
+  const result = await startWithFeedback(probe, ['', '', '', 'acknowledge', ''],
+    { cwd: tmpdir(), env: process.env, tray: true, timeout: 5000 })
+  assert.equal(result, 'tray-ready')
+})
+
+test('installed tray separates shared pages from selected entries and switches only its own installation', async t => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'tray 安装 入口-'))
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
+  const id = randomUUID()
+  const first = '0.1.0-0123456789ab'
+  const second = '0.1.1-fedcba987654'
+  const app = slot => join(home, 'versions', slot, 'app')
+  for (const slot of [first, second]) {
+    const web = join(app(slot), 'dist/web')
+    const desktop = join(app(slot), 'dist/native')
+    await mkdir(web, { recursive: true })
+    await mkdir(desktop)
+    for (const name of ['app.js', 'app.css', 'index.html']) await writeFile(join(web, name), 'page')
+    await writeFile(join(desktop, 'ivoraige-desktop.exe'), slot === first ? 'file' : '')
+  }
+  const input = []
+  const expected = []
+  function change(slot, flags, result, installId = id, scope = 'user') {
+    const revision = randomUUID()
+    const entries = { web: false, desktop: false, tray: true, ...flags }
+    input.push(JSON.stringify({
+      product: 'ivoraige', format: 2, scope, revision, installId,
+      active: { version: slot.split('-')[0], id: slot, entries },
+    }))
+    expected.push(result ? [revision, slot, result].join(' ') : 'rejected')
+  }
+  change(first, {}, 'basic')
+  change(first, { desktop: true }, 'desktop')
+  change(first, { web: true }, 'web')
+  change(first, { desktop: true, web: true }, 'web desktop')
+  change(second, { web: true }, null, randomUUID())
+  change(second, { web: true }, null, id, 'machine')
+  change(second, { desktop: true, web: true }, 'web repair-desktop')
+  change('0.1.2-aaaaaaaaaaaa', { web: true }, 'repair-web')
+  change(second, { tray: false }, null)
+  const output = execFileSync(probe, [join(home, 'ivoraige.exe'), join(app(first), 'tray/bridge.mjs'),
+    home, 'receipt', ''], { encoding: 'utf8', input: input.join('\n'), windowsHide: true, timeout: 10000 })
+  assert.deepEqual(output.trim().split(/\r?\n/), expected)
+
+  // Simulate a commit after the launcher read the old revision, before
+  // the tray attached its change notification. No second commit follows.
+  const launcher = join(home, 'ivoraige.exe')
+  await mkdir(join(home, 'maintenance'))
+  await copyFile(probe, launcher)
+  execFileSync(launcher, [runtime, join(app(first), 'tray/bridge.mjs'), home,
+    'before-watch', JSON.parse(input[1]).revision], {
+    env: { ...process.env, IVORAIGE_TEST_CURRENT: input[1] },
+    input: input[0], windowsHide: true, timeout: 10000,
+  })
+})
 
 test('the native tray requires nonempty Web assets before offering a workbench', async t => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'tray assets 测试-'))
@@ -32,19 +131,18 @@ test('the native tray requires nonempty Web assets before offering a workbench',
   await mkdir(web, { recursive: true })
   const view = async () => (await execute(probe, [runtime, bridge, home, 'assets', ''],
     { windowsHide: true, timeout: 10000 })).stdout.trim()
-  assert.equal(await view(), 'tray')
-  for (const name of ['index.html', 'app.js', 'app.css'])
-    await copyFile(join(root, 'dist', 'web', name), join(web, name))
-  assert.equal(await view(), 'web')
-  for (const name of ['app.css', 'app.js', 'index.html']) {
-    const path = join(web, name)
-    await unlink(path)
-    assert.equal(await view(), 'tray')
-    await writeFile(path, '')
-    assert.equal(await view(), 'tray')
-    await copyFile(join(root, 'dist', 'web', name), path)
-    assert.equal(await view(), 'web')
+  const files = ['index.html', 'app.js', 'app.css']
+  const restore = name => copyFile(join(root, 'dist/web', name), join(web, name))
+  for (const name of files) await restore(name)
+  for (const name of files) {
+    await unlink(join(web, name))
+    assert.equal(await view(), 'tray', name)
+    await restore(name)
   }
+  await writeFile(join(web, 'index.html'), '')
+  assert.equal(await view(), 'tray', 'empty page')
+  await restore('index.html')
+  assert.equal(await view(), 'web')
 })
 
 test('native tray applies the displayed MCP choice once and confirms the selected owner exits',

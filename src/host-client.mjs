@@ -81,7 +81,7 @@ export async function withDiscoveryDeadline({ signal, timeoutMs = 5000 }, work) 
   }
 }
 
-function discover({ store, registryRoot, binding, signal, timeoutMs } = {}) {
+function discover({ store, registryRoot, binding, signal, timeoutMs, maintenance } = {}) {
   return withDiscoveryDeadline({ signal, timeoutMs }, async active => {
     const candidate = await readHostCandidate({ store, registryRoot })
     if (active.aborted) throw fail('CONFLICT', 'request-cancelled')
@@ -90,7 +90,7 @@ function discover({ store, registryRoot, binding, signal, timeoutMs } = {}) {
     // One live authenticated handshake supplies both the DSH registration
     // proof and the client. Never open or snapshot a store to observe it.
     const client = await connectHostTransport({ directory, dataDomainRef: record.domainId,
-      expectedRegistrationId: record.registrationId, signal: active })
+      expectedRegistrationId: record.registrationId, signal: active, maintenance })
     try {
       if (binding !== undefined) {
         const info = await client.request('transportInfo', {}, { signal: active })
@@ -212,14 +212,14 @@ async function releasedAfterExit({ candidate, client, registryRoot, signal, rema
 
 // Issue exactly one exit. A lost acceptance remains an unknown request
 // outcome. After acceptance, failed observation can only return unknown.
-export async function exitAndObserve({ store, registryRoot, expectedGeneration, expectedDomain, expectedPid, budgetMs = 15_000,
-  timeoutMs = budgetMs + 5000, signal } = {}) {
+export async function exitAndObserve({ store, registryRoot, expectedGeneration, expectedDomain, expectedPid,
+  maintenance, budgetMs = 15_000, timeoutMs = budgetMs + 5000, signal } = {}) {
   if (!Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > 120_000 ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
     throw fail('INVALID_ARGUMENT', 'invalid-request')
   const deadline = performance.now() + timeoutMs
   const remaining = () => Math.max(0, Math.ceil(deadline - performance.now()))
-  const { candidate, client } = await discover({ store, registryRoot, signal, timeoutMs: Math.min(timeoutMs, 5000) })
+  const { candidate, client } = await discover({ store, registryRoot, signal, timeoutMs: Math.min(timeoutMs, 5000), maintenance })
   let processWatch
   try {
     if ((expectedGeneration !== undefined && expectedGeneration !== client.generation) ||

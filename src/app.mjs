@@ -1,5 +1,4 @@
 import './runtime.mjs'
-import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { Context, Storage, StorageDomain, StorageSqlite, LlmRuntime, LlmPiAi,
   LocalCredentialProvider, JobsLocal } from '../dist/dsh.mjs'
@@ -27,9 +26,9 @@ import { ProjectPdfTools } from './project-pdf-tools.mjs'
 import { Operations } from './operations.mjs'
 import { MarkdownSource } from './adapters/markdown-source.mjs'
 import { bootModelSettings } from './model-settings.mjs'
+import { legacyPdfSource, ownsPluginSource } from './plugin-ownership.mjs'
 import { createOwnedApp } from './host-bootstrap.mjs'
 import { inspectRetentionDomain } from './retention-domain.mjs'
-import { Pdf } from './adapters/pdf.mjs'
 import { McpRegistry } from './mcp-registry.mjs'
 import * as OperationMcp from './operation-mcp.mjs'
 import { SettingsPages } from './settings-pages.mjs'
@@ -105,7 +104,7 @@ export async function startHost(options = {}, { useResidentConfig = false } = {}
 
 // Composition only: business capabilities live in Cordis services.
 async function composeKernel({ store, exportDir, translation, settingsDir, pdf, pdfTools, components, mcp = true,
-  entries = {}, events = true, maxArtifactBytes = null } = {}, { storeLease: storeLock, generation } = {}) {
+  entries = {}, events = true, maxArtifactBytes = null } = {}, { storeLease: storeLock, generation, lifetime } = {}) {
   let ctx
   try {
     const retentionDomain = storeLock ? inspectRetentionDomain(storeLock.path) : undefined
@@ -126,22 +125,23 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       await ctx.plugin(JobsLocal, { maxConcurrentJobsPerOwner: 1 })
       if (components !== undefined) {
         const { Components } = await import('./components.mjs')
-        await ctx.plugin(Components, components)
-        const channel = new URL('../desktop-channel.json', import.meta.url)
-        if (existsSync(channel)) {
-          const selection = JSON.parse(readFileSync(channel, 'utf8'))
-          if (selection.managed) {
-            mcp = mcp && selection.mcp
-            if (selection.mineru) {
-              const { MinerUSource } = await import('../plugins/mineru/index.mjs')
-              await ctx.plugin(MinerUSource, { directory: join(dirname(storeLock.path), 'mineru') })
-            }
-          }
-        }
-        pdf ??= await ctx.get('ivoraige.components').getInstalledPdf() ?? undefined
+        await ctx.plugin(Components, { ...components, settingsDir, storePath: storeLock.path,
+          explicitSource: Boolean(pdf) })
+        await ctx.get('ivoraige.components').startProfile()
       }
-      if (pdf !== undefined) await ctx.plugin(Pdf, { ...pdf,
-        directory: join(dirname(storeLock.path), 'pdf'), storePath: storeLock.path })
+      // An explicit profile choice survives disablement, a missing bundle and
+      // removal. Do not resurrect the old component or override that choice
+      // with a developer config. Other explicit adapter conflicts still fail.
+      const installedPdf = components && ctx.get('ivoraige.componentsSettings')?.selected()
+      if ((pdf || installedPdf) && !(settingsDir && await ownsPluginSource(settingsDir, legacyPdfSource))) {
+        if (!pdf && !ctx.get('ivoraige.parse').adapters.has('babeldoc') && !ctx.get('ivoraige.outputs').adapters.has('pdf')) {
+          pdf = await ctx.get('ivoraige.components').getInstalledPdf()
+        }
+        if (pdf) {
+          const { Pdf } = await import('./adapters/pdf.mjs')
+          await ctx.plugin(Pdf, { ...pdf, directory: join(dirname(storeLock.path), 'pdf'), storePath: storeLock.path })
+        }
+      }
       await ctx.plugin(Storage)
       await ctx.plugin(StorageSqlite, { path: storeLock.path })
       await ctx.plugin(StorageDomain, { backend: 'sqlite' })
@@ -202,6 +202,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       if (store !== undefined) await ctx.plugin(OperationMcp)
       await ctx.plugin(McpEntry)
     }
+    if (lifetime === 'resident') await ctx.get('ivoraige.parse').probeComponents()
     await ctx.plugin(CapabilityContributions)
     if (events) ctx.effect(() => installEventState(ctx))
     // Keep these owner handles even after Cordis withdraws their services.
@@ -210,6 +211,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
     const recordsDomain = ctx.get('ivoraige.records')?.domain
     const domainFacility = ctx.get('storageDomain')
     const sqliteBackend = store === undefined ? undefined : ctx.storage.backend.get('sqlite')
+    const installer = ctx.get('ivoraige.components')
     let storageDisposed = false
     let storageCloseFailure
     return {
@@ -223,7 +225,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       operations: ctx.get('ivoraige.operations'),
       settings: ctx.get('ivoraige.modelSettings'),
       prompts: ctx.get('ivoraige.prompts'),
-      components: ctx.get('ivoraige.components'),
+      components: installer,
       capabilities: ctx.get('ivoraige.capabilities'),
       operationCatalog: ctx.get('ivoraige.operationCatalog'),
       events: ctx.get('ivoraige.events'),
@@ -251,6 +253,9 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
           throw storageCloseFailure
         }
         storageDisposed = true
+        // Cordis has released the profile reader. The store is still ours
+        // until this change has either committed or reported its failure.
+        await installer?.applyPending()
       },
     }
   } catch (error) {

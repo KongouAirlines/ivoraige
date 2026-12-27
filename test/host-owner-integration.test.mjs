@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp, startHost } from '../src/app.mjs'
 import { attachHost } from '../src/host-bootstrap.mjs'
+import { runCli } from '../src/cli.mjs'
 
 async function resident(t) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'iv-h-'))
@@ -71,12 +72,26 @@ test('protected exit is accepted before finalization and retires the same genera
   await assert.rejects(joined.client.request('state'), error => error.details?.reason === 'owner-unreachable')
 })
 
-test('attached CLI uses the owner entry rather than bypassing a closed entry', async t => {
+test('attached CLI reports missing output plugins and respects a closed owner entry', async t => {
   const f = await resident(t)
   if (!f) return
   const joined = await attachHost(f.options)
   t.after(() => joined.dispose())
   assert.ok(await joined.cli.invoke('capabilities', {}))
+  const remove = f.app.outputs.register({ id: 'book', supports: () => true, rebuild: () => 'book' })
+  const { document } = await f.app.records.importDocument({ format: 'txt', content: 'A sample.' }, { language: 'en' })
+  const snapshot = await f.app.records.createSnapshot(document.id, { contentMode: 'source' })
+  remove()
+  let stdout = '', stderr = ''
+  const exit = await runCli(['--json', 'export', document.id, '--format', 'book', '--content-mode', 'source',
+    '--snapshot', snapshot.id],
+    { app: joined, stdout: { write: s => { stdout += s } }, stderr: { write: s => { stderr += s } } })
+  const { error } = JSON.parse(stdout)
+  assert.equal(exit, 3)
+  assert.equal(error.code, 'COMPONENT_MISSING')
+  assert.deepEqual(error.details, { reason: 'output-adapter-missing' })
+  assert.match(error.message, /reinstall the matching plugin.*retry/)
+  assert.equal(stderr.trim(), error.message)
   f.app.cli.close()
   await assert.rejects(joined.cli.invoke('capabilities', {}), { code: 'COMPONENT_MISSING' })
   // Closing one entry does not remove the owner's generic operations facade.

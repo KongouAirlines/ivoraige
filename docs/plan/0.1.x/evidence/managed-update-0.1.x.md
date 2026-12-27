@@ -1,12 +1,14 @@
 # 受管工作台更新与 Windows 托盘验收（0.1.x）
 
-[设计范围](../desktop-lifecycle.md) · [运行说明](../host-control-guide.md#windows-独立托盘预览) · [构建与签名](../../../../tray/README.md#managed-application-updates) · [首次关窗实测](tray-lifecycle-0.1.x.md)
+[设计范围](../desktop-lifecycle.md) · [运行说明](../host-control-guide.md#windows-独立托盘预览) · [构建与签名](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/tray/README.md#managed-application-updates) · [首次关窗实测](tray-lifecycle-0.1.x.md)
 
-## 可用范围
+该记录覆盖已退役的 ZIP 预览。当前单文件安装版请看[安装与维护](../installation.md)和[成品验收](../validation/desktop.md#windows-product)。
 
-以安装目录内的 `desktop-channel.json` 为信任起点。安装方提供 HTTPS 清单地址和 Ed25519 公钥。普通源码检出没有这个文件，不显示更新菜单，也不联网检查版本。[Windows 安装预览](../../../../installer/README.md)的公开密钥由编译时固定的配置提供，实际发布与密钥保管另行安排。本次没有发布版本。
+## 当时的可用范围
 
-[更新器](../../../../src/shell-updates.mjs)处理三种独立交付的应用目录。core 包含内核、CLI、原生宿主模块和入口脚本，web 带 Web 工作台，desktop 同时带桌面外壳和 Web 资源。安装工作台会取得对应的完整匹配目录。日常更新只选当前组合。Slint 安装的稳定入口读取安装记录，直接选择对应的原生托盘。桥接、运行时和托盘随应用版本一起切换。维护工具使用独立的固定运行时。直接执行源码 CLI 或 `npm start` 仍使用所在检出。
+以安装目录内的 `desktop-channel.json` 为信任起点。安装方提供 HTTPS 清单地址和 Ed25519 公钥。普通源码检出没有这个文件，不显示更新菜单，也不联网检查版本。[Windows 安装预览](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproducing-the-format-1-preview)的公开密钥由编译时固定的配置提供，实际发布与密钥保管另行安排。本次没有发布版本。
+
+[更新器](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/src/shell-updates.mjs)处理三种独立交付的应用目录。core 包含内核、CLI、原生宿主模块和入口脚本，web 带 Web 工作台，desktop 同时带桌面外壳和 Web 资源。安装工作台会取得对应的完整匹配目录。日常更新只选当前组合。Slint 安装的稳定入口读取安装记录，直接选择对应的原生托盘。桥接、运行时和托盘随应用版本一起切换。维护工具使用独立的固定运行时。直接执行源码 CLI 或 `npm start` 仍使用所在检出。
 
 | 用户操作 | 结果 |
 | --- | --- |
@@ -32,7 +34,7 @@
 
 - **维护选择**。原来空列表会丢失组件选择，下一次刷新时按默认值选中仅托盘。现在按安装记录的修订和工作台类型保留选择。刷新介质不取消已选的 MCP 或 MinerU。当前组合缺包时仍显示原选择，禁止应用。补齐介质、主动改选或读到新安装记录后重新计算。
 - **旧版回退**。原来只核对 `package.json` 的版本号。现在在维护锁内，按目标版本的实际组合复用解包入口检查。旧布局没有逐文件摘要，本次覆盖必需文件缺失、为空或类型不符，无法据此识别全部非空内容损坏。新布局继续核对已记录的完整性摘要。
-- **复现**。按[安装预览说明](../../../../installer/README.md)构建含桌面的测试介质，运行其中的无头检查。另运行下列 Node 定向回归。
+- **复现**。按[安装预览说明](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproducing-the-format-1-preview)构建含桌面的测试介质，运行其中的无头检查。另运行下列 Node 定向回归。
 
 ```text
 node --import ./test/fixtures/host-test-env.mjs --test --test-concurrency=3 --test-timeout=180000 test/host-maintenance*.test.mjs test/shell-*.test.mjs test/host-tray-windows.test.mjs test/host-shell-*.test.mjs test/host-entry-race.test.mjs test/host-http-auth.test.mjs test/workbench-locale.test.mjs test/ui-style.test.mjs test/release-docs.test.mjs test/install-plan.test.mjs test/host-entry-binding.test.mjs
@@ -42,8 +44,8 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-concurrency=3 --te
 
 ### Windows 实包复验范围
 
-- [Slint 无头测试](../../../../installer/src/main.rs)两项通过。一项覆盖纯桌面和带选装组件的桌面、空列表、缺少桌面或 MinerU、重排、用户主动改选和新修订。另一项用真实 `ivoraige-setup.exe --request` 安装桌面、MCP、MinerU，并从已装入口分别读取无介质和完整离线介质的列表。在 Slint 内存窗口中，两次均选中桌面、MCP 和 MinerU，应用从禁用变为可用，安装收据 SHA-256 不变。
-- [旧布局实包测试](../../../../test/native/managed-install.mjs)从仅托盘加装 Web，连续两次通过已装桥接入口读到 Web，再切回同版本仅托盘。移走上一版 Web 的 `app.js` 后，回退命令以 1 退出并返回 `rollback-target-invalid`。状态、回退入口、`tray.hint` 和数据标记不变，未创建业务库。放回原文件后回退到 Web 成功。
+- [Slint 无头测试](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/installer/src/main.rs)两项通过。一项覆盖纯桌面和带选装组件的桌面、空列表、缺少桌面或 MinerU、重排、用户主动改选和新修订。另一项用真实 `ivoraige-setup.exe --request` 安装桌面、MCP、MinerU，并从已装入口分别读取无介质和完整离线介质的列表。在 Slint 内存窗口中，两次均选中桌面、MCP 和 MinerU，应用从禁用变为可用，安装收据 SHA-256 不变。
+- [旧布局实包测试](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/managed-install.mjs)从仅托盘加装 Web，连续两次通过已装桥接入口读到 Web，再切回同版本仅托盘。移走上一版 Web 的 `app.js` 后，回退命令以 1 退出并返回 `rollback-target-invalid`。状态、回退入口、`tray.hint` 和数据标记不变，未创建业务库。放回原文件后回退到 Web 成功。
 - `node test/native/managed-update.mjs` 用临时签名的 Web 包与模拟传输激活独立宿主，读取首页和前端脚本，宿主占用时回退被推迟，释放后成功回退到具备真实入口的基础目录。
 
 早期测试介质上完成了两次稳定启动器探针，分别在禁用、启用更新时运行。禁用时两条输出管道在 94 ms 读到 EOF，图标在 172 ms 响应，7.125 秒内只见启动器和托盘。启用时分别为 578 ms 和 750 ms，3.844 秒出现 Node。这是单次观察，整套启动测试其后中断。该介质早于本次 Web 重建，不将这些数字视为最终联验。独立桌面仍需复测窗口点击、托盘菜单和重建介质的实际冷启动。没有注销用户、跨账户安装、生产签名或发布。
@@ -69,23 +71,23 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 | --- | --- |
 | npm 实包与独立 MinerU | Windows 核心 tarball 有原生模块，不内置 MinerU。单独打包后用安装器写入独立 profile，10 个文件与解出的包逐字节一致，含 `pdf_recovery.py`。列举、禁用、移除和核心离线重装通过。未运行真实 PDF 引擎 |
 | 便携 ZIP | 样本 71,910,246 字节。解读 ZIP 目录确认同时有 `app/dist/host/win32-x64/ivoraige.node` 和 `app/plugins/mineru/pdf_recovery.py`，未内置托盘或桌面程序 |
-| [离线安装](../../../../test/native/managed-install.mjs) | 移走 Web 包并删除在线清单。缺包选择失败，不留下目标程序目录。仅托盘安装成功，包含运行时和原生模块，无 Web、桌面壳或 MinerU。用安装的 Node 启动托盘 smoke。恢复介质后依次加装 Web、切回 core、回退至 Web。中文路径及用户文件保留，没有创建业务库。应用归档 core 23,106,336 字节、Web 24,595,731 字节，均不计独立 Node 和托盘。离线介质与限时在线清单分别验签 |
-| [启动与回退](../../../../test/native/managed-update.mjs) | 用模拟 HTTPS 响应切换到签名 Web 构建，实际从新目录启动宿主，读取页面和前端脚本。运行期间拒绝回退，正常退出后恢复原指针。此测试从开发检出打包，体积不能与生产依赖样本直接比较 |
+| [离线安装](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/managed-install.mjs) | 移走 Web 包并删除在线清单。缺包选择失败，不留下目标程序目录。仅托盘安装成功，包含运行时和原生模块，无 Web、桌面壳或 MinerU。用安装的 Node 启动托盘 smoke。恢复介质后依次加装 Web、切回 core、回退至 Web。中文路径及用户文件保留，没有创建业务库。应用归档 core 23,106,336 字节、Web 24,595,731 字节，均不计独立 Node 和托盘。离线介质与限时在线清单分别验签 |
+| [启动与回退](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/test/native/managed-update.mjs) | 用模拟 HTTPS 响应切换到签名 Web 构建，实际从新目录启动宿主，读取页面和前端脚本。运行期间拒绝回退，正常退出后恢复原指针。此测试从开发检出打包，体积不能与生产依赖样本直接比较 |
 | 定向回归 | 71 项通过，无跳过。覆盖维护竞争、宿主代次、MCP、原生观察、配对、更新、语言与样式。公共目录并发误报单独跟踪，本轮未更改判定 |
 
 上述命令行布局仅替换应用目录，托盘与 Node 固定。以下说明新版安装入口的独立验收。
 
 ## #127 入口回归（基线 b3676420）
 
-本轮针对整栈验收的四个失败场景，在独立 Windows x64 目录重新构建安装器、原生托盘、菜单与启动探针、便携应用和临时签名介质。沿用同一桌面源码的发布构建。没有读写用户已有数据，也没有注销或修改登录项。复现步骤见[安装器说明](../../../../installer/README.md)，以下全部通过真实安装入口或原生进程执行。
+本轮针对整栈验收的四个失败场景，在独立 Windows x64 目录重新构建安装器、原生托盘、菜单与启动探针、便携应用和临时签名介质。沿用同一桌面源码的发布构建。没有读写用户已有数据，也没有注销或修改登录项。复现步骤见[安装器说明](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproducing-the-format-1-preview)，以下全部通过真实安装入口或原生进程执行。
 
-- [回退保护](../../../../src/install-slots.mjs)在签名介质解包后，以文件相对路径和内容生成发行目录的 SHA-256 摘要。检查运行时、原生模块、CLI、桥接和托盘，以及所选 Web、桌面和 MinerU 文件。回退先检查原摘要及选项，再探测运行时，最后持有维护锁提交。缺少摘要的旧预览需用签名介质重新安装目标版本。摘要用于发现本地文件缺失或损坏，不能替代发行验签，也不能对抗可同时改写本机收据的主体。
-- [更新提示](../../../../src/shell-updates.mjs)绑定活动安装修订。修改、回退和重装后丢弃过期排程并保留偏好。若本机更新缓存忙，收据仍反映已提交的版本，返回 `updateRefreshPending`。原生入口只接受当前修订的待装标志。旧命令行布局以视图标记恢复菜单，路径和更新权限仍由桥接层核对。
-- [管道探针](../../../../test/fixtures/windows-setup-startup.cpp)给稳定启动器传入两条可继承管道。在托盘仍存活时，检查启动器退出 0 且两条管道都已关闭。只重定向子进程标准流的对照版本仍触发探针退出码 13。修复同时清除启动器自身标准管道的继承标志。
-- [旧布局实测](../../../../test/native/managed-install.mjs)从 core 补装 Web 后用原生菜单驱动连续启动两次。两次都出现「打开工作台」，没有「安装 Web 工作台」。再切回 core 并回退到 Web，通过。没有生成业务库。
-- [变体授权边界](../../../../test/shell-updates.test.mjs)限定在线选装范围。已有桌面时不能通过请求 Web 取消桌面，拒绝发生在清单请求和下载前。实际重装桌面组合后启动隔离宿主，交换配对凭据，使用 cookie 与 CSRF 请求 `POST /api/desktop-updates` 的 web 操作，返回 HTTP 400，复查仍为 desktop / idle。明确替换组合可用本地维护和签名介质。
+- [回退保护](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/src/install-slots.mjs)在签名介质解包后，以文件相对路径和内容生成发行目录的 SHA-256 摘要。检查运行时、原生模块、CLI、桥接和托盘，以及所选 Web、桌面和 MinerU 文件。回退先检查原摘要及选项，再探测运行时，最后持有维护锁提交。缺少摘要的旧预览需用签名介质重新安装目标版本。摘要用于发现本地文件缺失或损坏，不能替代发行验签，也不能对抗可同时改写本机收据的主体。
+- [更新提示](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/src/shell-updates.mjs)绑定活动安装修订。修改、回退和重装后丢弃过期排程并保留偏好。若本机更新缓存忙，收据仍反映已提交的版本，返回 `updateRefreshPending`。原生入口只接受当前修订的待装标志。旧命令行布局以视图标记恢复菜单，路径和更新权限仍由桥接层核对。
+- [管道探针](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/fixtures/windows-setup-startup.cpp)给稳定启动器传入两条可继承管道。在托盘仍存活时，检查启动器退出 0 且两条管道都已关闭。只重定向子进程标准流的对照版本仍触发探针退出码 13。修复同时清除启动器自身标准管道的继承标志。
+- [旧布局实测](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/managed-install.mjs)从 core 补装 Web 后用原生菜单驱动连续启动两次。两次都出现「打开工作台」，没有「安装 Web 工作台」。再切回 core 并回退到 Web，通过。没有生成业务库。
+- [变体授权边界](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/shell-updates.test.mjs)限定在线选装范围。已有桌面时不能通过请求 Web 取消桌面，拒绝发生在清单请求和下载前。实际重装桌面组合后启动隔离宿主，交换配对凭据，使用 cookie 与 CSRF 请求 `POST /api/desktop-updates` 的 web 操作，返回 HTTP 400，复查仍为 desktop / idle。明确替换组合可用本地维护和签名介质。
 
-[整包实测](../../../../test/native/setup-kit.mjs)先装仅托盘，再排入 Web，随后用维护入口切换到桌面组合。失效排程返回 idle，提示中的待装位归零，偏好未改变。以下时间从创建启动进程起算，管道时间为探针确认启动器退出 0 且两条流均已结束的时间。
+[整包实测](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-kit.mjs)先装仅托盘，再排入 Web，随后用维护入口切换到桌面组合。失效排程返回 idle，提示中的待装位归零，偏好未改变。以下时间从创建启动进程起算，管道时间为探针确认启动器退出 0 且两条流均已结束的时间。
 
 | 场景 | 图标可响应 | 两条管道均结束 | Windows 作业总进程 |
 | --- | --- | --- | --- |
@@ -104,18 +106,18 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 ## Slint 与 Windows 安装入口复验（fcb3c4f）
 
-本轮在 Windows x64 开发机单独创建测试目录。用 Node 26.13.0、Rust 1.100.1、Slint 1.19.1 软件渲染及当前检出的发布构建，按[完整复现步骤](../../../../installer/README.md)运行。安装子进程只保留 System32 搜索路径，先断言找不到系统 Node。测试使用空的用户目录、注册表中的单独临时托盘偏好和临时签名密钥。系统本身已安装开发工具，本轮没有重装系统、注销登录或移除 WebView2。
+本轮在 Windows x64 开发机单独创建测试目录。用 Node 26.13.0、Rust 1.100.1、Slint 1.19.1 软件渲染及当前检出的发布构建，按[完整复现步骤](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproducing-the-format-1-preview)运行。安装子进程只保留 System32 搜索路径，先断言找不到系统 Node。测试使用空的用户目录、注册表中的单独临时托盘偏好和临时签名密钥。系统本身已安装开发工具，本轮没有重装系统、注销登录或移除 WebView2。
 
-- [整包验收](../../../../test/native/setup-kit.mjs)以 `--ui-smoke` 实际打开并关闭 Slint 窗口，检查列表加载。后续操作通过同一可执行文件的 `--request` 调用共用控制器。未逐项点击图形控件。程序路径和数据路径含中文及空格。
+- [整包验收](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-kit.mjs)以 `--ui-smoke` 实际打开并关闭 Slint 窗口，检查列表加载。后续操作通过同一可执行文件的 `--request` 调用共用控制器。未逐项点击图形控件。程序路径和数据路径含中文及空格。
 - 初次选择仅托盘，不安装 Web、桌面或 MinerU。用装好的运行时启动真实宿主，确认只有文本与 Markdown 适配器且 MCP 入口关闭。模拟可验签但不能启动的 Node，原活动版本保持不变。随后从已安装的维护入口切换测试运行时 26.13.0 → 26.12.1，加装 Web、MCP 和 MinerU。对照原包逐字节核对 10 个文件及实际注册结果。不同 Node 补丁是测试夹具，应用均为 0.1.0。
 - 回退后旧运行时与原功能选择恢复。额外文件阻止卸载。移出额外文件后从安装目录内卸载，等待退出助手清除旧程序目录。重新安装含真实桌面程序的版本，卸载后和重装后分别比对原 store.sqlite 字节，再启动宿主并卸载。未运行外部 PDF 引擎。安装目录之外的临时退出助手可能留到系统清理临时文件时。
-- [范围测试](../../../../test/native/setup-scope.mjs)将两个测试 profile 和模拟 Program Files 限定在本轮临时目录。验证取消、共享收据不写入具体用户路径、两个目录分别解析以及拒绝共享维护。实际只使用一个 Windows 账户。另测真实 Program Files 以外的机器目标被拒绝。
+- [范围测试](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-scope.mjs)将两个测试 profile 和模拟 Program Files 限定在本轮临时目录。验证取消、共享收据不写入具体用户路径、两个目录分别解析以及拒绝共享维护。实际只使用一个 Windows 账户。另测真实 Program Files 以外的机器目标被拒绝。
 - 样本文件字节数为安装入口 12,591,616、Node 100,097,864、托盘 442,368、core 23,108,335、Web 24,601,715、桌面 27,615,510、MinerU 55,708。前三者为独立文件，后四者为压缩归档。入口大小未包括配置和私有维护工具。首次安装尝试用硬链接共享同一份运行时。归档重打包可能失去硬链接，以上不能当作最终下载量。
 - 原命令行离线安装及受管更新脚本复验通过。npm 实包 166 文件，单独安装 MinerU、离线重装及清理通过。同期便携 ZIP 为 71,917,248 字节，目录中有 ivoraige.node 和 pdf_recovery.py，无安装器、桌面或托盘可执行文件。定向回归加入 `test/install-plan.test.mjs` 后共 76 项通过，无跳过。Linux 与 macOS 仅向纯计划函数传入逻辑依赖，验证选装和修复组合。
 
 ### 从登录命令到图标
 
-[原生探针](../../../../test/fixtures/windows-setup-startup.cpp)从实际安装目录执行新登录快捷方式使用的 `ivoraige-setup.exe --launch`，无启动参数覆盖。选用当前用户临时偏好「仅托盘、不开后台」。进程以挂起状态加入私有 Windows Job Object 后恢复，统计全部后代和创建消息。以 Explorer 的 `Shell_NotifyIconGetRect` 成功且托盘能响应原生偏好查询为图标可用标准。5.3 秒后发送悬停刷新消息，检查业务库始终不存在。未写入真实登录项。
+[原生探针](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/fixtures/windows-setup-startup.cpp)从实际安装目录执行新登录快捷方式使用的 `ivoraige-setup.exe --launch`，无启动参数覆盖。选用当前用户临时偏好「仅托盘、不开后台」。进程以挂起状态加入私有 Windows Job Object 后恢复，统计全部后代和创建消息。以 Explorer 的 `Shell_NotifyIconGetRect` 成功且托盘能响应原生偏好查询为图标可用标准。5.3 秒后发送悬停刷新消息，检查业务库始终不存在。未写入真实登录项。
 
 | 场景 | 图标可响应 | 同一作业内的进程与结果 |
 | --- | --- | --- |
@@ -133,6 +135,6 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 
 - Windows 重新编译 Win32 托盘和[菜单驱动](../../../../test/native/tray-driver.cpp)。系统返回 144 DPI（150%），窗口 DPI 上下文为 Per-Monitor V2。只有 WebUI 时，实际弹出菜单的启动组为「打开 Web 工作台」「仅显示托盘」和独立的「登录时自动启动」。没有同时列出互相覆盖的工作台开关。未做多屏移动和视觉清晰度主观验收。
-- [受管更新测试](../../../../test/shell-updates.test.mjs)使用临时密钥、签名清单和模拟 HTTPS 响应，覆盖手动确认、自动安装、提醒与下载独立、重复请求、同版本补装 Web、占用推迟、坏签名、过期、损坏缓存、降级和越界路径。配对接口测试确认匿名请求、缺少 CSRF、任意来源及强制激活均被拒绝。更新、配对、启动器、托盘桥接共 31 项通过，共享 UI 38 项通过。
-- [实际应用包测试](../../../../test/native/managed-update.mjs)从当前构建生成并签名 Web 包，在隔离目录中模拟下载与冷启动，先以占用条件验证推迟，再确认切换。由新目录加载启动器、启动独立宿主，HTTP 首页可读且前端资源包含更新入口。运行命令为 `node test/native/managed-update.mjs`。传输层由测试响应替代，未接公开服务。
+- [受管更新测试](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/shell-updates.test.mjs)使用临时密钥、签名清单和模拟 HTTPS 响应，覆盖手动确认、自动安装、提醒与下载独立、重复请求、同版本补装 Web、占用推迟、坏签名、过期、损坏缓存、降级和越界路径。配对接口测试确认匿名请求、缺少 CSRF、任意来源及强制激活均被拒绝。更新、配对、启动器、托盘桥接共 31 项通过，共享 UI 38 项通过。
+- [实际应用包测试](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/test/native/managed-update.mjs)从当前构建生成并签名 Web 包，在隔离目录中模拟下载与冷启动，先以占用条件验证推迟，再确认切换。由新目录加载启动器、启动独立宿主，HTTP 首页可读且前端资源包含更新入口。运行命令为 `node test/native/managed-update.mjs`。传输层由测试响应替代，未接公开服务。
 - macOS/Linux 原生入口、真实签名发布源、Windows 系统通知送达、实际桌面更新包、系统登录项与跨屏缩放均未验收。Windows 的完整翻译关窗记录对应上一个提交。

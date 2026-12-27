@@ -76,7 +76,7 @@ Q01–Q04、P08–P10 与 D01–D05 的专项条件由[工作包详情](work-pac
 
 ## 桌面验证
 
-见[领域验证](validation/desktop.md#桌面验证)。
+[桌面验证](validation/desktop.md#桌面验证)包含 [D05 Windows 成品矩阵](validation/desktop.md#windows-product)。成品验收从最终下载文件进入；无头成功、模拟目录或独立开发窗口仅证明各自覆盖的部分。
 
 ## 跨领域检查
 
@@ -84,4 +84,4 @@ Q01–Q04、P08–P10 与 D01–D05 的专项条件由[工作包详情](work-pac
 
 ## 本规划文档检查
 
-检查相对链接/锚点、工作包与验证 ID、依赖和来源映射、历史报告正文保真，以及 `git diff --check`。新贡献者、P03 和 U01 的阅读场景见[入口](README.md#阅读场景)。
+检查相对链接/锚点、工作包与验证 ID、依赖和来源映射、历史报告正文保真，以及 `git diff --check`。新贡献者、P03 和 U01 的阅读场景见[入口](README.md#阅读场景)。涉及删除、归并或 CI 分流时，按[专项审计](maintenance-review.md)保留引用关系、替代验证及失败回退证据。

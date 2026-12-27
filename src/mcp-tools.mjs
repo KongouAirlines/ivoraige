@@ -37,12 +37,10 @@ const aliases = {
   removeModelReference: ['settings_model_remove', 'Remove the stated model or provider connection using the revisions returned by impact inspection. Explicit removal approval is required; credentials and historical records are retained.'],
   clearTranslationModel: ['settings_model_clear_selection', 'Explicitly clear the formal translation model selection.'],
   setCredential: ['credential_set', 'Store a user-authorized model credential through DSH.'],
+  pluginList: ['plugins_list', 'List available plugins and their activation and readiness states.'],
   componentStatus: ['component_status', 'Read optional component status.'],
   componentCatalog: ['component_catalog', 'Query the configured release catalog.'],
-  componentInstall: ['component_install', 'Install the official PDF component; requires explicit user intent.'],
-  componentLocal: ['component_local', 'Install the official PDF component from a local manifest.'],
-  componentTask: ['component_task', 'Read a component installation task.'],
-  componentCancel: ['component_cancel', 'Cancel a component installation task.'],
+  componentTask: ['component_task', 'Read a plugin or component task.'],
 }
 
 export const OperationTools = {

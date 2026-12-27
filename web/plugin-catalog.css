@@ -1,18 +1,79 @@
-.plugin-catalog-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-  gap: 1rem;
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.plugin-catalog,
+.plugin-catalog .row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.plugin-catalog-list h3 { margin-top: .35rem; }
+
+.plugin-catalog .row,
+.plugin-catalog .page-head {
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.plugin-catalog .page-head h2,
+.plugin-catalog h3,
+.plugin-catalog p { margin: 0; }
+
+.plugin-catalog header { margin-block: 1.5rem 1rem; }
+.plugin-catalog p { max-width: 68ch; }
+.plugin-catalog-list { list-style: none; margin: 0; padding: 0; }
+.plugin-catalog-list li,
+.plugin-change {
+  padding-block: 1.5rem;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 1rem;
+}
+
+.plugin-catalog-list li {
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 36%);
+  align-items: start;
+}
+
+.plugin-catalog-list strong {
+  display: block;
+  margin-top: .5rem;
+  color: var(--green);
+}
+
 .plugin-state {
   display: flex;
   flex-wrap: wrap;
-  gap: .5rem 1rem;
-  margin: .65rem 0;
+  gap: 1rem 2rem;
+  margin: 0 0 1rem;
+  font-variant-numeric: tabular-nums;
 }
-.plugin-state > div { display: flex; gap: .35rem; }
-.plugin-state dt { opacity: .78; }
+.plugin-state dt { color: var(--muted); font-size: var(--ui-small-label); }
 .plugin-state dd { margin: 0; }
+.plugin-catalog-list .plugin-state { display: grid; gap: .4rem; margin: 0; }
+.plugin-catalog-list .plugin-state > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: baseline;
+}
+.plugin-catalog-list .plugin-state dd { text-align: end; }
+
+.plugin-change { margin-block: 1.5rem; border-bottom: 1px solid var(--line); }
+.plugin-change > * { min-width: 0; }
+.plugin-change .notice { flex-wrap: wrap; margin: 0; }
+.plugin-change summary { cursor: pointer; color: var(--green); }
+.plugin-change details p { margin-block: .6rem; }
+.plugin-change code { overflow-wrap: anywhere; }
+.plugin-change .track { margin-top: .5rem; }
+.plugin-change [role="status"] { font-variant-numeric: tabular-nums; }
+.plugin-catalog iframe {
+  display: block;
+  width: 100%;
+  height: min(50vh, 30rem);
+  border: 1px solid var(--line);
+}
+.plugin-catalog dialog { color: var(--text); margin: auto; }
+.plugin-catalog dialog::backdrop { background: var(--confirm-backdrop); }
+.plugin-catalog dialog .row { margin-top: 1.5rem; }
+.plugin-catalog a[data-ui="text-link"] { display: inline-flex; min-height: 44px; align-items: center; }
+
+@media (max-width: 760px) {
+  .plugin-catalog-list li { grid-template-columns: minmax(0, 1fr); }
+  .plugin-catalog-list .plugin-state { width: 100%; }
+}

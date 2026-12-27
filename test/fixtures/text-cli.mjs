@@ -16,10 +16,10 @@ export async function execute(args, input = [], options = {}) {
   return { code, stdout, stderr }
 }
 
-export async function textFixture(t) {
+export async function textFixture(t, releaseTag) {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-text 路径-'))
   const store = join(directory, 'store.sqlite')
-  const options = { store, settingsDir: join(directory, 'settings'), components: { directory: join(directory, 'components') } }
+  const options = { store, settingsDir: join(directory, 'settings'), components: { directory: join(directory, 'components'), releaseTag } }
   const requests = []
   let app, respond = ({ sourceText }) => '译 ' + sourceText
   const server = createServer(async (request, response) => {
@@ -56,5 +56,5 @@ export async function textFixture(t) {
       await close()
     },
     async start(overrides = {}) { app = await startHost({ ...options, ...overrides }); return app },
-    cli: (args, input, io) => execute(['--store', store, ...args], input, io) }
+    cli: (args, input, io) => execute(['--store', store, ...(releaseTag ? ['--plugin-release', releaseTag] : []), ...args], input, io) }
 }

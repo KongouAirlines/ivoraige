@@ -12,6 +12,8 @@ export const MANIFEST_NAME = 'components-manifest.json'
 const MAX_MANIFEST_BYTES = 1024 * 1024
 const HASH = /^[0-9a-f]{64}$/i
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+// Archive names include the exact SemVer build metadata, e.g. 0.7.1+ivoraige.3.
+const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9.+_-]*\.tar\.gz$/
 const validVersion = value => typeof value === 'string' &&
   /^[0-9][A-Za-z0-9.+-]*$/.test(value) && valid(value) !== null
 const DEFAULT_REPOSITORY = 'KongouAirlines/ivoraige'
@@ -43,11 +45,11 @@ export function validateManifest(value) {
     const key = [item.id, item.platform, item.arch].join('/')
     if (keys.has(key)) throw invalid(`Only one component version is allowed for ${key}`)
     keys.add(key)
-    for (const label of ['package', 'assets']) {
+    for (const label of ['package', 'assets', 'adapter']) {
       const asset = item[label]
-      if (label === 'assets' && asset === undefined) continue
-      if (!asset || typeof asset.name !== 'string' || !SAFE_NAME.test(asset.name) ||
-          !asset.name.endsWith('.tar.gz') || !Number.isSafeInteger(asset.size) || asset.size <= 0 ||
+      if (label !== 'package' && asset === undefined) continue
+      if (!asset || typeof asset.name !== 'string' || !ASSET_NAME.test(asset.name) ||
+          !Number.isSafeInteger(asset.size) || asset.size <= 0 ||
           typeof asset.sha256 !== 'string' || !HASH.test(asset.sha256)) {
         throw invalid(`Invalid ${label} asset for ${key}`)
       }
@@ -204,11 +206,12 @@ export function inside(root, member) {
   return target
 }
 
-export async function extractVerifiedArchive(archive, stage, signal, { assetsOnly = false } = {}) {
+export async function extractVerifiedArchive(archive, stage, signal, { assetsOnly = false, bundle = false } = {}) {
   await mkdir(stage, { recursive: true })
   let total = 0
   let entries = 0
   let violation
+  const names = new Set()
   await tar.x({ file: archive, cwd: stage, strict: true, preservePaths: false,
     filter: (path, entry) => {
       if (violation) return false
@@ -217,6 +220,12 @@ export async function extractVerifiedArchive(archive, stage, signal, { assetsOnl
         const member = path.replace(/^\.\//, '').replace(/\/$/, '')
         if (member && member !== '.') inside(stage, member)
         else if (entry.type !== 'Directory') throw invalid('Unsafe component path')
+        if (bundle) {
+          if (entry.type !== 'File' || (member !== MANIFEST_NAME && !ASSET_NAME.test(member)) ||
+              names.has(member.toLowerCase()) || names.size >= 4)
+            throw invalid('A plugin bundle must contain one manifest and three distinct archives')
+          names.add(member.toLowerCase())
+        }
         if (assetsOnly && member && member !== '.' && member !== 'assets' &&
             !member.startsWith('assets/')) throw invalid('Component assets archive contains a non-assets path')
         if (!['File', 'Directory'].includes(entry.type)) throw invalid('Component archive contains a link or special file')
@@ -227,6 +236,7 @@ export async function extractVerifiedArchive(archive, stage, signal, { assetsOnl
       } catch (error) { violation = error; return false }
     } })
   if (violation) throw violation
+  if (bundle && names.size !== 4) throw invalid('Incomplete plugin bundle')
 }
 
 export async function inspectComponent(root, expected) {
