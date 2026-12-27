@@ -26,7 +26,7 @@ fixture 覆盖二次启动、断线、任务暂停/取消/强制退出、后代�
 
 ### D04
 
-[桌面方案](../desktop.md) 的 manifest/CSV/actions/trace；不可测项明确，指标按平台口径。
+[Windows 升级样本](../evidence/windows-upgrade-baseline.md)记录按需复验的资料夹具与一次短时观测。完整验收按[桌面方案](../desktop.md)收集环境清单、进程与采样数据、操作记录和事件跟踪，说明平台口径与不可测项。
 
 ### D05
 
