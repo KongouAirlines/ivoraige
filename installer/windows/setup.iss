@@ -34,6 +34,8 @@ SetupIconFile=icon.ico
 OutputDir=output
 OutputBaseFilename={#OutputName}
 WizardStyle=modern dynamic
+WizardSmallImageFile=icon.png
+WizardImageFile=icon.png
 ShowLanguageDialog=auto
 ShowComponentSizes=no
 AlwaysShowComponentsList=yes
@@ -44,7 +46,12 @@ SolidCompression=no
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
+[LangOptions]
+zh.DialogFontName=Microsoft YaHei UI
+zh.WelcomeFontName=Microsoft YaHei UI
+
 [Messages]
+zh.PrivilegesRequiredOverrideTitle=安装 ivoraige
 en.PrivilegesRequiredOverrideInstruction=Who will use ivoraige?
 zh.PrivilegesRequiredOverrideInstruction=为谁安装 ivoraige？
 en.SelectComponentsLabel2=Choose how you want to use ivoraige. Clear all optional items for command-line use only.
@@ -89,8 +96,12 @@ en.RestoreFailed=The previous program is incomplete or incompatible. Your curren
 zh.RestoreFailed=上一个版本的文件不完整或不兼容。已保留现有程序。
 en.Stale=Your installation changed after this update was downloaded. Check for updates again.
 zh.Stale=下载更新后安装内容已更改。请重新检查更新。
-en.FromCache=The downloaded files are missing or invalid. Choose Download again in update settings.
-zh.FromCache=已下载的更新文件缺失或无效。请在更新设置中选择“重新下载”。
+en.FromCache=The downloaded files are missing or invalid. Choose Download update again in update settings.
+zh.FromCache=已下载的更新文件缺失或无效。请在更新设置中选择“重新下载更新”。
+en.KeepVersion=Use the offline installer for ivoraige %1 to keep this version, or choose a newer installer to update.
+zh.KeepVersion=要保留当前版本，请使用 ivoraige %1 完整离线安装包。要升级，请使用新版安装包。
+en.NoSource=Could not retrieve valid components for the installed version. Check your connection and try again.
+zh.NoSource=无法取得当前版本所需的有效组件。请检查网络后重试。
 en.InvalidAction=Choose change, repair, update or an available previous version.
 zh.InvalidAction=请选择修改、修复、更新或可用的上一版本。
 en.Incomplete=This installer lacks a component you have installed. Use the full installer.
@@ -607,6 +618,19 @@ begin
     (Manage.SelectedValueIndex <> 1) and PreviousComponent(Name);
 end;
 
+{ A shortcut change or removal needs only files that this installation
+  already owns. The update site may have advanced to a different version. }
+function LocalChange: Boolean;
+begin
+  Result := False;
+#if Online
+  if not ReuseComponent('cli') or Restoring or WantsRuntime then Exit;
+  Result := (not WizardIsComponentSelected('web or desktop') or PreviousComponent('pages')) and
+    (not WizardIsComponentSelected('desktop') or PreviousComponent('desktop')) and
+    (not WizardIsComponentSelected('tray') or PreviousComponent('tray'));
+#endif
+end;
+
 function FromCandidate(const Name: String): Boolean;
 begin
   Result := CachedUpdate and ((Name = 'catalog') or PreviousComponent(Name));
@@ -614,7 +638,7 @@ end;
 
 function PendingDownload(Name, FileName: String; Bytes: Int64): Int64;
 begin
-  if FromCandidate(Name) or Restoring or Available(Downloaded, FileName) then Result := 0 else Result := Bytes;
+  if FromCandidate(Name) or Restoring or LocalChange or Available(Downloaded, FileName) then Result := 0 else Result := Bytes;
 end;
 
 procedure FetchSetupFile(Name, Url, FileName: String);
@@ -781,6 +805,12 @@ begin
   Work.Animate;
 end;
 
+function SourceHelp: String;
+begin
+  Result := CustomMessage('NoSource') + #13#10 +
+    FmtMessage(CustomMessage('KeepVersion'), ['{#ProductVersion}']);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Web, Desktop, Tray, Runtime: Boolean;
@@ -815,7 +845,8 @@ begin
       Progress('Extract');
       ExtractPayload(Web, Desktop, Tray, False);
       Progress('Apply');
-      Code := RunWorker(WorkerAction, Choices);
+      if LocalChange then Code := RunWorker('reuse', Choices)
+      else Code := RunWorker(WorkerAction, Choices);
 #if Online
       if (Code = 20) and Existing and not DownloadAll then begin
         DownloadAll := True;
@@ -844,12 +875,14 @@ begin
         Result := WorkerError(Code);
         if Code = 12 then begin
           Downloaded.Clear;
-          if CachedUpdate then Result := CustomMessage('FromCache');
+          if CachedUpdate then Result := CustomMessage('FromCache')
+          else if SameVersion and (Mode = 'online') then Result := SourceHelp;
         end;
         if Code = 13 then RepairRuntime := True;
       end;
     except
       if Fetching and Transfer.AbortedByUser then Result := CustomMessage('Stopped')
+      else if Fetching and SameVersion then Result := SourceHelp
       else if Fetching then Result := CustomMessage('Transfer')
       else if CachedUpdate then Result := CustomMessage('FromCache')
       else Result := CustomMessage('BadFiles');
@@ -916,6 +949,10 @@ begin
     TasksSet := True;
   end;
   if CurPageID <> wpFinished then Exit;
+  { The product mark is square. Keep its proportions at the current scale. }
+  with WizardForm.WizardBitmapImage2 do begin
+    SetBounds((Width - ScaleX(90)) div 2, (Height - ScaleX(90)) div 2, ScaleX(90), ScaleX(90));
+  end;
   { Inno disables Close when it hides the Cancel button on the last page. }
   WizardForm.OnCloseQuery := @FinishWithoutLaunch;
   EnableMenuItem(GetSystemMenu(WizardForm.Handle, False), $F060, 0); { SC_CLOSE }

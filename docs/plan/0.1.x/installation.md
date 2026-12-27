@@ -2,7 +2,7 @@
 
 [工作包 D05](work-packages.md#状态与证据) · [桌面与托盘](desktop-lifecycle.md) · [迁移与分发](migration-distribution.md) · [更新原型验收](evidence/managed-update-0.1.x.md)
 
-[Windows x64 单文件首装](evidence/windows-setup-wizard.md)已接入下面的组件选择、系统登记和基本卸载。构建和试用方法见[安装器指南](../../../installer/README.md)。[修改和恢复](evidence/windows-maintenance.md)从同范围的系统登记定位已有副本。用 Windows 的“修改”入口执行在线维护，或再次打开离线安装包。确认后先检查占用，成功才切换版本。[更新与回退](evidence/windows-update-channel.md)使用相同组件目录和安装流程。在线升级可先下载，离线升级使用新版完整包。当前用户可选择下次从普通快捷方式启动时安装，全机变更始终由管理员确认。
+[Windows x64 单文件首装](evidence/windows-setup-wizard.md)已接入下面的组件选择、系统登记和基本卸载。构建和试用方法见[安装器指南](../../../installer/README.md)。[修改和恢复](evidence/windows-maintenance.md)从同范围的系统登记定位已有副本。用 Windows 的“修改”入口管理程序，或再次打开离线安装包。仅调整快捷方式或移除功能时可以离线复用完整的已装文件。在线站点已换版时，使用原版完整离线包修复，或明确选择升级。确认后先检查占用，成功才切换版本。[更新与回退](evidence/windows-update-channel.md)使用相同组件目录和安装流程。在线升级可先下载，离线升级使用新版完整包。当前用户可选择下次从普通快捷方式启动时安装，全机变更始终由管理员确认。
 
 [PR #127](https://github.com/KongouAirlines/ivoraige/pull/127) 已在 Windows x64 接入 [Slint 安装与维护入口](../../../installer/README.md)，用临时签名介质和真实托盘、Node、桌面程序验证当前用户路径。该原型使用三种整包并单列 MinerU，拒绝已装全机实例的维护。下文为调整后的目标，Windows x64 先行；其他平台按各自原生能力单独验收。旧布局的[更新实测记录](evidence/managed-update-0.1.x.md)不覆盖新版安装。
 

@@ -102,6 +102,11 @@ begin
   if HasSwitch('EXPECTED') and (ExpandConstant('{param:EXPECTED}') <> PreviousRevision) then
     RaiseException(CustomMessage('Stale'));
   Action := Lowercase(ExpandConstant('{param:ACTION|}'));
+  if not SameVersion and ((Action = 'modify') or (Action = 'repair')) then begin
+    Path := FmtMessage(CustomMessage('KeepVersion'), [ActiveVersion]);
+    Log(Path);
+    RaiseException(Path);
+  end;
   if Action = '' then begin
     if SameVersion then Action := 'modify' else Action := 'update';
   end;
