@@ -108,6 +108,9 @@ try {
   }
   const nodeVersion = run(runtime, ['--version'], { cwd: stage, env }).trim()
   if (nodeVersion !== `v${process.versions.node}`) throw new Error(`Bundled runtime version mismatch: ${nodeVersion}`)
+  const pnpm = run(runtime, [join(appDir, 'node_modules/pnpm/bin/pnpm.mjs'), '--version'],
+    { cwd: probe, env: { ...env, NODE_DISABLE_COMPILE_CACHE: '1' } }).trim()
+  if (pnpm !== packageJson.devDependencies.pnpm) throw new Error('Unexpected bundled pnpm version: ' + pnpm)
   const wrapperProbe = join(probe, 'launcher-smoke.cmd')
   await writeFile(wrapperProbe, `@call "${launcher}" help\r\n@exit /b %errorlevel%\r\n`)
   const help = run(env.COMSPEC, ['/d', '/c', wrapperProbe], { cwd: probe, env })
@@ -139,7 +142,7 @@ try {
     format: 'portable-folder-zip',
     nativeHostSha256: await digest(portableAddon),
     runtime: `Node.js ${process.versions.node} bundled as runtime/node.exe; official upstream license at runtime/NODE-LICENSE.txt`,
-    nodeVersion,
+    nodeVersion, pnpm,
     nodeSha256: await digest(runtime),
     nodeSource: `https://nodejs.org/dist/v${nodeVersionRequired}/win-x64/node.exe`,
     entry: 'ivoraige.cmd -> runtime/node.exe app/src/launch.mjs',
@@ -147,8 +150,8 @@ try {
     output: archive,
     bytes: archiveStatAfter.size,
     sha256: await digest(archive),
-    checks: ['bundled runtime starts with System32-only PATH', 'cmd wrapper help with isolated user profile', 'DSH settings and SQLite boot/dispose with isolated user profile'],
-    contents: ['app/src', 'app/dist including web assets and licenses', 'app/node_modules (production only)', 'app/docs/plan user guides', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt', 'ivoraige.cmd'],
+    checks: ['bundled runtime and pnpm start with System32-only PATH', 'cmd wrapper help with isolated user profile', 'DSH settings and SQLite boot/dispose with isolated user profile'],
+    contents: ['app/src', 'app/dist including web assets and licenses', 'app/node_modules (production dependencies and private pnpm)', 'app/docs/plan user guides', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt', 'ivoraige.cmd'],
   }
   await writeFile(join(distribution, 'build-evidence.json'), JSON.stringify(evidence, null, 2) + '\n')
   console.log(JSON.stringify(evidence, null, 2))

@@ -232,7 +232,8 @@ try {
     for (const name of ['package.json', ...pkg.files])
       assert.deepEqual(await readFile(join(plugin, name)), await readFile(join(source, name)), name)
   } else assert.equal(existsSync(plugin), false)
-  assert.deepEqual(host(web), { adapters: hasMineru ? ['txt', 'markdown', 'mineru'] : ['txt', 'markdown'], mcp: true })
+  // Legacy media can contain MinerU files, but only the user profile activates a plugin.
+  assert.deepEqual(host(web), { adapters: ['txt', 'markdown'], mcp: true })
   console.log('Changed runtime, Web, MCP and selected components', web.runtime)
   const module = join(dir(base), 'app/src/web-assets.mjs')
   const backup = join(root, 'core-module.mjs')

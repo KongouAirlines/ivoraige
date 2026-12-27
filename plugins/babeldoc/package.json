@@ -21,6 +21,12 @@
   },
   "ivoraige": {
     "hostApi": 1,
+    "component": {
+      "id": "babeldoc",
+      "version": "0.7.1+ivoraige.3",
+      "protocolVersion": 1,
+      "modelDirs": ["babeldoc"]
+    },
     "dshCommit": "639ed015397290b3745d163aafe02ffee4aa3f84"
   },
   "files": [

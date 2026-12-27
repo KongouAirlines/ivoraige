@@ -173,14 +173,14 @@ test('local and release installs reject semver downgrades and retain the active 
       await app.components.jobs.wait(taskId, 30_000)
       return app.components.getTask(taskId)
     }
-    for (const version of ['0.6.9-rc.2', '0.6.9', '0.6.10', '0.6.10']) {
+    for (const version of ['0.6.9-rc.2', '0.6.9', '0.6.10', '0.6.10', '0.6.10+ivoraige.3']) {
       candidate = await fixture(directory, version)
       const result = await install()
       assert.equal(result.state, 'completed', result.error)
     }
     const installed = await app.components.getInstalledPdf()
     const before = archiveRequests
-    for (const version of ['0.6.9', '0.6.10-rc.1']) {
+    for (const version of ['0.6.9', '0.6.10-rc.1', '0.6.10+ivoraige.2']) {
       candidate = await fixture(directory, version)
       const result = await install()
       assert.equal(result.state, 'failed')
@@ -192,7 +192,7 @@ test('local and release installs reject semver downgrades and retain the active 
     assert.deepEqual((await readdir(join(directory, 'components'))).filter(name => name.startsWith('.install-')), [])
     await app.dispose()
     app = await boot(directory, fetcher)
-    assert.equal((await app.components.getInstalledPdf()).version, '0.6.10')
+    assert.equal((await app.components.getInstalledPdf()).version, '0.6.10+ivoraige.3')
   })
 })
 

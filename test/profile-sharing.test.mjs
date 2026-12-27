@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, access } from 'node:fs/promises'
+import { mkdtemp, rm, access, readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -33,7 +34,7 @@ test('list never creates a missing profile, and CLI cannot override operation fi
   const directory = join(root, 'absent')
   assert.deepEqual((await managePlugins({ directory, action: 'list' })).plugins, [])
   await assert.rejects(access(directory), { code: 'ENOENT' })
-  for (const key of ['action', 'directory', 'name', 'packageDirectory', 'pnpmCommand', 'signal'])
+  for (const key of ['action', 'directory', 'name', 'packageDirectory', 'pnpmCommand', 'signal', 'delivery', 'beforeChange'])
     assert.throws(() => parsePluginOptions(JSON.stringify({ [key]: 'x' })), { code: 'INVALID_ARGUMENT' })
   assert.deepEqual(parsePluginOptions('{"storePath":"x","config":{}}'), { storePath: 'x', config: {} })
   await assert.rejects(resolvePnpm(join(root, 'missing-pnpm')), { code: 'COMPONENT_MISSING' })
@@ -46,7 +47,9 @@ test('pnpm development dependency works without a global executable', async () =
     process.env.PATH = ''
     const resolved = await resolvePnpm()
     assert.equal(resolved.command, process.execPath)
-    assert.match(resolved.prefix[0], /pnpm[/\\]bin[/\\]pnpm\.cjs$/)
+    const manifest = new URL(import.meta.resolve('pnpm'))
+    const { bin } = JSON.parse(await readFile(manifest, 'utf8'))
+    assert.equal(resolved.prefix[0], fileURLToPath(new URL(bin.pnpm, manifest)))
     const { execFileSync } = await import('node:child_process')
     assert.equal(execFileSync(resolved.command, [...resolved.prefix, '--version'], { encoding: 'utf8' }).trim(), '11.25.0')
   } finally { process.env.PATH = oldPath }

@@ -12,6 +12,7 @@ import { guideFiles, rootNames } from './release-docs.mjs'
 import { webAssetFiles } from './release-web-output.mjs'
 import { authenticatedPayload } from './release-signing.mjs'
 import { nodeSha256Required } from './windows-node.mjs'
+import { readPluginToolFiles } from './portable-plugins.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const required = windowsComponentFiles()
@@ -127,11 +128,20 @@ async function checkModules(files) {
   const modules = await readdir(join(root, 'src'), { recursive: true, withFileTypes: true })
   const expected = new Set(modules.filter(entry => entry.isFile()).map(entry =>
     'app/' + relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/')))
-  for (const { path, bytes } of files) {
+  const tool = await readPluginToolFiles()
+  for (const { path, bytes, sha256 } of files) {
+    if (/(?:^|\/)node_modules\/pnpm(?:\/|$)/i.test(path)) {
+      const name = path.slice(4)
+      const source = tool.get(name)
+      if (!source || source.length !== bytes || hash('sha256', source) !== sha256)
+        throw new Error('Unexpected private pnpm file: ' + path)
+      tool.delete(name)
+    }
     if (!path.startsWith('app/src/')) continue
     if (!expected.delete(path) || !bytes) throw new Error('Unexpected or empty application module: ' + path)
   }
   if (expected.size) throw new Error('Missing application module: ' + expected.values().next().value)
+  if (tool.size) throw new Error('Missing private pnpm file: ' + tool.keys().next().value)
 }
 
 export function buildManagedUpdate(options, expectedNode = nodeSha256Required) {

@@ -1,6 +1,8 @@
 import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -326,6 +328,30 @@ test('MinerU PDF output replays frozen accepted text without a translation call'
   assert.equal(app.outputs.adapters.get('mineru-pdf').status().state, 'unchecked')
   assert.deepEqual(await readFile(originalWithoutRuntime.artifacts[0].path), pdf)
   await app.dispose()
+})
+
+test('legacy desktop selections still gate MCP without activating MinerU outside DSH', async t => {
+  const dir = await fixture(t)
+  const options = { store: join(dir, 'db.sqlite'), settingsDir: join(dir, 'settings'),
+    components: { directory: join(dir, 'components') } }
+  const channel = new URL('../desktop-channel.json', import.meta.url)
+  const { existsSync, readFileSync } = fs
+  const selection = { managed: true, mineru: true, mcp: false }
+  try {
+    fs.existsSync = path => path?.href === channel.href || existsSync(path)
+    fs.readFileSync = (path, ...args) => path?.href === channel.href ? JSON.stringify(selection) : readFileSync(path, ...args)
+    syncBuiltinESMExports()
+    for (const [selected, requested, expected] of [[false, true, false], [true, true, true], [true, false, false]]) {
+      selection.mcp = selected
+      const app = await createFixtureApp(t, { ...options, mcp: requested })
+      assert.equal(Boolean(app.mcp), expected)
+      assert.deepEqual(app.parse.listAdapters(), ['txt', 'markdown'])
+      await app.dispose()
+    }
+  } finally {
+    Object.assign(fs, { existsSync, readFileSync })
+    syncBuiltinESMExports()
+  }
 })
 
 test('DSH profile loads a locally installed package, and disabling its row preserves other sources', async t => {

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import * as tar from 'tar'
 import { buildSetup } from '../scripts/build-setup.mjs'
+import { readPluginToolFiles } from '../scripts/portable-plugins.mjs'
 import { buildManagedUpdate as buildComponents, stageComponentFiles } from '../scripts/build-managed-update.mjs'
 import { planInstallation, validateManifest } from '../src/install-plan.mjs'
 import { buildManagedUpdate } from '../scripts/build-managed-update-format1.mjs'
@@ -51,6 +52,7 @@ async function componentFixture(t) {
   await put(app, 'package-lock.json', JSON.stringify({ ...pkg, packages: { 'node_modules/example': { version: '1.0.0' } } }))
   await put(app, 'node_modules/example/package.json', JSON.stringify({ version: '1.0.0' }))
   await put(app, 'node_modules/example/empty.txt', '')
+  for (const [file, content] of await readPluginToolFiles()) await put(app, file, content)
   await put(app, 'node_modules/.bin/stale.exe')
   await put(app, 'plugins/mineru/package.json')
   await put(app, 'dist/web/stale.html')
@@ -110,6 +112,9 @@ test('signed component inputs share each payload once across all eight entry sel
   }
   assert.ok(names.has('runtime/node.exe') && names.has('app/node_modules/example/empty.txt'))
   assert.ok(names.has('app/node_modules/example/large.bin'))
+  const tool = local.assets.cli.files.filter(({ path }) => path.startsWith('app/node_modules/pnpm/'))
+  assert.equal(tool.length, 6)
+  assert.ok(tool.some(({ path }) => path === 'app/node_modules/pnpm/bin/pnpm.mjs'))
   assert.ok(names.has('app/dist/web/app.js') && names.has('app/dist/tray/ivoraige-tray.exe'))
   assert.deepEqual(local.assets.tray.files.map(member => member.path), windowsComponentFiles().tray)
   const extracted = await work(t)
@@ -187,6 +192,20 @@ test('the default build rejects a non-official runtime before signing either cat
   const prior = await list(dirname(options.output))
   await assert.rejects(buildSetup(options), /Incorrect Windows x64 Node/)
   assert.deepEqual(await list(dirname(options.output)), prior)
+})
+
+test('missing, altered or duplicated private pnpm files never enter a signed catalog', async t => {
+  const options = await componentFixture(t)
+  const license = join(options.stage, 'app/node_modules/pnpm/LICENSE')
+  const duplicate = 'app/node_modules/example/node_modules/pnpm/LICENSE'
+  await put(options.stage, duplicate, await readFile(license))
+  await assert.rejects(buildFixture(options), /Unexpected private pnpm file/)
+  await rm(join(options.stage, duplicate))
+  await writeFile(license, 'altered')
+  await assert.rejects(buildFixture(options), /Unexpected private pnpm file/)
+  await rm(license)
+  await assert.rejects(buildFixture(options), /Missing private pnpm file/)
+  await assert.rejects(list(options.output), { code: 'ENOENT' })
 })
 
 test('a real CLI with a missing imported module leaves no signed output', async t => {
