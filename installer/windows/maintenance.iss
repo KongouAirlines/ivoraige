@@ -54,9 +54,11 @@ begin
   Result := Path;
 end;
 
+#include "integration.iss"
+
 procedure ExistingInstallation;
 var
-  State, Applied, Action, Path: String;
+  State, Applied, Action, Path, Plan: String;
   Code: Integer;
 begin
   if not Existing then Exit;
@@ -64,6 +66,7 @@ begin
     RaiseException(CustomMessage('FixedDir'));
   WizardForm.DirEdit.Text := Target;
   StageSetupFile('worker.exe');
+  if RegQueryStringValue(HKA, InstallKey, 'PendingIntegration', Plan) then ApplyIntegration(Plan, True);
   if not RegQueryStringValue(HKA, InstallKey, 'Revision', Applied) or (Length(Applied) <> 36) or
       (Pos('"', Applied) <> 0) then Applied := '-';
   Code := RunWorker('inspect', PreviousId + ' ' + Applied);
@@ -95,9 +98,8 @@ begin
   PriorStart := (PreviousLinks[1] = '1') and OwnedLink('{autoprograms}');
   PriorDesktop := (PreviousLinks[2] = '1') and OwnedLink('{autodesktop}');
   HadPath := RegQueryStringValue(HKA, InstallKey, 'PathAdded', PreviousOrigin) and (PreviousOrigin <> '');
-  HadLogin := (PreviousEntries[3] = '1') and
-    ExecAsOriginalUser(AddBackslash(Target) + 'maintenance\ivoraige-maintenance.exe', 'login-check', Target, SW_HIDE,
-      ewWaitUntilTerminated, Code) and (Code = 0);
+  if not HadPath then PreviousOrigin := '';
+  HadLogin := (PreviousEntries[3] = '1') and UserLogin('login-check');
   PriorTasks := OptionName('startmenu', PreviousLinks[1] = '1') +
     ',' + OptionName('desktopicon', PreviousLinks[2] = '1') +
     ',' + OptionName('addpath', HadPath) + ',' + OptionName('login', HadLogin) + ',webview2';
@@ -141,23 +143,4 @@ begin
     Result := Problem = '';
     if not Result then SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
   end;
-end;
-
-procedure FinishChange;
-var
-  Code: Integer;
-begin
-  if not Existing then Exit;
-  if PriorStart and not (HasGui and WizardIsTaskSelected('startmenu')) then RemoveLink('{autoprograms}');
-  if PriorDesktop and not (HasGui and WizardIsTaskSelected('desktopicon')) then RemoveLink('{autodesktop}');
-  if HadPath and not WizardIsTaskSelected('addpath') then begin
-    Origin := PreviousOrigin;
-    RemoveBin;
-    RegDeleteValue(HKA, InstallKey, 'PathAdded');
-  end;
-  if HadLogin and WizardIsComponentSelected('tray') and not WizardIsTaskSelected('login') then
-    ExecAsOriginalUser(ExpandConstant(Maintenance), 'login-remove', Target,
-      SW_HIDE, ewWaitUntilTerminated, Code);
-  Code := RunWorker('finalize', Identity);
-  if Code <> 0 then RaiseException(CustomMessage('Recovery'));
 end;

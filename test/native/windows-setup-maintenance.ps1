@@ -42,6 +42,7 @@ function Read-State {
     return $value
 }
 function Invoke-Package($name, $file, $options, [switch]$blocked) {
+    if ($blocked) { $expected = (Read-State).revision }
     Record-Stage $name
     $log = Join-Path $work ($name + '.log')
     $start = [Diagnostics.ProcessStartInfo]::new()
@@ -54,7 +55,7 @@ function Invoke-Package($name, $file, $options, [switch]$blocked) {
     $state.exits[$name] = $process.ExitCode
     if ($blocked) {
         if (!$process.ExitCode -or ![IO.File]::ReadAllText($log).Contains('ivoraige is still in use') -or
-            (Read-State).revision -ne $original.revision) { throw 'Did not safely reject occupancy' }
+            (Read-State).revision -ne $expected) { throw 'Did not safely reject occupancy' }
     } elseif ($process.ExitCode) { throw 'Unexpected exit status' }
 }
 
@@ -93,6 +94,17 @@ try {
     if ($changed.installId -ne $original.installId -or $changed.revision -eq $original.revision -or
         !$changed.active.entries.web -or $changed.active.entries.desktop -or $changed.active.entries.tray -or
         (Test-Path $node)) { throw 'Wrong machine modification' }
+    # A non-executable asset can be held without delete sharing just as a
+    # running binary can. Neither operation may partly remove the program.
+    $version = "$root\versions\$($changed.active.id)"
+    $pageLock = [IO.File]::Open("$version\app\dist\web\app.js", 'Open', 'Read', 'Read')
+    try {
+        Invoke-Package 'locked-remove' $uninstall '' -blocked
+        Invoke-Package 'locked-repair' $Setup '/ALLUSERS /ACTION=repair' -blocked
+        if (!(Test-Path -LiteralPath "$version\runtime\node.exe") -or
+            !(Test-Path -LiteralPath "$root\ivoraige-cli.exe") -or !(Test-Path -LiteralPath $arp) -or
+            !(Test-Path -LiteralPath "$version\app\dist\web\index.html")) { throw 'Partial deletion while occupied' }
+    } finally { $pageLock.Dispose() }
     $web = 'app\dist\web\index.html'
     [IO.File]::Delete((Join-Path "$root\versions\$($changed.active.id)" $web))
     Invoke-Package 'repair' $Setup '/ALLUSERS /ACTION=repair'
@@ -101,7 +113,14 @@ try {
         !$repaired.active.entries.web -or !(Test-Path (Join-Path "$root\versions\$($repaired.active.id)" $web))) {
         throw 'Failed to restore Web resources'
     }
+    $environment = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+    $raw = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+    $pathBefore = $environment.GetValue('Path', $null, $raw)
+    Invoke-Package 'add-path' $Setup '/ALLUSERS /ACTION=modify /TASKS=addpath'
+    if (!(Get-ItemProperty -LiteralPath $reg).PathAdded -or
+        !$environment.GetValue('Path', '', $raw).EndsWith("$root\bin")) { throw 'PATH was not added' }
     Invoke-Package 'remove' $uninstall ''
+    if ($environment.GetValue('Path', $null, $raw) -cne $pathBefore) { throw 'Added PATH entry leaked' }
     for ($i = 0; $i -lt 40 -and (Test-Path "$root\maintenance"); $i++) { Start-Sleep -Milliseconds 250 }
     if ((Test-Path $reg) -or (Test-Path $arp) -or [IO.File]::ReadAllText($keep) -ne 'keep' -or
         [IO.Directory]::GetFileSystemEntries($root).Count -ne 1) { throw 'Uninstall changed unrelated files' }

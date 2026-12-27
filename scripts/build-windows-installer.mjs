@@ -144,7 +144,7 @@ export async function buildInstallers({ inputs, output, compiler, bin, webview2 
     const script = await mkdtemp(join(destination, 'compile-'))
     try {
       const put = (name, text) => writeFile(join(script, name), text, { flag: 'wx' })
-      for (const name of ['setup.iss', 'maintenance.iss'])
+      for (const name of ['setup.iss', 'maintenance.iss', 'integration.iss'])
         await copyFile(join(root, 'installer/windows', name), join(script, name))
       await copyFile(join(root, 'desktop/icons/icon.ico'), join(script, 'icon.ico'))
       await mkdir(join(script, 'output'))

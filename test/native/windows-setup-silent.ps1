@@ -110,6 +110,85 @@ function Assert-Link($path, $target, $arguments) {
     Require-Condition ($link.TargetPath -eq $target -and $link.Arguments -eq $arguments) 'Incorrect shortcut'
 }
 
+# Materialize two interruption points from the real files installed in this
+# guest. No production fault switch, forced shutdown or login is required.
+function Test-InterruptedChange($info, $pathBefore) {
+    $root = $info.root
+    $worker = "$root\maintenance\ivoraige-maintenance.exe"
+    $menu, $desk = $info.shortcuts
+    $initial = Get-ItemProperty -LiteralPath $info.install
+    $lock = [IO.File]::Open($desk, 'Open', 'Read', 'Read')
+    try {
+        Invoke-Silent 'locked-shortcut' $Setup '/CURRENTUSER /COMPONENTS=base /TASKS=""' $true
+        Require-Condition ((Get-ItemProperty -LiteralPath $info.install).Revision -eq $initial.Revision -and
+            (Test-Path $desk) -and (Test-Path $menu) -and @(Get-LoginLinks).Count -eq 1) 'Lost a locked shortcut'
+    } finally { $lock.Dispose() }
+
+    foreach ($partlyApplied in $false, $true) {
+        $label = if ($partlyApplied) { 'during-integration' } else { 'before-integration' }
+        Record-Stage $label
+        $old = [IO.File]::ReadAllText("$root\maintenance\installation.json") | ConvertFrom-Json
+        $owned = [IO.File]::ReadAllText("$root\maintenance\owned.json") | ConvertFrom-Json
+        $prior = Get-ItemProperty -LiteralPath $info.install
+        Require-Condition ($old.revision -eq $prior.Revision -and $old.revision -eq $owned.revision -and
+            $old.active.entries.tray -and $prior.Shortcuts -eq '11' -and $prior.PathAdded) 'Unexpected prior setup'
+        $next = [guid]::NewGuid().ToString()
+        $stage = "$root\.ivoraige-$next"
+        $previous = "$root\versions\$($old.active.id)"
+        $change = @{ id = $old.installId; before = $old.revision; after = $next }
+        [void][IO.Directory]::CreateDirectory("$stage\before\maintenance")
+        [void][IO.Directory]::CreateDirectory("$stage\before\bin")
+        [void][IO.Directory]::CreateDirectory("$stage\maintenance")
+        foreach ($path in 'ivoraige.exe', 'ivoraige-cli.exe', 'bin\ivoraige.exe',
+                 'maintenance\installation.json', 'maintenance\owned.json') {
+            [IO.File]::Copy("$root\$path", "$stage\before\$path")
+        }
+        $old.revision = $owned.revision = $next
+        $old.active.id = $old.active.version + '-' + $next.Replace('-', '').Substring(0, 12)
+        $old.active.entries.tray = $false
+        $owned.files = @($owned.files | Where-Object { !$_.StartsWith('app/dist/tray/') })
+        foreach ($member in $owned.files) {
+            $dest = "$root\versions\$($old.active.id)\$member"
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+            [IO.File]::Copy("$previous\$member", $dest)
+        }
+        [IO.File]::WriteAllText("$root\maintenance\change.json", ($change | ConvertTo-Json -Compress))
+        [IO.File]::WriteAllText("$stage\switching", '')
+        foreach ($folder in $stage, $root) {
+            [IO.File]::WriteAllText("$folder\maintenance\installation.json", ($old | ConvertTo-Json -Depth 5 -Compress))
+            [IO.File]::WriteAllText("$folder\maintenance\owned.json", ($owned | ConvertTo-Json -Depth 5 -Compress))
+        }
+        if ($partlyApplied) {
+            $task = Start-Process -FilePath $worker -ArgumentList 'login-plan-remove' -PassThru -Wait
+            Require-Condition (!$task.ExitCode) 'Cannot stage original-user login change'
+            $plan = "$next|11|00|$($prior.PathAdded)||login"
+            Set-ItemProperty -LiteralPath $info.install -Name PendingIntegration -Value $plan
+            [IO.File]::Delete($menu)
+        }
+        Invoke-Silent "$label-recover" $Setup '/LANG=en /CURRENTUSER /ACTION=repair'
+        $applied = Get-ItemProperty -LiteralPath $info.install
+        $active = [IO.File]::ReadAllText("$root\maintenance\installation.json") | ConvertFrom-Json
+        Require-Condition ($applied.Revision -eq $active.revision -and !$applied.PendingIntegration -and
+            !(Test-Path "$root\maintenance\change.json") -and !(Test-Path $stage) -and
+            $active.active.entries.tray -ne $partlyApplied) 'Incorrect interruption recovery'
+        if (!$partlyApplied) {
+            Require-Condition ((Test-Path $desk) -and (Test-Path $menu) -and @(Get-LoginLinks).Count -eq 1 -and
+                $applied.Shortcuts -eq '11' -and $applied.PathAdded) 'Lost original options'
+        } else {
+            Require-Condition (!(Test-Path $desk) -and !(Test-Path $menu) -and @(Get-LoginLinks).Count -eq 0 -and
+                $applied.Shortcuts -eq '00' -and !$applied.PathAdded -and
+                (Read-PathValue $info).value -ceq $pathBefore.value) 'Incomplete integration replay'
+        }
+    }
+    Invoke-Silent 'add-options' $Setup '/LANG=en /CURRENTUSER /COMPONENTS=base,tray /TASKS=startmenu,desktopicon,addpath,login'
+    foreach ($shortcut in $info.shortcuts) { Assert-Link $shortcut "$root\ivoraige.exe" '' }
+    Require-Condition (@(Get-LoginLinks).Count -eq 1 -and (Get-ItemProperty -LiteralPath $info.install).Shortcuts -eq '11') 'Cannot add options'
+    Invoke-Silent 'remove-tray' $Setup '/LANG=en /CURRENTUSER /COMPONENTS=base /TASKS=""'
+    Require-Condition (!(Test-Path $desk) -and !(Test-Path $menu) -and @(Get-LoginLinks).Count -eq 0 -and
+        (Read-PathValue $info).value -ceq $pathBefore.value) 'Removing tray lost integration ownership'
+    $report.interruptedChanges = $true
+}
+
 function Test-Installation($scope, $choices) {
     $info = Get-ScopeInfo $scope
     $root = $info.root
@@ -178,6 +257,7 @@ function Test-Installation($scope, $choices) {
         Require-Condition ($links.Count -eq 1) 'Repair changed login startup'
         Assert-Link $links[0].FullName $entry ('--login --data-dir "' + $data + '"')
         $report.scopes[$scope].repair = $true
+        Test-InterruptedChange $info $before
         [void][IO.Directory]::CreateDirectory("$root\unrelated")
         [void][IO.Directory]::CreateDirectory($data)
         [IO.File]::WriteAllText("$root\unrelated\keep.txt", 'not owned')

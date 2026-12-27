@@ -169,8 +169,8 @@ en.HostBusy=ivoraige is still in use. Finish active tasks and close browser tabs
 zh.HostBusy=ivoraige 仍在使用中。请等待任务完成并关闭正在使用工作台的浏览器标签页，然后重试。
 en.SessionFailed=Could not check or open the program with standard user privileges. Try again as the current user.
 zh.SessionFailed=无法在普通用户权限下检查或打开程序。请以当前用户身份重试。
-en.LoginFailed=ivoraige is installed, but sign-in startup could not be enabled. Try enabling it from the tray.
-zh.LoginFailed=ivoraige 已安装，但未能启用登录启动。可在托盘中重试。
+en.LoginFailed=Could not change sign-in startup. Check your startup folder and reopen setup.
+zh.LoginFailed=无法更改登录启动。请检查启动文件夹并重新打开安装程序。
 en.RemoveFailed=Could not verify or remove this installation. Check folder permissions and close ivoraige before retrying.
 zh.RemoveFailed=无法核对或移除此安装。请检查目录权限并关闭 ivoraige 后重试。
 en.RollbackFailed=Some installation files could not be removed. Close ivoraige and check the selected folder.
@@ -223,8 +223,8 @@ Name: "{autodesktop}\ivoraige"; Filename: "{app}\ivoraige.exe"; Tasks: desktopic
 [Registry]
 Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "InstallId"; ValueData: "{code:InstallationId}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "InstallLocation"; ValueData: "{app}"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "Revision"; ValueData: "{code:Revision}"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "Shortcuts"; ValueData: "{code:ShortcutSelection}"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "Revision"; ValueData: "{code:Revision}"; Flags: uninsdeletevalue; Check: FirstInstall
+Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "Shortcuts"; ValueData: "{code:ShortcutSelection}"; Flags: uninsdeletevalue; Check: FirstInstall
 Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "PathAdded"; ValueData: "{code:PathOrigin}"; Flags: uninsdeletevalue; Check: AddBin; AfterInstall: AppendBin
 
 [Run]
@@ -352,19 +352,49 @@ begin
   end;
 end;
 
+function OpenShortcut(Path: String; Access, Share: Cardinal; Security: NativeUInt;
+  Creation, Attributes: Cardinal; Template: NativeUInt): NativeInt;
+  external 'CreateFileW@kernel32.dll stdcall';
+function ReleaseShortcut(Handle: NativeInt): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function LinkAvailable(const Location: String): Boolean;
+var
+  Handle: NativeInt;
+begin
+  { DELETE access checks sharing before any changes, without deleting. }
+  Handle := OpenShortcut(ExpandConstant(Location) + '\ivoraige.lnk', $10000, 7, 0, 3, $200000, 0);
+  Result := Handle <> -1;
+  if Result then ReleaseShortcut(Handle);
+end;
+
+function CanRemoveLink(const Location: String): Boolean;
+var
+  Path: String;
+begin
+  Path := ExpandConstant(Location) + '\ivoraige.lnk';
+  Result := not FileExists(Path) or LinkAvailable(Location);
+end;
+
 procedure RemoveLink(const Location: String);
 begin
-  if OwnedLink(Location) then DeleteFile(ExpandConstant(Location) + '\ivoraige.lnk');
+  if OwnedLink(Location) and not DeleteFile(ExpandConstant(Location) + '\ivoraige.lnk') then
+    RaiseException(CustomMessage('Busy'));
+end;
+
+function FirstInstall: Boolean;
+begin
+  Result := not Existing;
 end;
 
 function CreateStart: Boolean;
 begin
-  Result := HasGui and not PriorStart;
+  Result := not Existing and HasGui;
 end;
 
 function CreateDesktop: Boolean;
 begin
-  Result := HasGui and not PriorDesktop;
+  Result := not Existing and HasGui;
 end;
 
 function LinkTaken(const Location: String): Boolean;
@@ -433,6 +463,11 @@ var
   Value, Search: String;
   Kind: Cardinal;
 begin
+  Result := CustomMessage('Busy');
+  if Existing and (((PreviousLinks[1] = '1') and not (HasGui and WizardIsTaskSelected('startmenu')) and
+       not CanRemoveLink('{autoprograms}')) or
+      ((PreviousLinks[2] = '1') and not (HasGui and WizardIsTaskSelected('desktopicon')) and
+       not CanRemoveLink('{autodesktop}'))) then Exit;
   Result := CustomMessage('LinkConflict');
   if HasGui and ((WizardIsTaskSelected('startmenu') and LinkTaken('{autoprograms}')) or
       (WizardIsTaskSelected('desktopicon') and LinkTaken('{autodesktop}'))) then Exit;
@@ -457,7 +492,7 @@ end;
 
 function AddBin: Boolean;
 begin
-  Result := Origin <> '';
+  Result := (not Existing) and (Origin <> '');
 end;
 
 function PathOrigin(Param: String): String;
@@ -482,15 +517,16 @@ var
   Kind: Cardinal;
   P: Integer;
 begin
-  if not ReadPath(Value, Kind) then Exit;
+  if not ReadPath(Value, Kind) then RaiseException(CustomMessage('PathConflict'));
   P := Pos(';' + Bin + ';', ';' + Value + ';');
   if P = 0 then Exit;
   { Remove only our exact token, preserving subsequent changes. }
   if P = 1 then Delete(Value, 1, Length(Bin)+1)
   else if (Origin = 'tail') and (P+Length(Bin) > Length(Value)) then Delete(Value, P, Length(Bin))
   else Delete(Value, P-1, Length(Bin)+1);
-  if (Value = '') and (Origin = 'new') then RegDeleteValue(HKA, EnvironmentKey, 'Path')
-  else WritePath(Value, Kind);
+  if (Value = '') and (Origin = 'new') then begin
+    if not RegDeleteValue(HKA, EnvironmentKey, 'Path') then RaiseException(CustomMessage('PathConflict'));
+  end else if not WritePath(Value, Kind) then RaiseException(CustomMessage('PathConflict'));
 end;
 
 { Reuse only completed transfers from this wizard. The worker authenticates
@@ -776,7 +812,7 @@ begin
   PayloadSize(WizardIsComponentSelected('web'), WizardIsComponentSelected('desktop'),
     WizardIsComponentSelected('tray'), Download, Installed);
   RegWriteDWordValue(HKA, ArpKey, 'EstimatedSize', (Installed + 1023) div 1024);
-  if not HadLogin and WizardIsComponentSelected('tray') and WizardIsTaskSelected('login') then
+  if not Existing and WizardIsComponentSelected('tray') and WizardIsTaskSelected('login') then
     if not ExecAsOriginalUser(ExpandConstant(Maintenance), 'login-add', Target,
         SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       SuppressibleMsgBox(CustomMessage('LoginFailed'), mbError, MB_OK, IDOK);
@@ -835,7 +871,7 @@ begin
   if Extracted <> nil then Extracted.Free;
   if Downloaded <> nil then Downloaded.Free;
   if Integrated then Exit;
-  if BinAdded then RemoveBin;
+  if BinAdded and not Existing then RemoveBin;
   if not Rollback then SuppressibleMsgBox(CustomMessage('RollbackFailed'), mbError, MB_OK, IDOK);
 end;
 
@@ -865,10 +901,20 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep <> usUninstall then Exit;
+  if RegQueryStringValue(HKA, InstallKey, 'Shortcuts', PreviousLinks) and (Length(PreviousLinks) = 2) and
+      (((PreviousLinks[1] = '1') and not CanRemoveLink('{autoprograms}')) or
+       ((PreviousLinks[2] = '1') and not CanRemoveLink('{autodesktop}'))) then begin
+    SuppressibleMsgBox(CustomMessage('Busy'), mbError, MB_OK, IDOK);
+    Abort;
+  end;
   if not RunMaintenance('remove') then Abort;
   if RegQueryStringValue(HKA, InstallKey, 'Shortcuts', PreviousLinks) and (Length(PreviousLinks) = 2) then begin
     if PreviousLinks[1] = '1' then RemoveLink('{autoprograms}');
     if PreviousLinks[2] = '1' then RemoveLink('{autodesktop}');
   end;
-  if RegQueryStringValue(HKA, InstallKey, 'PathAdded', Origin) then RemoveBin;
+  if RegQueryStringValue(HKA, InstallKey, 'PathAdded', Origin) then begin
+    RemoveBin;
+    { The PATH option can first be selected during a later modification. }
+    RegDeleteValue(HKA, InstallKey, 'PathAdded');
+  end;
 end;

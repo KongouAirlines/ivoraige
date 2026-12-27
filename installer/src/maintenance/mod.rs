@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 mod change;
 mod files;
+mod login;
 mod security;
 mod session;
 #[cfg(test)]
@@ -331,6 +332,7 @@ fn inspect(source: &Path, root: &Path, scope: Scope, id: &OsStr, applied: &OsStr
         change::settle(&current, witness.as_deref())?;
         current = registered(root, scope, &id)?;
     }
+    change::reap(&current)?;
     let state = current.state;
     if numeric(&state.active.version) > numeric(VERSION) {
         return Err(Failure::Newer);
@@ -356,6 +358,17 @@ fn install(source: &Path, action: &str, args: &[OsString]) -> Result {
     };
     let scope = scope(mode)?;
     let root = Path::new(directory);
+    if action == "integration" {
+        let [id, revision] = tail else {
+            return Err(Failure::Arguments);
+        };
+        let install = registered(root, scope, &install_id(id)?)?;
+        security::location(root, scope)?;
+        if install.state.revision != install_id(revision)? || !change::pending(root)? {
+            return Err(Failure::Existing);
+        }
+        return Ok(());
+    }
     if action == "inspect" {
         let [id, applied] = tail else {
             return Err(Failure::Arguments);
@@ -420,7 +433,7 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
     if exe.file_name() == Some(OsStr::new("worker.exe"))
         && matches!(
             action,
-            "install" | "resume" | "rollback" | "inspect" | "finalize"
+            "install" | "resume" | "rollback" | "inspect" | "finalize" | "integration"
         )
     {
         return install(directory, action, rest);
@@ -439,11 +452,13 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
             session::after_setup(pid)?;
             session::start(root, None)
         }
+        ("login-plan-add" | "login-plan-remove" | "login-apply", []) => login::plan(root, action),
         ("login-add", []) => session::start(root, Some("--setup-login")),
         ("login-check", []) => session::start(root, Some("--check-login")),
         ("login-remove", []) => session::start(root, Some("--remove-login")),
         ("check" | "remove", [mode, path, id]) if Path::new(path) == root => {
             let install = registered(root, scope(mode)?, &install_id(id)?)?;
+            change::reap(&install)?;
             if action == "remove" {
                 change::remove(&install)
             } else {

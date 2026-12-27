@@ -140,12 +140,20 @@ struct Ownership {
 }
 
 pub(super) fn available(file: &Path) -> Result {
+    open_for_removal(file).map(drop)
+}
+
+fn open_for_removal(file: &Path) -> Result<fs::File> {
     OpenOptions::new()
         .access_mode(DELETE | FILE_WRITE_DATA)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(file)
-        .map_err(|_| Failure::Busy)?;
-    Ok(())
+        .map_err(|_| Failure::Busy)
+}
+
+pub(super) struct Removal {
+    members: Vec<fs::File>,
+    receipts: [fs::File; 2],
 }
 
 pub struct Inventory<'a> {
@@ -208,19 +216,29 @@ impl<'a> Inventory<'a> {
         })
     }
 
-    // Detect loaded binaries without sending unsolicited close commands.
     pub fn check(&self) -> Result {
+        self.reserve().map(drop)
+    }
+
+    // DELETE access excludes new handles that deny deletion. The default
+    // sharing mode still lets this process delete the files by name.
+    pub(super) fn reserve(&self) -> Result<Removal> {
+        let receipt = |name: &str| {
+            let file = self.root.join(name);
+            if !real(&file, false)? {
+                return Err(Failure::Existing);
+            }
+            open_for_removal(&file)
+        };
+        let receipts = [receipt(OWNED)?, receipt(RECORD)?];
+        let mut members = Vec::with_capacity(self.files.len());
         for file in &self.files {
-            if file.extension().is_some_and(|s| {
-                ["exe", "node", "dll"]
-                    .iter()
-                    .any(|ext| s.eq_ignore_ascii_case(*ext))
-            }) && real(file, false)?
-            {
-                available(file)?;
+            // Missing payloads and launchers are repairable.
+            if real(file, false)? {
+                members.push(open_for_removal(file)?);
             }
         }
-        Ok(())
+        Ok(Removal { members, receipts })
     }
 
     pub(super) fn created(&self) -> bool {
@@ -229,15 +247,16 @@ impl<'a> Inventory<'a> {
 
     pub(super) fn retire(&self) -> Result {
         let versions = self.root.join("versions");
-        self.remove_members(|path| path.starts_with(&versions))
+        self.remove_members(|path| path.starts_with(&versions), Vec::new())
     }
 
-    fn remove_members(&self, include: impl Fn(&Path) -> bool) -> Result {
+    fn remove_members(&self, include: impl Fn(&Path) -> bool, held: Vec<fs::File>) -> Result {
         for file in self.files.iter().filter(|file| include(file)) {
             if real(file, false)? {
                 fs::remove_file(file)?;
             }
         }
+        drop(held); // Finish pending deletions before removing parent directories.
         for dir in self.directories.iter().rev().filter(|dir| include(dir)) {
             let _ = fs::remove_dir(dir); // Fails safely on any unowned child.
         }
@@ -245,15 +264,11 @@ impl<'a> Inventory<'a> {
     }
 
     pub fn remove(&self) -> Result {
-        self.remove_including_gate(None)
+        self.remove_locked(None, self.reserve()?)
     }
 
-    pub(super) fn remove_locked(&self, gate: fs::File) -> Result {
-        self.remove_including_gate(Some(gate))
-    }
-
-    fn remove_including_gate(&self, guard: Option<fs::File>) -> Result {
-        self.remove_members(|_| true)?;
+    pub(super) fn remove_locked(&self, guard: Option<fs::File>, held: Removal) -> Result {
+        self.remove_members(|_| true, held.members)?;
         drop(guard);
         let gate = self.root.join("maintenance/use.lock");
         if real(&gate, false)? {
@@ -261,6 +276,7 @@ impl<'a> Inventory<'a> {
         }
         fs::remove_file(self.root.join(OWNED))?;
         fs::remove_file(self.root.join(RECORD))?;
+        drop(held.receipts);
         let _ = fs::remove_dir(self.root.join("maintenance"));
         if self.created {
             let _ = fs::remove_dir(self.root);

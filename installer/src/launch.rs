@@ -120,13 +120,12 @@ pub fn run(entry: Entry) -> i32 {
         if entry == Entry::Gui
             && let Some(mode) = super::tray::login_request(args)?
         {
-            let result = Installation::read(root)
-                .and_then(|install| super::tray::login_link(&install, mode));
-            // A damaged receipt or removed tray cannot block uninstall.
-            return if mode == "remove-login" {
-                Ok(0)
-            } else {
-                result
+            // A missing receipt is not a reason to run a guessed helper.
+            // Report a real sharing failure from an identified shortcut.
+            return match Installation::read(root) {
+                Ok(install) => super::tray::login_link(&install, mode),
+                Err(_) if mode == "remove-login" => Ok(0),
+                Err(reason) => Err(reason),
             };
         }
         // A receipt watcher can wake during preparation. Its metadata-only

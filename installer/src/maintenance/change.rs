@@ -19,6 +19,7 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 
 const JOURNAL: &str = "maintenance/change.json";
+const RETIRED: &str = "maintenance/retire.json";
 const LAUNCHERS: [&str; 3] = [GUI, CLI, "bin/ivoraige.exe"];
 const PUBLISH: [&str; 5] = [GUI, CLI, "bin/ivoraige.exe", OWNED, RECORD];
 
@@ -52,7 +53,7 @@ fn wait_free(files: &Inventory) -> Result {
     wait_idle(|| files.check())
 }
 
-fn wait_idle(probe: impl Fn() -> Result) -> Result {
+fn wait_idle<T>(probe: impl Fn() -> Result<T>) -> Result<T> {
     let started = Instant::now();
     loop {
         match probe() {
@@ -86,15 +87,17 @@ pub(super) fn remove(install: &Installation) -> Result {
     }
     if let Some(host) = stop(install, &version(install))? {
         // The uninstall coordinator itself uses the runtime being removed.
-        // Release it under the dispatch gate and recheck every binary.
+        // Release it under the dispatch gate before reserving the files.
         host.release()?;
     }
-    wait_free(&files)?;
     if install.state.active.entries.tray {
+        // Preflight before changing login settings, but let the helper run.
+        wait_free(&files)?;
         session::start(&install.root, Some("--remove-login"))?;
     }
     // Remove the record last. Hold the gate until launchers are gone.
-    files.remove_locked(gate)
+    let held = wait_idle(|| files.reserve())?;
+    files.remove_locked(Some(gate), held)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -166,10 +169,20 @@ fn discard(stage: &Path, before: &Path) {
     }
 }
 
-fn settle_locked(install: &Installation, completed: Option<&str>) -> Result {
+// A late file lock on the outgoing version must not disable an already
+// committed replacement. Retry its bounded cleanup on the next maintenance.
+pub(super) fn reap(install: &Installation) -> Result {
+    if !real(&install.root.join(RETIRED), false)? {
+        return Ok(());
+    }
+    let _gate = exclusive(install)?;
+    settle_locked(install, Some(&install.state.revision), true)
+}
+
+fn settle_locked(install: &Installation, completed: Option<&str>, cleanup: bool) -> Result {
     let root = &install.root;
     let state = &install.state;
-    let path = root.join(JOURNAL);
+    let path = root.join(if cleanup { RETIRED } else { JOURNAL });
     if !real(&path, false)? {
         return Err(Failure::Existing);
     }
@@ -198,7 +211,20 @@ fn settle_locked(install: &Installation, completed: Option<&str>) -> Result {
         if state != &new.state {
             return Err(Failure::Existing);
         }
-        prior.retire()?;
+        let retired = root.join(RETIRED);
+        if !cleanup {
+            if real(&retired, false)? {
+                return Err(Failure::Existing);
+            }
+            fs::rename(path, &retired)?;
+        }
+        if prior.retire().is_err() || fs::remove_file(retired).is_err() {
+            return if cleanup { Err(Failure::Busy) } else { Ok(()) };
+        }
+        discard(&stage, &before);
+        return Ok(());
+    } else if cleanup {
+        return Err(Failure::Existing);
     } else {
         if real(&stage.join("switching"), false)? {
             publish(&before, root, &swap)?;
@@ -219,7 +245,7 @@ fn settle_locked(install: &Installation, completed: Option<&str>) -> Result {
 
 pub(super) fn settle(install: &Installation, completed: Option<&str>) -> Result {
     let _gate = exclusive(install)?;
-    settle_locked(install, completed)
+    settle_locked(install, completed, false)
 }
 
 pub(super) fn replace(previous: &Installation, stage: &Path) -> Result {
@@ -234,6 +260,7 @@ pub(super) fn replace(previous: &Installation, stage: &Path) -> Result {
         || next.state.active.id == state.active.id
         || destination.try_exists()?
         || pending(root)?
+        || real(&root.join(RETIRED), false)?
     {
         return Err(Failure::Existing);
     }
@@ -266,9 +293,6 @@ pub(super) fn replace(previous: &Installation, stage: &Path) -> Result {
         fs::rename(version(&next), &destination)?;
         let host = stop(previous, &destination)?;
         wait_free(&prior)?;
-        if state.active.entries.tray && !next.state.active.entries.tray {
-            session::start(root, Some("--remove-login"))?;
-        }
         File::create_new(stage.join("switching"))?;
         publish(stage, root, &stage.join("swap"))?;
         if let Some(host) = host {
@@ -278,7 +302,7 @@ pub(super) fn replace(previous: &Installation, stage: &Path) -> Result {
     })();
     if result.is_err() {
         let active = Installation::read(root.clone()).map_err(|_| Failure::Existing)?;
-        settle_locked(&active, None)?;
+        settle_locked(&active, None, false)?;
     }
     result
 }

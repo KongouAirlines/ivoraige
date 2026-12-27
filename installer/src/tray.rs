@@ -220,14 +220,76 @@ pub(super) fn login_request(args: &[OsString]) -> Result<Option<&'static str>> {
     Ok(None)
 }
 
+// After publication the interactive user still needs the retiring tray to
+// remove their shortcut. Never search for a binary or take a path from JSON.
+fn retiring_tray(install: &Installation, mode: &str) -> Option<Installation> {
+    let current = &install.state;
+    if mode != "remove-login" || current.active.entries.tray {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Change {
+        id: String,
+        before: String,
+        after: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Owned {
+        revision: String,
+        files: Vec<String>,
+    }
+    // Reject a redirected receipt, staging directory or version subtree.
+    let root = launch::ordinary_path(&fs::canonicalize(&install.root).ok()?);
+    let local = |path: PathBuf| {
+        (launch::ordinary_path(&fs::canonicalize(&path).ok()?) == path).then_some(path)
+    };
+    let journal = local(root.join("maintenance/change.json"))?;
+    let change: Change = serde_json::from_slice(&fs::read(journal).ok()?).ok()?;
+    if change.id != current.install_id
+        || change.after != current.revision
+        || change.before == change.after
+    {
+        return None;
+    }
+    let before = root.join(format!(".ivoraige-{}/before", current.revision));
+    local(before.join("maintenance/installation.json"))?;
+    let owned = local(before.join("maintenance/owned.json"))?;
+    let state = Installation::read(before).ok()?.state;
+    if state.install_id != change.id
+        || state.revision != change.before
+        || state.scope != current.scope
+        || state.active.id == current.active.id
+        || !state.active.entries.tray
+    {
+        return None;
+    }
+    let owned: Owned = serde_json::from_slice(&fs::read(owned).ok()?).ok()?;
+    if owned.revision != state.revision || !owned.files.iter().any(|path| path == TRAY_FILE) {
+        return None;
+    }
+    let tray = local(root.join("versions").join(&state.active.id).join(TRAY_FILE))?;
+    tray.is_file().then(|| Installation {
+        root: install.root.clone(),
+        state,
+    })
+}
+
+const TRAY_FILE: &str = "app/dist/tray/ivoraige-tray.exe";
+
 pub(super) fn login_link(install: &Installation, mode: &'static str) -> Result<i32> {
+    let retiring = retiring_tray(install, mode);
+    let install = retiring.as_ref().unwrap_or(install);
     if !install.state.active.entries.tray {
         return Ok(i32::from(mode == "check-login"));
     }
     let data = launch::data_dir(None, std::env::var_os("LOCALAPPDATA"))?;
     let version = install.root.join("versions").join(&install.state.active.id);
     let app = version.join("app");
-    let tray = app.join("dist/tray/ivoraige-tray.exe");
+    let tray = version.join(TRAY_FILE);
+    if mode == "remove-login" && !tray.is_file() {
+        return Ok(0);
+    }
     let (dir, key) = domain(&tray, &data)?;
     let mut command = Command::new(tray);
     launch::configure(&mut command, install, &app, &dir)?;
@@ -484,6 +546,84 @@ mod tests {
             }
         }
         assert_eq!(login_request(&["--login".into()]), Ok(None));
+    }
+
+    #[test]
+    fn only_remove_login_can_use_the_same_installations_retiring_tray() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let id = "ac1d05ef-732e-4071-a434-9aada462b031";
+        let before = "087839cc-841b-4a15-b452-094201f45255";
+        let after = "d35b57f5-d7b0-47e0-943a-c5b7a291394d";
+        let old_slot = "0.1.0-087839cc841b";
+        let next_slot = "0.1.0-d35b57f5d7b0";
+        let prior = json!({
+            "product":"ivoraige", "format":2, "scope":"machine", "installId":id,
+            "revision":before, "active":{"id":old_slot,"version":"0.1.0",
+                "entries":{"web":true,"desktop":false,"tray":true}}
+        });
+        let mut current = prior.clone();
+        current["revision"] = json!(after);
+        current["active"]["id"] = json!(next_slot);
+        current["active"]["entries"]["tray"] = json!(false);
+        let receipts = root.join(format!(".ivoraige-{after}/before/maintenance"));
+        let record = receipts.join("installation.json");
+        let owned = receipts.join("owned.json");
+        let journal = root.join("maintenance/change.json");
+        let tray = root.join("versions").join(old_slot).join(TRAY_FILE);
+        fs::create_dir_all(&receipts).unwrap();
+        fs::create_dir_all(root.join("maintenance")).unwrap();
+        fs::create_dir_all(tray.parent().unwrap()).unwrap();
+        let active = root.join("maintenance/installation.json");
+        fs::write(active, current.to_string()).unwrap();
+        fs::write(&record, prior.to_string()).unwrap();
+        let inventory = |revision, file| {
+            let value = json!({"revision":revision, "files":[file]});
+            fs::write(&owned, value.to_string()).unwrap();
+        };
+        inventory(before, TRAY_FILE);
+        let mut install = Installation::read(root.into()).unwrap();
+        let select = |install: &Installation| retiring_tray(install, "remove-login");
+        fs::write(&tray, b"fixture").unwrap();
+        assert!(select(&install).is_none());
+        let change = json!({"id":id,"before":before,"after":after});
+        for (key, wrong) in [("id", before), ("before", id), ("after", id)] {
+            let mut bad = change.clone();
+            bad[key] = json!(wrong);
+            fs::write(&journal, bad.to_string()).unwrap();
+            assert!(select(&install).is_none());
+        }
+        fs::write(&journal, change.to_string()).unwrap();
+        let previous = select(&install).unwrap();
+        assert_eq!(previous.root, root);
+        assert_eq!(previous.state.active.id, old_slot);
+        assert_eq!(previous.state.revision, before);
+        assert!(retiring_tray(&install, "setup-login").is_none());
+        assert!(retiring_tray(&install, "check-login").is_none());
+        install.state.active.entries.tray = true;
+        assert!(select(&install).is_none());
+        install.state.active.entries.tray = false;
+        for (field, value) in [
+            ("/scope", json!("user")),
+            ("/installId", json!(after)),
+            ("/revision", json!(id)),
+            ("/active/id", json!(next_slot)),
+            ("/active/entries/tray", json!(false)),
+        ] {
+            let mut bad = prior.clone();
+            *bad.pointer_mut(field).unwrap() = value;
+            fs::write(&record, bad.to_string()).unwrap();
+            assert!(select(&install).is_none());
+        }
+        fs::write(&record, prior.to_string()).unwrap();
+        inventory(before, "app/other.exe");
+        assert!(select(&install).is_none());
+        inventory(after, TRAY_FILE);
+        assert!(select(&install).is_none());
+        inventory(before, TRAY_FILE);
+        fs::remove_file(tray).unwrap();
+        assert!(select(&install).is_none());
     }
 
     #[test]

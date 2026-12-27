@@ -197,6 +197,79 @@ fn recover_before_or_after_windows_registration_without_losing_the_last_program(
 }
 
 #[test]
+fn busy_page_or_inventory_blocks_change_and_uninstall_before_deletion() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let stage = prepare(root, false);
+    files::commit(&stage, root).unwrap();
+    fs::remove_dir(stage).unwrap();
+    let install = Installation::read(root.to_owned()).unwrap();
+    for path in [
+        root.join("versions").join(SLOT).join("app/test.js"),
+        root.join(files::OWNED),
+        root.join(files::RECORD),
+    ] {
+        let lock = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(path)
+            .unwrap();
+        let files = files::Inventory::read(&install).unwrap();
+        assert_eq!(files.check(), Err(Failure::Busy));
+        assert_eq!(files.remove(), Err(Failure::Busy));
+        drop(lock);
+        files.check().unwrap();
+        for file in [GUI, CLI, "bin/ivoraige.exe"] {
+            assert_eq!(fs::read_to_string(root.join(file)).unwrap(), "owned");
+        }
+        let page = root.join("versions").join(SLOT).join("app/test.js");
+        assert_eq!(fs::read_to_string(page).unwrap(), "owned");
+        assert!(root.join("maintenance/use.lock").is_file());
+    }
+    let files = files::Inventory::read(&install).unwrap();
+    let held = files.reserve().unwrap();
+    assert!(
+        OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(root.join(files::RECORD))
+            .is_err()
+    );
+    files.remove_locked(None, held).unwrap();
+}
+
+#[test]
+fn late_lock_does_not_block_the_committed_program_and_cleanup_retries() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let stage = prepare(root, false);
+    files::commit(&stage, root).unwrap();
+    fs::remove_dir(stage).unwrap();
+    let prior = Installation::read(root.to_owned()).unwrap();
+    let stage = replacement(root);
+    change::replace(&prior, &stage).unwrap();
+    let active = Installation::read(root.to_owned()).unwrap();
+    let page = root.join("versions").join(SLOT).join("app/test.js");
+    let lock = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&page)
+        .unwrap();
+    change::settle(&active, Some(&active.state.revision)).unwrap();
+    assert!(!change::pending(root).unwrap());
+    assert!(root.join("maintenance/retire.json").exists());
+    assert_eq!(fs::read_to_string(root.join(CLI)).unwrap(), "replacement");
+    assert_eq!(change::reap(&active), Err(Failure::Busy));
+    drop(lock);
+    change::reap(&active).unwrap();
+    assert!(!page.exists() && !stage.exists());
+    assert_eq!(
+        Installation::read(root.to_owned()).unwrap().state,
+        active.state
+    );
+}
+
+#[test]
 fn repair_can_restore_missing_launchers_and_a_lost_payload() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
