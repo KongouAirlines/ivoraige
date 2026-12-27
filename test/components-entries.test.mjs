@@ -2,7 +2,7 @@ import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as tar from 'tar'
@@ -11,7 +11,7 @@ import { serve } from './fixtures/owner-http.mjs'
 import { runCli } from '../src/cli.mjs'
 
 async function directory(label) {
-  return mkdtemp(join(tmpdir(), `components-entries-0.1.0-${label}-`))
+  return mkdtemp(join(await realpath(tmpdir()), `components-entries-0.1.0-${label}-`))
 }
 
 async function packageFixture(root, { wrongDigest = false } = {}) {
