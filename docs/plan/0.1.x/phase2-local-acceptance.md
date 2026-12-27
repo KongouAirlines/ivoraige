@@ -33,7 +33,7 @@ Windows 桌面使用同一提交的源码构建和预览 exe。主窗口和独�
 
 在实际项目仓库切到所验收的 PR 分支并执行 `npm run build` 后，用
 `npm run desktop -- --data-dir <验收数据目录>` 打开源码构建的 Windows 窗口。
-若本机没有 Cargo，可从**同一提交**的 Windows desktop welcome 工作流取得
+若本机没有 Cargo，可在 Actions 手动运行 **Kernel distribution smoke**，从**同一提交**的 `ivoraige-desktop-preview` 产物中取得
 `ivoraige-desktop.exe`，把它放在项目自己的 `dist/native` 下，并从同一个源码仓库运行
 `npm run desktop -- --binary dist/native/ivoraige-desktop.exe --data-dir <验收数据目录>`。
 该可执行文件只负责原生窗口，继续使用当前项目的 Node、页面构建与宿主。源码检出的宿主模块仍由
