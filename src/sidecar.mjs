@@ -203,7 +203,13 @@ export class SidecarClient {
     }
     let child
     try {
-      child = spawn(this.command, this.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+      // With a supplied model root the engine needs no home-directory
+      // cache. Its imports can create one even before configure returns.
+      // Keep development installs that rely on a user's cache unchanged.
+      const env = this.modelDirs?.babeldoc
+        ? { ...process.env, HOME: workDir, USERPROFILE: workDir, XDG_CACHE_HOME: join(workDir, '.cache') }
+        : process.env
+      child = spawn(this.command, this.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env })
     } catch (cause) {
       const cleanupError = await cleanupWorkDir(workDir)
       if (cleanupError) throw cleanupError

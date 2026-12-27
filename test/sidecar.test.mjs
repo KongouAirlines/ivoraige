@@ -174,15 +174,16 @@ test('configured work root keeps unrelated files while sidecar sessions are remo
   await writeFile(join(root, 'unrelated'), 'keep')
   const makeClient = (mode, extras = []) => {
     const sidecar = new SidecarClient({ command: process.execPath,
-      args: [fixture, mode, ...extras], options: { workDir: root }, timeoutMs: 10_000 })
+      args: [fixture, mode, ...extras], modelDirs: { babeldoc: root }, options: { workDir: root }, timeoutMs: 10_000 })
     t.after(() => sidecar.close())
     return sidecar
   }
   const owned = () => readdir(root).then(names => names.filter(name => name.startsWith('ivoraige-sidecar-')))
 
-  const normal = makeClient('normal')
-  await normal.request('parse')
+  const normal = makeClient('managed')
+  const result = await normal.request('parse')
   const normalDir = normal.session.workDir
+  assert.equal(result.home, normalDir)
   assert.equal(await readFile(join(normalDir, 'sidecar-owned'), 'utf8'), 'configured')
   await normal.close()
   await assert.rejects(stat(normalDir), { code: 'ENOENT' })
