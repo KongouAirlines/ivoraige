@@ -39,7 +39,7 @@ test('OpenAI catalog presets reach the DSH resolver and Responses transport', as
   const earlier = 'gpt-4.1-mini'
   let settings = await app.settings.update({ provider, model: earlier, credentialRef, contextWindow: 8192, maxTokens: 2048 })
   const levels = ['low', 'medium', 'high', 'xhigh', 'max']
-  for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra']) {
+  for (const model of [preset.defaults.model, 'gpt-6.1-terra']) {
     const expected = model === 'gpt-6.1-terra' ? ['off', ...levels] : levels
     const entry = preset.models.find(item => item.id === model)
     assert.partialDeepStrictEqual(entry, { api: 'openai-responses', baseURL: 'https://api.openai.com/v1',
@@ -56,7 +56,7 @@ test('OpenAI catalog presets reach the DSH resolver and Responses transport', as
   }
   assert.equal(requests.length, 0)
   await app.settings.setCredential({ ref: credentialRef, value: 'fixture-key' })
-  for (const [model, effort] of [['gpt-6.2-sol', 'medium'], ['gpt-6.2-astra', 'max']]) {
+  for (const [model, effort] of [[preset.defaults.model, 'medium'], ['gpt-6.1-terra', 'max']]) {
     const chunks = await Array.fromAsync(app.ctx.llm.stream({ provider, model, reasoningEffort: effort,
       maxTokens: 64, messages: [{ role: 'user', content: [{ type: 'text', text: 'test' }] }] }))
     assert.ok(chunks.some(chunk => chunk.type === 'finish' && chunk.reason?.kind === 'stop'), JSON.stringify(chunks))
@@ -67,7 +67,7 @@ test('OpenAI catalog presets reach the DSH resolver and Responses transport', as
   await app.settings.update({ provider, model: 'gpt-6.2-sol', contextWindow: 1_050_000, maxTokens: 128_000, select: false })
   const expanded = await app.ctx.llm.resolveModelInfo(provider, 'gpt-6.2-sol')
   assert.equal(expanded.context.contextWindow, 1_050_000)
-  assert.equal((await app.ctx.llm.resolveModelInfo(provider, 'gpt-6.2-astra')).context.contextWindow, 272_000)
+  assert.equal((await app.ctx.llm.resolveModelInfo(provider, 'gpt-6.1-terra')).context.contextWindow, 272_000)
 })
 
 test('provider presets produce valid DSH routes without network calls or credentials', async t => {

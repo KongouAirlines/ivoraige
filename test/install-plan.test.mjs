@@ -16,24 +16,20 @@ test('the two x64 wizards share selection predicates but only the offline EXE co
     manifest.assets.webview2 = { ...pin, kind }
     const url = 'https://software.example/releases/current.json'
     const { files, config, code, embedded } = wizardInput(manifest, url, 8400, 400, 900)
-    assert.equal(embedded.filter(file => file.endsWith('.tgz')).length, offline ? 5 : 0)
-    assert.equal(embedded.filter(file => file.includes('-runtime.tgz')).length, Number(offline))
+    const archives = Object.values(manifest.assets).map(asset => asset.file).filter(file => file.endsWith('.tgz'))
+    assert.deepEqual(embedded.filter(file => file.endsWith('.tgz')).sort(), offline ? archives.sort() : [])
     assert.ok(embedded.includes(pin.file))
     assert.match(config, /#define HasWebView2 1/)
     assert.match(files, /DestName: "worker.exe"; Flags: dontcopy/)
     assert.ok(!files.includes('node.exe'))
-    assert.equal((code.match(/FetchSetupFile\(/g) ?? []).length, offline ? 0 : 6)
-    assert.match(code, /if \(Web or Desktop\) then (?:FetchSetupFile|StageSetupFile)\(.*-pages\.tgz'/)
-    assert.match(code, /if Tray then (?:FetchSetupFile|StageSetupFile)\(.*-tray\.tgz'/)
-    assert.equal((code.match(/-pages\.tgz'\);/g) ?? []).length, 1)
-    assert.ok(code.includes(offline ? 'Download := 0;' : "Download := PendingDownload('catalog', 'current.json', 400);"))
-    assert.equal((code.match(/PendingDownload\(/g) ?? []).length, offline ? 0 : 6)
-    if (!offline) for (const id of ['catalog', 'runtime', 'cli', 'pages', 'desktop', 'tray']) {
-      assert.ok(code.includes("PendingDownload('" + id + "', "))
-      assert.ok(code.includes("FetchSetupFile('" + id + "', "))
-    }
-    assert.ok(code.includes('if Desktop then Installed := Installed + 900;'))
-    assert.equal(code.includes('https://software.example/releases/current.json'), !offline)
+    // Each online fetch must have a corresponding download estimate, including the catalog.
+    const downloads = offline ? [] : ['catalog', 'runtime', 'cli', 'pages', 'desktop', 'tray'].sort()
+    for (const pattern of [/FetchSetupFile\('([^']+)'/g, /PendingDownload\('([^']+)'/g])
+      assert.deepEqual([...code.matchAll(pattern)].map(match => match[1]).sort(), downloads)
+    assert.match(code, /if \(Web or Desktop\) then .*?-pages\.tgz'\);/)
+    assert.match(code, /if Tray then .*?-tray\.tgz'\);/)
+    assert.match(code, /if Desktop then Installed := Installed \+ 900;/)
+    assert.equal(code.includes(url), !offline)
   }
 })
 

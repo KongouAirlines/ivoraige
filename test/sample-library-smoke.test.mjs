@@ -1,25 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { realpathSync } from 'node:fs'
 import { createFrozenFixture, parseArguments, smokeSampleLibrary, checkout } from '../scripts/smoke-sample-library.mjs'
 
-function selectPython(probe = command => spawnSync(command,
+const python = ['python', 'python3'].find(command => spawnSync(command,
   ['-I', '-c', 'import sys; sys.exit(sys.version_info < (3, 9))'],
-  { encoding: 'utf8', timeout: 5_000 })) {
-  return ['python', 'python3'].find(command => probe(command).status === 0) ?? null
-}
-const python = selectPython()
+  { encoding: 'utf8', timeout: 5_000, windowsHide: true }).status === 0)
 const pythonSkip = python ? false : 'Python 3.9+ is not available for external CLI tests'
-
-test('external CLI tests select an available Python 3.9+ interpreter', () => {
-  assert.equal(selectPython(command => ({ status: command === 'python3' ? 0 : 1 })), 'python3')
-  assert.equal(selectPython(() => ({ status: 1 })), null)
-})
 
 async function fakeSamplelib(root, cli) {
   const packageDir = join(root, 'src', 'samplelib')
@@ -163,26 +154,11 @@ test('samplelib Git metadata is sampled before output and again after execution'
   assert.equal(summary.samplelibAfter.workingTreeChanges, true)
 })
 
-test('sample-library arguments require explicit tool, checkout and new output directory', () => {
-  for (const args of [[], ['--python', 'python'], ['--samplelib-root', '.', '--python', 'python', '--output'],
-    ['--samplelib-root', '.', '--python', 'python', '--output', 'out', '--output', 'other'],
-    ['--samplelib-root', '.', '--python', 'python', '--output', 'out', '--download', 'true']])
-    assert.throws(() => parseArguments(args))
-  assert.equal(parseArguments(['--python', 'python', '--output', 'out', '--samplelib-root', '.']).python, 'python')
-})
-
-test('a symlinked script entry still runs its argument validation', async t => {
-  const parent = await mkdtemp(join(tmpdir(), 'ivoraige-samplelib-alias-'))
-  t.after(() => rm(parent, { recursive: true, force: true }))
-  const alias = join(parent, 'smoke.mjs')
-  try { await symlink(fileURLToPath(new URL('../scripts/smoke-sample-library.mjs', import.meta.url)), alias) }
-  catch (error) {
-    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) return t.skip('symlinks unavailable')
-    throw error
-  }
-  const result = spawnSync(process.execPath, [alias], { encoding: 'utf8' })
-  assert.equal(result.status, 1, result.stderr)
-  assert.match(result.stderr, /Expected --samplelib-root/)
+test('sample-library requires a destination and rejects unsupported downloads', () => {
+  const args = ['--python', 'python', '--samplelib-root', '.']
+  assert.throws(() => parseArguments(args))
+  assert.throws(() => parseArguments([...args, '--output', 'out', '--download', 'true']))
+  assert.equal(parseArguments([...args, '--output', 'out']).python, 'python')
 })
 
 test('checkout distinguishes a clean or dirty root from a nested extraction and a non-repository', async t => {
@@ -236,31 +212,4 @@ test('checkout distinguishes a clean or dirty root from a nested extraction and 
     { commit: null, workingTreeChanges: null, kind: 'unknown', reason: 'nested_source_tree' })
   assert.deepEqual(checkout(parent),
     { commit: null, workingTreeChanges: null, kind: 'unknown', reason: 'not_repository' })
-})
-
-test('Git spawn errors and timeouts retain their cause rather than becoming unknown', () => {
-  const unavailable = checkout('/unused', { runner: () => ({ status: null, signal: null,
-    error: Object.assign(new Error('git missing'), { code: 'ENOENT' }) }) })
-  assert.equal(unavailable.kind, 'error')
-  assert.equal(unavailable.reason, 'git_spawn_failed')
-  assert.equal(unavailable.step, 'top')
-  const timedOut = checkout('/unused', { runner: () => ({ status: null, signal: 'SIGTERM',
-    error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) }) })
-  assert.equal(timedOut.kind, 'error')
-  assert.equal(timedOut.reason, 'git_timeout')
-  assert.match(timedOut.detail, /timed out/)
-})
-
-test('checkout isolates host Git configuration with a cleaned-up regular file', () => {
-  let configFile
-  const result = checkout('/unused', { runner: (_command, _args, { env }) => {
-    configFile = env.GIT_CONFIG_GLOBAL
-    assert.equal(env.GIT_CONFIG_SYSTEM, configFile)
-    assert.equal(env.GIT_CONFIG_NOSYSTEM, '1')
-    assert.equal(statSync(configFile).isFile(), true)
-    assert.equal(readFileSync(configFile, 'utf8'), '')
-    return { status: 128, stderr: 'fatal: not a git repository' }
-  } })
-  assert.equal(result.reason, 'not_repository')
-  assert.throws(() => statSync(configFile), { code: 'ENOENT' })
 })

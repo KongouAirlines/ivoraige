@@ -90,8 +90,9 @@ test('workbench-helpers: insertAtSelection, filterWorkbenchUnits, and computeWor
   assert.ok(diff.some(part => part.type === 'same' && part.text.includes('版译文测试')))
 })
 
-for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [false, true]) test(
-  `Workbench retries partial saves and batch acceptance (new edit during save: ${editDuringRequest}, dirty batch: ${dirtyDuringBatch})`, async () => {
+// The first edit targets u0. A later edit during batch acceptance targets u1.
+for (const concurrentEdits of [false, true]) test(
+  `Workbench retries partial saves and batch acceptance ${concurrentEdits ? 'with new edits' : 'without new edits'}`, async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://localhost/#/projects/fixture-project/documents/doc/review',
     runScripts: 'outside-only',
@@ -289,7 +290,7 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
     shortcut()
     await until(() => patchCount === 1)
     const newerText = editor().value + ' 新编辑'
-    if (editDuringRequest) {
+    if (concurrentEdits) {
       setValue.call(editor(), newerText)
       editor().dispatchEvent(new window.Event('input', { bubbles: true }))
     }
@@ -302,7 +303,7 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
     releasePatch()
     await until(() => window.document.body.textContent.includes('暂时无法接受') && !editor().disabled)
     assert.equal(calls.filter(c => c.method === 'PATCH').length, 1)
-    if (editDuringRequest) assert.equal(editor().value, newerText)
+    if (concurrentEdits) assert.equal(editor().value, newerText)
     shortcut()
     await until(
       () => editor()?.value === '第二段模型草稿。',
@@ -311,9 +312,9 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
     assert.ok(calls.some(c => c.path === '/units/u0' && c.method === 'PATCH'))
     assert.ok(calls.some(c => c.path === '/revisions/rev-u0-1/accept' && c.method === 'POST'))
 
-    assert.equal(patchCount, editDuringRequest ? 2 : 1)
+    assert.equal(patchCount, concurrentEdits ? 2 : 1)
     assert.equal(acceptCount, 2)
-    if (editDuringRequest) assert.equal(unitDetails.u0.accepted.text, newerText)
+    if (concurrentEdits) assert.equal(unitDetails.u0.accepted.text, newerText)
 
     // 3. Revision diff toggle in u1
     const diffBtn = await until(
@@ -323,7 +324,7 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
     diffBtn.click()
     await until(() => window.document.querySelector('.diff-view'), 'Diff view did not render')
 
-    if (dirtyDuringBatch) {
+    if (concurrentEdits) {
       setValue.call(editor(), '本地未保存的新编辑')
       editor().dispatchEvent(new window.Event('input', { bubbles: true }))
       await until(() => [...window.document.querySelectorAll('.editor-actions button')]
@@ -360,7 +361,7 @@ for (const dirtyDuringBatch of [false, true]) for (const editDuringRequest of [f
     await until(() => window.document.body.textContent.includes('已批量接受所选草稿'))
     assert.equal(calls.filter(c => c.path === '/revisions/rev-u1-draft/accept').length, 1)
     assert.equal(u2Attempts, 2)
-    if (dirtyDuringBatch) {
+    if (concurrentEdits) {
       assert.equal(editor().value, '本地未保存的新编辑', 'batch acceptance must preserve unsaved text')
       shortcut()
       await until(() => calls.some(c => c.path === '/revisions/rev-u1-new/accept'))

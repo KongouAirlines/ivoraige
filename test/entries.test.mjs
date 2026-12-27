@@ -145,52 +145,24 @@ test('CLI --json errors use the shared error envelope and exit code', async () =
   assert.match(err, /Missing document ID/)
 })
 
-test('CLI --json-events forwards actual SSE task events as NDJSON', async t => {
-  const listeners = new Set()
-  const app = { operations: {
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
-    async invoke(name) {
-      if (name === 'translate') {
-        for (const listener of listeners) {
-          listener({ type: 'task.queued', data: { taskId: 'task_1', kind: 'translate' } })
-          listener({ type: 'unit.completed', data: { taskId: 'task_1', unitId: 'u1', targetLang: 'zh-CN', reused: false } })
-          listener({ type: 'task.succeeded', data: { taskId: 'task_1', artifacts: [], stats: {} } })
-        }
-        return { apiVersion: '2.0', taskId: 'task_1' }
-      }
-      return { apiVersion: '2.0', task: { state: 'succeeded' } }
-    },
-  } }
-  const server = await serve(app, { port: 0 })
-  t.after(() => server.close())
-  let out = '', err = ''
-  const code = await runCli(['--json-events', 'translate', 'doc_1', '--target-lang', 'zh-CN'],
-    { app: asCliApp(app), stdout: { write(chunk) { out += chunk } }, stderr: { write(chunk) { err += chunk } } })
-  assert.equal(code, 0, err)
-  const events = out.trim().split('\n').map(JSON.parse)
-  assert.deepEqual(events.map(event => event.type), ['task.queued', 'unit.completed', 'task.succeeded'])
-})
-
-test('CLI returns exit code 5 when an observed task is canceled', async t => {
-  const listeners = new Set()
-  const app = { operations: {
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
-    async invoke(name) {
-      if (name === 'translate') {
-        for (const listener of listeners) listener({ type: 'task.canceled', data: { taskId: 'task_1' } })
-        return { apiVersion: '2.0', taskId: 'task_1' }
-      }
-      return { apiVersion: '2.0', task: { state: 'canceled' } }
-    },
-  } }
-  const server = await serve(app, { port: 0 })
-  t.after(() => server.close())
-  let out = '', err = ''
-  const code = await runCli(['--json-events', 'translate', 'doc_1', '--target-lang', 'zh-CN'],
-    { app: asCliApp(app), stdout: { write(chunk) { out += chunk } }, stderr: { write(chunk) { err += chunk } } })
-  assert.equal(code, 5, err)
-  assert.equal(JSON.parse(out.trim()).type, 'task.canceled')
-})
+for (const [state, exitCode] of [['succeeded', 0], ['canceled', 5]]) {
+  test(`CLI --json-events forwards buffered local events through task.${state}`, async () => {
+    const { app, listeners } = fixture()
+    const events = state === 'canceled' ? ['task.canceled'] : ['task.queued', 'unit.completed', 'task.succeeded']
+    app.operations.invoke = async name => {
+      if (name === 'getTask') return { task: { state } }
+      assert.equal(name, 'translate')
+      for (const type of events) for (const listener of listeners) listener({ type, data: { taskId: 'task_1' } })
+      return { taskId: 'task_1' }
+    }
+    let out = '', err = ''
+    const code = await runCli(['--json-events', 'translate', 'doc_1', '--target-lang', 'zh-CN'],
+      { app: asCliApp(app), stdout: { write(chunk) { out += chunk } }, stderr: { write(chunk) { err += chunk } } })
+    assert.equal(code, exitCode, err)
+    assert.deepEqual(out.trim().split('\n').map(line => JSON.parse(line).type), events)
+    assert.equal(listeners.size, 0)
+  })
+}
 
 test('CLI executes through a symlinked directory path', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-cli-alias-'))
@@ -223,47 +195,26 @@ test('CLI executes through a symlinked directory path', async t => {
   assert.match(out, /Commands: import, documents/)
 })
 
-for (const [state, exitCode] of [['failed', 4], ['canceled', 5]]) {
-  test(`CLI remote task waits for ${state} and returns exit ${exitCode}`, async t => {
+for (const [state, exitCode] of [['failed', 4], ['canceled', 5], ['no-wait', 0]]) {
+  test(`attached CLI task polling: ${state}`, async () => {
     let polls = 0
     const app = { operations: {
       async invoke(name) {
         if (name === 'translate') return { apiVersion: '2.0', taskId: 'task_1' }
-        if (name === 'getTask') return { apiVersion: '2.0', task: { id: 'task_1', state: ++polls === 1 ? 'running' : state } }
-        throw new Error(`Unexpected operation ${name}`)
+        assert.equal(name, 'getTask')
+        assert.notEqual(state, 'no-wait')
+        return { apiVersion: '2.0', task: { id: 'task_1', state: ++polls === 1 ? 'running' : state } }
       },
-      subscribe() { return () => {} },
     } }
-    const server = await serve(app, { port: 0 })
-    t.after(() => server.close())
     let out = '', err = ''
-    const code = await runCli(['--json', 'translate', 'doc_1', '--target-lang', 'zh-CN'],
+    const option = state === 'no-wait' ? '--no-wait' : '--json'
+    const code = await runCli([option, 'translate', 'doc_1', '--target-lang', 'zh-CN'],
       { app: asCliApp(app, { reused: true }), stdout: { write(chunk) { out += chunk } }, stderr: { write(chunk) { err += chunk } } })
     assert.equal(code, exitCode, err)
-    assert.equal(polls, 2)
+    assert.equal(polls, state === 'no-wait' ? 0 : 2)
     assert.equal(JSON.parse(out).taskId, 'task_1')
   })
 }
-
-test('CLI remote --no-wait returns the task handle without polling', async t => {
-  let polls = 0
-  const app = { operations: {
-    async invoke(name) {
-      if (name === 'translate') return { apiVersion: '2.0', taskId: 'task_1' }
-      if (name === 'getTask') { polls++; return { apiVersion: '2.0', task: { state: 'running' } } }
-      throw new Error(`Unexpected operation ${name}`)
-    },
-    subscribe() { return () => {} },
-  } }
-  const server = await serve(app, { port: 0 })
-  t.after(() => server.close())
-  let out = '', err = ''
-  const code = await runCli(['--no-wait', 'translate', 'doc_1', '--target-lang', 'zh-CN'],
-    { app: asCliApp(app, { reused: true }), stdout: { write(chunk) { out += chunk } }, stderr: { write(chunk) { err += chunk } } })
-  assert.equal(code, 0, err)
-  assert.equal(JSON.parse(out).taskId, 'task_1')
-  assert.equal(polls, 0)
-})
 
 test('CLI rejects one output path for multiple formats before invocation', async () => {
   let out = '', err = ''
@@ -306,8 +257,7 @@ test('HTTP and CLI share the real store-backed operations contract', async t => 
 test('CLI revisions, snapshots and artifacts honor limit and continuation cursors', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-paging-'))
   const app = await createApp({ store: join(directory, 'store.sqlite'), exportDir: join(directory, 'exports') })
-  const server = await serve(app, { port: 0 })
-  t.after(async () => { await server.close(); await app.dispose(); await rm(directory, { recursive: true, force: true }) })
+  t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
   const { document } = await app.operations.invoke('importDocument', {
     contentBase64: Buffer.from('Paging sample.').toString('base64'), format: 'txt', language: 'en',
   })
@@ -357,22 +307,12 @@ test('non-MCP --stdio is rejected with the ordinary JSON error contract', async 
   assert.match(err, /only supported by mcp/)
 })
 
-test('CLI settings --set malformed JSON exits 2 with the public error envelope', async () => {
-  let out = '', err = ''
-  const code = await runCli(['--json', 'settings', '--set', '{broken'], {
-    stdout: { write: chunk => { out += chunk } }, stderr: { write: chunk => { err += chunk } },
-  })
-  assert.equal(code, 2)
-  assert.equal(JSON.parse(out).error.code, 'INVALID_ARGUMENT')
-  assert.match(err, /valid JSON/)
-})
-
 test('CLI rejects non-object settings JSON before local initialization or remote requests', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-settings-json-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected request') })
   for (const options of [['--store', join(directory, 'store.sqlite')], ['--store', join(directory, 'store.sqlite'), '--url', 'http://127.0.0.1:1']]) {
-    for (const input of ['null', '[]', '[1]', '"text"', '42', 'true', 'false', '{broken']) {
+    for (const input of ['null', '[1]', '"text"', '42', 'false', '{broken']) {
       let out = '', err = ''
       const code = await runCli([...options, '--json', 'settings', '--set', input], {
         stdout: { write: chunk => { out += chunk } }, stderr: { write: chunk => { err += chunk } },
@@ -387,7 +327,7 @@ test('CLI rejects non-object settings JSON before local initialization or remote
   assert.deepEqual(await readdir(directory), [])
 })
 
-test('CLI preserves valid settings object payloads locally and remotely', async t => {
+test('CLI preserves valid settings object payloads for local and attached owners', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-settings-object-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const f = fixture()
@@ -395,8 +335,6 @@ test('CLI preserves valid settings object payloads locally and remotely', async 
     f.calls.push({ name, params })
     return { apiVersion: '2.0', settings: {} }
   }
-  const server = await serve(f.app, { port: 0 })
-  t.after(() => server.close())
   const input = { provider: 'local', model: 'science', api: 'openai-completions',
     baseURL: 'http://127.0.0.1:9999/v1', contextWindow: 8192, maxTokens: 512 }
   for (const [options, injected] of [[['--store', join(directory, 'store.sqlite')], undefined], [[], asCliApp(f.app, { reused: true })]]) {

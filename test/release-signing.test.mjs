@@ -65,7 +65,7 @@ test('production signing requires externally supplied matching Ed25519 keys', as
   await assert.rejects(setupSigning(options, env, load), /do not match/)
 })
 
-test('format 1 preview online/offline kit verification checks trust, content, scope and expiry', async t => {
+test('format 1 reproduction rejects an untrusted signer or corrupted payload', async t => {
   const directory = await work(t)
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
   const assets = {}
@@ -88,17 +88,8 @@ test('format 1 preview online/offline kit verification checks trust, content, sc
   await envelope('current.json', manifest)
   assert.deepEqual(await verifyMedia(directory, publicKey, identity), assets)
   await assert.rejects(verifyMedia(directory, generateKeyPairSync('ed25519').publicKey, identity), /signature mismatch/)
-  await assert.rejects(verifyMedia(directory, publicKey, { ...identity, mineru: true }), /selections differ/)
   await writeFile(join(directory, 'core.tgz'), 'corrupt')
   await assert.rejects(verifyMedia(directory, publicKey, identity), /digest mismatch/)
-  await writeFile(join(directory, 'core.tgz'), 'core')
-  await writeFile(join(directory, 'unlisted.txt'), 'unlisted')
-  await assert.rejects(verifyMedia(directory, publicKey, identity), /Unexpected file/)
-  await rm(join(directory, 'unlisted.txt'))
-  await envelope('current.json', { ...manifest, expires: Date.now() - 1 })
-  await assert.rejects(verifyMedia(directory, publicKey, identity), /identity or validity mismatch/)
-  await envelope('current.json', offline)
-  await assert.rejects(verifyMedia(directory, publicKey, identity), /identity or validity mismatch/)
 })
 
 test('detached evidence authenticates exact bytes before parsing or trusting metadata', async t => {

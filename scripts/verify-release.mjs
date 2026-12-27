@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { dirname, join, posix, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { list as listTar } from 'tar'
-import { guideFiles, guideHtml, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
+import { guideFiles, guideHtml, licenseNames, portableLinks, releaseInfo, rootNames } from './release-docs.mjs'
 import { verifySetupKit } from './verify-setup-kit.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
 import { clearReleaseWeb } from './release-web-output.mjs'
@@ -159,7 +159,7 @@ async function checkArchiveWeb(root, archive, names) {
   const work = await mkdtemp(join(tmpdir(), 'ivoraige-release-web-'))
   try {
     for (const file of ['package.json', 'scripts/build-web.mjs', 'scripts/web-client-build.mjs',
-      'scripts/release-docs.mjs', 'src', 'web', ...guideFiles.map(file => file.source), 'docs/assets/0.1.x/ui']) {
+      'scripts/release-docs.mjs', 'scripts/release-web-output.mjs', 'src', 'web', ...guideFiles.map(file => file.source), 'docs/assets/0.1.x/ui']) {
       const source = join(root, file)
       if (!existsSync(source)) continue
       const target = join(work, file)
@@ -232,7 +232,6 @@ async function verifyArtifact(root, info, evidencePath, trustedKey) {
   if (!['win32', 'darwin'].includes(process.platform)) throw new Error('ZIP release verification requires Windows or macOS bsdtar')
   if (!bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error('Artifact is not a ZIP archive')
   const names = archiveMembers(archive)
-  await checkArchivePlugins(root, archive, names)
   const launchers = new Set(shellLauncherFiles())
   // Include new protocol and platform modules without maintaining a second
   // list. An old adapter next to a current binary is not a valid release.
@@ -255,13 +254,14 @@ async function verifyArtifact(root, info, evidencePath, trustedKey) {
   }
   if (!archived(archive, names, 'ivoraige.cmd').equals(Buffer.from(portableLauncher)))
     throw new Error('Release ZIP differs from the portable launcher: ivoraige.cmd')
-  for (const file of [...launchers, ...hostSources, 'src/windows-native.mjs', 'src/data-directory.mjs',
+  const nativeDigest = createHash('sha256').update(archived(archive, names, portableAddon)).digest('hex')
+  if (nativeDigest !== evidence.nativeHostSha256) throw new Error('Release ZIP host binding differs from build evidence')
+  for (const file of [...licenseNames, ...launchers, ...hostSources, 'src/windows-native.mjs', 'src/data-directory.mjs',
     'src/store-lock.mjs', 'src/http.mjs', 'src/records.mjs', 'src/app.mjs', ...applicationEntryFiles(), 'src/mcp.mjs']) {
     const packaged = archived(archive, names, 'app/' + file)
     if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
   }
-  const nativeDigest = createHash('sha256').update(archived(archive, names, portableAddon)).digest('hex')
-  if (nativeDigest !== evidence.nativeHostSha256) throw new Error('Release ZIP host binding differs from build evidence')
+  await checkArchivePlugins(root, archive, names)
   const rebuilt = await rebuildHost(root)
   if (rebuilt && createHash('sha256').update(rebuilt).digest('hex') !== nativeDigest)
     throw new Error('Release ZIP host binding differs from release source/build')

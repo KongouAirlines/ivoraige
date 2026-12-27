@@ -5,7 +5,7 @@ import fs, { copyFile, cp, mkdir, mkdtemp, readdir, realpath, rm, symlink, write
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
-import { shellDomain } from '../scripts/shell-domain.mjs'
+import { shellDomain, shellExecutable } from '../scripts/shell-domain.mjs'
 import { hostNativeFiles } from '../src/host-artifacts.mjs'
 import { shellKey, windowsShellPath } from '../src/host-notification.mjs'
 
@@ -201,36 +201,32 @@ test('public desktop and tray help and argument errors have no launch or data si
   await writeFile(join(root, 'fixture.exe'), '')
   await writeFile(join(root, 'fixture.txt'), '')
   await mkdir(join(root, 'directory.exe'))
-  for (const entry of publicEntries) {
-    for (const command of ['desktop', 'tray']) {
-      const help = launcher(entry, root, [command, '--help'])
-      assert.equal(help.status, 0, help.stderr)
-      assert.equal(help.stderr, '')
-      assert.match(help.stdout.trim(), new RegExp(`^Usage: ivoraige ${command} --binary .*\\(Windows x64\\)$`))
-      for (const [args, message] of [
-        [[command], windowsX64 ? /--binary requires/ : /Windows x64/],
-        [[command, '--binary', '--data-dir', 'selected'], /Usage:|--binary requires/],
-        [[command, '--binary', 'missing.exe', '--data-dir', 'selected'], windowsX64 ? /existing \.exe file/ : /Windows x64/],
-        [[command, '--binary', 'fixture.txt', '--data-dir', 'selected'], windowsX64 ? /existing \.exe file/ : /Windows x64/],
-        [[command, '--binary', 'directory.exe', '--data-dir', 'selected'], windowsX64 ? /existing \.exe file/ : /Windows x64/],
-        [[command, '--binary', 'fixture.exe', '--store', 'store.sqlite', '--data-dir', 'selected'], /Usage:/],
-        [['--store', 'store.sqlite', command, '--data-dir', 'selected'], /Unknown option --data-dir/],
-      ]) {
-        const result = launcher(entry, root, args)
-        assert.equal(result.status, 2, `${entry} ${args.join(' ')}: ${result.stderr}`)
-        assert.equal(result.stdout, '')
-        assert.match(result.stderr, message)
-      }
-    }
-    const smoke = launcher(entry, root, ['tray', '--binary', 'fixture.exe', '--smoke'])
-    assert.equal(smoke.status, 2, smoke.stderr)
-    assert.equal(smoke.stdout, '')
-    assert.match(smoke.stderr, /--smoke requires an explicit isolated --data-dir/)
-    const desktop = launcher(entry, root, ['tray', '--binary', 'fixture.exe', '--desktop-binary', 'fixture.txt'])
-    assert.equal(desktop.status, 2, desktop.stderr)
-    assert.equal(desktop.stdout, '')
-    assert.match(desktop.stderr, windowsX64 ? /--desktop-binary must point to an existing \.exe file/ : /Windows x64/)
+  for (const command of ['desktop', 'tray']) {
+    const help = launcher('src/launch.mjs', root, [command, '--help'])
+    assert.equal(help.status, 0, help.stderr)
+    assert.equal(help.stderr, '')
+    assert.match(help.stdout.trim(), new RegExp(`^Usage: ivoraige ${command} --binary .*\\(Windows x64\\)$`))
   }
+
+  // Both public entries delegate to runCli. Exercise each parser and check
+  // filesystem validation once in the shared executable resolver.
+  const invalid = (args, message) => {
+    const result = launcher('src/cli.mjs', root, args)
+    assert.equal(result.status, 2, `${args.join(' ')}: ${result.stderr}`)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, message)
+  }
+  for (const command of ['desktop', 'tray']) {
+    invalid([command], windowsX64 ? /--binary requires/ : /Windows x64/)
+    invalid([command, '--binary', '--data-dir', 'selected'], /Usage:|--binary requires/)
+    invalid([command, '--binary', 'fixture.exe', '--store', 'store.sqlite', '--data-dir', 'selected'], /Usage:/)
+  }
+  invalid(['--store', 'store.sqlite', 'desktop', '--data-dir', 'selected'], /Unknown option --data-dir/)
+  invalid(['tray', '--binary', 'fixture.exe', '--smoke'], /--smoke requires an explicit isolated --data-dir/)
+  invalid(['tray', '--binary', 'fixture.exe', '--desktop-binary', 'fixture.txt'],
+    windowsX64 ? /--desktop-binary must point to an existing \.exe file/ : /Windows x64/)
+  if (windowsX64) for (const path of ['missing.exe', 'fixture.txt', 'directory.exe'])
+    await assert.rejects(shellExecutable(join(root, path)), /existing \.exe file/)
   assert.deepEqual((await readdir(root)).sort(), ['directory.exe', 'fixture.exe', 'fixture.txt'])
 })
 

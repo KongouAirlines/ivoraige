@@ -131,19 +131,18 @@ test('the native tray requires nonempty Web assets before offering a workbench',
   await mkdir(web, { recursive: true })
   const view = async () => (await execute(probe, [runtime, bridge, home, 'assets', ''],
     { windowsHide: true, timeout: 10000 })).stdout.trim()
-  assert.equal(await view(), 'tray')
-  for (const name of ['index.html', 'app.js', 'app.css'])
-    await copyFile(join(root, 'dist', 'web', name), join(web, name))
-  assert.equal(await view(), 'web')
-  for (const name of ['app.css', 'app.js', 'index.html']) {
-    const path = join(web, name)
-    await unlink(path)
-    assert.equal(await view(), 'tray')
-    await writeFile(path, '')
-    assert.equal(await view(), 'tray')
-    await copyFile(join(root, 'dist', 'web', name), path)
-    assert.equal(await view(), 'web')
+  const files = ['index.html', 'app.js', 'app.css']
+  const restore = name => copyFile(join(root, 'dist/web', name), join(web, name))
+  for (const name of files) await restore(name)
+  for (const name of files) {
+    await unlink(join(web, name))
+    assert.equal(await view(), 'tray', name)
+    await restore(name)
   }
+  await writeFile(join(web, 'index.html'), '')
+  assert.equal(await view(), 'tray', 'empty page')
+  await restore('index.html')
+  assert.equal(await view(), 'web')
 })
 
 test('native tray applies the displayed MCP choice once and confirms the selected owner exits',

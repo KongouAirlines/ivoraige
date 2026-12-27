@@ -23,16 +23,14 @@
 <a id="tests"></a>
 ## 测试删改清单
 
-先看场景能否从当前支持的入口到达，以及失败会给使用者造成什么影响。已经退役的布局、纯实现细节和没有独立风险的参数排列可以删除。会损坏用户数据、绕过权限、破坏恢复或造成误报的场景即使少见也要保留。替换检查时，用原故障或受控失败核对检出能力。04、08、09 随实现迁移断言，15 先精简测试，12 再用成品复验。
+[回归取舍与本地结果](evidence/regression-cost.md)区分已退役的测试和仍受支持的故障。只检查用户可遇到、维护者需要发现的问题。少见的越权、丢失数据、无法退出和回退失败仍有独立价值。
 
-| 测试或脚本 | 清理与替换 | 何时可以移除旧断言 |
-| --- | --- | --- |
-| `test/install-plan.test.mjs`、`release-media.test.mjs` | 将三种整包和 MinerU 专有勾选改成共享文件与八种入口组合。保留断网完整性、错误平台、混版、签名、陈旧文件排除 | 旧构建路径退出且新清单和真实 EXE 都有验证。模拟 EXE 只作打包夹具 |
-| `test/native/setup-scope.mjs`、`setup-kit.mjs` | 保留无头事务、取消和隔离。替换“全机修改总被拒绝”和“有陌生文件就拒绝整个卸载”的通过条件。PE 标头只检查 GUI 子系统 | 真实双账户授权维护、外来文件保留、成品打开和系统卸载验证通过；仍测未授权操作拒绝 |
-| `test/native/managed-install.mjs`、`managed-update.mjs`、`test/shell-updates.test.mjs` | 同版本变更、文件缺失和回退复用样本。独立保留重复启动、菜单、用户文件、在线失败。`install-slots.mjs` 仍使用 `managed-install.mjs` 的暂存逻辑 | 旧调用方退出且新检查覆盖正确激活与恢复后，删除直接约束 `release-*`、`tray.hint`、旧更新目录名的断言 |
-| `test/windows-release-tooling.test.mjs`、`pages-release.test.mjs`、`release-signing.test.mjs`、`audit_release_archives_test.py` | 分开测便携 ZIP 和单文件安装，保留签名来源、离线目录、线上过期续期、产物污染和许可边界 | Pages 不再反解安装 ZIP 且所有消费者已迁移后，才删除该 ZIP 的固定路径检查 |
-| `test/native/tray-*.mjs`、`test/native/welcome-windows.mjs` | `tray-actions-windows` 已导入 `tray-recovery-windows`，同一任务不重复调用。区分自动化状态、交互菜单、观察性能和页面 DOM；开发入口测试仍负责快速诊断 | 在成品中复用探针，列清每项实际触发方式。仅文档提到的交互场景先转入验收表，避免因常规 CI 未调用就删除 |
-| `npm test`、`test:ci`、`check:ui` 和三种载体 smoke | 前两者用相同主测试集合，构建前提与超时不同。UI 快速子集保留本地用途。业务样本与断言共享，载体各自实装 | 可合并测试选择逻辑，保留各自超时和构建前提；通过比较实际用例列表与平台差异，确认无漏跑再去掉同一任务内重复执行 |
+| 范围 | 保留的检出能力 |
+| --- | --- |
+| 安装和更新 | `release-media`、`release-signing`、`pages-release` 核对签名、载荷和更新站。成品用 [Windows 矩阵](validation/desktop.md#windows-product)验证在线与离线、运行中维护、失败恢复、快捷方式及卸载。旧的无头脚本只能复现历史行为。仍有调用方的安装槽和更新逻辑保留写锁、损坏、路径和回退检查 |
+| 便携和 npm | 共用未变动的归档，各类损坏各选代表样本。干净源码、许可、宿主、离线指南和页面重建对比见 [release-docs](../../../test/release-docs.test.mjs) |
+| CLI、Web、托盘和宿主 | 共用解析器的非法参数只验证一次。保留真实进程转发、权限、配对、断连、并发草稿、跨项目隔离和不同入口的实际启动。探针不能替代真实菜单及窗口操作 |
+| 本地与 CI | `npm test` 先构建，`npm run test:ci` 使用已经构建的同一套代码，两者运行相同的主测试。`npm run check:ui` 是本地快速子集，CI 不在主测试前后再跑它。安装、便携和 npm 的实际启动路径分别验证 |
 
 **必须继续守住的风险。** `retention-domain`、`host-domain-journal`、`host-maintenance*` 保护旧库、单写者与故障恢复。`export`、`export-tasks`、`export-projection-contract`、`index-translate` 分别涉及数据隔离、冻结、并发和零模型调用。`document-terms` 验证术语适用范围。淘汰旧安装布局并不意味着可以淘汰真实用户数据夹具。质量问题按 [#59](https://github.com/KongouAirlines/ivoraige/issues/59)、[#60](https://github.com/KongouAirlines/ivoraige/issues/60)、[#61](https://github.com/KongouAirlines/ivoraige/issues/61) 的复现条件复核当前路径，保留能揭示不同错误的样本。
 

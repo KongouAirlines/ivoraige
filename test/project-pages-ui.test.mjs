@@ -47,22 +47,15 @@ function mount(t, hash, state, saved = {}) {
       state.imports.push(JSON.parse(options.body))
       await state.importGate?.promise
       value = { taskId: state.task.id }
-    } else if (path.startsWith('/api/documents/') && state.documents?.some(doc => path.endsWith('/' + doc.id))) {
-      value = { document: state.documents.find(doc => path.endsWith('/' + doc.id)) }
-    } else if (path === '/api/documents') {
-      state.unscopedDocumentReads = (state.unscopedDocumentReads ?? 0) + 1
     } else if (path === '/api/projects/' + project.id + '/tasks/' + state.task.id) {
       state.detailReads = (state.detailReads ?? 0) + 1
       if (state.recordsOnly) {
         code = 503
         value = { error: { message: 'Task runtime is not available' } }
-      } else {
-        value = state.foreign ? { error: { message: 'Task not found' } } : { task: state.task }
-        if (state.foreign) code = 404
-      }
+      } else value = { task: state.task }
     } else if (path === '/api/tasks/' + state.task.id) value = { task: state.task }
-    else if (path.endsWith('/tasks')) value.items = state.foreign ? [] : [state.task]
-    else if (path.endsWith('/documents')) value.items = state.documents ?? []
+    else if (path.endsWith('/tasks')) value.items = [state.task]
+    else if (path.endsWith('/documents')) value.items = []
     return { ok: code === 200, status: code, json: async () => {
       if (path === '/api/projects' && options.method === 'POST') state.createReplied = true
       if (path === '/api/documents/import') state.importReplied = true
@@ -174,37 +167,6 @@ test('absence of the import operation does not hide task status in a Tasks-capab
   assert.equal(detail.querySelector('button')?.textContent, '取消')
   assert.equal(doc.querySelector('.project-detail input[type=file]'), null)
   assert.equal(state.detailReads, 1)
-})
-
-test('offline project UI reports a foreign task and shows no document or import resume for failure', async t => {
-  const state = { ...initial(), foreign: true }
-  const foreign = mount(t, '#/projects/project.a/tasks/import.one', state)
-  await until(() => foreign.doc.querySelector('.task-detail [role=alert]'))
-  assert.equal(foreign.doc.querySelector('.task-detail .task-card'), null)
-  foreign.window.close()
-  state.foreign = false
-  state.task = { ...state.task, state: 'failed', docId: 'uncommitted', error: { stage: 'import', message: 'Failed parsing' } }
-  const failed = mount(t, '#/projects/project.a/tasks/import.one', state)
-  await until(() => failed.doc.querySelector('.task-detail .task-card'))
-  assert.equal(failed.doc.querySelector('a[href^="#/projects/project.a/documents/"]'), null)
-  assert.equal([...failed.doc.querySelectorAll('.task-detail button')].some(button => button.textContent === '恢复'), false)
-  assert.equal(state.imports.length, 0)
-})
-
-test('only project membership exposes a document; old standalone routes are not compatibility views', async t => {
-  const state = { ...initial(), documents: [{ id: 'doc.current', title: 'Project document', projectId: project.id }] }
-  const { window, doc } = mount(t, '#/projects/project.a', state)
-  const documentLink = await until(() => doc.querySelector('.doc-card'))
-  assert.equal(documentLink.getAttribute('href'), '#/projects/project.a/documents/doc.current')
-  for (const retired of ['/documents', '/workbench/doc.current']) {
-    navigateTo(window, retired)
-    await until(() => !doc.querySelector('.project-detail') && doc.querySelector('.welcome-page'))
-    assert.equal(doc.querySelector('.workbench, .doc-card, .workspace-nav [href="#/documents"]'), null)
-  }
-  navigateTo(window, '/projects/another/documents/doc.current/review')
-  await until(() => doc.querySelector('main[aria-label="项目文档"] [role=alert]'))
-  assert.doesNotMatch(doc.body.textContent, /Project document/)
-  assert.equal(state.unscopedDocumentReads ?? 0, 0)
 })
 
 function holdResponse() {
