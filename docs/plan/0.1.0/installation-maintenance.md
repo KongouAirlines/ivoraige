@@ -17,13 +17,15 @@
 
 ### 独立 PDF 组件
 
+0.1.0 首发跳过本节。整套构建省略 `--plugin-manifest`，不上传插件清单或引擎附件。确认应用没有官方下载源，未安装 PDF 插件时仍可处理 TXT 和 Markdown。以下步骤仅用于独立开发和验证。
+
 主程序不含 PDF 引擎。按[派生运行时指南](../0.1.x/babeldoc-0.7.1.md)准备匹配的 wheel 和对应源码。另行准备有权使用的 `fonts`、`cmap`、`models`、`tiktoken` 四个资产子目录。构建按锁定的 BabelDOC 元数据选择并核对文件，不能用开发机的个人缓存替代。
 
 ```powershell
 node scripts/build-pdf-component.mjs --wheel-dir evaluation/runs/babeldoc-runtime-0.7.1/wheels --assets-dir evaluation/runs/babeldoc-assets-0.7.1
 ```
 
-`evaluation/runs/distribution-0.1.0/components/` 下的 `components-manifest.json`、引擎和资源归档是配套输入。单文件插件 TAR 另含适配器，按[交付接口复测](../0.1.x/evidence/windows-plugin-delivery.md)单独构建。当前插件页和普通命令不能直接导入该 TAR。对外分发前须核对[实际成品的许可和对应源码](pdf-license-audit.md#6-恢复二进制分发前的验收)，本地构建成功不能证明拥有再分发权。
+`evaluation/runs/distribution-0.1.0/components/` 下的 `components-manifest.json`、引擎和资源归档是配套输入。单文件插件 TAR 另含适配器，按[交付接口复测](../0.1.x/evidence/windows-plugin-delivery.md)单独构建。兼容的 BabelDOC 插件 TAR 可在[插件页或命令行](installation-guide.md#可选-pdf)本地安装。对外分发前须核对[实际成品的许可和对应源码](pdf-license-audit.md#6-恢复二进制分发前的验收)，本地构建成功不能证明拥有再分发权。
 
 ### Windows Sandbox 验收
 
