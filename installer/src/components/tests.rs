@@ -6,6 +6,39 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tar::{Builder, EntryType, Header};
 
+#[test]
+fn local_reuse_requires_signed_file_content_and_never_masks_bad_downloads() -> Checked<()> {
+    let source = tempfile::tempdir()?;
+    let prior = tempfile::tempdir()?;
+    let src = source.path();
+    let mut metadata = fixture(src, false)?;
+    for member in metadata["assets"]["runtime"]["files"]
+        .as_array_mut()
+        .unwrap()
+    {
+        member["sha256"] = sha256(b"test").into();
+    }
+    sign(src, &metadata)?;
+    stage(src, false, &selection(0), prior.path())?;
+    let runtime = src.join(metadata["assets"]["runtime"]["file"].as_str().unwrap());
+    fs::remove_file(&runtime)?;
+    let try_local = || -> Checked<Staged> {
+        stage_from(
+            src,
+            false,
+            &selection(0),
+            tempfile::tempdir()?.path(),
+            Some(prior.path()),
+        )
+    };
+    assert!(try_local().is_ok());
+    fs::write(prior.path().join("runtime/node.exe"), b"edit")?;
+    assert!(try_local().err().unwrap().is::<NeedArchive>());
+    fs::write(runtime, b"invalid download")?;
+    assert!(!try_local().err().unwrap().is::<NeedArchive>());
+    Ok(())
+}
+
 fn selection(bits: usize) -> Entries {
     Entries {
         web: bits & 1 != 0,

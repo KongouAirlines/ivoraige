@@ -121,3 +121,102 @@ fn changed_inventory_cannot_remove_files_outside_the_version() {
     }
     assert!(root.join(GUI).exists());
 }
+
+fn replacement(root: &Path) -> std::path::PathBuf {
+    let stage = prepare(root, false);
+    let receipt = stage.join("maintenance/installation.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    let revision = record["revision"].as_str().unwrap().to_owned();
+    let slot = format!("0.1.0-{}", revision[..8].to_owned() + &revision[9..13]);
+    fs::rename(
+        stage.join("versions").join(SLOT),
+        stage.join("versions").join(&slot),
+    )
+    .unwrap();
+    record["active"]["id"] = slot.into();
+    record["active"]["entries"]["web"] = false.into();
+    fs::write(receipt, record.to_string()).unwrap();
+    fs::write(stage.join(CLI), "replacement").unwrap();
+    let target = files::staging(root, &revision);
+    fs::rename(stage, &target).unwrap();
+    target
+}
+
+#[test]
+fn recover_before_or_after_windows_registration_without_losing_the_last_program() {
+    for committed in [false, true] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let stage = prepare(root, false);
+        files::commit(&stage, root).unwrap();
+        fs::remove_dir(&stage).unwrap();
+        let extra = root.join("versions").join(SLOT).join("app/project");
+        fs::write(&extra, "mine").unwrap();
+        let prior = Installation::read(root.to_owned()).unwrap();
+        let stage = replacement(root);
+        let gate = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(root.join("maintenance/use.lock"))
+            .unwrap();
+        assert_eq!(change::replace(&prior, &stage), Err(Failure::Busy));
+        drop(gate);
+        // Failed preflight never published its staged program.
+        assert!(!change::pending(root).unwrap());
+        assert_eq!(
+            Installation::read(root.to_owned()).unwrap().state,
+            prior.state
+        );
+        let stage = replacement(root);
+        change::replace(&prior, &stage).unwrap();
+        let switched = Installation::read(root.to_owned()).unwrap();
+        assert!(change::pending(root).unwrap());
+        assert_eq!(prior.state.install_id, switched.state.install_id);
+        assert_ne!(prior.state.revision, switched.state.revision);
+        assert_eq!(change::settle(&switched, Some(ID)), Err(Failure::Existing));
+        let witness = if committed {
+            &switched.state.revision
+        } else {
+            &prior.state.revision
+        };
+        change::settle(&switched, Some(witness)).unwrap();
+        assert!(!change::pending(root).unwrap());
+        assert_eq!(
+            &Installation::read(root.to_owned()).unwrap().state.revision,
+            witness
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(CLI)).unwrap(),
+            if committed { "replacement" } else { "owned" }
+        );
+        assert_eq!(extra.with_file_name("test.js").exists(), !committed);
+        assert_eq!(fs::read_to_string(extra).unwrap(), "mine");
+        assert!(!stage.exists());
+    }
+}
+
+#[test]
+fn repair_can_restore_missing_launchers_and_a_lost_payload() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let stage = prepare(root, false);
+    files::commit(&stage, root).unwrap();
+    fs::remove_dir(&stage).unwrap();
+    fs::remove_file(root.join(GUI)).unwrap();
+    fs::remove_file(root.join("versions").join(SLOT).join("app/test.js")).unwrap();
+    let prior = Installation::read(root.to_owned()).unwrap();
+    let stage = replacement(root);
+    change::replace(&prior, &stage).unwrap();
+    let new = Installation::read(root.to_owned()).unwrap();
+    change::settle(&new, Some(&new.state.revision)).unwrap();
+    assert!(root.join(GUI).is_file());
+    assert!(
+        root.join("versions")
+            .join(new.state.active.id)
+            .join("app/test.js")
+            .is_file()
+    );
+    assert!(!root.join("versions").join(SLOT).exists());
+    assert!(numeric("0.1.10") > numeric("0.1.2"));
+}

@@ -2,6 +2,8 @@
 //! host controls or OS process identifiers are carried in window messages.
 #[path = "window_feedback.rs"]
 pub mod feedback;
+#[path = "maintenance.rs"]
+mod maintenance;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -409,9 +411,10 @@ impl Instance {
         }
     }
 
-    pub fn listen(
+    pub fn listen<R: tauri::Runtime>(
         mut self,
         generation: &str,
+        app: tauri::AppHandle<R>,
         dispatch: impl Fn(u32) + Send + 'static,
     ) -> io::Result<()> {
         let key = std::env::var("IVORAIGE_DESKTOP_KEY").expect("claimed desktop key");
@@ -421,9 +424,18 @@ impl Instance {
             let _marker = marker;
             let events = self;
             let mut handles: Vec<_> = events.0.iter().map(|e| e.0).collect();
+            let first = handles.len() as u32;
+            let mut maintenance = maintenance::Requests::new().ok();
+            if let Some(requests) = &maintenance {
+                handles.extend(requests.handles());
+            }
             let mut watching = None;
             while let Some(index) = next_intent(&mut handles, &mut watching, u32::MAX) {
-                dispatch(index);
+                if index < first {
+                    dispatch(index);
+                } else if let Some(requests) = &mut maintenance {
+                    requests.answer(&app, index == first + 1);
+                }
             }
         });
         Ok(())

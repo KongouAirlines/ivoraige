@@ -11,12 +11,14 @@ use std::{
 };
 use uuid::Uuid;
 
+mod change;
 mod files;
 mod security;
 mod session;
 #[cfg(test)]
 mod tests;
 mod webview;
+mod windows;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const GUI: &str = "ivoraige.exe";
@@ -36,6 +38,10 @@ pub(super) enum Failure {
     Busy = 16,
     RequestConsent = 17,
     Session = 18,
+    Newer = 19,
+    Download = 20,
+    WindowBusy = 21,
+    HostBusy = 22,
 }
 type Result<T = ()> = std::result::Result<T, Failure>;
 
@@ -96,38 +102,75 @@ struct Request<'a> {
     offline: bool,
     selection: Entries,
     runtime: bool,
+    prior: Option<Installation>,
 }
 
 impl Request<'_> {
     fn begin(self) -> Result {
-        let created = files::empty_target(self.root, self.scope)?;
-        let id = Uuid::new_v4().to_string();
-        let stage = files::staging(self.root, &id);
+        let (id, created) = if let Some(current) = &self.prior {
+            (
+                current.state.install_id.clone(),
+                files::Inventory::read(current)?.created(),
+            )
+        } else {
+            (
+                Uuid::new_v4().to_string(),
+                files::empty_target(self.root, self.scope)?,
+            )
+        };
+        let revision = Uuid::new_v4();
+        let stage = files::staging(
+            self.root,
+            if self.prior.is_some() {
+                revision.to_string()
+            } else {
+                id.clone()
+            }
+            .as_str(),
+        );
         if fs::create_dir(&stage).is_err() {
-            if created {
+            if self.prior.is_none() && created {
                 let _ = fs::remove_dir(self.root);
             }
             return Err(Failure::Write);
         }
-        let result = self.prepare(&stage, &id, created);
-        // The one nonterminal response keeps a private, unregistered tree
-        // while the wizard requests permission to install the shared runtime.
-        if result != Err(Failure::RequestConsent) {
+        let result = self.prepare(&stage, &id, revision, created);
+        // Keep both receipts if interrupted after publication began. Never
+        // discard recovery information on an ambiguous filesystem error.
+        if result != Err(Failure::RequestConsent)
+            && (self.prior.is_none() || change::pending(self.root) == Ok(false))
+        {
             let _ = fs::remove_dir_all(&stage);
-            if result.is_err() && created {
+            if self.prior.is_none() && result.is_err() && created {
                 let _ = fs::remove_dir(self.root);
             }
         }
         result
     }
 
-    fn prepare(&self, stage: &Path, id: &str, created: bool) -> Result {
-        let revision = Uuid::new_v4();
+    fn prepare(&self, stage: &Path, id: &str, revision: Uuid, created: bool) -> Result {
         let slot = format!("{}-{}", VERSION, &revision.simple().to_string()[..12]);
         let target = stage.join("versions").join(&slot);
         fs::create_dir_all(&target)?;
-        let program = components::stage(self.source, self.offline, &self.selection, &target)
-            .map_err(|_| Failure::Payload)?;
+        let previous = self
+            .prior
+            .as_ref()
+            .filter(|current| current.state.active.version == VERSION)
+            .map(|current| current.root.join("versions").join(&current.state.active.id));
+        let program = components::stage_from(
+            self.source,
+            self.offline,
+            &self.selection,
+            &target,
+            previous.as_deref(),
+        )
+        .map_err(|e| {
+            if e.is::<components::NeedArchive>() {
+                Failure::Download
+            } else {
+                Failure::Payload
+            }
+        })?;
         fs::create_dir(stage.join("bin"))?;
         for (src, dst) in [(GUI, GUI), (CLI, CLI), (CLI, "bin/ivoraige.exe")] {
             if fs::copy(self.source.join(src), stage.join(dst))? == 0 {
@@ -146,7 +189,10 @@ impl Request<'_> {
             .open(self.source.join("result.ini"))?;
         write!(
             result,
-            "[Install]\r\nInstallId={id}\r\nCreated={}\r\n",
+            "[Install]\r\nInstallId={id}\r\nRevision={revision}\r\nBefore={}\r\nCreated={}\r\n",
+            self.prior
+                .as_ref()
+                .map_or("-", |i| i.state.revision.as_str()),
             u8::from(created)
         )?;
         drop(result);
@@ -157,15 +203,28 @@ impl Request<'_> {
                 Err(Failure::MissingRuntime)
             };
         }
-        files::commit(stage, self.root)
+        self.publish(stage)
     }
 
-    fn resume(self, id: &str) -> Result {
+    fn publish(&self, stage: &Path) -> Result {
+        match &self.prior {
+            Some(current) => change::replace(current, stage),
+            None => files::commit(stage, self.root),
+        }
+    }
+
+    fn resume(self, pending: &Pending) -> Result {
         if !self.selection.desktop || !self.runtime {
             return Err(Failure::Arguments);
         }
-        let stage = files::staging(self.root, id);
-        let state = files::verify_record(&stage, self.scope, id)?;
+        if self.prior.as_ref().map(|i| i.state.revision.as_str()) != pending.before.as_deref() {
+            return Err(Failure::Existing);
+        }
+        let stage = pending.stage(self.root);
+        let state = files::verify_record(&stage, self.scope, &pending.id)?;
+        if state.revision != pending.revision {
+            return Err(Failure::Existing);
+        }
         if self.selection != state.active.entries || state.active.version != VERSION {
             return Err(Failure::Existing);
         }
@@ -174,22 +233,121 @@ impl Request<'_> {
             .and_then(|item| item.verify(self.source))
             .map_err(|_| Failure::Payload)?;
         webview::install(&dependency, &target, self.scope)?;
-        files::commit(&stage, self.root)?;
+        self.publish(&stage)?;
         let _ = fs::remove_dir(&stage);
         Ok(())
     }
 }
 
-fn pending(source: &Path) -> Result<String> {
-    let text = fs::read_to_string(source.join("result.ini"))?;
-    let value = text
-        .strip_prefix("[Install]\r\nInstallId=")
-        .and_then(|s| {
-            s.strip_suffix("\r\nCreated=0\r\n")
-                .or_else(|| s.strip_suffix("\r\nCreated=1\r\n"))
+struct Pending {
+    id: String,
+    revision: String,
+    before: Option<String>,
+}
+
+impl Pending {
+    fn read(source: &Path) -> Result<Self> {
+        let text = fs::read_to_string(source.join("result.ini"))?;
+        let mut lines = text.lines();
+        if lines.next() != Some("[Install]") {
+            return Err(Failure::Arguments);
+        }
+        let mut field = |key: &str| {
+            lines
+                .next()
+                .and_then(|s| s.strip_prefix(key))
+                .ok_or(Failure::Arguments)
+        };
+        let id = install_id(OsStr::new(field("InstallId=")?))?;
+        let revision = install_id(OsStr::new(field("Revision=")?))?;
+        let before = match field("Before=")? {
+            "-" => None,
+            v => Some(install_id(OsStr::new(v))?),
+        };
+        Ok(Self {
+            id,
+            revision,
+            before,
         })
-        .ok_or(Failure::Arguments)?;
-    install_id(OsStr::new(value))
+    }
+
+    fn stage(&self, root: &Path) -> std::path::PathBuf {
+        files::staging(
+            root,
+            if self.before.is_some() {
+                &self.revision
+            } else {
+                &self.id
+            },
+        )
+    }
+
+    fn finish(&self, root: &Path, scope: Scope, accept: bool) -> Result {
+        if self.before.is_none() {
+            if accept {
+                return Err(Failure::Arguments);
+            }
+            return files::rollback(root, scope, &self.id);
+        }
+        let install = registered(root, scope, &self.id)?;
+        if change::pending(root)? {
+            return change::settle(&install, accept.then_some(&self.revision));
+        }
+        if accept || Some(&install.state.revision) != self.before.as_ref() {
+            return Err(Failure::Existing);
+        }
+        let stage = self.stage(root);
+        if files::real(&stage, true)? {
+            let state = files::verify_record(&stage, scope, &self.id)?;
+            if state.revision != self.revision {
+                return Err(Failure::Existing);
+            }
+            let scratch = Installation { root: stage, state };
+            files::Inventory::read(&scratch)?.remove()?;
+            let _ = fs::remove_dir(&scratch.root);
+        }
+        Ok(())
+    }
+}
+
+fn numeric(version: &str) -> Vec<u32> {
+    // Both values have already passed the three-component record parser.
+    version
+        .split('.')
+        .map(|v| v.parse().unwrap_or(u32::MAX))
+        .collect()
+}
+
+fn inspect(source: &Path, root: &Path, scope: Scope, id: &OsStr, applied: &OsStr) -> Result {
+    let id = install_id(id)?;
+    let mut current = registered(root, scope, &id)?;
+    security::location(root, scope)?;
+    if change::pending(root)? {
+        let witness = if applied == "-" {
+            None
+        } else {
+            Some(install_id(applied)?)
+        };
+        change::settle(&current, witness.as_deref())?;
+        current = registered(root, scope, &id)?;
+    }
+    let state = current.state;
+    if numeric(&state.active.version) > numeric(VERSION) {
+        return Err(Failure::Newer);
+    }
+    let entries = state.active.entries;
+    fs::write(
+        source.join("existing.ini"),
+        format!(
+            "[Install]\r\nRevision={}\r\nVersion={}\r\nEntries={}{}{}\r\n",
+            state.revision,
+            state.active.version,
+            u8::from(entries.web),
+            u8::from(entries.desktop),
+            u8::from(entries.tray)
+        ),
+    )?;
+    Ok(())
 }
 
 fn install(source: &Path, action: &str, args: &[OsString]) -> Result {
@@ -198,24 +356,42 @@ fn install(source: &Path, action: &str, args: &[OsString]) -> Result {
     };
     let scope = scope(mode)?;
     let root = Path::new(directory);
-    if action == "rollback" {
+    if action == "inspect" {
+        let [id, applied] = tail else {
+            return Err(Failure::Arguments);
+        };
+        return inspect(source, root, scope, id, applied);
+    }
+    if matches!(action, "rollback" | "finalize") {
         let [id] = tail else {
             return Err(Failure::Arguments);
         };
-        let id = install_id(id)?;
-        if pending(source)? != id {
+        let pending = Pending::read(source)?;
+        if pending.id != install_id(id)? {
             return Err(Failure::Existing);
         }
-        return files::rollback(root, scope, &id);
+        return pending.finish(root, scope, action == "finalize");
     }
-    if !matches!(discover(scope), Ok(None)) {
-        return Err(Failure::Existing);
-    }
-    let [mode, flags, runtime] = tail else {
+    let [mode, flags, runtime, identity @ ..] = tail else {
         return Err(Failure::Arguments);
+    };
+    let prior = match identity {
+        [] if matches!(discover(scope), Ok(None)) => None,
+        [id, revision] => {
+            let current = registered(root, scope, &install_id(id)?)?;
+            if current.state.revision != install_id(revision)? || change::pending(root)? {
+                return Err(Failure::Existing);
+            }
+            if numeric(&current.state.active.version) > numeric(VERSION) {
+                return Err(Failure::Newer);
+            }
+            Some(current)
+        }
+        _ => return Err(Failure::Existing),
     };
     let request = Request {
         source,
+        prior,
         root,
         scope,
         selection: entries(flags)?,
@@ -231,7 +407,7 @@ fn install(source: &Path, action: &str, args: &[OsString]) -> Result {
         },
     };
     if action == "resume" {
-        request.resume(&pending(source)?)
+        request.resume(&Pending::read(source)?)
     } else {
         request.begin()
     }
@@ -242,7 +418,10 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
     let (action, rest) = args.split_first().ok_or(Failure::Arguments)?;
     let action = action.to_str().ok_or(Failure::Arguments)?;
     if exe.file_name() == Some(OsStr::new("worker.exe"))
-        && matches!(action, "install" | "resume" | "rollback")
+        && matches!(
+            action,
+            "install" | "resume" | "rollback" | "inspect" | "finalize"
+        )
     {
         return install(directory, action, rest);
     }
@@ -261,17 +440,19 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
             session::start(root, None)
         }
         ("login-add", []) => session::start(root, Some("--setup-login")),
+        ("login-check", []) => session::start(root, Some("--check-login")),
+        ("login-remove", []) => session::start(root, Some("--remove-login")),
         ("check" | "remove", [mode, path, id]) if Path::new(path) == root => {
             let install = registered(root, scope(mode)?, &install_id(id)?)?;
-            let files = files::Inventory::read(&install)?;
-            files.check()?;
             if action == "remove" {
-                if install.state.active.entries.tray {
-                    session::start(root, Some("--remove-login"))?;
+                change::remove(&install)
+            } else {
+                files::Inventory::read(&install)?;
+                if change::pending(root)? {
+                    return Err(Failure::Existing);
                 }
-                files.remove()?;
+                Ok(())
             }
-            Ok(())
         }
         _ => Err(Failure::Arguments),
     }

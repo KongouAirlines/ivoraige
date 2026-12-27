@@ -135,6 +135,14 @@ public static class SetupJourney {
     public static bool OnTaskbar(IntPtr window) { return IsWindowVisible(window) && IsIconic(window); }
 
     public static string TrayOpen(int pid, bool hover, bool activate) {
+        return TrayAction(pid, hover, activate, false);
+    }
+
+    public static string TrayManage(int pid) {
+        return TrayAction(pid, false, true, true);
+    }
+
+    static string TrayAction(int pid, bool hover, bool activate, bool management) {
         IntPtr window = Find(pid, "ivoraige.Tray");
         if (window == IntPtr.Zero) return "missing";
         var icon = new Icon { size = Marshal.SizeOf(typeof(Icon)), window = window, id = 1 };
@@ -150,7 +158,7 @@ public static class SetupJourney {
         if (!PostMessage(window, 0x8001, IntPtr.Zero, (IntPtr)0x7b)) return "unknown";
         bool submitted = false;
         try {
-            const int refresh = 1, workbench = 3, installDesktop = 108; // tray/main.cpp: Menu
+            const int refresh = 1, workbench = 3, manage = 23, installDesktop = 108; // tray/main.cpp: Menu
             for (int attempt = 0; attempt < 60; attempt++) {
                 Thread.Sleep(25);
                 IntPtr popup = Find(pid, "#32768"), menu;
@@ -175,11 +183,15 @@ public static class SetupJourney {
                 GetMenuString(menu, workbench, label, label.Capacity, 0);
                 if (label.ToString() != "打开工作台" && label.ToString() != "用桌面打开") return "missing";
                 if ((status & 3) != 0) return (update & 3) != 0 ? "busy" : "disabled";
+                if (management) {
+                    GetMenuString(menu, manage, label, label.Capacity, 0);
+                    if (label.ToString() != "修改或修复安装…" || (GetMenuState(menu, manage, 0) & 3) != 0) return "missing";
+                }
                 if (!activate) return "available";
                 Key(window, 0x24); // Home
-                for (int step = 0; step < 24; step++) {
+                for (int step = 0; step < 32; step++) {
                     Thread.Sleep(30);
-                    int state = GetMenuState(menu, workbench, 0);
+                    int state = GetMenuState(menu, management ? manage : workbench, 0);
                     if (state == -1) return "unknown";
                     if ((state & 0x80) != 0) { // MF_HILITE
                         Key(window, 0x0d);

@@ -108,3 +108,35 @@ test('caption load is distinct from a paired workbench and later session loss', 
   await Promise.resolve()
   assert.match(document.title, /^ivoraige:window:unpaired:/)
 })
+
+test('maintenance asks a mounted editor silently and preserves every veto', async t => {
+  const script = await readFile(new URL('../desktop/src/maintenance.js', import.meta.url), 'utf8')
+  const view = await page(t)
+  const { document } = view
+  const probe = () => view.eval(script)
+  const prompts = []
+  view.confirm = view.alert = message => prompts.push(message)
+  const field = document.body.appendChild(document.createElement('textarea'))
+  field.value = 'unsaved text'
+  field.focus()
+  document.documentElement.dataset.workbenchState = 'paired'
+  assert.equal(probe(), false, 'React has not installed its guard yet')
+  view.addEventListener('beforeunload', event => {
+    if (event.detail.maintenance) event.detail.guarded = true
+  })
+  assert.equal(probe(), true)
+  view.addEventListener('beforeunload', event => event.preventDefault(), { once: true })
+  assert.equal(probe(), false, 'a pending edit vetoes the whole request')
+  view.addEventListener('beforeunload', event => { event.detail.busy = true }, { once: true })
+  assert.equal(probe(), false, 'an in-flight save is never discarded')
+  const dialog = document.querySelector('dialog')
+  dialog.open = true
+  assert.equal(probe(), false)
+  dialog.open = false
+  assert.equal(probe(), true)
+  document.documentElement.dataset.workbenchState = 'unpaired'
+  assert.equal(probe(), false)
+  assert.equal(document.activeElement, field)
+  assert.equal(field.value, 'unsaved text')
+  assert.deepEqual(prompts, [])
+})

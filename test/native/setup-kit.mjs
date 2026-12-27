@@ -250,10 +250,8 @@ try {
   await checkData()
   assert.match(run(cli, ['documents']), /来自/)
   checkTranslation()
-  const unrelated = join(destination, 'user.txt')
-  await writeFile(unrelated, 'keep')
-  await assert.rejects(invoke('uninstall'), /Unrecognized files/)
-  await rename(unrelated, join(root, 'safe.txt'))
+  // windows-setup-silent.ps1 and windows-setup-maintenance.ps1 verify
+  // unowned files survive a successful removal in each registered scope.
   if (process.argv.includes('--startup')) {
     const cmd = [join(dir(base), 'app/src/managed-install.mjs'), 'web', media]
     assert.equal(JSON.parse(run(join(dir(base), 'node.exe'), cmd)).phase, 'pending')
@@ -313,7 +311,7 @@ try {
   console.log('Tray translation recovered via stable CLI after upgrade, rollback and reinstall')
   await invoke('uninstall')
   await checkData()
-  console.log('Rollback, foreign file protection, uninstall, reinstall and existing store passed', variant)
+  console.log('Rollback, uninstall, reinstall and existing store passed', variant)
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 5 })
 }

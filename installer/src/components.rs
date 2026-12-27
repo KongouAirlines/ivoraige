@@ -168,20 +168,31 @@ pub fn webview2(source: &Path, offline: bool) -> Result<Dependency, String> {
     read(source, offline).map_err(|err| err.to_string())
 }
 
-pub fn stage(
+#[cfg(test)]
+fn stage(
     source: &Path,
     offline: bool,
     selection: &Entries,
     output: &Path,
 ) -> Result<Staged, String> {
-    stage_checked(source, offline, selection, output).map_err(|err| err.to_string())
+    stage_from(source, offline, selection, output, None).map_err(|err| err.to_string())
 }
 
-fn stage_checked(
+#[derive(Debug)]
+pub struct NeedArchive;
+impl std::fmt::Display for NeedArchive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Download a fresh copy of the selected components")
+    }
+}
+impl std::error::Error for NeedArchive {}
+
+pub fn stage_from(
     source: &Path,
     offline: bool,
     selection: &Entries,
     output: &Path,
+    previous: Option<&Path>,
 ) -> Checked<Staged> {
     directory(output)?;
     if fs::read_dir(output)?.next().is_some() {
@@ -193,7 +204,14 @@ fn stage_checked(
     let output = fs::canonicalize(output)?;
     let mut files = Vec::new();
     for package in plan.packages {
-        archive::unpack(source, package, &output, &mut files)?;
+        if !offline
+            && let Some(from) = previous
+            && !source.join(&package.asset.file).try_exists()?
+        {
+            archive::reuse(from, package, &output, &mut files).map_err(|_| NeedArchive)?;
+        } else {
+            archive::unpack(source, package, &output, &mut files)?;
+        }
     }
     Ok(Staged {
         files,

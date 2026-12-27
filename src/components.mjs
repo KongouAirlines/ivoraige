@@ -109,9 +109,13 @@ export class Components extends Service {
     return this.start({ id, version, platform, arch, source: 'local', manifestPath: resolve(manifestPath) })
   }
 
+  hasActivity() {
+    return [...this.tasks.keys()].some(taskId => !terminal.has(this.jobs.get(taskId).status))
+  }
+
   start(input) {
     if (this.closing) throw new KernelError('PRECONDITION_FAILED', 'Host is draining', { reason: 'host-draining' })
-    if ([...this.tasks.keys()].some(taskId => !terminal.has(this.jobs.get(taskId).status))) {
+    if (this.hasActivity()) {
       throw new KernelError('CONFLICT', 'A component installation is already running')
     }
     const controller = new AbortController()

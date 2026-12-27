@@ -4,6 +4,7 @@ import { windowsComponentFiles } from './host-artifacts.mjs'
 const required = windowsComponentFiles()
 const entryIds = ['web', 'desktop', 'tray']
 const sized = (n, limit) => Number.isSafeInteger(n) && n > 0 && n <= limit
+const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const exact = (value, keys) => record(value) && Object.keys(value).length === keys.length &&
   keys.every(key => Object.hasOwn(value, key))
@@ -47,7 +48,8 @@ function archiveSize(id, asset, version) {
   const paths = new Set()
   let total = 0
   for (const member of asset.files) {
-    check(exact(member, ['path', 'bytes']), id + ' member')
+    check(exact(member, ['path', 'bytes']) ||
+      (exact(member, ['path', 'bytes', 'sha256']) && digest(member.sha256)), id + ' member')
     const { path, bytes } = member
     check(typeof path === 'string' && path.length <= 32767 && path.split('/').every(safePart), id + ' path')
     const key = path.toUpperCase()
@@ -91,8 +93,7 @@ function inspect(manifest, { offline = false, version, now = Date.now() }) {
   const sizes = {}
   for (const id of ids) {
     const asset = assets[id]
-    check(record(asset) && sized(asset.bytes, 512 * 1024 ** 2) &&
-      typeof asset.sha256 === 'string' && /^[0-9a-f]{64}$/.test(asset.sha256), id + ' size or digest')
+    check(record(asset) && sized(asset.bytes, 512 * 1024 ** 2) && digest(asset.sha256), id + ' size or digest')
     if (id === 'webview2') checkWebView2(asset, offline)
     else sizes[id] = archiveSize(id, asset, manifest.version)
   }

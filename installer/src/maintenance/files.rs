@@ -15,8 +15,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_DATA,
 };
 
-const RECORD: &str = "maintenance/installation.json";
-const OWNED: &str = "maintenance/owned.json";
+pub(super) const RECORD: &str = "maintenance/installation.json";
+pub(super) const OWNED: &str = "maintenance/owned.json";
 const MEMBERS: [&str; 5] = ["versions", "bin", CLI, GUI, "maintenance"];
 
 pub fn staging(root: &Path, id: &str) -> PathBuf {
@@ -53,6 +53,7 @@ pub fn write_receipt(
         "revision":record["revision"], "files":files, "created":created,
     });
     fs::create_dir(stage.join("maintenance"))?;
+    fs::File::create_new(stage.join("maintenance/use.lock"))?;
     fs::write(stage.join(OWNED), owned.to_string())?;
     fs::write(stage.join(RECORD), record.to_string())?;
     Ok(())
@@ -76,7 +77,7 @@ pub fn commit(stage: &Path, root: &Path) -> Result {
     Ok(())
 }
 
-fn real(path: &Path, folder: bool) -> Result<bool> {
+pub(super) fn real(path: &Path, folder: bool) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta)
             if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
@@ -138,6 +139,15 @@ struct Ownership {
     files: Vec<String>,
 }
 
+pub(super) fn available(file: &Path) -> Result {
+    OpenOptions::new()
+        .access_mode(DELETE | FILE_WRITE_DATA)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(file)
+        .map_err(|_| Failure::Busy)?;
+    Ok(())
+}
+
 pub struct Inventory<'a> {
     root: &'a Path,
     created: bool,
@@ -147,17 +157,21 @@ pub struct Inventory<'a> {
 
 impl<'a> Inventory<'a> {
     pub fn read(installation: &'a Installation) -> Result<Self> {
+        Self::with_record(installation, &installation.root)
+    }
+
+    pub(super) fn with_record(installation: &'a Installation, receipts: &Path) -> Result<Self> {
         let root = &installation.root;
         let state = &installation.state;
         security::location(root, state.scope)?;
-        if !real(&root.join("maintenance"), true)?
-            || !real(&root.join(RECORD), false)?
-            || !real(&root.join(OWNED), false)?
+        if !real(&receipts.join("maintenance"), true)?
+            || !real(&receipts.join(RECORD), false)?
+            || !real(&receipts.join(OWNED), false)?
         {
             return Err(Failure::Existing);
         }
-        let ownership: Ownership =
-            serde_json::from_slice(&fs::read(root.join(OWNED))?).map_err(|_| Failure::Existing)?;
+        let ownership: Ownership = serde_json::from_slice(&fs::read(receipts.join(OWNED))?)
+            .map_err(|_| Failure::Existing)?;
         if ownership.revision != state.revision || ownership.files.is_empty() {
             return Err(Failure::Existing);
         }
@@ -203,24 +217,47 @@ impl<'a> Inventory<'a> {
                     .any(|ext| s.eq_ignore_ascii_case(*ext))
             }) && real(file, false)?
             {
-                OpenOptions::new()
-                    .access_mode(DELETE | FILE_WRITE_DATA)
-                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                    .open(file)
-                    .map_err(|_| Failure::Busy)?;
+                available(file)?;
             }
         }
         Ok(())
     }
 
-    pub fn remove(&self) -> Result {
-        for file in &self.files {
+    pub(super) fn created(&self) -> bool {
+        self.created
+    }
+
+    pub(super) fn retire(&self) -> Result {
+        let versions = self.root.join("versions");
+        self.remove_members(|path| path.starts_with(&versions))
+    }
+
+    fn remove_members(&self, include: impl Fn(&Path) -> bool) -> Result {
+        for file in self.files.iter().filter(|file| include(file)) {
             if real(file, false)? {
                 fs::remove_file(file)?;
             }
         }
-        for dir in self.directories.iter().rev() {
+        for dir in self.directories.iter().rev().filter(|dir| include(dir)) {
             let _ = fs::remove_dir(dir); // Fails safely on any unowned child.
+        }
+        Ok(())
+    }
+
+    pub fn remove(&self) -> Result {
+        self.remove_including_gate(None)
+    }
+
+    pub(super) fn remove_locked(&self, gate: fs::File) -> Result {
+        self.remove_including_gate(Some(gate))
+    }
+
+    fn remove_including_gate(&self, guard: Option<fs::File>) -> Result {
+        self.remove_members(|_| true)?;
+        drop(guard);
+        let gate = self.root.join("maintenance/use.lock");
+        if real(&gate, false)? {
+            fs::remove_file(gate)?;
         }
         fs::remove_file(self.root.join(OWNED))?;
         fs::remove_file(self.root.join(RECORD))?;

@@ -33,12 +33,14 @@ constexpr UINT requestIntro = WM_APP + 9;
 constexpr UINT installedLaunch = WM_APP + 10;
 constexpr UINT installedSettings = WM_APP + 11;
 constexpr UINT settingsStatus = WM_APP + 12;
+constexpr UINT maintenanceMessage = WM_APP + 13;
+constexpr UINT maintenanceLaunched = WM_APP + 14;
 constexpr UINT_PTR settingsTimer = 4;
 constexpr DWORD settingsTimeout = 6000;
 constexpr UINT_PTR updateTimer = 100;
 enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, mcpOff, web, webSettings,
                    exitAll = 11, preferWeb, trayOnly, autoHost, login, hide, minimize, desktopOnly,
-                   preferDesktop, startMinimized, minimizedView, basicSettings,
+                   preferDesktop, startMinimized, minimizedView, basicSettings, manageInstall,
                    checkUpdates = 100, fetchUpdate, applyUpdate, autoDownload, nextStart, remind,
                    notifyWindows, installWeb, installDesktop, updateTick, updateRead, updateBoot };
 
@@ -71,6 +73,7 @@ struct Tray {
   bool managed = false, selectedVariant = false, managedDesktop = false, updating = false;
   std::wstring schedule, launcher;
   std::wstring installId, revision, basicBinary, feedback;
+  bool machine = false, openingSetup = false;
   bool desktopSelected = false, webSelected = false, acknowledge = false;
   HANDLE receiptChanged = nullptr;
   Menu initial = refresh, queuedOpen = refresh;
@@ -259,10 +262,10 @@ void updateIcon(HWND window, Tray& tray) {
   if (!Shell_NotifyIconW(NIM_MODIFY, &icon)) installIcon(window, tray);
 }
 
-bool fileReady(const std::filesystem::path& path) {
+bool fileReady(const std::filesystem::path& path, DWORD forbidden = 0) {
   WIN32_FILE_ATTRIBUTE_DATA file{};
   return GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file) &&
-      !(file.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (file.nFileSizeHigh || file.nFileSizeLow);
+      !(file.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | forbidden)) && (file.nFileSizeHigh || file.nFileSizeLow);
 }
 
 bool webAssetsReady(const std::filesystem::path& dist) {
@@ -291,6 +294,9 @@ bool applyReceipt(Tray& tray, const std::wstring& text) try {
   namespace fs = std::filesystem;
   ivoraige::observer::Apartment apartment;
   const auto state = ivoraige::observer::JsonObject::Parse(text);
+  const auto scope = state.GetNamedString(L"scope");
+  if (scope != L"user" && scope != L"machine") return false;
+  const bool machine = scope == L"machine";
   const std::wstring id(state.GetNamedString(L"installId"));
   const std::wstring revision(state.GetNamedString(L"revision"));
   const auto active = state.GetNamedObject(L"active");
@@ -298,7 +304,7 @@ bool applyReceipt(Tray& tray, const std::wstring& text) try {
   const auto entries = active.GetNamedObject(L"entries");
   if (state.GetNamedNumber(L"format") != 2 || state.GetNamedString(L"product") != L"ivoraige" ||
       !ivoraige::observer::uuid(winrt::to_string(id)) || !ivoraige::observer::uuid(winrt::to_string(revision)) ||
-      (!tray.installId.empty() && tray.installId != id) || !entries.GetNamedBoolean(L"tray") ||
+      (!tray.installId.empty() && (tray.installId != id || tray.machine != machine)) || !entries.GetNamedBoolean(L"tray") ||
       slot.empty() || slot.front() == L'.' || slot.find_first_not_of(L"0123456789abcdef.-") != slot.npos) return false;
   const auto version = fs::path(tray.launcher).parent_path() / L"versions" / slot;
   const auto app = version / L"app";
@@ -308,6 +314,7 @@ bool applyReceipt(Tray& tray, const std::wstring& text) try {
   // window rechecks its own revision before every write.
   if (tray.revision != revision) tray.basicProcess.reset();
   tray.installId = id;
+  tray.machine = machine;
   tray.revision = revision;
   tray.selectedVariant = true;
   tray.desktopSelected = entries.GetNamedBoolean(L"desktop");
@@ -1025,6 +1032,41 @@ bool synchronize(HWND window, Tray& tray, bool changed = false) {
   return true;
 }
 
+// Open only the installed maintenance wizard. Do not look up a command in
+// the registry, shell, current directory or PATH, or forward caller arguments.
+HANDLE launchMaintenance(const Tray& tray) try {
+  const std::filesystem::path launcher(tray.launcher);
+  if (tray.installId.empty() || !launcher.is_absolute()) return nullptr;
+  const auto folder = launcher.parent_path() / L"maintenance";
+  const auto exe = folder / L"ivoraige-setup.exe";
+  if ((GetFileAttributesW(folder.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) ||
+      !fileReady(exe, FILE_ATTRIBUTE_REPARSE_POINT)) return nullptr;
+  // An inherited working directory in the outgoing version would keep it in use.
+  wchar_t system[MAX_PATH + 1]{};
+  const auto length = GetSystemDirectoryW(system, ARRAYSIZE(system));
+  if (!length || length >= ARRAYSIZE(system)) return nullptr;
+  auto args = quote(exe.wstring()) + (tray.machine ? L" /ALLUSERS" : L" /CURRENTUSER");
+  STARTUPINFOW startup{sizeof(startup)};
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(exe.c_str(), args.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                      nullptr, system, &startup, &process)) return nullptr;
+  CloseHandle(process.hThread);
+  return process.hProcess;
+} catch (...) { return nullptr; }
+
+void openMaintenance(HWND window, Tray& tray) {
+  if (tray.installId.empty() || tray.openingSetup) return;
+  tray.openingSetup = true;
+  tray.feedback.clear();
+  try {
+    // Never keep the installer handle open or wait for the wizard on exit.
+    std::thread([window, config = tray] {
+      Handle process(launchMaintenance(config));
+      PostMessageW(window, maintenanceLaunched, process.value != nullptr, 0);
+    }).detach();
+  } catch (...) { PostMessageW(window, maintenanceLaunched, 0, 0); }
+}
+
 void showMenu(HWND window, Tray& tray, WPARAM position) {
   if (tray.inMenu || !synchronize(window, tray)) return;
   if (!tray.installId.empty()) checkEntries(tray);
@@ -1094,6 +1136,8 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
     AppendMenuW(menu, MF_POPUP | enabled, reinterpret_cast<UINT_PTR>(windows), L"窗口与退出");
   }
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  if (!tray.installId.empty())
+    AppendMenuW(menu, MF_STRING | (tray.openingSetup ? MF_GRAYED : MF_ENABLED), manageInstall, L"修改或修复安装…");
   if (tray.managed && !tray.webInstalled) {
     AppendMenuW(menu, MF_STRING | (tray.updating ? MF_GRAYED : MF_ENABLED), installDesktop, L"安装桌面工作台…");
     AppendMenuW(menu, MF_STRING | (tray.updating ? MF_GRAYED : MF_ENABLED), installWeb, L"安装 Web 工作台…");
@@ -1135,6 +1179,7 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
   tray.inMenu = false;
   if (tray.closePending) { quitTray(window, tray); return; }
   if (!synchronize(window, tray) || revision != tray.revision) return;
+  if (selected == manageInstall) { openMaintenance(window, tray); return; }
   if (tray.managed && selected >= checkUpdates && selected <= installDesktop)
     updateRequest(window, tray, static_cast<Menu>(selected));
   else if (selected == basicSettings) openBasic(window, tray, false);
@@ -1168,6 +1213,25 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     return synchronize(window, *tray) ? preferences(*tray, wp, lp) : 0;
   }
   switch (message) {
+    case maintenanceLaunched:
+      if (!tray->openingSetup) return 0;
+      tray->openingSetup = false;
+      if (!wp) {
+        tray->feedback = L"无法打开维护程序，请重新下载 ivoraige 安装包";
+        tray->mark = notification::Mark::warning;
+      }
+      updateIcon(window, *tray);
+      return 0;
+    case maintenanceMessage:
+      // Only release the icon. The maintenance worker negotiates each
+      // desktop and the host separately before replacing any files.
+      if (wp != GetCurrentProcessId() || (lp != 0 && lp != 1) ||
+          tray->installId.empty() || !tray->icon || tray->inMenu || tray->busy ||
+          tray->activating || tray->updating || tray->closePending || tray->settingsDeadline ||
+          (tray->basicProcess && WaitForSingleObject(tray->basicProcess->value, 0) != WAIT_OBJECT_0))
+        return 0;
+      if (lp == 1 && !DestroyWindow(window)) return 0;
+      return 0x6976;
     case requestIntro:
       if (tray->installId.empty()) {
         tray->introPending = true;
@@ -1323,7 +1387,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   LocalFree(argv);
   const bool options = mode == L"options" || mode == L"save-options" || mode == L"basic-shown";
   const bool basic = mode == L"basic";
-  const bool startup = mode == L"setup-login" || mode == L"remove-login";
+  const bool startup = mode == L"setup-login" || mode == L"remove-login" || mode == L"check-login";
   const bool graphical = mode == L"login" || mode == L"launch" || mode == L"manual";
   if (key.size() != 64 || key.find_first_not_of(L"0123456789abcdef") != key.npos ||
       (mode != L"run" && mode != L"smoke" && !graphical && !options && !basic && !startup)) return 2;
@@ -1338,6 +1402,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (startup) {
       if (count != 7) return 2;
       tray.startup = startupLink(tray);
+      if (mode == L"check-login") return loginEnabled(tray) ? 0 : 1;
       return loginLink(tray, mode == L"setup-login" ? LoginAction::enable : LoginAction::disable) ? 0 : 1;
     }
     tray.acknowledge = ivoraige::observer::environment(L"IVORAIGE_TRAY_ACK") == L"1";

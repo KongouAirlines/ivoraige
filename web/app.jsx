@@ -742,6 +742,7 @@ function App({ dataDomainRef, ownerGeneration }) {
 
   useEffect(() => {
     const guardClose = event => {
+      if (event instanceof CustomEvent && event.detail?.maintenance) event.detail.guarded = true
       if (!guardRef.current.dirty && !guardRef.current.busy && !workspaceDirty.current && !pendingSettingsWrites.current) return
       event.preventDefault()
       // The desktop asks before destroying a native view. A queued save cannot be discarded.

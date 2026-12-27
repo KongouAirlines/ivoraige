@@ -409,7 +409,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 let handle = app.handle().clone();
                 let mut sibling = url;
                 sibling.set_fragment(None);
-                instance.listen(&_generation, move |intent| {
+                instance.listen(&_generation, handle.clone(), move |intent| {
                     if intent < 2 {
                         let mut target = sibling.clone();
                         target.set_query(Some(if intent == 1 {

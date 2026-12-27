@@ -127,6 +127,10 @@ function Test-Installation($scope, $choices) {
         $reg.InstallLocation -eq $root -and $receipt.active.id -match '^\d+\.\d+\.\d+-[a-f0-9]{12}$') 'Invalid installation record'
     Require-Condition ($arp.DisplayName -like 'ivoraige*' -and $arp.DisplayVersion -eq $receipt.active.version -and
         $arp.InstallLocation.TrimEnd('\') -eq $root) 'Incorrect Windows application registration'
+    $manager = Join-Path $root 'maintenance\ivoraige-setup.exe'
+    $switch = if ($user) { '/CURRENTUSER' } else { '/ALLUSERS' }
+    Require-Condition ($arp.ModifyPath -eq ('"' + $manager + '" ' + $switch) -and
+        (Test-Path -LiteralPath $manager -PathType Leaf)) 'Missing scoped management program'
     $uninstaller = $arp.UninstallString.Trim('"')
     Require-Condition ((Split-Path -Parent $uninstaller) -eq "$root\maintenance" -and
         (Split-Path -Leaf $uninstaller) -match '^unins\d+\.exe$') 'Unexpected uninstaller'
@@ -161,6 +165,19 @@ function Test-Installation($scope, $choices) {
     Require-Condition (!(Test-Path -LiteralPath $data)) 'Silent setup created user data'
     $report.scopes[$scope] = @{ registration = $true; shortcuts = $true; login = $user; path = $true; entries = $entries }
     if ($user) {
+        # Inno builds its tasks list after component selection. A successful
+        # repair must not silently restore the defaults over user choices.
+        Invoke-Silent 'repair-with-tasks' $Setup '/LANG=en /CURRENTUSER /ACTION=repair'
+        $fixed = [IO.File]::ReadAllText("$root\maintenance\installation.json") | ConvertFrom-Json
+        Require-Condition ($fixed.installId -eq $receipt.installId -and $fixed.revision -ne $receipt.revision -and
+            $fixed.revision -eq (Get-ItemProperty -LiteralPath $info.install).Revision -and
+            $fixed.active.entries.tray -and !$fixed.active.entries.web -and !$fixed.active.entries.desktop -and
+            (Read-PathValue $info).value -ceq $after.value -and !(Test-Path $version)) 'Repair lost installation choices'
+        foreach ($path in $info.shortcuts) { Assert-Link $path $entry '' }
+        $links = @(Get-LoginLinks)
+        Require-Condition ($links.Count -eq 1) 'Repair changed login startup'
+        Assert-Link $links[0].FullName $entry ('--login --data-dir "' + $data + '"')
+        $report.scopes[$scope].repair = $true
         [void][IO.Directory]::CreateDirectory("$root\unrelated")
         [void][IO.Directory]::CreateDirectory($data)
         [IO.File]::WriteAllText("$root\unrelated\keep.txt", 'not owned')

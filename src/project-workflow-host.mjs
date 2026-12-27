@@ -64,6 +64,7 @@ export class ProjectWorkflowHost extends Service {
       await this.repository.close()
     }, 'ivoraige project workflow host lifecycle')
   }
+  hasActivity() { return this.commands.size > 0 || this.live.size > 0 || this.unlinked.size > 0 }
   key(projectId, runId) { return JSON.stringify([projectId, runId]) }
   serialize(projectId, runId, run) {
     const key = this.key(projectId, runId)

@@ -165,6 +165,9 @@ export class OperationCatalog extends Service {
   changedDrain() {
     for (const wake of this.waiters ?? []) wake()
   }
+  hasActivity() {
+    return this.active.size > 0
+  }
   stopAccepting() { this.closing = true }
   async drain(select = () => true, { deadline } = {}) {
     const effectiveDeadline = deadline ?? new HostDeadline(this.drainTimeoutMs)

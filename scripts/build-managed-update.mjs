@@ -1,6 +1,6 @@
 // Assemble the same Windows program files for an offline kit and the update site.
 // Only the build uses Node. No installer process needs it to choose or fetch files.
-import { createHash, sign } from 'node:crypto'
+import { createHash, hash, sign } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { copyFile, lstat, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, posix, relative, resolve } from 'node:path'
@@ -10,7 +10,7 @@ import { windowsComponentFiles } from '../src/host-artifacts.mjs'
 import { planInstallation, validateManifest } from '../src/install-plan.mjs'
 import { guideFiles, rootNames } from './release-docs.mjs'
 import { webAssetFiles } from './release-web-output.mjs'
-import { authenticatedPayload, digestFile } from './release-signing.mjs'
+import { authenticatedPayload } from './release-signing.mjs'
 import { nodeSha256Required } from './windows-node.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -78,6 +78,16 @@ export async function stageComponentFiles({ envelope, publicKey, version, offlin
   })
 }
 
+// Hash the exact bytes tar writes, without reopening a source or buffering a large runtime.
+async function* hashBody(body, member) {
+  const digest = createHash('sha256')
+  for await (const chunk of body) {
+    digest.update(chunk)
+    yield chunk
+  }
+  member.sha256 = digest.digest('hex')
+}
+
 async function pack(directory, version, id, cwd, prefix, sources) {
   const file = 'ivoraige-' + version + '-win32-x64-' + id + '.tgz'
   const files = []
@@ -96,8 +106,14 @@ async function pack(directory, version, id, cwd, prefix, sources) {
     },
     onWriteEntry(entry) {
       if (entry.type === 'Directory') return
-      if (entry.type !== 'File') invalid = 'Unexpected archive entry: ' + entry.path
-      files.push({ path: prefix + '/' + entry.path.replaceAll('\\', '/'), bytes: entry.size })
+      if (entry.type !== 'File') {
+        invalid = 'Unexpected archive entry: ' + entry.path
+        return
+      }
+      const member = { path: prefix + '/' + entry.path.replaceAll('\\', '/'), bytes: entry.size }
+      files.push(member)
+      if (!entry.size || entry.body instanceof Uint8Array) member.sha256 = hash('sha256', entry.body ?? '')
+      else entry.body = hashBody(entry.body, member)
     },
   }, sources)
   const digest = await writePayload(join(directory, file), stream)
@@ -136,14 +152,14 @@ async function writeUpdate({ app, runtime, version, output, web, desktop, tray,
         (await json(join(app, key, 'package.json'))).version !== pinned)
       throw new Error('Missing or incompatible runtime dependency: ' + name)
   }
-  const node = await digestFile(join(runtime, 'node.exe'))
-  if (node.sha256 !== expectedNode) throw new Error('Incorrect Windows x64 Node.js runtime')
   const entries = { web, desktop: Boolean(desktop), tray: Boolean(tray) }
   const assets = {}
   const manifest = { product: 'ivoraige', format: 2, version, platform: 'win32', arch: 'x64',
     entries, assets, expires }
   const archive = (id, directory, prefix, names) => pack(output, version, id, directory, prefix, names)
   assets.runtime = await archive('runtime', runtime, 'runtime', required.runtime.map(path => basename(path)))
+  if (assets.runtime.files.find(member => member.path === 'runtime/node.exe')?.sha256 !== expectedNode)
+    throw new Error('Incorrect Windows x64 Node.js runtime')
   const cli = required.cli.filter(name => !name.startsWith('app/src/')).map(name => name.slice(4))
   assets.cli = await archive('cli', app, 'app', [...cli, 'src', 'node_modules',
     ...rootNames, ...guideFiles.map(guide => guide.source), 'docs/assets/0.1.0/workbench.jpg'])

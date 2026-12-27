@@ -195,6 +195,22 @@ test('missing dependencies, unexpected assets and mismatched descriptors are rej
   }
 })
 
+test('a member digest is optional for older inventories and strictly lowercase SHA-256 when present', () => {
+  const manifest = release()
+  const plan = planInstallation({ manifest })
+  const member = manifest.assets.runtime.files[0]
+  member.sha256 = '0123456789abcdef'.repeat(4)
+  assert.deepEqual(planInstallation({ manifest }), plan)
+  for (const sha256 of [null, undefined, 0, ['a'.repeat(64)], '', 'A'.repeat(64), 'x'.repeat(64),
+    'a'.repeat(63), 'a'.repeat(65), 'a'.repeat(64) + '\n']) {
+    member.sha256 = sha256
+    assert.throws(() => validateManifest(manifest), /runtime member/)
+  }
+  delete member.sha256
+  member.digest = 'a'.repeat(64)
+  assert.throws(() => validateManifest(manifest), /runtime member/)
+})
+
 test('required files have content and belong exclusively to their component', () => {
   for (const [id, paths] of Object.entries(windowsComponentFiles())) {
     for (const path of paths) {

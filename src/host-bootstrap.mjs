@@ -1,5 +1,5 @@
 import './runtime.mjs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, relative } from 'node:path'
 import { desktopPreferences } from './desktop-preferences.mjs'
 import { randomUUID } from 'node:crypto'
 import { attachHost, hostConfigBinding, persistentHostBinding } from './host-client.mjs'
@@ -230,7 +230,21 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
       app.events.registerOwnerState?.('host', () => control.state())
       app.events.registerOwnerState?.('entries', () => ({ revision: entryRevision }))
     }
+    // Bind only the running app and its own bundled Node, never a launcher
+    // that happened to attach later to the same user's data directory.
+    const installation = process.env.IVORAIGE_INSTALL_STATE &&
+      await (await import('./windows-installation.mjs')).installedWindowsApp()
     transport = createHostTransport({ directory, dataDomainRef: domain.dataDomainRef,
+      installation: installation && !relative(installation.runtime, process.execPath) ? installation : null,
+      assertIdle(closed) {
+        control.assertAcceptingBusiness()
+        const counts = app.records.activeTaskCounts()
+        if (counts.running !== 0 || counts.queued !== 0 || control.admissions.size ||
+            app.tasks.hasActivity() || app.operationCatalog.hasActivity() || app.components?.hasActivity() ||
+            app.resources.hasActivity() || app.ctx.get('ivoraige.projectWorkflow').hasActivity())
+          throw fail('CONFLICT', 'maintenance-owner-busy')
+        if (entryControl?.hasActivity(closed)) throw fail('CONFLICT', 'maintenance-views')
+      },
       registrationId: domain.registrationId, generation, lifetime,
       getState: () => control.state(), getSession: () => session,
       getInfo: () => ({ ...httpInfo, ownerConfigBinding: binding }), handleControl,

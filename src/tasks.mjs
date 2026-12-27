@@ -832,6 +832,9 @@ export class Tasks extends Service {
     try { return await admission } finally { this.admissions.delete(admission) }
   }
 
+  hasActivity() {
+    return this.running !== null || this.admissions.size > 0 || this.queue.length > 0 || this.importControllers.size > 0
+  }
   stopAccepting() { this.closing = true }
 
   close({ deadline } = {}) {

@@ -205,24 +205,24 @@ fn wait_for_ack(mut pipe: impl Read + Send + 'static, timeout: Duration) -> Resu
 
 // Maintenance owns the default data domain. Never accept a one-shot
 // --data-dir override, fall through to Node or start a resident tray here.
-pub(super) fn login_request(args: &[OsString]) -> Result<Option<bool>> {
-    if args == ["--setup-login"] {
-        Ok(Some(true))
-    } else if args == ["--remove-login"] {
-        Ok(Some(false))
-    } else if args
-        .iter()
-        .any(|arg| arg == "--setup-login" || arg == "--remove-login")
-    {
-        Err("Unexpected login shortcut arguments")
-    } else {
-        Ok(None)
+pub(super) fn login_request(args: &[OsString]) -> Result<Option<&'static str>> {
+    let modes = ["setup-login", "remove-login", "check-login"];
+    for mode in modes {
+        let option = format!("--{mode}");
+        if args.iter().any(|arg| arg == option.as_str()) {
+            return if args.len() == 1 {
+                Ok(Some(mode))
+            } else {
+                Err("Unexpected login shortcut arguments")
+            };
+        }
     }
+    Ok(None)
 }
 
-pub(super) fn login_link(install: &Installation, enabled: bool) -> Result<i32> {
+pub(super) fn login_link(install: &Installation, mode: &'static str) -> Result<i32> {
     if !install.state.active.entries.tray {
-        return Ok(0);
+        return Ok(i32::from(mode == "check-login"));
     }
     let data = launch::data_dir(None, std::env::var_os("LOCALAPPDATA"))?;
     let version = install.root.join("versions").join(&install.state.active.id);
@@ -231,11 +231,6 @@ pub(super) fn login_link(install: &Installation, enabled: bool) -> Result<i32> {
     let (dir, key) = domain(&tray, &data)?;
     let mut command = Command::new(tray);
     launch::configure(&mut command, install, &app, &dir)?;
-    let mode = if enabled {
-        "setup-login"
-    } else {
-        "remove-login"
-    };
     set_icon_args(&mut command, &version, &dir, &key, mode);
     let status = command
         .creation_flags(launch::NO_WINDOW)
@@ -474,7 +469,11 @@ mod tests {
 
     #[test]
     fn login_shortcuts_are_private_single_argument_operations() {
-        for (flag, enabled) in [("--setup-login", true), ("--remove-login", false)] {
+        for (flag, enabled) in [
+            ("--setup-login", "setup-login"),
+            ("--remove-login", "remove-login"),
+            ("--check-login", "check-login"),
+        ] {
             let args = [flag.into()];
             assert_eq!(login_request(&args), Ok(Some(enabled)));
             assert!(request(&args).is_none());

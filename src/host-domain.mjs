@@ -117,6 +117,13 @@ function parseRegistry(raw) {
   return value
 }
 async function readRegistry(dir) { return parseRegistry(dir ? await privateRead(join(dir, REGISTRY)) : null) }
+// Installation discovery reads only the private OS-user registry. A registration
+// is a hint until the caller matches the live, authenticated owner.
+export async function hostRegistrations(registryRoot) {
+  const directory = await secureDirectory(registryRoot, false)
+  return { directory, domains: (await readRegistry(directory)).domains }
+}
+
 function intentName(path) { return `domain-intent-${hash(path)}.json` }
 async function parseIntent(raw, allowLayout = false) {
   if (raw === null) return null

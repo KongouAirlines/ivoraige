@@ -98,6 +98,57 @@ function Invoke-Guest($file, $options, $run, $fault) {
     }
 }
 
+# Start from an installed command-line copy, through the exact ARP command.
+# Count actual GETs rather than relying on the wizard's download estimate.
+function Test-Management($installed) {
+    $manager = "$root\maintenance\ivoraige-setup.exe"
+    $command = (Get-ItemProperty -LiteralPath $arp).ModifyPath
+    if ($command -ne ('"' + $manager + '" /CURRENTUSER') -or !(Test-Path -LiteralPath $manager)) {
+        throw 'Missing registered maintenance command'
+    }
+    foreach ($case in 'add-web','remove-web','changed-file','repair') {
+        Record-Stage $case
+        $run = [ordered]@{ requests = @(); passed = $false }
+        $report.runs[$case] = $run
+        $options = '/CURRENTUSER /LANG=en /ACTION=modify /COMPONENTS=base /TASKS=""'
+        $expected = @('catalog')
+        if ($case -eq 'add-web') {
+            $expected += 'pages'
+            $options = $options.Replace('=base ', '=base,web ')
+        } elseif ($case -eq 'changed-file') {
+            # Damage an inert file without changing its length. Only the
+            # authenticated incoming digest should reject the local copy.
+            $license = Join-Path "$root\versions\$($installed.active.id)" 'app\LICENSE'
+            $bytes = [IO.File]::ReadAllBytes($license)
+            $bytes[0] = $bytes[0] -bxor 1
+            [IO.File]::WriteAllBytes($license, $bytes)
+            $expected += @('runtime','cli')
+        } elseif ($case -eq 'repair') {
+            $expected += @('runtime','cli')
+            $options = '/CURRENTUSER /LANG=en /ACTION=repair'
+            [IO.File]::Delete("$root\ivoraige-cli.exe")
+        }
+        $run.code = Invoke-Guest $manager $options $run ''
+        if ($run.code) { throw "Registered maintenance failed at $case" }
+        $next = Get-Content -LiteralPath "$root\maintenance\installation.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+        $regState = Get-ItemProperty -LiteralPath $reg
+        $got = @($run.requests | Where-Object method -eq 'GET' | ForEach-Object asset)
+        if (($got -join ',') -cne ($expected -join ',') -or $next.installId -cne $installed.installId -or
+            $next.revision -eq $installed.revision -or $next.revision -cne $regState.Revision -or
+            $next.active.entries.web -ne ($case -eq 'add-web') -or $next.active.entries.tray -or
+            $next.active.entries.desktop -or !(Test-Path -LiteralPath "$root\ivoraige-cli.exe") -or
+            (Test-Path -LiteralPath "$root\versions\$($installed.active.id)") -or
+            (Test-Path -LiteralPath "$root\maintenance\change.json")) { throw "Unexpected $case result" }
+        $expectedFile = $catalog.assets.cli.files | Where-Object path -eq 'app/LICENSE'
+        $license = Join-Path "$root\versions\$($next.active.id)" 'app\LICENSE'
+        if ((Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash -ne $expectedFile.sha256) {
+            throw 'Did not restore the signed license'
+        }
+        $installed = $next
+        $run.passed = $true
+    }
+}
+
 function Test-Choice([int]$bits, [string]$fault = '') {
     $name = if ($fault) { $fault } else { "selection-$bits" }
     $web = [bool]($bits -band 1)
@@ -161,6 +212,7 @@ function Test-Choice([int]$bits, [string]$fault = '') {
     }
     if ((Split-Path -Parent $remove) -ne "$root\maintenance" -or
         (Split-Path -Leaf $remove) -notmatch '^unins\d+\.exe$') { throw 'Unexpected uninstaller' }
+    if ($bits -eq 0) { Test-Management $state }
     Record-Stage "$name-uninstall"
     $count = $run.requests.Count
     $run.uninstall = Invoke-Guest $remove '' $run ''
