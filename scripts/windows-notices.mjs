@@ -14,13 +14,15 @@ const key = pkg => pkg.name + ' v' + pkg.version
 // Cargo metadata can include optional renderers enabled by development dependencies.
 // The normal tree keeps the code generators but excludes test and build-tool edges.
 function cargo(feature, command, ...args) {
-  return execFileSync('cargo', [command, '--manifest-path', 'installer/Cargo.toml', '--locked', '--offline',
-    '--no-default-features', '--features', feature, ...args], {
+  const desktop = feature === 'desktop'
+  const manifest = desktop ? 'desktop/Cargo.toml' : 'installer/Cargo.toml'
+  const flags = desktop ? [] : ['--no-default-features', '--features', feature]
+  return execFileSync('cargo', [command, '--manifest-path', manifest, '--locked', '--offline', ...flags, ...args], {
     cwd: root, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
   })
 }
 
-export function settingsPackages(metadata, tree, feature = 'settings') {
+export function includedPackages(metadata, tree, feature = 'settings') {
   const names = new Set(tree.trim().split(/\r?\n/).map(row => row.split(' (')[0]))
   const packages = new Map()
   for (const pkg of metadata.packages) {
@@ -31,12 +33,13 @@ export function settingsPackages(metadata, tree, feature = 'settings') {
       continue
     }
     if (!pkg.source?.startsWith('registry+') || !pkg.license || packages.has(id))
-      throw new Error('Review settings dependency ' + id)
+      throw new Error('Review Windows dependency ' + id)
     packages.set(id, pkg)
   }
-  const matches = feature === 'settings' ? packages.has('slint v1.19.1') :
-    feature === 'maintenance' && [...packages.values()].some(pkg => pkg.name === 'ed25519-dalek') &&
-      ![...packages.values()].some(pkg => pkg.name === 'slint')
+  const crates = new Set([...packages.values()].map(pkg => pkg.name))
+  const matches = feature === 'settings' ? crates.has('slint') :
+    feature === 'desktop' ? crates.has('tauri') && crates.has('wry') :
+    feature === 'maintenance' && crates.has('ed25519-dalek') && !crates.has('slint')
   if (packages.size !== names.size || !matches)
     throw new Error('Incomplete or unexpected ' + feature + ' dependency graph')
   return [...names].sort().map(id => packages.get(id))
@@ -47,7 +50,17 @@ export function settingsPackages(metadata, tree, feature = 'settings') {
 const apache = ['accesskit-APACHE.txt', 'LICENSE-APACHE']
 const chromium = ['accesskit-chromium-BSD.txt', 'LICENSE.chromium']
 const lyon = [['lyon-MIT.txt', 'LICENSE-MIT']]
+const webview = [['webview2-rs-MIT.txt', 'LICENSE']]
+// The MSVC binding links the loader statically, even without Evergreen media.
+const sdk = 'https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47'
 const fallback = new Map([
+  ['alloc-stdlib v0.3.0', [['alloc-stdlib-BSD.txt', 'LICENSE']]],
+  ['webview2-com v0.39.1', webview],
+  ['webview2-com-sys v0.39.1', [...webview,
+    ['WebView2-SDK-LICENSE.txt', sdk + '/License'], ['WebView2-SDK-NOTICE.txt', sdk + ' (NOTICE.txt)']]],
+  ['webview2-com-macros v0.8.1', webview],
+  // selectors/lib.rs declares MPL 2.0. The crate and repository omit a copy.
+  ['selectors v0.38.0', [['MPL-2.0.txt', 'https://www.mozilla.org/MPL/2.0/']]],
   ['accesskit v0.25.2', [apache, chromium]], ['accesskit_consumer v0.39.3', [apache, chromium]],
   ['accesskit_windows v0.35.3', [apache, chromium]], ['accesskit_winit v0.34.3', [apache]],
   ['lyon_algorithms v1.0.22', lyon], ['lyon_geom v1.0.20', lyon],
@@ -71,11 +84,13 @@ function documents(pkg) {
   if (fallback.has(key(pkg))) {
     const revision = JSON.parse(read('.cargo_vcs_info.json')).git.sha1
     if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error('Missing upstream revision for ' + key(pkg))
+    if (pkg.name === 'selectors') docs.push(['MPL source code', 'https://github.com/servo/stylo/tree/' + revision + '/selectors'])
     for (const [local, file] of fallback.get(key(pkg))) {
-      docs.push([pkg.repository + '/blob/' + revision + '/' + file, text(join(root, 'scripts/licenses/0.1.0', local))])
+      const url = file.startsWith('https:') ? file : pkg.repository + '/blob/' + revision + '/' + file
+      docs.push([url, text(join(root, 'scripts/licenses/0.1.0', local))])
     }
   }
-  if (!docs.some(([name]) => /licen[cs]e|copying/i.test(name)))
+  if (!docs.some(([name]) => /licen[cs]e|copying|mozilla\.org\/MPL\//i.test(name)))
     throw new Error('Missing license for ' + key(pkg))
   if (pkg.name === 'tracing-core') docs.push(['src/spin/LICENSE', read('src/spin/LICENSE')])
   if (pkg.name === 'winit' || pkg.name === 'cursor-icon') {
@@ -98,7 +113,7 @@ function documents(pkg) {
   return docs
 }
 
-export function settingsNotices(packages, feature = 'settings') {
+export function windowsNotices(packages, feature = 'settings') {
   const sections = ['ivoraige Windows ' + feature + ' | ' + target,
     'Normal Cargo dependencies, including code generators. Matching texts share a numbered reference.']
   if (feature === 'settings') sections.push('The settings window uses the Slint royalty-free desktop license. See Help > About ivoraige.')
@@ -120,14 +135,17 @@ export function settingsNotices(packages, feature = 'settings') {
 export function windowsPackages(feature) {
   const metadata = JSON.parse(cargo(feature, 'metadata', '--format-version', '1', '--filter-platform', target))
   const tree = cargo(feature, 'tree', '--target', target, '--edges', 'normal', '--prefix', 'none', '--format', '{p}')
-  return settingsPackages(metadata, tree, feature)
+  return includedPackages(metadata, tree, feature)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const packages = windowsPackages('settings')
-  const notices = settingsNotices(packages)
-  const folder = join(root, 'dist/tray')
+  const feature = process.argv[2]
+  if (!['settings', 'desktop'].includes(feature)) throw new Error('Specify settings or desktop')
+  const packages = windowsPackages(feature)
+  const notices = windowsNotices(packages, feature)
+  const folder = feature === 'desktop'
+    ? resolve(process.env.CARGO_TARGET_DIR ?? join(root, 'desktop/target'), 'release') : join(root, 'dist/tray')
   mkdirSync(folder, { recursive: true })
-  writeFileSync(join(folder, 'SETTINGS-NOTICES.txt'), notices)
-  console.log('Windows settings notices for ' + packages.length + ' crates')
+  writeFileSync(join(folder, feature.toUpperCase() + '-NOTICES.txt'), notices)
+  console.log('Windows ' + feature + ' notices for ' + packages.length + ' crates')
 }

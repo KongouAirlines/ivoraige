@@ -18,7 +18,7 @@ Choose **Modify** in Windows Installed apps or **修改或修复安装…** in t
 - **Repair** replaces program files and launchers while keeping the selected entries and personal data. For offline maintenance or after a rollback, use the full installer matching the active version and components.
 - **Uninstall** removes the registered program and its own integration. It retains unrelated files, personal data, plugins and the shared WebView2 runtime.
 
-Save edits, close browser workbench tabs and let active tasks finish. Setup checks before asking the desktop, tray and service to exit. If busy, check other sessions and applications holding files open. Reopen setup in the same scope to recover an interrupted switch. Keep the installed records intact.
+Save edits, close the standalone settings window and browser workbench tabs and let active tasks finish. Setup checks before asking the desktop, tray and service to exit. If busy, check other sessions and applications holding files open. Reopen setup in the same scope to recover an interrupted switch. If initial registration was interrupted after the files were prepared, reopen the same installer in the original scope. Keep the installed records intact.
 
 Two copies sharing a data directory can have only one sign-in shortcut per account. To switch, disable sign-in in the first tray before enabling it in the other.
 
@@ -76,9 +76,10 @@ npm run build
 node scripts/build-windows-host.mjs --tray
 cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings
 Copy-Item -LiteralPath "$bin\ivoraige-settings.exe" -Destination dist/tray/
-node scripts/settings-notices.mjs
+node scripts/windows-notices.mjs settings
 node scripts/build-distribution.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
+node scripts/windows-notices.mjs desktop
 cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --bin ivoraige --bin ivoraige-cli
 cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --features maintenance --bin ivoraige-maintenance
 node scripts/build-setup.mjs --output $inputs --webview2 $webView2 --test-port 19876
@@ -94,7 +95,7 @@ Pass the switches below to [build-setup.mjs](../scripts/build-setup.mjs). Omit b
 | Option | Effect |
 | --- | --- |
 | `--stage PATH` | Read the prepared `app` and `runtime` trees here. |
-| `--desktop FILE`, `--tray FILE` | Use matching native binaries at the specified paths. The tray needs `ivoraige-settings.exe` and `SETTINGS-NOTICES.txt` beside it. |
+| `--desktop FILE`, `--tray FILE` | Use matching native binaries at the specified paths. The desktop needs `DESKTOP-NOTICES.txt` alongside its EXE. The tray needs `ivoraige-settings.exe` and `SETTINGS-NOTICES.txt` beside it. |
 | `--no-tray` | Omit the tray and skip its build, settings build, copy and settings notices steps. |
 | `--no-web` | Omit the browser entry. Desktop still includes the shared pages. |
 | `--no-desktop` | Skip the desktop build and omit `--webview2` from both commands. Web becomes the recommended workbench if included. |
@@ -109,7 +110,7 @@ The online EXE embeds the Microsoft bootstrapper when enabled. The channel conta
 ### Local checks
 
 ~~~powershell
-node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs test/settings-notices.test.mjs
+node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs test/windows-notices.test.mjs
 cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings
 cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features maintenance --bin ivoraige-maintenance
 ~~~
@@ -136,14 +137,21 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-m
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-online.ps1 -Setup C:\Input\online.exe -Channel C:\Input\channel -Results C:\Results
 ~~~
 
+For all 32 installation choices, run the last command in each scope with
+both installers. Add `-Machine` for all users. For the offline cases, pass
+`-Setup C:\Input\offline.exe -Offline` and the same matching `-Channel`
+as a reference. Only the online user run exercises download faults and
+incremental repairs. Inspect the application after launch separately.
+
 Require exit code zero and `success: true` in the matching report. Inspect `stage` on failure. Keep partial results separate.
 
 | Report | Checks |
 | --- | --- |
-| `first.json` | Change choices, go back, check summary, shortcuts and launch after Finish. Confirm a usable paired page, close and reopen from the actual tray. `-Explorer` double-clicks with no arguments and uses guest language defaults. Match `-Language` to the guest. Review the Chinese component list and wizard screenshots. `-NoLaunch -TestSignIn` checks quiet completion and invokes the sign-in shortcut separately. |
+| `first.json` | Change choices, go back, check summary, shortcuts and launch after Finish. Confirm a usable paired page, close and reopen from the actual tray. `-Explorer` double-clicks with no arguments and uses guest language defaults. Match `-Language` to the guest. With launch enabled it reopens the same EXE from new download folders, removes the desktop, verifies an idle tray, then restores the desktop. Review the Chinese component list and wizard screenshots. `-NoLaunch -TestSignIn` checks quiet completion and invokes the sign-in shortcut separately. |
 | `silent.json` | Use the elevated guest account. Check unsafe destinations, both scopes, integration, uninstall and data retention. `-MachineDesktop` needs a shared runtime. |
 | `maintenance-ui.json` | Open from Start and tray, remove the tray, repair desktop alone and check that unsaved edits block repair and removal. |
 | `online.json` | Before catalog expiry, test missing and corrupted inputs, all eight selections, incremental transfers, Modify, repair and removal on guest loopback. |
+| `online-machine.json`, `offline.json`, `offline-machine.json` | Verify the same eight selections, registry scope, payload and uninstall. The offline runs must make zero requests to the test channel. |
 | `maintenance.json` | Separately follow the [two-session procedure](../docs/plan/0.1.x/evidence/windows-maintenance.md#sessions) for occupied files and cross-session use. |
 
 Verify standard-user elevation prompts, public HTTPS delivery and installation of a missing Microsoft runtime separately.

@@ -7,7 +7,7 @@ mod archive;
 mod plan;
 #[cfg(test)]
 #[path = "components/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 use base64::prelude::*;
 use ed25519_dalek::{Signature, VerifyingKey, pkcs8::DecodePublicKey};
@@ -157,25 +157,26 @@ fn manifest(source: &Path, offline: bool) -> Checked<(Value, Value, Value)> {
 
 // No network for a local change or rollback. A pinned, previously
 // installed catalog can be used after the online check period. Authenticate
-// the exact saved version, then verify each selected file while copying.
+// the exact saved version. Recovery verifies in place without copying.
 pub fn restore(
     source: &Path,
     previous: &Path,
     version: &str,
     selection: &Entries,
-    output: &Path,
+    output: Option<&Path>,
 ) -> Checked<Staged> {
-    directory(previous)?;
-    directory(output)?;
     let mut setup = configuration(source)?;
-    let envelope = json(&previous.join("catalog.json"), 16 * 1024 * 1024)?;
-    let payload = authenticate(&setup, &envelope)?;
+    directory(previous).map_err(|_| StageError::NeedArchive)?;
+    let envelope = json(&previous.join("catalog.json"), 16 * 1024 * 1024)
+        .map_err(|_| StageError::NeedArchive)?;
+    let payload = authenticate(&setup, &envelope).map_err(|_| StageError::NeedArchive)?;
     let offline = payload["offline"] == true;
-    let plan = plan::for_version(&payload, offline, selection, 0, version)?;
+    let plan = plan::for_version(&payload, offline, selection, 0, version)
+        .map_err(|_| StageError::NeedArchive)?;
     let mut files = Vec::new();
-    let output = fs::canonicalize(output)?;
+    let output = output.map(destination).transpose()?;
     for package in plan.packages {
-        archive::reuse(previous, package, &output, &mut files)?;
+        archive::reuse(previous, package, output.as_deref(), &mut files)?;
     }
     setup["version"] = version.into();
     Ok(Staged {
@@ -221,14 +222,26 @@ fn stage(
     stage_from(source, offline, selection, output, None).map_err(|err| err.to_string())
 }
 
-#[derive(Debug)]
-pub struct NeedArchive;
-impl std::fmt::Display for NeedArchive {
+#[derive(Debug, PartialEq)]
+pub enum StageError {
+    NeedArchive,
+    Write,
+}
+impl std::fmt::Display for StageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Download a fresh copy of the selected components")
+        f.write_str(match self {
+            Self::NeedArchive => "Download a fresh copy of the selected components",
+            Self::Write => "Cannot write staged program files",
+        })
     }
 }
-impl std::error::Error for NeedArchive {}
+impl std::error::Error for StageError {}
+
+fn destination(path: &Path) -> Checked<PathBuf> {
+    directory(path).map_err(|_| StageError::Write)?;
+    // Preserve the extended-length prefix for deep npm paths on Windows.
+    Ok(fs::canonicalize(path).map_err(|_| StageError::Write)?)
+}
 
 pub fn stage_from(
     source: &Path,
@@ -237,21 +250,23 @@ pub fn stage_from(
     output: &Path,
     previous: Option<&Path>,
 ) -> Checked<Staged> {
-    directory(output)?;
-    if fs::read_dir(output)?.next().is_some() {
-        return Err("The staging directory must be empty".into());
+    let output = destination(output)?;
+    if fs::read_dir(&output)
+        .map_err(|_| StageError::Write)?
+        .next()
+        .is_some()
+    {
+        return Err(StageError::Write.into());
     }
     let (manifest, setup, envelope) = manifest(source, offline)?;
     let plan = plan::validate(&manifest, offline, selection, now(offline)?)?;
-    // Preserve the extended-length prefix for deep npm paths on Windows.
-    let output = fs::canonicalize(output)?;
     let mut files = Vec::new();
     for package in plan.packages {
         if !offline
             && let Some(from) = previous
             && !source.join(&package.asset.file).try_exists()?
         {
-            archive::reuse(from, package, &output, &mut files).map_err(|_| NeedArchive)?;
+            archive::reuse(from, package, Some(&output), &mut files)?;
         } else {
             archive::unpack(source, package, &output, &mut files)?;
         }

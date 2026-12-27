@@ -1,14 +1,8 @@
 // Production release configuration. Secrets are read only from caller-provided files.
 import { createPrivateKey, createPublicKey, generateKeyPairSync, createHash, sign, verify } from 'node:crypto'
-import { readFile, lstat, readdir, writeFile } from 'node:fs/promises'
+import { readFile, lstat, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
-
-export function parseSetupArgs(args) {
-  if (args.length > 2 || args.some(value => value.startsWith('--')))
-    throw new Error('Usage: build-setup-format1.mjs [DESKTOP_EXE [ALTERNATE_NODE_EXE]]. For releases use build-release.mjs.')
-  return { production: false, desktop: args[0], alternate: args[1], mineru: true }
-}
 
 export function productionChannel(value) {
   let url
@@ -51,45 +45,6 @@ export function authenticatedPayload(envelope, key) {
   if (!verify(null, payload, key, Buffer.from(envelope.signature, 'base64')))
     throw new Error('Release manifest signature mismatch')
   return JSON.parse(payload)
-}
-
-export function verifyEnvelope(envelope, key, { offline, version, platform, arch, now = Date.now() }) {
-  const manifest = authenticatedPayload(envelope, key)
-  if (manifest.product !== 'ivoraige' || manifest.format !== 1 || manifest.version !== version ||
-      manifest.platform !== platform || manifest.arch !== arch ||
-      (offline ? manifest.offline !== true : manifest.offline || !Number.isSafeInteger(manifest.expires) || manifest.expires <= now))
-    throw new Error('Release manifest identity or validity mismatch')
-  return manifest.assets
-}
-
-// Check both signed media envelopes against their externally established key,
-// including every declared file. An extra file is not part of the release kit.
-export async function verifyMedia(directory, key, identity, { onlineEnvelope } = {}) {
-  const load = async name => JSON.parse(await readFile(join(directory, name), 'utf8'))
-  const offline = verifyEnvelope(await load('offline.json'), key, { ...identity, offline: true })
-  // The signing caller can supply its already-read snapshot so validation and signing use identical bytes.
-  const online = verifyEnvelope(onlineEnvelope ?? await load('current.json'), key, { ...identity, offline: false })
-  const expected = new Set(['offline.json', 'current.json'])
-  const bootstrap = ['node.exe', 'NODE-LICENSE.txt', 'ivoraige-tray.exe']
-  const required = ['core', 'web', ...bootstrap]
-  if (identity.desktop) required.push('desktop')
-  if (identity.mineru) required.push('mineru')
-  if (Object.keys(offline).length !== required.length || Object.keys(online).length !== required.length ||
-      required.some(name => !offline[name] || !online[name])) throw new Error('Release asset selections differ')
-  for (const name of required) {
-    const item = offline[name]
-    const other = online[name]
-    if (item.file !== other.file || item.bytes !== other.bytes || item.sha256 !== other.sha256 ||
-        !(bootstrap.includes(name) ? item.file === name : /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}\.tgz$/.test(item.file)) ||
-        expected.has(item.file)) throw new Error('Release asset descriptor mismatch')
-    expected.add(item.file)
-    const actual = await digestFile(join(directory, item.file))
-    if (actual.bytes !== item.bytes || actual.sha256 !== item.sha256) throw new Error('Release asset digest mismatch')
-  }
-  const members = await readdir(directory)
-  if (members.length !== expected.size || members.some(name => !expected.has(name)))
-    throw new Error('Unexpected file in release media')
-  return offline
 }
 
 // Sign the exact serialized evidence bytes, not a hash supplied by the kit.

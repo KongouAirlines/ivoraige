@@ -233,10 +233,14 @@ fn environment() -> Vec<u16> {
     block
 }
 
+fn graphical(argument: Option<&str>) -> bool {
+    matches!(argument, None | Some("--tray-only"))
+}
+
 // No shell. The caller builds arguments from fixed flags, validated UUIDs
 // and quoted absolute Windows paths without a trailing separator.
 fn spawn_normal(exe: &Path, argument: Option<&str>, stdio: Option<[HANDLE; 3]>) -> Result<Handle> {
-    let token = restricted(argument.is_none())?;
+    let token = restricted(graphical(argument))?;
     let directory = wide(exe.parent().ok_or(Failure::Location)?.as_os_str());
     let mut line = format!("\"{}\"", exe.display());
     if let Some(arg) = argument {
@@ -309,7 +313,8 @@ fn finished(process: &Handle, wait: u32) -> Result<u32> {
 
 pub fn run_normal(exe: &Path, argument: Option<&str>) -> Result<u32> {
     let process = spawn_normal(exe, argument, None)?;
-    // The GUI launcher owns its readiness and interactive failure reports.
+    // The regular GUI launcher reports failures itself. The quiet tray
+    // launcher exits after icon acknowledgement, so check its exit status.
     if argument.is_none() {
         return Ok(0);
     }
@@ -430,7 +435,7 @@ pub fn start(root: &Path, argument: Option<&'static str>) -> Result {
                 Err(Failure::Session)
             }
         });
-        if result.is_ok() || argument.is_some() {
+        if result.is_ok() || !graphical(argument) {
             return result;
         }
         let choice = unsafe {

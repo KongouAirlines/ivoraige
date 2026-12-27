@@ -43,7 +43,7 @@ enum Menu : UINT { refresh = 1, start, workbench, settings, stop, quit, mcpOn, m
                    exitAll = 11, preferWeb, trayOnly, autoHost, login, hide, minimize, desktopOnly,
                    preferDesktop, startMinimized, minimizedView, basicSettings, manageInstall,
                    checkUpdates = 100, fetchUpdate, applyUpdate, autoDownload, nextStart, remind,
-                   notifyWindows, installWeb, installDesktop, updateTick, updateRead, updateBoot };
+                   notifyWindows, updateTick };
 
 struct Completion {
   Menu action;
@@ -71,14 +71,14 @@ struct Handle {
 };
 
 struct Tray {
-  bool managed = false, selectedVariant = false, managedDesktop = false, updating = false;
+  bool hasUpdateChannel = false, managedDesktop = false, updating = false;
   std::wstring schedule, launcher;
   std::wstring installId, revision, basicBinary, feedback;
   bool machine = false, openingSetup = false;
   bool desktopSelected = false, webSelected = false, acknowledge = false;
   HANDLE receiptChanged = nullptr;
-  Menu initial = refresh, queuedOpen = refresh;
-  bool scheduled = false, activating = false, checkDue = true;
+  Menu queuedOpen = refresh;
+  bool checkDue = true;
   bool introPending = false;
   std::shared_ptr<Handle> basicProcess;
   ULONGLONG settingsDeadline = 0;
@@ -181,8 +181,7 @@ std::string callBridge(const Tray& config, const wchar_t* action) {
     std::wstring(config.retired.begin(), config.retired.end());
   auto command = quote(config.node) + L" " + quote(config.bridge) + L" " + quote(action) +
     L" " + quote(config.dataDir) + L" " + quote(config.desktop) + L" " + quote(target);
-  const DWORD timeout = !wcscmp(action, L"boot") ? 180'000 :
-      wcsncmp(action, L"update-", 7) == 0 ? 150'000 : 40'000;
+  const DWORD timeout = wcsncmp(action, L"update-", 7) == 0 ? 150'000 : 40'000;
   auto response = query(config.node, std::move(command), timeout);
   if (response.empty() && !config.installId.empty()) {
     const std::wstring_view actionName(action);
@@ -286,7 +285,7 @@ void checkEntries(Tray& tray) {
 }
 
 bool basicOnly(const Tray& tray) {
-  return tray.installId.empty() ? !tray.webInstalled : !tray.desktopSelected && !tray.webSelected;
+  return !tray.installId.empty() && !tray.desktopSelected && !tray.webSelected;
 }
 
 // Consume only the small projection produced by our own installed launcher.
@@ -317,7 +316,6 @@ bool applyReceipt(Tray& tray, const std::wstring& text) try {
   tray.installId = id;
   tray.machine = machine;
   tray.revision = revision;
-  tray.selectedVariant = true;
   tray.desktopSelected = entries.GetNamedBoolean(L"desktop");
   tray.webSelected = entries.GetNamedBoolean(L"web");
   tray.node = (version / L"runtime" / L"node.exe").wstring();
@@ -331,7 +329,7 @@ bool applyReceipt(Tray& tray, const std::wstring& text) try {
 } catch (...) { return false; }
 
 bool hasDesktop(const Tray& tray) {
-  if (tray.selectedVariant) return tray.managedDesktop;
+  if (!tray.installId.empty()) return tray.managedDesktop;
   if (!tray.webInstalled || tray.desktop.empty()) return false;
   const auto attrs = GetFileAttributesW(tray.desktop.c_str());
   return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
@@ -438,7 +436,7 @@ bool loginLink(const Tray& tray, LoginAction action) {
     if (!length || length >= ARRAYSIZE(binary)) return false;
     const auto target = tray.launcher.empty() ? binary : tray.launcher.c_str();
     const auto args = !tray.installId.empty() ? L"--login --data-dir " + quote(tray.dataDir) :
-        !tray.launcher.empty() ? L"--login" : quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
+        quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
         L" " + quote(tray.desktop) + L" " + tray.key + L" login \"\" default";
     constexpr DWORD limit = 1024 * 1024;
     FILE_DISPOSITION_INFO erase{ TRUE };
@@ -544,9 +542,8 @@ const wchar_t* mcpCommand(const Tray& tray, Menu action) {
 
 void updateLabel(Tray& tray, const std::string& version) {
   tray.version = version == "-" ? L"" : std::wstring(version.begin(), version.end());
-  if (tray.phase == "pending") tray.updateText = L"下次完整启动时安装 " + tray.version;
-  else if (tray.phase == "ready") tray.updateText = L"已下载 " + tray.version +
-    (tray.installId.empty() ? L" · 安排安装" : tray.machine ? L" · 以管理员身份更新…" : L" · 现在更新…");
+  if (tray.phase == "ready") tray.updateText = L"已下载 " + tray.version +
+    (tray.machine ? L" · 以管理员身份更新…" : L" · 现在更新…");
   else if (tray.phase == "available") tray.updateText = L"发现新版 " + tray.version + L" · 下载";
   else if (tray.phase == "current") tray.updateText = L"已是最新版本";
   else if (tray.phase == "opening") tray.updateText = L"正在打开更新程序…";
@@ -563,76 +560,42 @@ void loadSchedule(Tray& tray) {
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
       FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   if (input.value == INVALID_HANDLE_VALUE) return;
-  // Four preference bits, a receipt revision (legacy: active view), then
-  // the scheduled bit. An old five-bit hint still supplies preferences.
+  // Four preference bits, the receipt revision and one bit for the GUI
+  // launcher's scheduled update. The tray only reads the display status.
   char bits[120]{};
   DWORD count{};
   if (!ReadFile(input.value, bits, sizeof(bits), &count, nullptr) ||
-      (tray.installId.empty() ? (count != 5 && count != 6 && count != 41) : (count < 45 || count == sizeof(bits))) ||
+      count < 45 || count == sizeof(bits) ||
       std::string_view(bits, 4).find_first_not_of("01") != std::string_view::npos) return;
   tray.download = bits[0] == '1';
   tray.next = bits[1] == '1';
   tray.reminders = bits[2] == '1';
   tray.notifications = bits[3] == '1';
-  tray.scheduled = false;
-  if (!tray.installId.empty()) {
-    // The installed tray only displays status. The GUI launcher owns boot.
-    tray.phase.clear();
-    tray.updateText.clear();
-    tray.checkDue = true;
-    if (std::wstring(bits + 4, bits + 40) != tray.revision) return;
-    std::istringstream fields(std::string(bits + 41, count - 41));
-    std::string version;
-    long long due{}, expires{};
-    if (fields >> tray.phase >> version >> due >> expires && version.size() <= 26 &&
-        version.find_first_not_of("0123456789.-") == version.npos) {
-      const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::system_clock::now().time_since_epoch()).count();
-      if (expires && expires <= now) return;
-      tray.checkDue = due <= now;
-      updateLabel(tray, version);
-    }
-    return;
-  }
-  if (!tray.launcher.empty()) {
-    char revision[37]{};
-    if (count == 41 && GetEnvironmentVariableA("IVORAIGE_INSTALL_REVISION", revision, 37) == 36 &&
-        std::string_view(bits + 4, 36) == revision) tray.scheduled = bits[40] == '1';
-  } else {
-    tray.scheduled = bits[count - 1] == '1';
-    if (count == 6 && (bits[4] == 'c' || bits[4] == 'w' || bits[4] == 'd')) {
-      tray.selectedVariant = true;
-      tray.managedDesktop = bits[4] == 'd';
-      tray.webInstalled = bits[4] != 'c';
-    }
+  tray.phase.clear();
+  tray.updateText.clear();
+  tray.checkDue = true;
+  if (std::wstring(bits + 4, bits + 40) != tray.revision) return;
+  std::istringstream fields(std::string(bits + 41, count - 41));
+  std::string version;
+  long long due{}, expires{};
+  if (fields >> tray.phase >> version >> due >> expires && version.size() <= 26 &&
+      version.find_first_not_of("0123456789.-") == version.npos) {
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    if (expires && expires <= now) return;
+    tray.checkDue = due <= now;
+    updateLabel(tray, version);
   }
 }
 
 void configureUpdates(Tray& tray) {
-  namespace fs = std::filesystem;
-  const auto app = fs::path(tray.bridge).parent_path().parent_path();
-  const auto target = app.parent_path().parent_path();
-  if (tray.installId.empty() && GetFileAttributesW((target / L"installation.json").c_str()) != INVALID_FILE_ATTRIBUTES)
-    tray.launcher = (target / L"ivoraige-setup.exe").wstring();
+  wchar_t profile[32768];
+  const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", profile, ARRAYSIZE(profile));
+  if (!length || length >= ARRAYSIZE(profile)) return;
   try {
-    wchar_t profile[32768];
-    const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", profile, ARRAYSIZE(profile));
-    if (!length || length >= ARRAYSIZE(profile)) return;
-    if (!tray.installId.empty()) {
-      tray.schedule = (fs::path(profile) / L"ivoraige-updates" / tray.installId / L"tray.hint").wstring();
-      loadSchedule(tray);
-      tray.notified = tray.version;
-      return;
-    }
-    auto value = (tray.launcher.empty() ? app : target).wstring() + L'\0' + tray.dataDir;
-    std::wstring lower(value.size() * 2, L'\0');
-    const int size = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, value.data(),
-        static_cast<int>(value.size()), lower.data(), static_cast<int>(lower.size()), nullptr, nullptr, 0);
-    if (!size) return;
-    lower.resize(size);
-    const auto id = ivoraige::observer::hashed(winrt::to_string(lower), true);
-    tray.schedule = (fs::path(profile) / (L".ivoraige-updates-" + id) / L"tray.hint").wstring();
+    tray.schedule = (std::filesystem::path(profile) / L"ivoraige-updates" / tray.installId / L"tray.hint").wstring();
     loadSchedule(tray);
+    tray.notified = tray.version;
   } catch (...) { tray.schedule.clear(); }
 }
 
@@ -643,15 +606,12 @@ void updateRequest(HWND window, Tray& tray, Menu action) {
     case checkUpdates: command = L"update-check"; break;
     case fetchUpdate: command = L"update-download"; break;
     case applyUpdate: command = L"update-install"; break;
-    case installWeb: command = L"update-web"; break;
-    case installDesktop: command = L"update-desktop"; break;
     case autoDownload: command = tray.download ? L"update-download-off" : L"update-download-on"; break;
     case nextStart: command = tray.next ? L"update-nextStart-off" : L"update-nextStart-on"; break;
     case remind: command = tray.reminders ? L"update-remind-off" : L"update-remind-on"; break;
     case notifyWindows: command = tray.notifications ? L"update-windows-off" : L"update-windows-on"; break;
-    case updateBoot: command = L"boot"; break;
     case updateTick: command = L"update-tick"; break;
-    default: command = L"update-status"; break;
+    default: return;
   }
   // Downloading an archive must not block window, host or exit commands.
   tray.updating = true;
@@ -692,8 +652,8 @@ void updateResult(HWND window, Tray& tray, const Completion& result) {
   updateLabel(tray, version);
   if (result.action == updateTick) notifyUpdate(window, tray);
   else if (!tray.version.empty()) tray.notified = tray.version;
-  if (tray.phase != "opening" && (result.action == checkUpdates || result.action == installDesktop ||
-      result.action == installWeb || result.action == applyUpdate || result.action == fetchUpdate))
+  if (tray.phase != "opening" && (result.action == checkUpdates || result.action == applyUpdate ||
+      result.action == fetchUpdate))
     MessageBoxW(window, tray.updateText.c_str(), L"ivoraige", MB_OK | MB_ICONINFORMATION);
 }
 
@@ -715,7 +675,7 @@ void begin(HWND window, Tray& tray, Menu action) {
     SetEvent(tray.cancel);
     return;
   }
-  if (tray.busy || tray.activating) return;
+  if (tray.busy) return;
   const wchar_t* command = nullptr;
   if (action == trayOnly || action == preferWeb || action == preferDesktop) {
     if (!setStartupView(tray, action))
@@ -956,7 +916,6 @@ void complete(HWND window, Tray& tray, const Completion& result) {
 }
 
 void quitTray(HWND window, Tray& tray) {
-  if (tray.activating) { tray.closePending = true; return; }
   if (tray.refreshing) {
     tray.closePending = true;
     SetEvent(tray.cancel);
@@ -969,6 +928,8 @@ BOOL CALLBACK findBasic(HWND window, LPARAM target) {
   DWORD pid = 0;
   GetWindowThreadProcessId(window, &pid);
   if (pid != search.pid || !IsWindowVisible(window) || GetWindow(window, GW_OWNER)) return TRUE;
+  // The event loop can expose a visible helper before the settings window.
+  if (GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return TRUE;
   search.handle = window;
   return FALSE;
 }
@@ -994,7 +955,7 @@ BasicReply basicWindow(const Tray& tray) {
 // Only a user opening a managed installation can offer the introduction.
 // Explorer restarts and periodic status reads never request a new window.
 bool openBasic(HWND window, Tray& tray, bool first) {
-  if (tray.launcher.empty() || !basicOnly(tray) || tray.closePending || tray.activating) return false;
+  if (!basicOnly(tray) || tray.closePending) return false;
   if (first && (tray.iconOnly || readPreference(tray, L"BasicPromptShown"))) return false;
   if (tray.basicProcess && WaitForSingleObject(tray.basicProcess->value, 0) == WAIT_TIMEOUT) {
     if (!first) basicWindow(tray);
@@ -1003,7 +964,7 @@ bool openBasic(HWND window, Tray& tray, bool first) {
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
-  const auto& binary = tray.installId.empty() ? tray.launcher : tray.basicBinary;
+  const auto& binary = tray.basicBinary;
   auto command = quote(binary) + (first ? L" --basic-settings --first" : L" --basic-settings");
   if (!CreateProcessW(binary.c_str(), command.data(), nullptr, nullptr, FALSE,
                       CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
@@ -1018,7 +979,7 @@ bool openBasic(HWND window, Tray& tray, bool first) {
 }
 
 void offerBasic(HWND window, Tray& tray) {
-  if (!tray.introPending || !tray.icon || tray.busy || tray.activating || tray.inMenu) return;
+  if (!tray.introPending || !tray.icon || tray.busy || tray.inMenu) return;
   tray.introPending = false;
   openBasic(window, tray, true);
 }
@@ -1107,13 +1068,13 @@ void openMaintenance(HWND window, Tray& tray) {
 void showMenu(HWND window, Tray& tray, WPARAM position) {
   if (tray.inMenu || !synchronize(window, tray)) return;
   if (!tray.installId.empty()) checkEntries(tray);
-  if (tray.managed && !tray.installId.empty() && !tray.updating) loadSchedule(tray);
+  if (tray.hasUpdateChannel && !tray.updating) loadSchedule(tray);
   auto menu = CreatePopupMenu();
   if (!menu) return;
   tray.inMenu = true;
   const auto displayed = tray.generation;
   const auto revision = tray.revision;
-  const UINT enabled = tray.busy || tray.activating ? MF_GRAYED : MF_ENABLED;
+  const UINT enabled = tray.busy ? MF_GRAYED : MF_ENABLED;
   const auto view = preferred(tray);
   std::wstring title = tray.busy ? (tray.refreshing ? L"正在刷新…" : L"正在处理…") : tray.status;
   if (!tray.busy && !tray.checked.empty()) title += L"  " + tray.checked;
@@ -1123,8 +1084,7 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
   if (!tray.summary.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.summary.c_str());
   AppendMenuW(menu, MF_STRING | enabled, refresh, L"刷新状态");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  if (basicOnly(tray) && !tray.launcher.empty())
-    AppendMenuW(menu, MF_STRING | (tray.activating ? MF_GRAYED : MF_ENABLED), basicSettings, L"基础设置…");
+  if (basicOnly(tray)) AppendMenuW(menu, MF_STRING, basicSettings, L"基础设置…");
   if (tray.desktopSelected && !hasDesktop(tray))
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, launchResult("repair-desktop"));
   if (tray.webSelected && !tray.webInstalled)
@@ -1176,23 +1136,19 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   if (!tray.installId.empty())
     AppendMenuW(menu, MF_STRING | (tray.openingSetup ? MF_GRAYED : MF_ENABLED), manageInstall, L"修改或修复安装…");
-  if (tray.managed && tray.installId.empty() && !tray.webInstalled) {
-    AppendMenuW(menu, MF_STRING | (tray.updating ? MF_GRAYED : MF_ENABLED), installDesktop, L"安装桌面工作台…");
-    AppendMenuW(menu, MF_STRING | (tray.updating ? MF_GRAYED : MF_ENABLED), installWeb, L"安装 Web 工作台…");
-  }
-  if (tray.managed) {
+  if (tray.hasUpdateChannel) {
     const auto updates = CreatePopupMenu();
     if (!tray.updateText.empty()) {
       const bool actionable = tray.phase == "ready" || tray.phase == "available";
       AppendMenuW(updates, MF_STRING | (actionable ? MF_ENABLED : MF_GRAYED),
                   tray.phase == "ready" ? applyUpdate : fetchUpdate, tray.updateText.c_str());
     }
-    if (!tray.installId.empty() && tray.phase == "ready")
+    if (tray.phase == "ready")
       AppendMenuW(updates, MF_STRING, fetchUpdate, L"重新下载更新");
     AppendMenuW(updates, MF_STRING, checkUpdates, L"检查更新");
     AppendMenuW(updates, MF_SEPARATOR, 0, nullptr);
     option(updates, autoDownload, L"自动下载", tray.download);
-    if (tray.installId.empty() || (!tray.machine && (tray.desktopSelected || tray.webSelected)))
+    if (!tray.machine && (tray.desktopSelected || tray.webSelected))
       option(updates, nextStart, L"下载后在下次完整启动时安装", tray.next);
     option(updates, remind, L"有新版时提醒", tray.reminders);
     if (tray.reminders) option(updates, notifyWindows, L"同时显示 Windows 通知", tray.notifications);
@@ -1221,7 +1177,7 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
   if (tray.closePending) { quitTray(window, tray); return; }
   if (!synchronize(window, tray) || revision != tray.revision) return;
   if (selected == manageInstall) { openMaintenance(window, tray); return; }
-  if (tray.managed && selected >= checkUpdates && selected <= installDesktop)
+  if (tray.hasUpdateChannel && selected >= checkUpdates && selected <= notifyWindows)
     updateRequest(window, tray, static_cast<Menu>(selected));
   else if (selected == basicSettings) openBasic(window, tray, false);
   else if (selected == quit) quitTray(window, tray);
@@ -1268,18 +1224,12 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
       // desktop and the host separately before replacing any files.
       if (wp != GetCurrentProcessId() || (lp != 0 && lp != 1) ||
           tray->installId.empty() || !tray->icon || tray->inMenu || tray->busy ||
-          tray->activating || tray->updating || tray->closePending || tray->settingsDeadline ||
+          tray->updating || tray->closePending || tray->settingsDeadline ||
           (tray->basicProcess && WaitForSingleObject(tray->basicProcess->value, 0) != WAIT_OBJECT_0))
         return 0;
       if (lp == 1 && !DestroyWindow(window)) return 0;
       return 0x6976;
     case requestIntro:
-      if (tray->installId.empty()) {
-        tray->introPending = true;
-        offerBasic(window, *tray);
-        return 0;
-      }
-      [[fallthrough]];
     case installedLaunch:
     case installedSettings:
     case settingsStatus:
@@ -1301,29 +1251,16 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         const std::lock_guard guard(tray->updates->mutex);
         result.swap(tray->updates->result);
       }
-      if (result && result->action == updateBoot) {
-        tray->activating = tray->updating = false;
-        if (tray->closePending) { DestroyWindow(window); return 0; }
-        const auto& active = result->output;
-        if (active == "base" || active == "desktop" || active == "web" || active == "core") {
-          tray->selectedVariant = active != "base";
-          tray->managedDesktop = active == "desktop";
-          if (active != "base") tray->webInstalled = tray->managedDesktop || active == "web";
-          begin(window, *tray, tray->initial);
-        } else {
-          tray->status = L"无法确认版本，请重试或运行维护程序";
-          updateIcon(window, *tray);
-        }
-      } else if (result) updateResult(window, *tray, *result);
+      if (result) updateResult(window, *tray, *result);
       return 0;
     }
     case WM_TIMER:
       if (wp == updateTimer) {
         SetTimer(window, updateTimer, 3600000, nullptr);
-        if (tray->managed && tray->icon && !tray->inMenu && !tray->updating) {
+        if (tray->hasUpdateChannel && tray->icon && !tray->inMenu && !tray->updating) {
           loadSchedule(*tray);
           if (tray->checkDue && (tray->download || tray->reminders)) updateRequest(window, *tray, updateTick);
-          else if (!tray->installId.empty()) notifyUpdate(window, *tray);
+          else notifyUpdate(window, *tray);
         }
         return 0;
       }
@@ -1451,7 +1388,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     SetEnvironmentVariableW(L"IVORAIGE_TRAY_ACK", nullptr);
     if (!SetEnvironmentVariableW(L"IVORAIGE_TRAY_KEY", key.c_str()) ||
         !SetEnvironmentVariableW(L"IVORAIGE_DATA_DIR", tray.dataDir.c_str())) return 2;
-  } else if (basic || startup) return 2;
+  } else if (basic || startup || options) return 2;
   else if (mode != L"smoke") {
     // Recheck the local Web build, also required by the desktop preview.
     const auto suffix = std::wstring(L"\\tray\\bridge.mjs");
@@ -1468,10 +1405,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                       : CreateMutexW(nullptr, FALSE, lockName.c_str()));
   const bool duplicate = options ? lock.value != nullptr : GetLastError() == ERROR_ALREADY_EXISTS;
   if (!lock.value && (!options || GetLastError() != ERROR_FILE_NOT_FOUND)) return 1;
-  const auto channel = std::filesystem::path(tray.bridge).parent_path().parent_path() / L"desktop-channel.json";
-  tray.managed = tray.installId.empty()
-    ? (graphical || options) && GetFileAttributesW(channel.c_str()) != INVALID_FILE_ATTRIBUTES
-    : GetFileAttributesW((std::filesystem::path(root) / L"maintenance" / L"channel.json").c_str()) != INVALID_FILE_ATTRIBUTES;
+  tray.hasUpdateChannel = !tray.installId.empty() &&
+    GetFileAttributesW((std::filesystem::path(root) / L"maintenance" / L"channel.json").c_str()) != INVALID_FILE_ATTRIBUTES;
   tray.minimized = readPreference(tray, L"StartMinimized");
   tray.launchHost = readPreference(tray, L"AutoHost", tray.installId.empty());
   tray.closeToTray = readPreference(tray, L"Hide");
@@ -1485,15 +1420,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   }
   tray.startup = startupLink(tray);
   if (options) {
-    if ((!tray.managed && tray.installId.empty()) || !basicOnly(tray) ||
-        (mode != L"basic-shown" && tray.startup.empty())) return 2;
+    if (!basicOnly(tray) || (mode != L"basic-shown" && tray.startup.empty())) return 2;
     if (mode == L"basic-shown") {
       const DWORD shown = 1;
       return RegSetKeyValueW(HKEY_CURRENT_USER, prefKey(tray).c_str(), L"BasicPromptShown",
                              REG_DWORD, &shown, sizeof(shown)) == ERROR_SUCCESS ? 0 : 1;
     }
-    if (tray.installId.empty())
-      tray.launcher = (channel.parent_path().parent_path().parent_path() / L"ivoraige-setup.exe").wstring();
     if (GetFileAttributesW(tray.launcher.c_str()) == INVALID_FILE_ATTRIBUTES) return 2;
     // A live tray must own writes so its next launch and menus agree.
     auto query = [&](WPARAM field = 0, LPARAM value = 0) -> DWORD_PTR {
@@ -1516,9 +1448,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const Menu initial = !graphical ? refresh : intent == L"--web" ? web : intent == L"--desktop" ? workbench :
       (intent == L"--tray-only" || tray.iconOnly) ? refresh : preferred(tray);
   const bool withHost = graphical && (host == L"default" ? tray.launchHost : host == L"on");
-  tray.introPending = mode == L"manual" && (tray.managed || !tray.installId.empty()) &&
-                      basicOnly(tray) && !tray.iconOnly &&
-                      intent.empty() && host == L"default";
+  tray.introPending = mode == L"manual" && basicOnly(tray) && !tray.iconOnly && intent.empty() && host == L"default";
   if (duplicate) {
     if (tray.smoke) return 3;
     if (!tray.installId.empty()) {
@@ -1544,15 +1474,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         if (ready != basicReady) return 1;
       }
       registered(tray);
-      // Only the resident decides whether a manual launch needs an introduction.
-      tray.introPending = false;
     }
     if (initial != refresh) callBridge(tray, initial == web ? L"web" : L"workbench");
     else if (withHost) callBridge(tray, L"start");
-    if (tray.introPending) {
-      const auto existing = FindWindowW(L"ivoraige.Tray", (L"ivoraige-" + key).c_str());
-      if (existing) PostMessageW(existing, requestIntro, 0, 0);
-    }
     return 0;
   }
   Handle hideFlag(CreateEventW(nullptr, TRUE, tray.closeToTray, eventName(tray, L"hide").c_str()));
@@ -1593,28 +1517,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   }
   installIcon(window, tray);
   if (IsWindow(window) && !tray.smoke) {
-    if (tray.managed) configureUpdates(tray);
-    // A legacy base may lack assets that the active signed release supplies.
+    if (tray.hasUpdateChannel) {
+      configureUpdates(tray);
+      SetTimer(window, updateTimer, 30000, nullptr);
+    }
     const auto view = graphical && intent.empty() && !tray.iconOnly ? preferred(tray) : initial;
     Menu action = view == refresh && withHost ? start : view;
     if (action == workbench && tray.minimized) action = minimizedView;
-    if (tray.managed) {
-      // Allow Explorer to paint first. A scheduled activation is the only
-      // reason to defer a requested view/owner until a verified switch.
-      SetTimer(window, updateTimer, tray.installId.empty() ? 3000 : 30000, nullptr);
-      if (tray.installId.empty() && tray.scheduled) {
-        SetLastError(ERROR_SUCCESS);
-        Handle live(OpenEventW(SYNCHRONIZE, FALSE, eventName(tray, L"workbench").c_str()));
-        if (!live.value && GetLastError() == ERROR_FILE_NOT_FOUND) {
-          tray.initial = action;
-          tray.activating = true;
-          tray.status = L"正在准备已下载的版本…";
-          updateRequest(window, tray, updateBoot);
-          tray.activating = tray.updating;
-        }
-      }
-    }
-    if (!tray.activating) begin(window, tray, action);
+    begin(window, tray, action);
   }
   MSG message{};
   // There is no idle timer. A hint carries no commands or data. Coalesce

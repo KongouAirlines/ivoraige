@@ -35,8 +35,7 @@ const probe = `
     args: process.argv.slice(2), script: basename(process.argv[1]), cwd: process.cwd(),
     app: e.IVORAIGE_APP_ROOT, root: e.IVORAIGE_INSTALL_ROOT, data: e.IVORAIGE_DATA_DIR,
     revision: e.IVORAIGE_INSTALL_REVISION, state: JSON.parse(e.IVORAIGE_INSTALL_STATE),
-    leaked: ['NODE_OPTIONS', 'NODE_PATH', 'NODE_COMPILE_CACHE', 'IVORAIGE_STORE',
-      'IVORAIGE_CHANNEL_ROOT', 'IVORAIGE_CHANNEL_VARIANT'].filter(key => key in e),
+    leaked: ['NODE_OPTIONS', 'NODE_PATH', 'NODE_COMPILE_CACHE', 'IVORAIGE_STORE'].filter(key => key in e),
   }))
   process.exitCode = 23
 `
@@ -60,7 +59,7 @@ async function stage(version, scope) {
 function run(exe, argv, directory = data) {
   const env = { ...process.env, LOCALAPPDATA: profile,
     NODE_OPTIONS: '--not-a-node-option', NODE_PATH: root, NODE_COMPILE_CACHE: root,
-    IVORAIGE_STORE: root, IVORAIGE_CHANNEL_ROOT: root, IVORAIGE_CHANNEL_VARIANT: 'core',
+    IVORAIGE_STORE: root,
     IVORAIGE_APP_ROOT: cwd, IVORAIGE_INSTALL_ROOT: cwd, IVORAIGE_INSTALL_STATE: '{}',
     IVORAIGE_INSTALL_REVISION: 'stale' }
   if (directory === null) delete env.IVORAIGE_DATA_DIR

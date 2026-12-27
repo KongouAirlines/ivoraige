@@ -253,7 +253,10 @@ test('BabelDOC source absence and missing runtime leave stored records and TXT u
   await app.dispose()
   app = await f.open()
   assert.equal(app.records.getDocument(doc.id).sourceAdapterId, 'babeldoc')
-  await assert.rejects(app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] }), { code: 'INVALID_ARGUMENT' })
+  await assert.rejects(app.exporter.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'pdf' }] }),
+    { code: 'COMPONENT_MISSING' })
+  await assert.rejects(app.tasks.exportDocument(doc.id, { contentMode: 'source', outputs: [{ format: 'unknown' }] }),
+    { code: 'INVALID_ARGUMENT' })
   await app.ctx.plugin(BabelDOCSource, { ...f.config, command: '/missing/babeldoc/python' })
   const admitted = await app.operations.invoke('importDocument', { adapterId: 'babeldoc', format: 'pdf',
     contentBase64: pdf.toString('base64'), language: 'en', sourceId: 'missing' })

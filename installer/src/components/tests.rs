@@ -8,6 +8,14 @@ use tar::{Builder, EntryType, Header};
 
 #[test]
 fn local_reuse_requires_signed_file_content_and_never_masks_bad_downloads() -> Checked<()> {
+    // Model a destination that accepts a prefix and then runs out of space.
+    let mut short = [0; 2];
+    let failed =
+        archive::copy_contents(b"test".as_slice(), &mut short[..], Into::into).unwrap_err();
+    assert_eq!(
+        failed.downcast_ref::<StageError>(),
+        Some(&StageError::Write)
+    );
     let source = tempfile::tempdir()?;
     let prior = tempfile::tempdir()?;
     let src = source.path();
@@ -33,17 +41,22 @@ fn local_reuse_requires_signed_file_content_and_never_masks_bad_downloads() -> C
     };
     assert!(try_local().is_ok());
     fs::write(prior.path().join("runtime/node.exe"), b"edit")?;
-    assert!(try_local().err().unwrap().is::<NeedArchive>());
+    assert_eq!(
+        try_local().err().unwrap().downcast_ref::<StageError>(),
+        Some(&StageError::NeedArchive)
+    );
     fs::write(runtime, b"invalid download")?;
-    assert!(!try_local().err().unwrap().is::<NeedArchive>());
+    assert!(
+        try_local()
+            .err()
+            .unwrap()
+            .downcast_ref::<StageError>()
+            .is_none()
+    );
     Ok(())
 }
 
-#[test]
-fn rollback_accepts_only_the_retained_signed_version_and_verified_files() -> Checked<()> {
-    let source = tempfile::tempdir()?;
-    let saved = tempfile::tempdir()?;
-    let src = source.path();
+pub(crate) fn signed_cli(src: &Path) -> Checked<Value> {
     let mut catalog = fixture(src, false)?;
     for id in ["runtime", "cli"] {
         for member in catalog["assets"][id]["files"].as_array_mut().unwrap() {
@@ -52,6 +65,15 @@ fn rollback_accepts_only_the_retained_signed_version_and_verified_files() -> Che
         }
     }
     sign(src, &catalog)?;
+    Ok(catalog)
+}
+
+#[test]
+fn rollback_accepts_only_the_retained_signed_version_and_verified_files() -> Checked<()> {
+    let source = tempfile::tempdir()?;
+    let saved = tempfile::tempdir()?;
+    let src = source.path();
+    let mut catalog = signed_cli(src)?;
     stage_from(src, false, &selection(0), saved.path(), None)?;
     // A previously installed local version remains usable after its online
     // offer has expired. An expired download is never staged as an update.
@@ -65,16 +87,35 @@ fn rollback_accepts_only_the_retained_signed_version_and_verified_files() -> Che
             saved.path(),
             version,
             &selection(bits),
-            tempfile::tempdir()?.path(),
+            Some(tempfile::tempdir()?.path()),
         )
     };
     assert!(stage(src, false, &selection(0), tempfile::tempdir()?.path()).is_err());
     assert_eq!(attempt(VERSION, 0)?.setup["version"], VERSION);
+    // A valid installed copy cannot fix a write failure at the destination.
+    let blocked = tempfile::tempdir()?;
+    fs::create_dir_all(blocked.path().join("runtime/node.exe"))?;
+    let error = restore(
+        src,
+        saved.path(),
+        VERSION,
+        &selection(0),
+        Some(blocked.path()),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.downcast_ref::<StageError>(), Some(&StageError::Write));
     assert!(attempt("0.0.0", 0).is_err());
     assert!(attempt(VERSION, 2).is_err());
     let node = saved.path().join("runtime/node.exe");
     fs::write(&node, b"edit")?;
-    assert!(attempt(VERSION, 0).is_err());
+    assert_eq!(
+        attempt(VERSION, 0)
+            .err()
+            .unwrap()
+            .downcast_ref::<StageError>(),
+        Some(&StageError::NeedArchive)
+    );
     fs::write(&node, b"test")?;
     let mut envelope: Value = serde_json::from_slice(&fs::read(&receipt)?)?;
     envelope["signature"] = BASE64_STANDARD.encode([0; 64]).into();

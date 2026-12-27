@@ -1,5 +1,4 @@
 import './runtime.mjs'
-import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { Context, Storage, StorageDomain, StorageSqlite, LlmRuntime, LlmPiAi,
   LocalCredentialProvider, JobsLocal } from '../dist/dsh.mjs'
@@ -129,11 +128,6 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
         await ctx.plugin(Components, { ...components, settingsDir, storePath: storeLock.path,
           explicitSource: Boolean(pdf) })
         await ctx.get('ivoraige.components').startProfile()
-        const channel = new URL('../desktop-channel.json', import.meta.url)
-        if (existsSync(channel)) {
-          const selection = JSON.parse(readFileSync(channel, 'utf8'))
-          if (selection.managed) mcp = mcp && selection.mcp
-        }
       }
       // An explicit profile choice survives disablement, a missing bundle and
       // removal. Do not resurrect the old component or override that choice

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, sign } from 'node:crypto'
+import { generateKeyPairSync } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { releaseArguments } from '../scripts/build-release.mjs'
-import { digestFile, parseSetupArgs, productionChannel, setupSigning, verifyMedia, writeSignedEvidence, readSignedEvidence } from '../scripts/release-signing.mjs'
+import { productionChannel, setupSigning, writeSignedEvidence, readSignedEvidence } from '../scripts/release-signing.mjs'
 
 const channel = 'https://downloads.ivoraige.dev/releases/current.json'
 async function work(t) {
@@ -14,18 +14,13 @@ async function work(t) {
   return dir
 }
 test('fixture mode stays explicit, ephemeral and separate from production', async () => {
-  assert.deepEqual(parseSetupArgs(['desktop.exe', 'alternate.exe']),
-    { production: false, desktop: 'desktop.exe', alternate: 'alternate.exe', mineru: true })
-  const first = await setupSigning(parseSetupArgs([]), {
+  const first = await setupSigning({ production: false }, {
     IVORAIGE_RELEASE_KEY_FILE: 'not-used', IVORAIGE_RELEASE_PUBLIC_KEY_FILE: 'not-used',
   })
-  const second = await setupSigning(parseSetupArgs([]))
+  const second = await setupSigning({ production: false })
   assert.equal(first.channel, 'https://fixture.invalid/current.json')
   assert.equal(first.publicKey.asymmetricKeyType, 'ed25519')
   assert.ok(!first.publicKey.equals(second.publicKey))
-  assert.throws(() => parseSetupArgs(['--production', '--channel', channel]), /build-release/)
-  assert.throws(() => parseSetupArgs(['--production', '--channel', channel, 'alternate.exe']))
-  assert.throws(() => parseSetupArgs(['--production', '--channel', channel, '--mineru']))
   for (const value of ['https://fixture.invalid/current.json', 'https://example.com/current.json',
     'https://localhost/current.json', 'https://127.0.0.1/current.json',
     'http://downloads.ivoraige.dev/current.json', 'https://user:secret@downloads.ivoraige.dev/current.json', 'https://downloads.ivoraige.dev/current.json#x'])
@@ -33,7 +28,7 @@ test('fixture mode stays explicit, ephemeral and separate from production', asyn
   assert.equal(productionChannel(channel), channel)
 })
 
-test('release packaging separates the production channel from local rehearsal and the ZIP preview', () => {
+test('release packaging separates the production channel from local rehearsal', () => {
   const compiler = ['--compiler', 'ISCC']
   const published = releaseArguments([...compiler, '--channel', channel, '--plugin-manifest', 'plugin/components-manifest.json'])
   assert.equal(published.values['plugin-manifest'], 'plugin/components-manifest.json')
@@ -66,37 +61,10 @@ test('production signing requires externally supplied matching Ed25519 keys', as
   await assert.rejects(setupSigning(options, env, load), /do not match/)
 })
 
-test('format 1 reproduction rejects an untrusted signer or corrupted payload', async t => {
-  const directory = await work(t)
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
-  const assets = {}
-  for (const [name, file] of Object.entries({ core: 'core.tgz', web: 'web.tgz', 'node.exe': 'node.exe',
-    'NODE-LICENSE.txt': 'NODE-LICENSE.txt', 'ivoraige-tray.exe': 'ivoraige-tray.exe' })) {
-    await writeFile(join(directory, file), name)
-    assets[name] = { file, ...await digestFile(join(directory, file)) }
-  }
-  const identity = { version: '0.1.0', platform: 'win32', arch: 'x64', desktop: false, mineru: false }
-  const manifest = { product: 'ivoraige', format: 1, version: identity.version, platform: 'win32', arch: 'x64',
-    expires: Date.now() + 60_000, assets }
-  async function envelope(name, value) {
-    const payload = Buffer.from(JSON.stringify(value))
-    await writeFile(join(directory, name), JSON.stringify({
-      payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64'),
-    }))
-  }
-  const offline = { ...manifest, expires: undefined, offline: true }
-  await envelope('offline.json', offline)
-  await envelope('current.json', manifest)
-  assert.deepEqual(await verifyMedia(directory, publicKey, identity), assets)
-  await assert.rejects(verifyMedia(directory, generateKeyPairSync('ed25519').publicKey, identity), /signature mismatch/)
-  await writeFile(join(directory, 'core.tgz'), 'corrupt')
-  await assert.rejects(verifyMedia(directory, publicKey, identity), /digest mismatch/)
-})
-
 test('detached evidence authenticates exact bytes before parsing or trusting metadata', async t => {
   const dir = await work(t)
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
-  const evidence = { format: 'windows-setup-kit', channel, artifacts: { 'ivoraige-setup.exe': { bytes: 1 } } }
+  const evidence = { channel, artifacts: { 'ivoraige-0.1.0-windows-x64-online.exe': { bytes: 1 } } }
   await writeSignedEvidence(dir, evidence, privateKey)
   assert.deepEqual(await readSignedEvidence(dir, publicKey), evidence)
   await assert.rejects(readSignedEvidence(dir, generateKeyPairSync('ed25519').publicKey), /signature mismatch/)

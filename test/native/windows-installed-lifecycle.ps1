@@ -38,7 +38,9 @@ function Open-Entry([string]$options, [int]$expected = 0) {
     $start.RedirectStandardError = $true
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $child = [Diagnostics.Process]::Start($start)
+    $streams = [Threading.Tasks.Task[]]@($child.StandardOutput.ReadToEndAsync(), $child.StandardError.ReadToEndAsync())
     if (!$child.WaitForExit(45000) -or $child.ExitCode -ne $expected) { throw 'Entry failed' }
+    if (![Threading.Tasks.Task]::WaitAll($streams, 3000)) { throw 'Background process inherited launcher output' }
     return $timer.ElapsedMilliseconds
 }
 
@@ -51,9 +53,13 @@ function Owned-Processes($names) {
 function Get-BasicWindow([int]$except = 0) {
     Wait-For 8 {
         Owned-Processes 'ivoraige-settings' | Where-Object {
-            $_.Path -eq $basicExe -and $_.Id -ne $except -and [SetupJourney]::Visible($_.MainWindowHandle)
+            $_.Path -eq $basicExe -and $_.Id -ne $except -and [SetupJourney]::BasicWindow($_.Id, $false)
         }
     }
+}
+
+function Close-BasicWindow($process) {
+    !$process.HasExited -and [SetupJourney]::BasicWindow($process.Id, $true) -and $process.WaitForExit(8000)
 }
 
 function Get-HostOption($view) {
@@ -62,7 +68,7 @@ function Get-HostOption($view) {
 }
 
 function Test-SettingsFailures {
-    # A real x64 process that never presents a window. Verify the launcher
+    # A real x64 process that never presents a settings window. Verify the launcher
     # ran it with the public settings request before trusting either failure.
     $folder = Split-Path $basicExe
     $started = Join-Path $folder 'probe.started'
@@ -79,15 +85,35 @@ function Test-SettingsFailures {
         $options.CompilerOptions = '/platform:x64'
         $options.OutputAssembly = $basicExe
         $null = $options.ReferencedAssemblies.Add('System.dll')
+        $null = $options.ReferencedAssemblies.Add('System.Windows.Forms.dll')
         $source = @"
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
 class InvisibleSettings {
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
     static int Main(string[] args) {
         if (!Environment.Is64BitProcess || args.Length != 1 || args[0] != "--basic-settings") return 2;
         string dir = AppDomain.CurrentDomain.BaseDirectory;
+        bool wait = File.Exists(Path.Combine(dir, "probe.wait"));
+        var tool = new NativeWindow();
+        if (wait) {
+            // Match Winit's ownerless WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE event target.
+            // WS_VISIBLE | WS_POPUP makes it enumerable, but entirely off screen.
+            tool.CreateHandle(new CreateParams { Caption = "", X = -32000, Y = -32000,
+                Width = 22, Height = 22, Style = unchecked((int)0x90000000), ExStyle = 0x08000080 });
+            if (!IsWindowVisible(tool.Handle)) return 3;
+        }
         File.WriteAllText(Path.Combine(dir, "probe.started"), System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
-        if (File.Exists(Path.Combine(dir, "probe.wait"))) System.Threading.Thread.Sleep(13000);
+        if (wait) {
+            using (var timer = new Timer { Interval = 13000 }) {
+                timer.Tick += delegate { Application.ExitThread(); };
+                timer.Start();
+                Application.Run();
+            }
+            tool.DestroyHandle();
+        }
         return 0;
     }
 }
@@ -155,7 +181,7 @@ try {
         !(Wait-For 6 { Find-Control $first $text '^(你好。欢迎使用 ivoraige|Hello\. Welcome to ivoraige\.)$' })) {
         throw 'First manual open did not show the introduction on the existing tray'
     }
-    if (!$first.CloseMainWindow() -or !$first.WaitForExit(8000)) { throw 'Introduction did not close' }
+    if (!(Close-BasicWindow $first)) { throw 'Introduction did not close' }
     $null = Open-Entry ''
     if ((Wait-For 2 { Owned-Processes 'ivoraige-settings' }) -or $tray.HasExited) { throw 'Introduction repeated' }
     $report.firstBasicOnce = $true
@@ -178,7 +204,7 @@ try {
     if (!(Wait-For 6 { (Get-HostOption $basic).Current.ToggleState -eq 'On' })) { throw 'Cannot edit startup option' }
     # The same executable and data directory now have a new revision.
     Commit-Entries $false $true
-    $save = Find-Control $basic ([System.Windows.Automation.ControlType]::Button) '^(保存启动选项|Save startup options)$'
+    $save = Wait-For 6 { Find-Control $basic ([System.Windows.Automation.ControlType]::Button) '^(保存启动选项|Save startup options)$' }
     if (!$save) { throw 'Missing startup options action' }
     Invoke-Control $save
     if (!(Wait-For 8 { Find-Control $basic $text '^(安装已变更或暂不可用|Installation changed or unavailable)' })) {
@@ -192,8 +218,8 @@ try {
         throw 'Revision switch reused old settings, applied stale options or lost the draft'
     }
     $report.basicDraftRetained = $true
-    if (!$basic.CloseMainWindow() -or !$basic.WaitForExit(8000)) { throw 'Old settings did not close' }
-    if (!$fresh.CloseMainWindow() -or !$fresh.WaitForExit(8000)) { throw 'New settings did not close' }
+    if (!(Close-BasicWindow $basic)) { throw 'Old settings did not close' }
+    if (!(Close-BasicWindow $fresh)) { throw 'New settings did not close' }
 
     Record-Stage 'damaged'
     Rename-Item -LiteralPath $desktop -NewName 'held.exe'

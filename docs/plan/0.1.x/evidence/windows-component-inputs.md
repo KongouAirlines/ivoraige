@@ -66,4 +66,4 @@
 - [清单](../../../../test/install-plan.test.mjs)、[真实归档与故障](../../../../test/release-media.test.mjs)、[微软输入](../../../../test/windows-webview2.test.mjs)、宿主文件、签名与 Pages 共 34 项通过。构建入口复用便携版的[官方 Node 固定摘要](../../../../scripts/windows-node.mjs)，再核对归档内源码与仓库源码集合。用占位 Node 或从真实 CLI 删除 `host-client.mjs` 时，两种清单均不会提交。涵盖断网选择、错版和错误平台、丢失资源、目录连接、过期、被篡改和未下载完成的文件。沿用便携插件和 npm 验收。
 - 另跑安装旅程、发行工具、文档、CI、便携插件、npm 和旧更新测试，本机 54 项中 39 项通过。15 项更新测试在创建宿主私有目录时遇到 `owner-permissions-unverified`，Windows 错误 5。将未改动的 `159f126` 宿主源码和更新测试导出到隔离目录，16 项中同样 15 项失败。
 - 新建便携暂存后，自带 Node 和命令帮助可用。在项目卷与系统临时目录执行 `build-distribution.mjs` 都在宿主启动探针处遇到上述错误，未进入 ZIP 打包。此处用已经完成的 `app` 和 `runtime` 做组件验证。没有将这次便携构建记作通过。权限修复和[原入口复测](windows-setup-journey.md)归运行协调。
-- [格式 1 预览](../../../../scripts/build-setup-format1.mjs)仍供 Slint、现有发行脚本和 Pages 使用，原测试夹具保留历史选项。正式构建不再接受专用 MinerU 参数。现有 API 2.0、HostControl@1、用户数据和插件协议不变。原生向导、安装事务、真正的在线与离线 EXE 和更新站切换仍待成品验证。
+- [格式 1 预览](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/scripts/build-setup-format1.mjs)在本次测试时仍供 Slint、当时的发行脚本和 Pages 使用。这条预览路径现已退役。正式构建不再接受专用 MinerU 参数。现有 API 2.0、HostControl@1、用户数据和插件协议不变。原生向导、安装事务、真正的在线与离线 EXE 和更新站切换仍待成品验证。

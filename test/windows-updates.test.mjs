@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { windowsComponentFiles } from '../src/host-artifacts.mjs'
 import { installedWindowsApp, windowsUpdateRoot } from '../src/windows-installation.mjs'
-import { openWindowsUpdates } from '../src/shell-updates.mjs'
+import { openWindowsUpdates } from '../src/windows-updates.mjs'
 import { updateReply } from '../tray/bridge.mjs'
 
 const full = { web: true, desktop: true, tray: true }

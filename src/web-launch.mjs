@@ -121,15 +121,9 @@ export async function launch({ dataDir = defaultDataDirectory(), store, open = t
       let updates
       if (installed) {
         try {
-          const { openWindowsUpdates } = await import('./shell-updates.mjs')
+          const { openWindowsUpdates } = await import('./windows-updates.mjs')
           updates = await openWindowsUpdates({ installation: installed, dataDir })
         } catch { stderr.write('Installed updates unavailable. Check the installation channel.\n') }
-      } else if (process.env.IVORAIGE_CHANNEL_ROOT) {
-        try {
-          const { openUpdates } = await import('./shell-updates.mjs')
-          updates = await openUpdates({ base: process.env.IVORAIGE_CHANNEL_ROOT, dataDir,
-            variant: process.env.IVORAIGE_CHANNEL_VARIANT })
-        } catch { stderr.write('Managed updates unavailable. Check the installation channel.\n') }
       }
       // Desktop pairing also consumes these pages. Only a browser launch needs the Web entry.
       const staticDir = !installed || installed.entries.web || installed.entries.desktop ? join(appRoot, 'dist', 'web') : undefined

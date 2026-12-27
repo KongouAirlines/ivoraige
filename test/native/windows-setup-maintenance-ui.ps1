@@ -159,7 +159,7 @@ function Test-Draft($state) {
     if (!$view -or !$view.CloseMainWindow() -or !$view.WaitForExit(10000)) { throw 'Clean desktop did not close' }
     Start-Process -FilePath "$install\ivoraige.exe" -ArgumentList '--settings'
     $view = Wait-For 35 { Get-DesktopWindow }
-    $runtime = Wait-For 10 { Find-Control $view ([ControlType]::Button) '^(连接与运行|Connection and runtime)$' }
+    $runtime = Wait-For 25 { Find-Control $view ([ControlType]::Button) '^(连接与运行|Connection and runtime)$' }
     if (!$runtime) { throw 'Missing settings' }
     Invoke-Control $runtime
     $draftField = { Find-Control $view ([ControlType]::Spinner) '^(默认翻译超时|Default translation timeout)' }

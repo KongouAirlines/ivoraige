@@ -120,11 +120,14 @@ async function main() {
   const bin = compile('installer', '--no-default-features', '--features', 'maintenance',
     '--bin', 'ivoraige', '--bin', 'ivoraige-cli', '--bin', 'ivoraige-maintenance')
   let desktop, tray
-  if (!values['no-desktop']) desktop = join(compile('desktop'), 'ivoraige-desktop.exe')
+  if (!values['no-desktop']) {
+    desktop = join(compile('desktop'), 'ivoraige-desktop.exe')
+    script('windows-notices.mjs', 'desktop')
+  }
   if (!values['no-tray']) {
     script('build-windows-host.mjs', '--tray')
     compile('installer', '--no-default-features', '--features', 'settings', '--bin', 'ivoraige-settings')
-    script('settings-notices.mjs')
+    script('windows-notices.mjs', 'settings')
     await copyFile(join(bin, 'ivoraige-settings.exe'), join(root, 'dist/tray/ivoraige-settings.exe'))
     tray = join(root, 'dist/tray/ivoraige-tray.exe')
   }

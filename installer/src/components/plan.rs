@@ -46,7 +46,10 @@ pub(super) const PAGES: &[&str] = &[
     "app/dist/web/app.js",
     "app/dist/web/app.css",
 ];
-pub(super) const DESKTOP: &[&str] = &["app/dist/native/ivoraige-desktop.exe"];
+pub(super) const DESKTOP: &[&str] = &[
+    "app/dist/native/ivoraige-desktop.exe",
+    "app/dist/native/DESKTOP-NOTICES.txt",
+];
 pub(super) const TRAY: &[&str] = &[
     "app/dist/tray/ivoraige-tray.exe",
     "app/dist/tray/ivoraige-settings.exe",

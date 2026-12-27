@@ -45,13 +45,13 @@ test('unknown, incomplete, large and CI or dependency changes run everything', (
 test('platforms and probes follow the affected runtime, including both sides of moves', () => {
   const cases = [
     [['src/parse.mjs', 'src/cli-text.mjs', 'src/mcp-tools.mjs', 'src/resource-access.mjs', 'src/entry-events.mjs',
-      'test/host-contract.test.mjs', 'test/runtime-settings.test.mjs', 'web/document-terms.jsx'], scoped([linux])],
+      'test/host-contract.test.mjs', 'test/release-signing.test.mjs', 'test/runtime-settings.test.mjs', 'web/document-terms.jsx'], scoped([linux])],
     [['web/app.jsx', 'web/host-session.mjs'], scoped([linux, win], { desktop: true })],
     [['src/app.mjs'], scoped([linux], { smoke: true })],
     [['src/host-permissions.mjs'], scoped(all.platforms)],
     [['test/host-permissions.test.mjs'], scoped(all.platforms)],
     [['test/host-observation.test.mjs'], scoped([linux, win])],
-    [['test/resource-retention.test.mjs'], scoped([linux, win])],
+    [['test/resource-retention.test.mjs', 'test/release-media.test.mjs'], scoped([linux, win])],
     [['installer/windows/setup.iss', 'src/windows-maintenance.mjs', 'README.md'], scoped([win], { installer: true })],
     [['tray/main.cpp', 'test/native/tray-pairing-windows.mjs'], scoped([win], { tray: true })],
     [['test/native/host-build-windows.mjs'], scoped([win], { tray: true })],

@@ -46,7 +46,7 @@
 | 409 | `CONFLICT` | 并发写冲突（修订版本过期、同类任务在跑） | 3 |
 | 412 | `PRECONDITION_FAILED` | 前置不满足（如无 accepted 译文而导出） | 3 |
 | 502 | `UPSTREAM_FAILURE` | 模型/解析 sidecar 失败，details 含 stage 与上游摘要 | 4 |
-| 503 | `COMPONENT_MISSING` | sidecar/权重等组件缺失，details 含安装指引 | 3 |
+| 503 | `COMPONENT_MISSING` | 缺少组件、插件或权重。挂接后台时 `details` 可只含安全的 `reason`，如 `output-adapter-missing`，此时由 CLI 显示恢复指引 | 3 |
 | 500 | `INTERNAL` | 未预期错误，details 含 traceId（对应日志行） | 4 |
 
 任务被取消时，任务状态接口返回 `state: "canceled"`（200）；直接请求中的操作被取消返回 499 语义以 `UPSTREAM_FAILURE` + `details.canceled: true` 表达，CLI 映射退出码 5。
@@ -366,7 +366,7 @@ HTTP 仅限经本机所有者授权的回环请求，写入需通过会话和 CS
 
 任务沿用 DSH jobs 的 `running`、`stopping`、`completed`、`failed`、`killed`，通过任务端点轮询，不进入文档任务 SSE。`completed` 且 `restartRequired: true` 表示准备完成。持有宿主的进程在完整退出、释放共享配置读锁后尝试应用。重启后以目录的实际状态和 `lastError` 为准。失败可重试，重启不会自动续传。
 
-CLI 使用 `ivoraige plugins list`、`plugins install ID [--file PATH]`、`plugins disable ID`、`plugins enable ID`、`plugins remove ID`。只有本机 CLI 的安装操作可将可信 TAR 或同目录含归档的 `components-manifest.json` 作为 `pluginChange.path`。宿主启动时可用 `--plugin-release TAG` 指定官方仓库的公开发行标签，附加 CLI 使用相同标签。默认不配置在线来源，不发送仓库凭据。
+CLI 使用 `ivoraige plugins list`、`plugins install ID [--file PATH]`、`plugins disable ID`、`plugins enable ID`、`plugins remove ID`。只有本机 CLI 的安装操作可将可信 TAR 或同目录含归档的 `components-manifest.json` 作为 `pluginChange.path`。构建若已固定官方插件发行标签与清单摘要，在线安装只能用该标签和匹配的清单，`--plugin-release TAG` 不能覆盖。未固定时默认无在线来源，可在启动宿主时用此选项指定官方仓库的公开发行标签，附加 CLI 使用相同标签。访问公开发行物不发送仓库凭据。
 
 变更命令先输出受理结果，默认再输出终态。自持宿主的 CLI 在退出后将 `activationResult: { id, action, applied, code? }` 加入终态行。附加到常驻宿主时只等到准备结束，可用 `--no-wait` 仅取任务号。使用 `components task ID` 或 `components cancel ID` 查询或取消准备。成功返回 0，任务或应用失败返回 4，任务被取消返回 5。不支持 `--json-events`。
 

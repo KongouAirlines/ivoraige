@@ -37,7 +37,7 @@ export async function startWindowsWeb({ dataDir, settingsOnly }) {
 async function scheduledUpdate(installation, dataDir) {
   const hint = await readFile(join(windowsUpdateRoot(installation), 'tray.hint'), 'utf8')
   if (hint.slice(4, 41) !== installation.revision + '1') return false
-  const { openWindowsUpdates } = await import('./shell-updates.mjs')
+  const { openWindowsUpdates } = await import('./windows-updates.mjs')
   const channel = await openWindowsUpdates({ installation, dataDir })
   return (await channel.run('boot')).handedOff
 }

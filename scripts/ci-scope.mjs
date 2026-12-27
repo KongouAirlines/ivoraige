@@ -32,7 +32,7 @@ const probes = {
   ],
   tray: [
     /^(?:tray\/|native\/windows\/|scripts\/(?:tray|shell-domain|build-windows-(?:host|probe))\.mjs$)/,
-    /^src\/(?:tray-setup|launch|shell-updates|web-assets|data-directory|windows-(?:installation|native|launch|updates)|host-(?:artifacts|notification|client|shell|transport))\.mjs$/,
+    /^src\/(?:tray-setup|launch|web-assets|data-directory|windows-(?:installation|native|launch|updates)|host-(?:artifacts|notification|client|shell|transport))\.mjs$/,
     /^test\/(?:native\/(?:tray-|host-build-)|fixtures\/(?:windows-(?:tray|volume-root)|cleanup)|host-tray-windows)/,
   ],
   mac: [
@@ -40,9 +40,9 @@ const probes = {
     /^(?:scripts\/(?:desktop-stop|shell-domain)|src\/host-(?:client|shell|transport))\.mjs$/,
   ],
   installer: [
-    /^(?:installer\/|native\/windows\/|scripts\/(?:build-(?:managed-update|setup|windows-installer)|windows-|setup-(?:archives|controller|journey)|verify-setup))/,
+    /^(?:installer\/|native\/windows\/|scripts\/(?:build-(?:managed-update|setup|windows-installer)|windows-|setup-archives|verify-setup))/,
     /^src\/(?:windows-|install-|managed-|mcp-configuration|host-artifacts|tray-setup)/,
-    /^test\/(?:native\/(?:windows-(?:installed|setup|update)|setup-|managed-)|fixtures\/windows-setup|windows-|install-plan|setup-journey)/,
+    /^test\/(?:native\/(?:windows-(?:installed|setup|update)|setup-journey-windows)|windows-|install-plan)/,
   ],
   python: [
     /(?:\.py$|^sidecars\/|^plugins\/mineru\/|^scripts\/(?:licenses\/|build-(?:pdf|babeldoc|release)|pdf-runtime|setup-pdf))/,
@@ -51,16 +51,16 @@ const probes = {
   smoke: [
     /^(?:scripts\/(?:build(?:\.mjs|-distribution|-release|-web|-windows-host)|release-|setup-dsh|web-client-build|pack-npm|smoke-package|verify-release|desktop|tray|shell-domain)|tray\/bridge\.mjs)/,
     /^src\/(?:app\.|(?:cli|mcp)(?:-entry)?\.|dsh-bridge|launch|web-launch|runtime\.|host-(?:artifacts|bootstrap)|plugin-(?:install|location))/,
-    /^test\/(?:entries|smoke-package|dependency-closure|release-)/,
+    /^test\/(?:entries|smoke-package|dependency-closure|release-docs)/,
   ],
 }
 
 // Shared identity/realpath, platform launch and release checks require macOS.
 // Plain service contracts and settings do not inherit the OS of their caller.
-const portable = /^(?:host-(?:domain|permissions|socket-directory|shell|transport)|store-lock|data-directory|shell-domain|web-launch|components\.|plugin-(?:install|delivery|profile)|profile-sharing|portable-|release-|smoke-package|dsh-bridge)/
-const release = /^scripts\/(?:build(?:\.mjs|-distribution|-release|-plugin)|audit-release|setup-dsh|pack-npm|verify-(?:candidate|release)|smoke-distribution)/
-const system = /^(?:host-(?:artifacts|bootstrap|client|entry|maintenance|notification|observation|process|session|summary)|entry-lifecycle|resource-retention|(?:babeldoc|mineru)-plugin|pdf-(?:import|runtime)|smoke-pdf|export\.|tasks\.|sidecar|component-|entries\.|cli\.|launch|shell-updates|build[_-](?:babeldoc|pdf|managed|setup))/
-const winOnly = /^(?:windows-|host-(?:windows-|tray-windows)|install-|managed-|setup-(?:archives|controller|journey|pdf)|desktop-preferences|tray[.-]|build-windows-|run-sandbox|run-setup|settings-notices)/
+const portable = /^(?:host-(?:domain|permissions|socket-directory|shell|transport)|store-lock|data-directory|shell-domain|web-launch|components\.|plugin-(?:install|delivery|profile)|profile-sharing|portable-|release-docs|smoke-package|dsh-bridge)/
+const release = /^scripts\/(?:build(?:\.mjs|-distribution|-release|-plugin)|release-|audit-release|setup-dsh|pack-npm|verify-(?:candidate|release)|smoke-distribution)/
+const system = /^(?:host-(?:artifacts|bootstrap|client|entry|maintenance|notification|observation|process|session|summary)|entry-lifecycle|release-media|resource-retention|(?:babeldoc|mineru)-plugin|pdf-(?:import|runtime)|smoke-pdf|export\.|tasks\.|sidecar|component-|entries\.|cli\.|launch|build[_-](?:babeldoc|pdf|managed|setup))/
+const winOnly = /^(?:windows-|host-(?:windows-|tray-windows)|install-|managed-|setup-(?:archives|pdf)|desktop-preferences|tray[.-]|build-windows-|run-sandbox)/
 const known = /^(?:docs|test|plugins|sidecars|examples|scripts|evaluation|experiments|web|tray|desktop|installer|native\/windows|\.vscode)\/|^src\/.+\.(?:mjs|ts)$/
 const rootFiles = /^(?:(?:README(?:\.zh-CN)?|AGENTS|CHANGELOG|CONTRIBUTING|SECURITY|THIRD_PARTY)\.md|COPYING(?:\.LESSER)?|LICENSE|\.gitignore)$/
 const policy = /^(?:scripts\/(?:ci-scope|check-planning-docs)\.mjs|test\/ci-(?:scope|policy)\.test\.mjs)$/

@@ -97,8 +97,6 @@ pub(super) fn configure(
         .env_remove("NODE_REDIRECT_WARNINGS")
         .env_remove("NODE_V8_COVERAGE")
         .env_remove("IVORAIGE_STORE")
-        .env_remove("IVORAIGE_CHANNEL_ROOT")
-        .env_remove("IVORAIGE_CHANNEL_VARIANT")
         .env_remove("IVORAIGE_DESKTOP_NODE")
         .env_remove("IVORAIGE_DESKTOP_APP_ROOT")
         .env("IVORAIGE_INSTALL_ROOT", &install.root)
@@ -110,6 +108,23 @@ pub(super) fn configure(
         .env("IVORAIGE_APP_ROOT", app)
         .env("IVORAIGE_DATA_DIR", data);
     Ok(())
+}
+
+#[cfg(windows)]
+fn isolate_gui_streams() {
+    use windows_sys::Win32::{
+        Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
+        System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+    };
+    // Command duplicates the streams it forwards to Node. If the originals
+    // are also inheritable, a tray or desktop can keep extra, unnamed copies
+    // open after the launcher exits. Keep our own handles usable for diagnostics.
+    for kind in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        let handle = unsafe { GetStdHandle(kind) };
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
 }
 
 pub fn run(entry: Entry) -> i32 {
@@ -169,6 +184,7 @@ pub fn run(entry: Entry) -> i32 {
         let mut node = command(&install, &data, entry)?;
         #[cfg(windows)]
         if entry == Entry::Gui {
+            isolate_gui_streams();
             if let Some(code) = super::tray::dispatch(&install, &data, args, &mut node)? {
                 return Ok(code);
             }

@@ -129,6 +129,90 @@ fn decline_or_publication_failure_does_not_register_or_replace_any_file() {
 }
 
 #[test]
+fn interrupted_first_install_resumes_only_the_original_verified_program() {
+    let temp = tempdir().unwrap();
+    let src = temp.path();
+    let root = src.join("custom 目录");
+    components::tests::signed_cli(src).unwrap();
+    for exe in [GUI, CLI] {
+        fs::write(src.join(exe), "launcher").unwrap();
+    }
+    let selection = entries(OsStr::new("000")).unwrap();
+    Request {
+        source: src,
+        root: &root,
+        scope: Scope::User,
+        payload: Payload::Online,
+        selection: selection.clone(),
+        runtime: false,
+        prior: None,
+    }
+    .begin()
+    .unwrap();
+    let pending = Pending::read(src).unwrap();
+    let publish = |recover| {
+        first(
+            src,
+            &root,
+            Scope::User,
+            &pending.id,
+            &pending.revision,
+            &selection,
+            recover,
+        )
+    };
+    assert!(!root.join(GUI).exists());
+    publish(false).unwrap();
+    let extra = root.join("notes");
+    fs::write(&extra, "mine").unwrap();
+    fs::remove_file(src.join("current.json")).unwrap();
+
+    // Simulate interruption after versions and bin. A conflicting GUI must
+    // leave both copies and even the preceding pending CLI untouched.
+    let stage = pending.stage(&root);
+    fs::create_dir(&stage).unwrap();
+    for member in [CLI, GUI, "maintenance"] {
+        fs::rename(root.join(member), stage.join(member)).unwrap();
+    }
+    fs::write(root.join(GUI), "other").unwrap();
+    assert_eq!(publish(true), Err(Failure::Existing));
+    assert_eq!(fs::read_to_string(root.join(GUI)).unwrap(), "other");
+    assert_eq!(fs::read_to_string(stage.join(GUI)).unwrap(), "launcher");
+    assert!(stage.join(CLI).is_file() && !root.join(CLI).exists());
+    fs::remove_file(root.join(GUI)).unwrap();
+    fs::write(stage.join(GUI), "edit").unwrap();
+    assert_eq!(publish(true), Err(Failure::Existing));
+    assert!(stage.join(CLI).is_file() && !root.join(files::RECORD).exists());
+    fs::write(stage.join(GUI), "launcher").unwrap();
+    publish(true).unwrap();
+    assert!(!stage.exists() && root.join(CLI).is_file() && root.join(GUI).is_file());
+    publish(true).unwrap();
+    assert_eq!(
+        first(
+            src,
+            &root,
+            Scope::User,
+            ID,
+            &pending.revision,
+            &selection,
+            true
+        ),
+        Err(Failure::Existing)
+    );
+    let node = root
+        .join("versions")
+        .join(Installation::read(root.clone()).unwrap().state.active.id)
+        .join("runtime/node.exe");
+    fs::write(&node, "edit").unwrap();
+    assert_eq!(publish(true), Err(Failure::Existing));
+    fs::write(node, "test").unwrap();
+    fs::write(root.join(GUI), "foreign").unwrap();
+    assert_eq!(publish(true), Err(Failure::Existing));
+    assert_eq!(fs::read_to_string(extra).unwrap(), "mine");
+    assert_eq!(fs::read_to_string(root.join(GUI)).unwrap(), "foreign");
+}
+
+#[test]
 fn changed_inventory_cannot_remove_files_outside_the_version() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

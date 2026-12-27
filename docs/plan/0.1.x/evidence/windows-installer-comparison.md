@@ -63,7 +63,7 @@
 
 ## 原始候选的安装与维护
 
-复用 [08dcf20 的正式候选](windows-setup-journey.md)及其中的签名内容。原型[固定工具和变体](../../../../src/managed-install.mjs)，[检查完整应用、原生模块和签名清单](../../../../src/install-slots.mjs)。换入六份文件会跳过这些条件，无法测到原型的实际行为。用整包单独复验。在线 ZIP 44.79 MiB，离线 ZIP 104.98 MiB，两者都包含控制器和完整 Node。离线包还携带一份相同的 Node。
+复用 [08dcf20 的正式候选](windows-setup-journey.md)及其中的签名内容。原型[固定工具和变体](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/src/managed-install.mjs)，[检查完整应用、原生模块和签名清单](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/src/install-slots.mjs)。换入六份文件会跳过这些条件，无法测到原型的实际行为。用整包单独复验。在线 ZIP 44.79 MiB，离线 ZIP 104.98 MiB，两者都包含控制器和完整 Node。离线包还携带一份相同的 Node。
 
 在另一个断网 Sandbox 中，调用包内 `ivoraige-setup.exe --request`，使用原始离线目录和两个独立测试账户。数据目录里预放一份标记。此处只测维护协议，图形入口仍以[首窗实测](windows-setup-journey.md#分层定位)为准。
 

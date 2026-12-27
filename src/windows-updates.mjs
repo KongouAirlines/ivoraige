@@ -3,10 +3,11 @@
 // owns program files, active revisions and coordination with running views.
 import { spawn } from 'node:child_process'
 import { createHash, createPublicKey, randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { pipeline } from 'node:stream/promises'
 import semver from 'semver'
 import { KernelError } from './errors.mjs'
 import { ensurePrivateDirectory } from './host-permissions.mjs'
@@ -18,6 +19,38 @@ const catalogLimit = 16 * 1024 ** 2
 const interval = 6 * 3600000
 const requireValid = ok => { if (!ok) throw new Error('The Windows update is unavailable') }
 const cacheName = /^candidate-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const defaults = { download: false, nextStart: false, remind: true, windows: false }
+const updateCommands = ['check', 'download', 'install',
+  ...Object.keys(defaults).flatMap(k => [k + '-on', k + '-off'])]
+
+async function response(fetcher, url) {
+  const res = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(120000), cache: 'no-store' })
+  requireValid(res.ok && res.body)
+  return res.body
+}
+
+async function fetchManifest(fetcher, url, limit = 65536) {
+  const chunks = []
+  let length = 0
+  for await (const chunk of await response(fetcher, url)) {
+    requireValid((length += chunk.length) <= limit)
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks))
+}
+
+async function transfer(body, asset, destination) {
+  const hash = createHash('sha256')
+  let length = 0
+  await pipeline(body, async function * (source) {
+    for await (const chunk of source) {
+      requireValid((length += chunk.length) <= asset.bytes)
+      hash.update(chunk)
+      yield chunk
+    }
+  }, createWriteStream(destination, { flags: 'wx', mode: 0o600 }))
+  requireValid(length === asset.bytes && hash.digest('hex') === asset.sha256)
+}
 
 // A queue owns one candidate, never siblings, links or arbitrary additions.
 async function discard(root, name, target) {
@@ -49,12 +82,11 @@ function startInstaller(file, args) {
   })
 }
 
-export async function openChannel({ installation, parent, fetcher = fetch, now = Date.now, start = startInstaller },
-  { defaults, updateCommands, response, transfer, fetchManifest }) {
+export async function openWindowsUpdates({ installation, parent, fetcher = fetch, now = Date.now, start = startInstaller }) {
   const { scope, revision, version, entries } = installation
   const canSchedule = scope === 'user' && (entries.web || entries.desktop)
-  const commands = updateCommands.filter(name => !['web', 'desktop'].includes(name) &&
-    (canSchedule || !name.startsWith('nextStart-')) && (entries.tray || !name.startsWith('windows-')))
+  const commands = updateCommands.filter(name => (canSchedule || !name.startsWith('nextStart-')) &&
+    (entries.tray || !name.startsWith('windows-')))
   const config = await readDocument(join(installation.root, 'maintenance/channel.json'))
   requireValid(config.product === 'ivoraige' && config.format === 2 && config.version === version &&
     typeof config.channel?.publicKey === 'string' && config.channel.publicKey.startsWith('-----BEGIN PUBLIC KEY-----'))

@@ -80,7 +80,7 @@ test('Windows archives preserve the native host, CLI, workbench and shell entry 
     'package.json', 'package-lock.json', 'LICENSE', 'COPYING', 'COPYING.LESSER'])
     assert.ok(cli.includes('app/' + file), file)
   assert.deepEqual(pages, ['app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css'])
-  assert.deepEqual(desktop, ['app/dist/native/ivoraige-desktop.exe'])
+  assert.deepEqual(desktop, ['app/dist/native/ivoraige-desktop.exe', 'app/dist/native/DESKTOP-NOTICES.txt'])
   assert.deepEqual(tray, ['app/dist/tray/ivoraige-tray.exe', 'app/dist/tray/ivoraige-settings.exe',
     'app/dist/tray/LicenseRef-Slint-Royalty-free-2.0.md', 'app/dist/tray/SETTINGS-NOTICES.txt'])
 })

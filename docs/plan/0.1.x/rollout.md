@@ -10,9 +10,9 @@
 
 | 基线（`08dcf20`） | 影响 | 最先验证 |
 | --- | --- | --- |
-| [正式包测试](../../../test/native/setup-kit.mjs)要求无头模式。[工作台测试](../../../test/native/welcome-windows.mjs)可检查真实页面，但独立启动开发产物。[范围测试](../../../test/native/setup-scope.mjs)在模拟目录预期拒绝共享修改 | 三类结果都没有证明最终文件经过外壳和 Windows 权限后能工作 | 从资源管理器启动同一成品，保留完成页、首次打开、托盘二次打开、维护与系统卸载的连续证据 |
-| 在线、离线、便携 ZIP 分别约 44.79、104.98、46.37 MiB。离线包的 `tools/node.exe` 与 `media/node.exe` 摘要相同，每份压缩约 37.13 MiB。归档比对中 Core 与 Web 的非空文件在 Desktop 内都能找到同路径同内容的副本 | [安装构建](../../../scripts/build-setup.mjs)从便携暂存区取应用，[Pages](../../../scripts/stage-pages.mjs)又依赖离线 ZIP，改扩展名或再套自解压层无法解决重复下载和更新来源 | 比对构建输入、EXE 内容、实际网络字节和安装占用。WebView2 单列，区分不可避免的离线依赖和重复载荷 |
-| [安装记录](../../../src/install-slots.mjs)、[托盘](../../../tray/main.cpp)、[桥接](../../../tray/bridge.mjs)、[CLI](../../../src/cli.mjs)各自判断组件。共享安装维护被拒绝，空目录也可能被拒绝 | 页面文件存在无法证明浏览器入口已选，进程创建也无法证明窗口可用 | 同一实例上从纯 CLI 加桌面、再加托盘、移除桌面、加 Web。逐步比较维护页、入口、实际进程和已启动的旧实例 |
+| [正式包测试](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/test/native/setup-kit.mjs)要求无头模式。[工作台测试](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/test/native/welcome-windows.mjs)可检查真实页面，但独立启动开发产物。[范围测试](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/test/native/setup-scope.mjs)在模拟目录预期拒绝共享修改 | 三类结果都没有证明最终文件经过外壳和 Windows 权限后能工作 | 从资源管理器启动同一成品，保留完成页、首次打开、托盘二次打开、维护与系统卸载的连续证据 |
+| 在线、离线、便携 ZIP 分别约 44.79、104.98、46.37 MiB。离线包的 `tools/node.exe` 与 `media/node.exe` 摘要相同，每份压缩约 37.13 MiB。归档比对中 Core 与 Web 的非空文件在 Desktop 内都能找到同路径同内容的副本 | [安装构建](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/scripts/build-setup.mjs)从便携暂存区取应用，[Pages](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/scripts/stage-pages.mjs)又依赖离线 ZIP，改扩展名或再套自解压层无法解决重复下载和更新来源 | 比对构建输入、EXE 内容、实际网络字节和安装占用。WebView2 单列，区分不可避免的离线依赖和重复载荷 |
+| [安装记录](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/src/install-slots.mjs)、[托盘](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/tray/main.cpp)、[桥接](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/tray/bridge.mjs)、[CLI](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/src/cli.mjs)各自判断组件。共享安装维护被拒绝，空目录也可能被拒绝 | 页面文件存在无法证明浏览器入口已选，进程创建也无法证明窗口可用 | 同一实例上从纯 CLI 加桌面、再加托盘、移除桌面、加 Web。逐步比较维护页、入口、实际进程和已启动的旧实例 |
 
 ## 首发前逐个 PR
 
@@ -28,8 +28,8 @@
 | 05 D05、D01 安装身份与入口 | 区分 Windows 登记、安装选择和实际运行状态。稳定图形入口及控制台入口复用 `installer/src/active.rs` 与 `ivoraige-cli.rs` 可用部分。CLI、Web、MCP 和桌面不经安装器或强制托盘中转 | 自定义路径可发现，路径空格和中文、管道、退出码、MCP 客户端配置跨版本有效。移除托盘仍可独立打开桌面或 Web，关闭的入口不会由共享文件重新启用 |
 | 06 D01、D03、D05 运行协调 | `tray/main.cpp`、`tray/bridge.mjs`、`desktop/src` 和宿主共用状态与结果；已有实例重读已提交状态。补窗口就绪、失败、激活、草稿和退出反馈。迁出依赖旧安装器的基础设置。托盘只在需要时唤起业务进程 | 复现用例可定位原因。桌面已装但损坏可修复，重复点击激活同一窗口。仅图标模式无桌面、WebView 或常驻 Node，托盘不可用时窗口能找回 |
 | 07 D05 首装与系统集成 | 实现[向导](installation.md#用户怎样安装)、单文件在线与离线 EXE、两种权限、安装位置、快捷方式、按用户登记的登录项、PATH、已安装应用登记和对应的基本卸载，保留用户数据 | 两种范围都能完成安装、启动和移除。断网、取消授权和缺依赖不留假登记。点击完成后用原用户打开所选入口 |
-| 08 D05、D01 修改与恢复 | 同一程序安装由一个维护流程修改。接入再次运行、修改、修复、清理、全机占用与恢复，替换一律拒绝全机维护的断言。先只读检查任务和未保存编辑，禁用 `drain` 作为探针。确定退出后再用 `exitAndObserve` 确认退出和写锁释放。将 `managed-install.mjs`、`install-slots.mjs` 有价值的准备和提交逻辑收敛到所选实现 | 空目录可用，重开能维护。安装锁与各数据域的任务保护各管其事；取消、掉电模拟、文件占用和跨账户拒绝不会丢失旧版或用户成果 |
-| 09 D05、Q04 更新链 | `shell-updates.mjs`、`setup-archives.mjs`、`build-release.mjs`、`verify-setup-kit.mjs`、Pages 暂存、验证、续期脚本与 [Pages 工作流](../../../.github/workflows/publish-update-pages.yml)同步切换。以同一签名组件来源生成离线包和更新站，停止解旧 ZIP 和按文件名猜组件，同步迁移发行及 Pages 断言 | 隔离站用两个真实构建验证手动、自动偏好及离线升级、过期与回退。更新入口和维护程序自身可替换。线上续期不改变离线包，用户移除的组件不回流 |
+| 08 D05、D01 修改与恢复 | 同一程序安装由一个维护流程修改。接入再次运行、修改、修复、清理、全机占用与恢复，替换一律拒绝全机维护的断言。先只读检查任务和未保存编辑，禁用 `drain` 作为探针。确定退出后再用 `exitAndObserve` 确认退出和写锁释放。由[维护程序](../../../installer/src/maintenance/mod.rs)接管安装切换和回退 | 空目录可用，重开能维护。安装锁与各数据域的任务保护各管其事；取消、掉电模拟、文件占用和跨账户拒绝不会丢失旧版或用户成果 |
+| 09 D05、Q04 更新链 | `windows-updates.mjs`、`setup-archives.mjs`、`build-release.mjs`、`verify-setup-kit.mjs`、Pages 暂存、验证、续期脚本与 [Pages 工作流](../../../.github/workflows/publish-update-pages.yml)同步切换。以同一签名组件来源生成离线包和更新站，停止解旧 ZIP 和按文件名猜组件，同步迁移发行及 Pages 断言 | 隔离站用两个真实构建验证手动、自动偏好及离线升级、过期与回退。更新入口和维护程序自身可替换。线上续期不改变离线包，用户移除的组件不回流 |
 | 10 P05、P08 插件交付 | 区分安装清单和用户 Profile，沿用现有锁、暂存、验证及恢复。`app.mjs` 撤掉安装渠道挂载 MinerU 的路径。为 02 的真实引擎指定唯一注册者和运行资源，并提供需要的私有工具 | 无系统 pnpm/Python 时仍能按承诺安装。重复注册被测出，缺插件时文本可用。旧绑定精确匹配才恢复，停用或移除不删历史 |
 | 16 Q04、D04 CI 精简 | [按变更选择平台和专项](maintenance-review.md#ci)。合并重复构建，移除过期触发条件与常规预览上传 | 回放实际差异。改名检查两端，未知差异和发布验证全跑，支持手动全量 |
 | 15 D04、Q04 测试精简 | [按现行风险整理测试](maintenance-review.md#tests)。删除退役结构、无实际入口的假设和实现细节断言，合并昂贵样本 | 有用户风险的原故障仍能检出。保留数据、权限、恢复和实际使用路径，给出精简前后测量 |

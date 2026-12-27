@@ -43,7 +43,7 @@ C:\Input\node.exe C:\Input\run-sandbox-acceptance.mjs --core-only
 
 ### 离线安装器的真实界面
 
-**安装版 EXE** 按[向导沙盒步骤](../../../installer/README.md#windows-sandbox-checks)另测。用资源管理器双击，检查实际文字显示、默认选择和返回改选，确认完成前没有抢先打开工作台。关闭后从托盘重开并操作页面。另验取消启动、两种安装范围、修改、修复、卸载及数据保留。按照[两版本更新流程](../0.1.x/evidence/windows-update-channel.md)验证交接和断网回退。回环站测试不能代替公网验收。
+**安装版 EXE** 按[向导沙盒步骤](../../../installer/README.md#windows-sandbox-checks)另测。用资源管理器双击，检查实际文字显示、默认选择和返回改选，确认完成前没有抢先打开工作台。关闭后从托盘重开并操作页面。再从新目录双击同一 EXE，在托盘和工作台运行时移除桌面，验证只剩图标，再加回桌面并确认页面可用。另验取消启动、两种安装范围、修改、修复、卸载及数据保留。按照[两版本更新流程](../0.1.x/evidence/windows-update-channel.md)验证交接和断网回退。回环站测试不能代替公网验收。
 
 ## 发布前的文档核对
 
