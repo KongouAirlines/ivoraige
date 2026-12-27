@@ -105,7 +105,7 @@ macOS 桌面源码预览中，按 **⌘Q** 可选择停止后台并退出，或�
 
 处理 PDF 时，先按 [PDF 开发参考](docs/plan/0.1.0/pdf-development.md)准备 Windows 可选环境，再按 [PDF 指南](docs/plan/0.1.0/pdf-guide.md)操作。默认在线组件源目前没有可下载的 Release。
 
-- **派生 BabelDOC 0.7.1+ivoraige.3 运行时与 Pillow 13.0.0。** 配套 PDF sidecar 需明确标识的 **BabelDOC 0.7.1+ivoraige.3** 源码派生桥，保留安全解析限额，并仅在同基线 ASCII 标识符中窄范围修正下划线分行；原样官方 0.7.1 wheel 缺少按位置回放所需的回调身份。旧 0.6.4、`0.7.1+ivoraige.1` 与 `.2` 记录仍可读取，但译文 PDF 回放需重新导入并明确核对接受修订。见[构建与迁移指南](docs/plan/0.1.x/babeldoc-0.7.1.md)；此派生版本已测 Linux x64/glibc 2.34，Windows/macOS 成包尚未验证。PDF 运行时锁现需 **Pillow 13.0.0**，请重新安装完整 lock 并重建冻结组件（编辑 lock 或历史快照不会更新已安装可执行文件；见[依赖验证和待验收范围](docs/plan/0.1.x/evidence/pillow-13.0.0.md)）。
+- **派生 BabelDOC 0.7.1+ivoraige.3 运行时与 Pillow 13.0.0。** 配套 PDF sidecar 需明确标识的 **BabelDOC 0.7.1+ivoraige.3** 源码派生桥，保留安全解析限额，并仅在同基线 ASCII 标识符中窄范围修正下划线分行；原样官方 0.7.1 wheel 缺少按位置回放所需的回调身份。旧 0.6.4、`0.7.1+ivoraige.1` 与 `.2` 记录仍可读取，但译文 PDF 回放需重新导入并明确核对接受修订。见[构建与迁移指南](docs/plan/0.1.x/babeldoc-0.7.1.md)。此派生版本已测 Linux x64/glibc 2.34。[Windows x64 独立组件](docs/plan/0.1.x/evidence/windows-pdf-component.md)已用合成单页验证离线解析和回放，分发许可与 macOS 成包仍待验收。PDF 运行时锁现需 **Pillow 13.0.0**，请重新安装完整 lock 并重建冻结组件（编辑 lock 或历史快照不会更新已安装可执行文件；见[依赖验证和待验收范围](docs/plan/0.1.x/evidence/pillow-13.0.0.md)）。
 - **语言路由（`en` ↔ `zh`）。** 本分支配套源码 sidecar 可将声明为 `en` 的 PDF 路由到 `zh`／`zh-CN`／`zh-Hans`，将声明为 `zh`／`zh-CN`／`zh-Hans` 的 PDF 路由到 `en`。请选择实际原文语言；程序不会自动识别。中文→英文 PDF 排版尚待真实 BabelDOC 与 Mac 目检，需使用本分支配套 sidecar（已有安装组件可能仍只支持英文来源）。原件 PDF 的来源模式导出不需要目标语言。
 - **捕获清单、占位符上限与排版策略。**
   - 新导入的 BabelDOC PDF 会在工作台与冻结 JSON 摘要中显示捕获单位、翻译回调请求、未进入回调但保留的单位、行审计补录及空文本单位。这些是来源清单数量，不能证明原件文字全部捕获或翻译；行审计与空文本单位可能和保留单位重叠。
