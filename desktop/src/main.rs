@@ -350,11 +350,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn run() -> Result<(), Box<dyn Error>> {
     #[cfg(windows)]
     {
-        let check = std::env::args_os()
-            .nth(1)
-            .is_some_and(|a| a == "--check-webview2");
-        let available = webview_runtime::available(check);
-        if check {
+        use webview_runtime::Probe;
+        let probe = match std::env::args_os().nth(1).as_deref() {
+            Some(arg) if arg == OsStr::new("--check-webview2-machine") => Probe::Machine,
+            Some(arg) if arg == OsStr::new("--check-webview2") => Probe::User,
+            _ => Probe::Launch,
+        };
+        let available = webview_runtime::available(probe);
+        if probe != Probe::Launch {
             std::process::exit(i32::from(!available));
         }
         if !available {

@@ -156,7 +156,8 @@ fn preference(key: &str, name: &str) -> u32 {
 
 // Numeric values are the persisted tray/main.cpp Menu IDs (preferWeb, trayOnly).
 fn workbench(entries: &Entries, request: &Request, view: u32) -> Option<&'static str> {
-    if request.icon || (view == 13 && !request.settings) {
+    // An unset StartupView (0) opens the workbench only on a manual launch.
+    if request.icon || (request.login && view == 0) || (view == 13 && !request.settings) {
         return None;
     }
     if entries.desktop && (view != 12 || !entries.web) {
@@ -200,6 +201,53 @@ fn wait_for_ack(mut pipe: impl Read + Send + 'static, timeout: Duration) -> Resu
         Ok(false) => Err("The tray could not register its icon"),
         Err(_) => Err("Timed out waiting for the tray icon"),
     }
+}
+
+// Maintenance owns the default data domain. Never accept a one-shot
+// --data-dir override, fall through to Node or start a resident tray here.
+pub(super) fn login_request(args: &[OsString]) -> Result<Option<bool>> {
+    if args == ["--setup-login"] {
+        Ok(Some(true))
+    } else if args == ["--remove-login"] {
+        Ok(Some(false))
+    } else if args
+        .iter()
+        .any(|arg| arg == "--setup-login" || arg == "--remove-login")
+    {
+        Err("Unexpected login shortcut arguments")
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn login_link(install: &Installation, enabled: bool) -> Result<i32> {
+    if !install.state.active.entries.tray {
+        return Ok(0);
+    }
+    let data = launch::data_dir(None, std::env::var_os("LOCALAPPDATA"))?;
+    let version = install.root.join("versions").join(&install.state.active.id);
+    let app = version.join("app");
+    let tray = app.join("dist/tray/ivoraige-tray.exe");
+    let (dir, key) = domain(&tray, &data)?;
+    let mut command = Command::new(tray);
+    launch::configure(&mut command, install, &app, &dir)?;
+    let mode = if enabled {
+        "setup-login"
+    } else {
+        "remove-login"
+    };
+    set_icon_args(&mut command, &version, &dir, &key, mode);
+    let status = command
+        .creation_flags(launch::NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| "Cannot start the login shortcut helper")?;
+    if !status.success() {
+        return Err("Cannot update the login shortcut");
+    }
+    Ok(0)
 }
 
 pub(super) fn dispatch(
@@ -415,6 +463,28 @@ mod tests {
         );
         install.state.active.entries.web = true;
         assert_eq!(dispatch(&install, tmp.path(), &args, &mut node), Ok(None));
+
+        // An obsolete sign-in shortcut must not open Web after tray removal.
+        install.state.active.entries.tray = false;
+        assert_eq!(
+            dispatch(&install, tmp.path(), &["--login".into()], &mut node),
+            Ok(Some(0))
+        );
+    }
+
+    #[test]
+    fn login_shortcuts_are_private_single_argument_operations() {
+        for (flag, enabled) in [("--setup-login", true), ("--remove-login", false)] {
+            let args = [flag.into()];
+            assert_eq!(login_request(&args), Ok(Some(enabled)));
+            assert!(request(&args).is_none());
+            assert_eq!(failure(&args, Ok(1)), None);
+            for extra in ["--tray-only", "--login", "--data-dir", "--web"] {
+                assert!(login_request(&[flag.into(), extra.into()]).is_err());
+                assert!(login_request(&[extra.into(), flag.into()]).is_err());
+            }
+        }
+        assert_eq!(login_request(&["--login".into()]), Ok(None));
     }
 
     #[test]
@@ -440,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn only_icon_requests_skip_the_workbench() {
+    fn manual_and_sign_in_requests_respect_the_selected_startup_view() {
         let both = Entries {
             desktop: true,
             web: true,
@@ -457,7 +527,19 @@ mod tests {
         ])
         .unwrap();
         assert!(login.login);
+        assert_eq!(workbench(&both, &login, 0), None);
+        assert_eq!(workbench(&both, &login, 12), Some("web"));
         assert_eq!(workbench(&both, &login, 13), None);
+        assert_eq!(workbench(&both, &login, 19), Some("desktop"));
+        for (desktop, web, view) in [(true, false, "desktop"), (false, true, "web")] {
+            let entries = Entries {
+                desktop,
+                web,
+                tray: true,
+            };
+            assert_eq!(workbench(&entries, &login, 0), None);
+            assert_eq!(workbench(&entries, &normal, 0), Some(view));
+        }
         let icon = request(&["--tray-only".into()]).unwrap();
         assert_eq!(workbench(&both, &icon, 12), None);
         let settings = request(&["--settings".into()]).unwrap();

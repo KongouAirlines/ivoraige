@@ -13,14 +13,14 @@ const key = pkg => pkg.name + ' v' + pkg.version
 
 // Cargo metadata can include optional renderers enabled by development dependencies.
 // The normal tree keeps the code generators but excludes test and build-tool edges.
-function cargo(command, ...args) {
+function cargo(feature, command, ...args) {
   return execFileSync('cargo', [command, '--manifest-path', 'installer/Cargo.toml', '--locked', '--offline',
-    '--no-default-features', '--features', 'settings', ...args], {
+    '--no-default-features', '--features', feature, ...args], {
     cwd: root, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
   })
 }
 
-export function settingsPackages(metadata, tree) {
+export function settingsPackages(metadata, tree, feature = 'settings') {
   const names = new Set(tree.trim().split(/\r?\n/).map(row => row.split(' (')[0]))
   const packages = new Map()
   for (const pkg of metadata.packages) {
@@ -34,8 +34,11 @@ export function settingsPackages(metadata, tree) {
       throw new Error('Review settings dependency ' + id)
     packages.set(id, pkg)
   }
-  if (packages.size !== names.size || !packages.has('slint v1.19.1'))
-    throw new Error('Incomplete settings dependency graph or changed Slint version')
+  const matches = feature === 'settings' ? packages.has('slint v1.19.1') :
+    feature === 'maintenance' && [...packages.values()].some(pkg => pkg.name === 'ed25519-dalek') &&
+      ![...packages.values()].some(pkg => pkg.name === 'slint')
+  if (packages.size !== names.size || !matches)
+    throw new Error('Incomplete or unexpected ' + feature + ' dependency graph')
   return [...names].sort().map(id => packages.get(id))
 }
 
@@ -95,10 +98,10 @@ function documents(pkg) {
   return docs
 }
 
-export function settingsNotices(packages) {
-  const sections = ['ivoraige Windows settings | ' + target,
-    'Normal Cargo dependencies, including code generators. Matching texts share a numbered reference.',
-    'The settings window uses the Slint royalty-free desktop license. See Help > About ivoraige.']
+export function settingsNotices(packages, feature = 'settings') {
+  const sections = ['ivoraige Windows ' + feature + ' | ' + target,
+    'Normal Cargo dependencies, including code generators. Matching texts share a numbered reference.']
+  if (feature === 'settings') sections.push('The settings window uses the Slint royalty-free desktop license. See Help > About ivoraige.')
   const texts = new Map()
   for (const pkg of packages) {
     const license = pkg.license.includes(slint) ? slint : pkg.license
@@ -114,10 +117,14 @@ export function settingsNotices(packages) {
   return sections.join('\n\n') + '\n'
 }
 
+export function windowsPackages(feature) {
+  const metadata = JSON.parse(cargo(feature, 'metadata', '--format-version', '1', '--filter-platform', target))
+  const tree = cargo(feature, 'tree', '--target', target, '--edges', 'normal', '--prefix', 'none', '--format', '{p}')
+  return settingsPackages(metadata, tree, feature)
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const metadata = JSON.parse(cargo('metadata', '--format-version', '1', '--filter-platform', target))
-  const tree = cargo('tree', '--target', target, '--edges', 'normal', '--prefix', 'none', '--format', '{p}')
-  const packages = settingsPackages(metadata, tree)
+  const packages = windowsPackages('settings')
   const notices = settingsNotices(packages)
   const folder = join(root, 'dist/tray')
   mkdirSync(folder, { recursive: true })

@@ -14,6 +14,11 @@ test('Windows settings include the selected normal tree and code generators only
   assert.deepEqual(settingsPackages(metadata, tree), [macro, slint])
   assert.throws(() => settingsPackages(metadata, tree + '\nmissing v1.0.0'), /Incomplete/)
   assert.throws(() => settingsPackages(metadata, 'app v1.0.0 (local)'), /Incomplete/)
+  const verifier = crate('ed25519-dalek', '2.2.0')
+  metadata.packages.push(verifier)
+  const worker = 'app v1.0.0 (local)\ned25519-dalek v2.2.0'
+  assert.deepEqual(settingsPackages(metadata, worker, 'maintenance'), [verifier])
+  assert.throws(() => settingsPackages(metadata, worker + '\n' + tree, 'maintenance'), /unexpected/)
 })
 
 test('settings notices preserve pinned credits, source notices and one copy of each text', async t => {

@@ -2,6 +2,7 @@
 // Same native menu path as tray-driver.cpp, without a compiler toolchain in the guest.
 using System;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 
@@ -23,6 +24,85 @@ public static class SetupJourney {
     [StructLayout(LayoutKind.Sequential)]
     struct Rect { public int left, top, right, bottom; }
     [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(ref Icon icon, out Rect bounds);
+
+    [DllImport("user32")] static extern IntPtr GetShellWindow();
+    [DllImport("kernel32", SetLastError = true)]
+    static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+    [DllImport("advapi32", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int kind, IntPtr data, int size, out int needed);
+    [DllImport("advapi32")] static extern IntPtr GetSidSubAuthority(IntPtr sid, int index);
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+
+    public static int ShellPid() {
+        int pid;
+        if (GetWindowThreadProcessId(GetShellWindow(), out pid) == 0 || pid == 0)
+            throw new InvalidOperationException("No interactive shell");
+        return pid;
+    }
+
+    public sealed class TokenFacts {
+        public int il;
+        public bool sameUser, unsplit, adminEnabled, adminDenyOnly, otherPrivilegesEnabled;
+        internal long logon;
+        public bool SameLogon(TokenFacts other) { return logon == other.logon; }
+    }
+
+    static void QueryToken(IntPtr token, int kind, Action<IntPtr> read) {
+        int size;
+        GetTokenInformation(token, kind, IntPtr.Zero, 0, out size);
+        if (size <= 0) throw new System.ComponentModel.Win32Exception();
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try {
+            if (!GetTokenInformation(token, kind, buffer, size, out size))
+                throw new System.ComponentModel.Win32Exception();
+            read(buffer);
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    // Read primary token data directly. A deny-only SID must not be confused
+    // with enabled admin membership. No token handle, SID or logon ID is logged.
+    public static TokenFacts InspectToken(int pid) {
+        IntPtr process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (process == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+        IntPtr token;
+        try {
+            if (!OpenProcessToken(process, 8, out token)) throw new System.ComponentModel.Win32Exception();
+        } finally { CloseHandle(process); }
+        try {
+            var facts = new TokenFacts();
+            using (var current = WindowsIdentity.GetCurrent(TokenAccessLevels.Query)) {
+                QueryToken(token, 1, p => facts.sameUser = current.User.Equals(new SecurityIdentifier(Marshal.ReadIntPtr(p))));
+            }
+            QueryToken(token, 2, p => { // TOKEN_GROUPS, native pointer alignment
+                for (int i = 0; i < Marshal.ReadInt32(p); i++) {
+                    int offset = IntPtr.Size * (1 + 2 * i);
+                    var group = new SecurityIdentifier(Marshal.ReadIntPtr(p, offset));
+                    if (!group.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)) continue;
+                    int flags = Marshal.ReadInt32(p, offset + IntPtr.Size);
+                    facts.adminEnabled = (flags & 4) != 0;
+                    facts.adminDenyOnly = (flags & 16) != 0;
+                }
+            });
+            QueryToken(token, 3, p => { // DISABLE_MAX_PRIVILEGE permits SeChangeNotifyPrivilege
+                long traverse;
+                if (!LookupPrivilegeValue(null, "SeChangeNotifyPrivilege", out traverse))
+                    throw new System.ComponentModel.Win32Exception();
+                for (int i = 0; i < Marshal.ReadInt32(p); i++) {
+                    int offset = 4 + 12 * i; // LUID_AND_ATTRIBUTES
+                    if ((Marshal.ReadInt32(p, offset + 8) & 2) != 0 && Marshal.ReadInt64(p, offset) != traverse)
+                        facts.otherPrivilegesEnabled = true;
+                }
+            });
+            QueryToken(token, 10, p => facts.logon = Marshal.ReadInt64(p, 8)); // TOKEN_STATISTICS.AuthenticationId
+            QueryToken(token, 18, p => facts.unsplit = Marshal.ReadInt32(p) == 1); // TokenElevationTypeDefault
+            QueryToken(token, 25, p => facts.il = Marshal.ReadInt32(GetSidSubAuthority(Marshal.ReadIntPtr(p), 0)));
+            return facts;
+        } finally { CloseHandle(token); }
+    }
 
     public static bool Visible(IntPtr window) {
         return IsWindowVisible(window) && !IsIconic(window) && MonitorFromWindow(window, 0) != IntPtr.Zero;

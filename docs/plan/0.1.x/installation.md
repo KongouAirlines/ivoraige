@@ -2,7 +2,9 @@
 
 [工作包 D05](work-packages.md#状态与证据) · [桌面与托盘](desktop-lifecycle.md) · [迁移与分发](migration-distribution.md) · [更新原型验收](evidence/managed-update-0.1.x.md)
 
-[PR #127](https://github.com/KongouAirlines/ivoraige/pull/127) 已在 Windows x64 接入 [Slint 安装与维护入口](../../../installer/README.md)，用临时签名介质和真实托盘、Node、桌面程序验证当前用户路径。该原型使用三种整包并单列 MinerU，拒绝已装全机实例的维护。下文为调整后的目标，Windows x64 先行；其他平台按各自原生能力单独验收。已测范围以[实测记录](evidence/managed-update-0.1.x.md)为准。
+[Windows x64 单文件首装](evidence/windows-setup-wizard.md)已接入下面的组件选择、系统登记和基本卸载。构建和试用方法见[安装器指南](../../../installer/README.md)。首次运行与修改、升级分阶段验证。当前向导遇到已有安装会说明冲突，不会覆盖原目录。
+
+[PR #127](https://github.com/KongouAirlines/ivoraige/pull/127) 已在 Windows x64 接入 [Slint 安装与维护入口](../../../installer/README.md)，用临时签名介质和真实托盘、Node、桌面程序验证当前用户路径。该原型使用三种整包并单列 MinerU，拒绝已装全机实例的维护。下文为调整后的目标，Windows x64 先行；其他平台按各自原生能力单独验收。旧布局的[更新实测记录](evidence/managed-update-0.1.x.md)不覆盖新版安装。
 
 ## 用户怎样安装
 

@@ -17,6 +17,29 @@ int wmain(int argc, wchar_t** argv) {
   tray.bridge = argv[2];
   tray.dataDir = argv[3];
   const std::wstring action = argv[4], expected = argv[5];
+  if (action == L"login-link") {
+    // All paths supplied by the test stay in its own temporary directory.
+    tray.installId = L"installed";
+    tray.launcher = tray.node;
+    tray.startup = tray.bridge;
+    if (expected == L"foreign") {
+      return !loginEnabled(tray) && !loginLink(tray, LoginAction::enable) &&
+             loginLink(tray, LoginAction::disable) && !loginLink(tray, LoginAction::toggle) ? 0 : 1;
+    }
+    if (!loginLink(tray, LoginAction::disable) || !loginLink(tray, LoginAction::enable) ||
+        !loginLink(tray, LoginAction::enable) || !loginEnabled(tray)) return 2;
+    for (bool differentTarget : {true, false}) {
+      Tray other;
+      other.installId = L"other";
+      other.startup = tray.startup;
+      other.launcher = tray.launcher + (differentTarget ? L".other" : L"");
+      other.dataDir = tray.dataDir + (differentTarget ? L"" : L".other");
+      if (loginEnabled(other) || loginLink(other, LoginAction::enable) ||
+          !loginLink(other, LoginAction::disable) || !loginEnabled(tray)) return 3;
+    }
+    return loginLink(tray, LoginAction::disable) && !loginEnabled(tray) &&
+           loginLink(tray, LoginAction::disable) ? 0 : 4;
+  }
   if (action == L"acknowledge") {
     tray.acknowledge = true;
     registered(tray);

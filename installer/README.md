@@ -1,33 +1,122 @@
 # Windows installation preview
 
-## Windows x64 component inputs
+The [Windows x64 wizard](windows/setup.iss) builds two single-file installers for **first installation and basic uninstall**. These are private format 2 test builds. The [rollout](../docs/plan/0.1.x/rollout.md) assigns repeat setup, modify, repair and recovery to step 08, then update and release tooling to step 09. The [format 1 preview](#reproducing-the-format-1-preview) and the release and Pages procedures below it still use the older ZIP kits.
 
-This build produces three directories for the [single-file installer and update channel](../docs/plan/0.1.x/installation.md#implementation-choice). It uses an ephemeral signing key. Keep these test inputs private. The native wizard and release tooling will consume this format in later steps.
+## Install and remove
 
-After preparing the pinned Node and DSH checkout, run the following in a fresh Windows x64 build tree with MSVC, the Windows SDK, Rust and Cargo. Use a new output path. Set `$webView2` to a local folder containing both Microsoft originals identified by [the build lock](../scripts/windows-webview2.json). Obtain them directly from Microsoft under the applicable [WebView2 terms](https://developer.microsoft.com/microsoft-edge/api/eula/webview2?locale=en-us). Review the [intake and distribution requirements](../docs/plan/0.1.x/evidence/windows-component-inputs.md#webview2) before changing that lock.
+Open one EXE. Choose **Current user** (`%LOCALAPPDATA%\Programs\ivoraige`) or **All users** (`%ProgramFiles%\ivoraige`, requires elevation). Keep the default or choose a new or empty folder on a fixed local drive. An existing installation in that scope blocks another first install.
+
+1. The full build preselects the desktop and tray. The core and CLI are always present. Select Web separately for a browser entry. Web and desktop share one set of pages. The tray also works on its own. Clearing all optional components leaves the CLI, including MCP. PDF is a plugin.
+2. Choose Start menu, desktop shortcut, PATH for new terminals and, with the tray, sign-in startup for the current user. Start menu is selected by default for graphical installs. Check the summary before installing.
+3. The desktop needs WebView2. If the runtime is missing, review the Microsoft terms before agreeing to install it or go back and clear Desktop. The online bootstrapper needs a separate connection to Microsoft. The offline EXE can carry the standalone installer. Shared runtime downloads and disk use are separate from the program sizes shown.
+4. Leave **Open ivoraige** selected to open the chosen entry after Finish, or clear it to finish quietly. A CLI-only install shows a PowerShell command. To uninstall, close ivoraige including the tray, then choose the matching scope in **Settings → Apps → Installed apps**. User data defaults to `%LOCALAPPDATA%\ivoraige`, outside the application directory. The uninstaller leaves user data and the shared Evergreen Runtime in place.
+
+### Silent setup
+
+Use one scope and list exactly the components and tasks you want. This example installs the offline tray and command line for one user, without opening a workbench or enabling sign-in startup.
 
 ~~~powershell
+$setup = '.\ivoraige-0.1.0-windows-x64-offline.exe'
+$options = '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=en /COMPONENTS=base,tray /TASKS=startmenu,addpath'
+$p = Start-Process -FilePath $setup -ArgumentList $options -WindowStyle Hidden -PassThru -Wait
+if ($p.ExitCode -ne 0) { throw "Setup failed ($($p.ExitCode))" }
+~~~
+
+- `/ALLUSERS` selects a machine install. `/DIR="D:\Apps\ivoraige"` overrides the destination. The language codes are `en` and `zh`.
+- `/COMPONENTS=base` selects CLI only. Add `desktop`, `web` and `tray` as available in the build. `/TASKS=""` clears optional tasks. Available tasks are `startmenu`, `desktopicon`, `addpath`, `login` (tray) and `webview2` (desktop with dependency support).
+- Silent setup skips the post-install launch. Prefer a preinstalled WebView2 for unattended desktop tests. If it is missing, installation requires the `webview2` task and explicit authorization via `/ACCEPTWEBVIEW2=1` after reviewing and accepting the applicable Microsoft terms. The tests below never supply this flag.
+- Check the resulting registration and shortcuts as well as the exit code. Sign-in setup can fail after file installation. For silent removal use the registered uninstaller for that scope with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
+
+## Windows x64 component inputs
+
+Run from the repository root in a fresh Windows x64 build tree. Use the pinned official Node.js 26.15.1 x64 distribution with npm, the pinned DSH checkout (`npm run setup:dsh`), MSVC x64, the Windows SDK, Rust with Cargo and the lockfiles. Install development dependencies with `npm ci`. Use private TEMP and TMP directories. The distribution script recreates its application stage under `evaluation/runs/distribution-0.1.0/windows-x64`. Choose new, separate input and output paths with existing parents.
+
+For the full example, prepare these local inputs first.
+
+- Set `$iscc` to the **Inno Setup 7.1.1 x64** `ISCC.exe` in the reviewed compiler distribution, with `license.txt` and the language files available. The [compiler driver](../scripts/build-windows-installer.mjs) checks the executable's pinned SHA-256 and `--version` and disables IDE sign tools.
+- Put Microsoft's original `MicrosoftEdgeWebview2Setup.exe` and `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` in `$webView2`. Review their Microsoft Authenticode signatures and versions at intake. The builder checks size and SHA-256 against [the build lock](../scripts/windows-webview2.json). Use [Microsoft's distribution guidance](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) and review [the intake requirements](../docs/plan/0.1.x/evidence/windows-component-inputs.md#webview2) before updating these inputs.
+- Include `evergreen-terms-en-us.json` in the same folder. It must contain `source` set to `https://developer.microsoft.com/microsoft-edge/api/eula/webview2?locale=en-us` and the reviewed Evergreen section HTML in `evergreenHtml`. The compiler driver checks the exact URL and HTML digest before generating the displayed terms. If these inputs are unavailable, use the build without bundled WebView2 described below.
+
+~~~powershell
+$iscc = 'C:\BuildTools\Inno Setup 7\ISCC.exe'  # adjust to the reviewed distribution
+$webView2 = 'evaluation\runs\webview2-0.1.0'
+$inputs = 'evaluation\runs\windows-inputs-0.1.0'
+$output = 'evaluation\runs\windows-wizard-0.1.0'
+$bin = 'installer\target\release'
+
 npm run build
 node scripts/build-windows-host.mjs --tray
 cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings
-Copy-Item -LiteralPath installer/target/release/ivoraige-settings.exe -Destination dist/tray/
+Copy-Item -LiteralPath "$bin\ivoraige-settings.exe" -Destination dist/tray/
 node scripts/settings-notices.mjs
 node scripts/build-distribution.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
-node scripts/build-setup.mjs --output evaluation/runs/windows-inputs-0.1.0 --webview2 $webView2
+cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --bin ivoraige --bin ivoraige-cli
+cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --features maintenance --bin ivoraige-maintenance
+node scripts/build-setup.mjs --output $inputs --webview2 $webView2 --test-port 19876
+node scripts/build-windows-installer.mjs --inputs $inputs --output $output --compiler $iscc --bin $bin --webview2 $webView2
 ~~~
 
-For a tray build, keep the matching `ivoraige-settings.exe` and `SETTINGS-NOTICES.txt` beside `ivoraige-tray.exe`, including when supplying `--tray FILE`. Adjust the copy source if you set `CARGO_TARGET_DIR`. For `--no-tray`, skip the tray build, settings build, copy and notices command. The installed launchers and the icon-only process do not load Slint. Run the settings tests without opening a window using `cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings`.
+Adjust `$bin` and use `--desktop FILE` when overriding `CARGO_TARGET_DIR`. The notices generators use locked, offline Cargo metadata for the Windows target. Use the same populated Cargo cache as the corresponding build. The compiler driver bundles the maintenance worker’s notices and the compiler license.
 
-The settings executable uses [Slint 1.19.1](https://crates.io/crates/slint/1.19.1). The tray archive includes its [royalty-free desktop license](LicenseRef-Slint-Royalty-free-2.0.md). **Help → About ivoraige** displays the official `AboutSlint` widget. The offline notices command uses the same Cargo cache and lockfile as the Windows x64 settings build. It matches the active normal dependency tree, including code generators, against Cargo metadata. It includes upstream license texts, copyright notices and links to the exact revisions for [reviewed copies](../scripts/licenses/0.1.0/) missing from published crates. Run it again after changing dependencies. Review new license terms and embedded resources before distributing binaries.
+### Optional builds
 
-`--desktop FILE` and `--tray FILE` select matching builds by path. `--no-desktop`, `--no-web` and `--no-tray` omit individual entries. `--no-webview2` omits both dependency installers. A desktop selection then requires an existing Evergreen Runtime. The installer never removes that shared runtime. Use `--stage PATH` to select the prepared directory containing `app` and `runtime`.
+Pass these switches to [build-setup.mjs](../scripts/build-setup.mjs) before compiling the wizard.
 
-- `online` contains only the bootstrap configuration and, for desktop builds with dependency support, the Microsoft bootstrapper.
-- `offline` contains a signed offline inventory, one copy of each supplied program archive, the configuration and the optional Microsoft standalone installer.
-- `channel` contains the time-limited signed catalog and program archives. It contains no standalone Microsoft executable. The test channel is a placeholder. Neither signing keys nor published URLs are required for these checks.
+| Option | Effect |
+| --- | --- |
+| `--stage PATH` | Read the prepared `app` and `runtime` trees here. |
+| `--desktop FILE`, `--tray FILE` | Use matching native binaries at the specified paths. The tray needs `ivoraige-settings.exe` and `SETTINGS-NOTICES.txt` beside it. |
+| `--no-tray` | Omit the tray and skip its build, settings build, copy and settings notices steps. |
+| `--no-web` | Omit the browser entry. Desktop still includes the shared pages. |
+| `--no-desktop` | Skip the desktop build and omit `--webview2` from both commands. Web becomes the recommended workbench if included. |
+| `--no-webview2` | Replace `--webview2 $webView2` with this switch on the input command and omit `--webview2` from the compiler command. Desktop then requires an existing Evergreen Runtime. |
 
-Use `node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs test/settings-notices.test.mjs` to check assembly, explicit selections and failed transfers. See the [measured inputs and remaining work](../docs/plan/0.1.x/evidence/windows-component-inputs.md).
+The installed launchers and icon-only process do not load Slint. The separate settings executable uses [Slint 1.19.1](https://crates.io/crates/slint/1.19.1) and ships with its [royalty-free desktop license](LicenseRef-Slint-Royalty-free-2.0.md). **Help → About ivoraige** displays the official `AboutSlint` widget. The settings notices include the active normal dependency tree, code generators and links to reviewed copies of license texts missing from published crates. Regenerate notices after dependency changes. Review license texts, embedded resources and [supplemental upstream notices](../scripts/licenses/0.1.0/) before distributing binaries.
+
+### Outputs and trust
+
+The compiler writes `ivoraige-0.1.0-windows-x64-online.exe` and `ivoraige-0.1.0-windows-x64-offline.exe` to `$output`. The online EXE fetches `current.json` and the selected program archives from the same directory. The offline EXE embeds the offline inventory and program archives. Each carries its own Microsoft installer when enabled. Keep the separate `$inputs\online`, `$inputs\offline` and `$inputs\channel` build trees private. The channel contains no Microsoft executable.
+
+The local CLI generates a fresh Ed25519 key per build. Pair the online EXE with `$inputs\channel` from **that same build**. The catalog expires after one hour by default. Rebuild the inputs and both EXEs into new directories if it expires. `--test-port 19876` embeds `http://127.0.0.1:19876/current.json`. Omitting the port selects the unreachable `https://fixture.invalid/current.json` placeholder. The local CLI has no production URL switch. For a release channel the URL must use HTTPS and end in `/current.json`, without credentials, query or fragment. HTTP is allowed only on `127.0.0.1` for tests. Building the EXEs starts no server and publishes nothing.
+
+The compiler driver verifies both signed catalogs against the embedded public key and compares program components. The worker verifies the selected catalog signature, version, purpose and online expiry, then checks archive digests, lengths and member paths during staging. This protects component delivery. Windows Authenticode signing of the final EXE is separate.
+
+### Local checks
+
+~~~powershell
+node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs test/settings-notices.test.mjs
+cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features settings --bin ivoraige-settings
+cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features maintenance --bin ivoraige-maintenance
+~~~
+
+For a full build, the following opt-in test stages the actual offline inputs in a temporary directory without launching them.
+
+~~~powershell
+$env:IVORAIGE_TEST_COMPONENTS = (Resolve-Path "$inputs\offline").Path
+cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --features maintenance --bin ivoraige-maintenance -- stages_real_node_archives --ignored --nocapture
+~~~
+
+## Windows Sandbox checks
+
+Use a **fresh Windows Sandbox for each command** below. Set `<Networking>Disable</Networking>` in the `.wsb` configuration. Use the 64-bit guest account `WDAGUtilityAccount`, no existing ivoraige install or data and no `IVORAIGE_DATA_DIR` override. Map a dedicated input folder read-only at `C:\Input` and a fresh, separate writable results folder at `C:\Results`. Run the commands inside the guest only.
+
+Copy both full EXEs as `offline.exe` and `online.exe` to the input folder. Include `$inputs\channel` as `C:\Input\channel` with `current.json` and all five `.tgz` archives. Copy the three `windows-setup-*.ps1` scripts below from [test/native](../test/native/) plus `windows-workbench.ps1` and `setup-journey-windows.cs` into the same input folder. Preserve file encoding. Desktop cases need a working WebView2 in the guest.
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language en
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Input\windows-setup-first.ps1 -Setup C:\Input\offline.exe -Results C:\Results -Language zh -NoLaunch -TestSignIn
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-silent.ps1 -Setup C:\Input\offline.exe -Results C:\Results -MachineDesktop
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Input\windows-setup-online.ps1 -Setup C:\Input\online.exe -Channel C:\Input\channel -Results C:\Results
+~~~
+
+Require exit code zero and `success: true` in the corresponding JSON report. Check `stage` if a probe stops early. Keep incomplete runs separate from successful ones.
+
+- **first.json** uses the visible wizard in an interactive guest session. It changes choices, goes back, checks the restored summary and shortcuts, and checks that launch waits for Finish. With launch enabled it checks a usable paired desktop and the tray action. `-NoLaunch` clears Open and checks that the app stays closed. Add `-TestSignIn` to select sign-in startup and invoke the actual Startup shortcut separately. With no saved startup preference only the tray should appear. With launch enabled the test also checks same-user process tokens and rejects enabled administrator rights.
+- **silent.json** requires the elevated guest account. It checks rejection of a nonempty target and a new test folder whose children would grant ordinary users write access. It then checks all-users Web and current-user tray installs, registration, shortcuts, PATH, sign-in, removal and preservation of unrelated files and data. `-MachineDesktop` adds desktop to the all-users Web test and requires a working machine-wide WebView2. This leaves test files in the disposable guest.
+- **online.json** serves only the allowlisted files on the guest loopback port. It tests a missing archive and an altered signature, then all eight entry selections, actual downloads, installed files and uninstall. Run it before the signed catalog expires. A rejected desktop selection cannot count as success.
+
+These tests leave standard-user elevation prompts, public HTTPS delivery and Microsoft runtime installation for separate verification.
 
 ## Windows x64 installed launchers
 

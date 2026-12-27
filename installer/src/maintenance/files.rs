@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: MIT
+//! Publish the active record last. Rollback and uninstall never enumerate
+//! arbitrary files under the user's selected directory for deletion.
+use super::{CLI, Failure, GUI, Result, security};
+use ivoraige_setup::{Installation, Scope, State};
+use serde::Deserialize;
+use std::{
+    collections::BTreeSet,
+    fs::{self, OpenOptions},
+    io::ErrorKind,
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_DATA,
+};
+
+const RECORD: &str = "maintenance/installation.json";
+const OWNED: &str = "maintenance/owned.json";
+const MEMBERS: [&str; 5] = ["versions", "bin", CLI, GUI, "maintenance"];
+
+pub fn staging(root: &Path, id: &str) -> PathBuf {
+    root.join(format!(".ivoraige-{id}"))
+}
+
+pub fn empty_target(root: &Path, scope: Scope) -> Result<bool> {
+    security::location(root, scope)?;
+    let created = !root.try_exists().map_err(|_| Failure::Location)?;
+    if created {
+        fs::create_dir_all(root).map_err(|_| Failure::Location)?;
+        if let Err(e) = security::location(root, scope) {
+            let _ = fs::remove_dir(root);
+            return Err(e);
+        }
+    }
+    if fs::read_dir(root)
+        .map_err(|_| Failure::Location)?
+        .next()
+        .is_some()
+    {
+        return Err(Failure::Location);
+    }
+    Ok(created)
+}
+
+pub fn write_receipt(
+    stage: &Path,
+    record: &serde_json::Value,
+    files: Vec<String>,
+    created: bool,
+) -> Result {
+    let owned = serde_json::json!({
+        "revision":record["revision"], "files":files, "created":created,
+    });
+    fs::create_dir(stage.join("maintenance"))?;
+    fs::write(stage.join(OWNED), owned.to_string())?;
+    fs::write(stage.join(RECORD), record.to_string())?;
+    Ok(())
+}
+
+pub fn commit(stage: &Path, root: &Path) -> Result {
+    // Both paths share a volume. A preexisting empty directory keeps its
+    // identity and ACL. Never replace another application or a new file.
+    if fs::read_dir(root)?.any(|e| e.map_or(true, |item| item.path() != stage)) {
+        return Err(Failure::Location);
+    }
+    for (index, member) in MEMBERS.iter().enumerate() {
+        let dest = root.join(member);
+        if dest.try_exists().unwrap_or(true) || fs::rename(stage.join(member), &dest).is_err() {
+            for old in MEMBERS[..index].iter().rev() {
+                let _ = fs::rename(root.join(old), stage.join(old));
+            }
+            return Err(Failure::Write);
+        }
+    }
+    Ok(())
+}
+
+fn real(path: &Path, folder: bool) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta)
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+                && (if folder {
+                    meta.is_dir()
+                } else {
+                    meta.is_file()
+                }) =>
+        {
+            Ok(true)
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        _ => Err(Failure::Location),
+    }
+}
+
+pub fn verify_record(root: &Path, scope: Scope, id: &str) -> Result<State> {
+    security::location(root, scope)?;
+    if !real(&root.join("maintenance"), true)? || !real(&root.join(RECORD), false)? {
+        return Err(Failure::Existing);
+    }
+    let state = Installation::read(root.to_owned())
+        .map_err(|_| Failure::Existing)?
+        .state;
+    if state.scope != scope || state.install_id != id {
+        return Err(Failure::Existing);
+    }
+    Ok(state)
+}
+
+pub fn rollback(root: &Path, scope: Scope, id: &str) -> Result {
+    let stage = staging(root, id);
+    let location = if real(&stage, true)? {
+        stage
+    } else {
+        root.to_owned()
+    };
+    let state = verify_record(&location, scope, id)?;
+    let install = Installation {
+        root: location,
+        state,
+    };
+    let inventory = Inventory::read(&install)?;
+    inventory.remove()?;
+    if install.root != root {
+        let _ = fs::remove_dir(&install.root);
+        if inventory.created {
+            let _ = fs::remove_dir(root);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ownership {
+    revision: String,
+    created: bool,
+    files: Vec<String>,
+}
+
+pub struct Inventory<'a> {
+    root: &'a Path,
+    created: bool,
+    files: Vec<PathBuf>,
+    directories: BTreeSet<PathBuf>,
+}
+
+impl<'a> Inventory<'a> {
+    pub fn read(installation: &'a Installation) -> Result<Self> {
+        let root = &installation.root;
+        let state = &installation.state;
+        security::location(root, state.scope)?;
+        if !real(&root.join("maintenance"), true)?
+            || !real(&root.join(RECORD), false)?
+            || !real(&root.join(OWNED), false)?
+        {
+            return Err(Failure::Existing);
+        }
+        let ownership: Ownership =
+            serde_json::from_slice(&fs::read(root.join(OWNED))?).map_err(|_| Failure::Existing)?;
+        if ownership.revision != state.revision || ownership.files.is_empty() {
+            return Err(Failure::Existing);
+        }
+        let mut files = Vec::with_capacity(ownership.files.len() + 3);
+        let version = root.join("versions").join(&state.active.id);
+        for file in ownership.files {
+            if !(file.starts_with("app/") || file.starts_with("runtime/"))
+                || file.contains(['\\', ':', '\0'])
+                || file
+                    .split('/')
+                    .any(|p| p.is_empty() || p.ends_with(['.', ' ']))
+            {
+                return Err(Failure::Existing);
+            }
+            files.push(version.join(file));
+        }
+        files.extend([GUI, CLI, "bin/ivoraige.exe"].map(|name| root.join(name)));
+        let mut directories = BTreeSet::new();
+        for file in &files {
+            for dir in file.ancestors().skip(1).take_while(|p| *p != root) {
+                if !directories.insert(dir.to_owned()) {
+                    break;
+                }
+            }
+        }
+        for dir in &directories {
+            real(dir, true)?;
+        }
+        Ok(Self {
+            root,
+            files,
+            directories,
+            created: ownership.created,
+        })
+    }
+
+    // Detect loaded binaries without sending unsolicited close commands.
+    pub fn check(&self) -> Result {
+        for file in &self.files {
+            if file.extension().is_some_and(|s| {
+                ["exe", "node", "dll"]
+                    .iter()
+                    .any(|ext| s.eq_ignore_ascii_case(*ext))
+            }) && real(file, false)?
+            {
+                OpenOptions::new()
+                    .access_mode(DELETE | FILE_WRITE_DATA)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                    .open(file)
+                    .map_err(|_| Failure::Busy)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove(&self) -> Result {
+        for file in &self.files {
+            if real(file, false)? {
+                fs::remove_file(file)?;
+            }
+        }
+        for dir in self.directories.iter().rev() {
+            let _ = fs::remove_dir(dir); // Fails safely on any unowned child.
+        }
+        fs::remove_file(self.root.join(OWNED))?;
+        fs::remove_file(self.root.join(RECORD))?;
+        let _ = fs::remove_dir(self.root.join("maintenance"));
+        if self.created {
+            let _ = fs::remove_dir(self.root);
+        }
+        Ok(())
+    }
+}
