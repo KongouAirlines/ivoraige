@@ -172,6 +172,7 @@ function Change-Desktop([int]$current) {
         }
         $report.iconOnly = $true
     } else {
+        $desktop = "$install\versions\$($record.active.id)\app\dist\native\ivoraige-desktop.exe"
         $view = Wait-For 35 { Get-DesktopWindow }
         if (!$view -or !(Test-Page $view)) { throw 'No paired workbench after adding desktop' }
         $report.desktopRestored = $true
