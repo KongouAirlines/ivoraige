@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
+import { startWithFeedback } from '../../scripts/shell-domain.mjs'
 import { exitAndObserve, observeHostSummary } from '../../src/host-client.mjs'
 import { createCleanup } from '../fixtures/cleanup.mjs'
 
@@ -23,6 +24,62 @@ if (!process.argv[2]) {
     { cwd: root, windowsHide: true, stdio: 'inherit' })
   await import('./tray-recovery-windows.mjs')
 }
+
+test('installed tray registration reply reaches the detached GUI caller over its private pipe', async () => {
+  const result = await startWithFeedback(probe, ['', '', '', 'acknowledge', ''],
+    { cwd: tmpdir(), env: process.env, tray: true, timeout: 5000 })
+  assert.equal(result, 'tray-ready')
+})
+
+test('installed tray separates shared pages from selected entries and switches only its own installation', async t => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'tray 安装 入口-'))
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
+  const id = randomUUID()
+  const first = '0.1.0-0123456789ab'
+  const second = '0.1.1-fedcba987654'
+  const app = slot => join(home, 'versions', slot, 'app')
+  for (const slot of [first, second]) {
+    const web = join(app(slot), 'dist/web')
+    const desktop = join(app(slot), 'dist/native')
+    await mkdir(web, { recursive: true })
+    await mkdir(desktop)
+    for (const name of ['app.js', 'app.css', 'index.html']) await writeFile(join(web, name), 'page')
+    await writeFile(join(desktop, 'ivoraige-desktop.exe'), slot === first ? 'file' : '')
+  }
+  const input = []
+  const expected = []
+  function change(slot, flags, result, installId = id) {
+    const revision = randomUUID()
+    const entries = { web: false, desktop: false, tray: true, ...flags }
+    input.push(JSON.stringify({
+      product: 'ivoraige', format: 2, scope: 'user', revision, installId,
+      active: { version: slot.split('-')[0], id: slot, entries },
+    }))
+    expected.push(result ? [revision, slot, result].join(' ') : 'rejected')
+  }
+  change(first, {}, 'basic')
+  change(first, { desktop: true }, 'desktop')
+  change(first, { web: true }, 'web')
+  change(first, { desktop: true, web: true }, 'web desktop')
+  change(second, { web: true }, null, randomUUID())
+  change(second, { desktop: true, web: true }, 'web repair-desktop')
+  change('0.1.2-aaaaaaaaaaaa', { web: true }, 'repair-web')
+  change(second, { tray: false }, null)
+  const output = execFileSync(probe, [join(home, 'ivoraige.exe'), join(app(first), 'tray/bridge.mjs'),
+    home, 'receipt', ''], { encoding: 'utf8', input: input.join('\n'), windowsHide: true, timeout: 10000 })
+  assert.deepEqual(output.trim().split(/\r?\n/), expected)
+
+  // Simulate a commit after the launcher read the old revision, before
+  // the tray attached its change notification. No second commit follows.
+  const launcher = join(home, 'ivoraige.exe')
+  await mkdir(join(home, 'maintenance'))
+  await copyFile(probe, launcher)
+  execFileSync(launcher, [runtime, join(app(first), 'tray/bridge.mjs'), home,
+    'before-watch', JSON.parse(input[1]).revision], {
+    env: { ...process.env, IVORAIGE_TEST_CURRENT: input[1] },
+    input: input[0], windowsHide: true, timeout: 10000,
+  })
+})
 
 test('the native tray requires nonempty Web assets before offering a workbench', async t => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'tray assets 测试-'))

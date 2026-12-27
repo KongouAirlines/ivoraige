@@ -7,6 +7,8 @@ use std::{fs, path::PathBuf};
 mod launch;
 #[cfg(any(windows, test))]
 mod registration;
+#[cfg(windows)]
+mod tray;
 pub use launch::{Entry, run};
 #[cfg(windows)]
 pub use registration::discover;
@@ -20,7 +22,7 @@ pub enum Scope {
     Machine,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entries {
     pub web: bool,
@@ -28,7 +30,7 @@ pub struct Entries {
     pub tray: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Active {
     pub id: String,
     pub version: String,
@@ -46,7 +48,7 @@ fn format_v2<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<
 
 // Project only these fields into the environment. Maintenance may add other
 // fields to the on-disk record, but cannot supply commands or a data path.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
     product: String,
@@ -94,7 +96,7 @@ impl Active {
 }
 
 impl Installation {
-    fn read(root: PathBuf) -> Result<Self> {
+    pub fn read(root: PathBuf) -> Result<Self> {
         if !root.is_absolute() {
             return Err("Invalid installation location");
         }

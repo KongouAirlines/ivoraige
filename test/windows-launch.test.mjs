@@ -84,3 +84,36 @@ test('invalid arguments and invalid installations have no launch side effects', 
   await assert.rejects(absent.run([]), /installation directory/)
   assert.deepEqual(absent.calls, [])
 })
+
+test('installed startup preferences are hints and never override explicit intent or a removed view', async () => {
+  const both = { web: true, desktop: true, tray: true }
+  const { calls, run } = simulate(both, { preference: 'web', minimized: true })
+  await run([])
+  await run(['--desktop'])
+  await run(['--login'])
+  assert.deepEqual(calls.filter(([entry]) => entry !== 'tray'), [
+    ['web', { dataDir, shell: true, settingsOnly: false }],
+    ['desktop', domain],
+    ['web', { dataDir, shell: true, settingsOnly: false }],
+  ])
+  const removed = simulate({ ...both, web: false }, { preference: 'web', minimized: true })
+  await removed.run([])
+  await removed.run(['--settings'])
+  assert.deepEqual(removed.calls.filter(([entry]) => entry === 'desktop'), [
+    ['desktop', ['--minimized', ...domain]], ['desktop', ['--settings', ...domain]],
+  ])
+})
+
+test('the result pipe waits for a bounded per-entry reply, including a split line', async () => {
+  const { startWithFeedback } = await import('../scripts/shell-domain.mjs')
+  const launch = (body, options) => startWithFeedback(process.execPath, ['-e', body], options)
+  assert.equal(await launch("process.stdout.write('window-'); setTimeout(() => process.stdout.write('ready\\n'), 30)"),
+    'window-ready')
+  assert.equal(await launch("console.log('tray-ready')", { tray: true }), 'tray-ready')
+  assert.equal(await launch("console.log('opening-web')", { browser: true }), 'opening-web')
+  for (const reason of ['host-permissions', 'window-cancelled', 'webview-missing'])
+    await assert.rejects(launch('console.log(' + JSON.stringify(reason) + ')'), { details: { reason } })
+  for (const body of ["console.log('opening-web')", "process.exit(0)", "console.log('X'.repeat(512))"])
+    await assert.rejects(launch(body), { details: { reason: 'window-failed' } })
+  await assert.rejects(launch("setTimeout(() => {}, 250)", { timeout: 50 }), { details: { reason: 'window-timeout' } })
+})

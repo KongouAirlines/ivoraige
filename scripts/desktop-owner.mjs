@@ -30,7 +30,9 @@ try {
     try { if (!running.reused) await running.whenClosed }
     finally { await running.close() }
   }
-} catch {
+} catch (error) {
+  if (process.env.IVORAIGE_DESKTOP_FEEDBACK === '1' && error.details?.reason === 'owner-permissions-unverified' &&
+      !process.stdout.writableEnded) process.stdout.end('host-permissions\n')
   process.stderr.write('Desktop startup failed. Check the selected data directory and host status.\n')
   process.exitCode = 1
 }

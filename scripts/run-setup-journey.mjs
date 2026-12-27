@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { digestFile } from './release-signing.mjs'
 import { assessSetupJourney } from './setup-journey.mjs'
 
-const probes = ['start-setup-journey.ps1', 'setup-journey-windows.ps1', 'setup-journey-windows.cs']
+const probes = ['start-setup-journey.ps1', 'setup-journey-windows.ps1', 'setup-journey-windows.cs', 'windows-workbench.ps1']
 
 function escapeXml(value) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')

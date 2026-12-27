@@ -21,6 +21,8 @@ mod instance;
 mod mac_quit;
 #[cfg(any(target_os = "macos", test))]
 mod quit_flow;
+#[cfg(windows)]
+mod webview_runtime;
 
 #[derive(Deserialize)]
 struct Pairing {
@@ -54,8 +56,10 @@ fn isolate_launcher_streams() -> std::io::Result<()> {
         std::io::stdout().as_raw_handle(),
         std::io::stderr().as_raw_handle(),
     ] {
-        if matches!(unsafe { GetFileType(handle) }, FILE_TYPE_DISK | FILE_TYPE_PIPE)
-            && unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0
+        if matches!(
+            unsafe { GetFileType(handle) },
+            FILE_TYPE_DISK | FILE_TYPE_PIPE
+        ) && unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0
         {
             return Err(std::io::Error::last_os_error());
         }
@@ -86,6 +90,7 @@ fn owner_response(settings_only: bool, observe: bool) -> Result<String, Box<dyn 
     {
         use std::os::windows::process::CommandExt;
         isolate_launcher_streams()?;
+        webview_runtime::isolate_owner(&mut command);
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
     let mut child = command.spawn()?;
@@ -96,13 +101,19 @@ fn owner_response(settings_only: bool, observe: bool) -> Result<String, Box<dyn 
     std::thread::spawn(move || {
         let _ = child.wait();
     });
+    #[cfg(windows)]
+    if line.trim_end() == "host-permissions" {
+        instance::feedback::send("host-permissions");
+        return Err("The local host directory is not private to this account".into());
+    }
     Ok(line)
 }
 
 fn window_url(settings_only: bool) -> Result<(Url, String), Box<dyn Error>> {
     let line = owner_response(settings_only, false)?;
-    let pair: Pairing = serde_json::from_str(&line)
-        .map_err(|_| "No local owner pairing. Check the selected data directory and host status.")?;
+    let pair: Pairing = serde_json::from_str(&line).map_err(
+        |_| "No local owner pairing. Check the selected data directory and host status.",
+    )?;
     let mut url = Url::parse(&pair.url)?;
     if url.scheme() != "http"
         || !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
@@ -133,6 +144,11 @@ fn window_url(settings_only: bool) -> Result<(Url, String), Box<dyn Error>> {
 }
 
 fn reveal<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    #[cfg(windows)]
+    if window.label() == "workbench" {
+        let view = window.clone();
+        let _ = window.run_on_main_thread(move || instance::restore(&view, false));
+    }
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
@@ -209,7 +225,9 @@ fn request_close<R: tauri::Runtime>(
 #[cfg(windows)]
 fn env_minimize_once<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
     static FIRST: std::sync::Once = std::sync::Once::new();
-    FIRST.call_once(|| { let _ = window.minimize(); });
+    FIRST.call_once(|| {
+        let _ = window.minimize();
+    });
 }
 
 fn open_view<R: tauri::Runtime>(
@@ -225,11 +243,15 @@ fn open_view<R: tauri::Runtime>(
     let label = if settings { "settings" } else { "workbench" };
     if let Some(existing) = app.get_webview_window(label) {
         reveal(&existing);
+        #[cfg(windows)]
+        instance::feedback::presented(label, existing.is_visible().unwrap_or(false));
         return Ok(());
     }
     if let Some(previous) = closing(label).lock().unwrap().take() {
         previous.answer(false);
     }
+    #[cfg(windows)]
+    instance::feedback::reset(label);
     let origin = url.origin();
     let load_origin = origin.clone();
     let caption_origin = origin.ascii_serialization();
@@ -273,12 +295,13 @@ fn open_view<R: tauri::Runtime>(
             }
         })
         .build()?;
-    #[cfg(windows)]
-    if !settings && env::var_os("IVORAIGE_DESKTOP_MINIMIZED").is_some() {
-        env_minimize_once(&window);
-    }
     let handle = app.clone();
     window.on_window_event(move |event| {
+        #[cfg(windows)]
+        if !settings && matches!(event, tauri::WindowEvent::Destroyed) {
+            instance::forget();
+            return;
+        }
         let Some(window) = handle.get_webview_window(label) else {
             return;
         };
@@ -290,20 +313,25 @@ fn open_view<R: tauri::Runtime>(
                     return;
                 }
                 #[cfg(windows)]
-                if !settings && instance::enabled("hide") && window.hide().is_ok() {
+                if !settings && instance::enabled("hide") {
+                    if !instance::hide(&window, instance::Hide::Close) {
+                        let _ = window.minimize();
+                    }
                     return;
                 }
                 release(&window);
             }
             #[cfg(windows)]
-            tauri::WindowEvent::Resized(_) if !settings && instance::enabled("minimize") => {
-                if window.is_minimized().unwrap_or(false) {
-                    let _ = window.hide();
-                }
+            tauri::WindowEvent::Resized(_) if !settings => {
+                instance::resized(&window);
             }
             _ => {}
         }
     });
+    #[cfg(windows)]
+    if !settings && env::var_os("IVORAIGE_DESKTOP_MINIMIZED").is_some() {
+        env_minimize_once(&window);
+    }
     if diagnostics {
         eprintln!("ivoraige desktop: native window created");
     }
@@ -311,6 +339,29 @@ fn open_view<R: tauri::Runtime>(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let result = run();
+    #[cfg(windows)]
+    if result.is_err() {
+        instance::feedback::send("window-failed");
+    }
+    result
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    #[cfg(windows)]
+    {
+        let check = std::env::args_os()
+            .nth(1)
+            .is_some_and(|a| a == "--check-webview2");
+        let available = webview_runtime::available(check);
+        if check {
+            std::process::exit(i32::from(!available));
+        }
+        if !available {
+            instance::feedback::send("webview-missing");
+            return Err("Microsoft Edge WebView2 Runtime is unavailable for this account".into());
+        }
+    }
     let diagnostics = env::var_os("IVORAIGE_DESKTOP_DIAGNOSTICS").is_some();
     let settings = env::args_os()
         .nth(1)
@@ -329,7 +380,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         Err(_) => None,
     };
     if diagnostics {
-        eprintln!("ivoraige desktop: requesting owner pairing (pid {})", std::process::id());
+        eprintln!(
+            "ivoraige desktop: requesting owner pairing (pid {})",
+            std::process::id()
+        );
     }
     let (url, _generation) = window_url(settings)?;
     if diagnostics {
@@ -337,11 +391,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let builder = tauri::Builder::default().runtime(tauri_runtime_wry::Wry::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(mac_quit::menu).on_menu_event(move |app, event| {
-        if event.id().as_ref() == mac_quit::MENU_ID {
-            mac_quit::start(app, &_generation, settings);
-        }
-    });
+    let builder = builder
+        .menu(mac_quit::menu)
+        .on_menu_event(move |app, event| {
+            if event.id().as_ref() == mac_quit::MENU_ID {
+                mac_quit::start(app, &_generation, settings);
+            }
+        });
     let application = builder
         .setup(move |app| {
             open_view(app.handle(), url.clone(), settings, diagnostics)?;
@@ -359,19 +415,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                             "view=desktop"
                         }));
                         if let Err(err) = open_view(&handle, target, intent == 1, diagnostics) {
+                            instance::feedback::presented(
+                                if intent == 1 { "settings" } else { "workbench" },
+                                false,
+                            );
                             eprintln!("ivoraige desktop: cannot open view: {err}");
                         }
+                    } else if intent == 2 {
+                        let app = handle.clone();
+                        let _ = handle.run_on_main_thread(move || {
+                            if let Some(view) = app.get_webview_window("workbench") {
+                                instance::restore(&view, true);
+                            }
+                        });
                     } else {
                         let windows = handle.webview_windows();
-                        let batch = if intent >= 3 {
-                            instance::Reply::begin(windows.len())
-                        } else {
-                            None
-                        };
+                        let batch = instance::Reply::begin(windows.len());
                         for window in windows.values() {
-                            if intent == 2 && window.is_visible().unwrap_or(true) {
-                                continue;
-                            }
                             reveal(window);
                             if let Some(batch) = &batch {
                                 request_close(window, Close::Group(batch.clone()), intent == 4);

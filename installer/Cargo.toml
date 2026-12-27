@@ -7,7 +7,14 @@ publish = false
 
 [features]
 default = ["preview"]
-preview = ["dep:slint", "dep:sha2", "dep:tempfile"]
+preview = ["dep:slint", "dep:tempfile"]
+settings = ["dep:slint"]
+
+[[bin]]
+name = "ivoraige-settings"
+path = "src/bin/ivoraige-settings.rs"
+required-features = ["settings"]
+test = false
 
 [[bin]]
 name = "ivoraige-setup"
@@ -23,11 +30,11 @@ required-features = ["preview"]
 slint = { version = "=1.19.1", optional = true, default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-systemfonts", "compat-1-2", "accessibility"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = { version = "0.10", optional = true }
+sha2 = "0.10"
 tempfile = { version = "3", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Registry"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_WindowsProgramming", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -171,3 +171,26 @@ export async function launch({ dataDir = defaultDataDirectory(), store, open = t
     throw error
   }
 }
+
+// Private child of the installed GUI and tray. Only a bounded status token
+// goes through stdout. Browser pairing still uses a private, expiring file.
+if (import.meta.main && process.env.IVORAIGE_INSTALL_STATE) {
+  const [action, dataDir, ...extra] = process.argv.slice(2)
+  let running
+  try {
+    if (!['--web', '--web-settings'].includes(action) || !dataDir || extra.length) throw new Error('Invalid browser request')
+    running = await launch({ dataDir, shell: true, settingsOnly: action === '--web-settings' })
+    if (running.openFailed) {
+      await running.close()
+      process.stdout.end('browser-failed\n')
+      process.exitCode = 4
+    } else {
+      process.stdout.end('opening-web\n')
+      await waitForWeb(running)
+    }
+  } catch (error) {
+    if (!process.stdout.writableEnded) process.stdout.end(error.details?.reason === 'owner-permissions-unverified'
+      ? 'host-permissions\n' : error.code === 'COMPONENT_MISSING' ? 'repair-web\n' : 'browser-failed\n')
+    process.exitCode = 1
+  }
+}

@@ -29,17 +29,24 @@ pub(super) fn root(exe: &Path, entry: Entry) -> Result<PathBuf> {
     } else {
         parent
     };
+    Ok(ordinary_path(root))
+}
+
+#[cfg(windows)]
+pub(super) const NO_WINDOW: u32 = 0x08000000;
+
+pub(super) fn ordinary_path(root: &Path) -> PathBuf {
     // Node uses regular DOS/UNC paths for the same root in its state checks.
     #[cfg(windows)]
     if let Some(path) = root.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
         if let Some(unc) = path.strip_prefix(r"UNC\") {
-            return Ok(PathBuf::from(format!(r"\\{unc}")));
+            return PathBuf::from(format!(r"\\{unc}"));
         }
         if path.as_bytes().get(1) == Some(&b':') {
-            return Ok(PathBuf::from(path));
+            return PathBuf::from(path);
         }
     }
-    Ok(root.to_path_buf())
+    root.to_path_buf()
 }
 
 pub(super) fn data_dir(explicit: Option<OsString>, local: Option<OsString>) -> Result<PathBuf> {
@@ -53,8 +60,8 @@ pub(super) fn data_dir(explicit: Option<OsString>, local: Option<OsString>) -> R
     Ok(data)
 }
 
-pub(super) fn command(install: Installation, data: PathBuf, entry: Entry) -> Result<Command> {
-    let state = install.state;
+pub(super) fn command(install: &Installation, data: &Path, entry: Entry) -> Result<Command> {
+    let state = &install.state;
     let version = install.root.join("versions").join(&state.active.id);
     let app = version.join("app");
     let script = app.join(match entry {
@@ -65,9 +72,25 @@ pub(super) fn command(install: Installation, data: PathBuf, entry: Entry) -> Res
     #[cfg(windows)]
     if entry == Entry::Gui {
         use std::os::windows::process::CommandExt;
-        node.creation_flags(0x08000000); // CREATE_NO_WINDOW, keep redirected stderr
+        node.creation_flags(NO_WINDOW); // CREATE_NO_WINDOW, keep redirected stderr
     }
-    node.arg(script)
+    node.arg(script);
+    configure(&mut node, install, &app, data)?;
+    Ok(node)
+}
+
+pub(super) fn configure(
+    child: &mut Command,
+    install: &Installation,
+    app: &Path,
+    data: &Path,
+) -> Result<()> {
+    let state = &install.state;
+    child
+        .env_remove("IVORAIGE_STARTUP_VIEW")
+        .env_remove("IVORAIGE_START_MINIMIZED")
+        .env_remove("IVORAIGE_TRAY_ACK")
+        .env_remove("IVORAIGE_TRAY_KEY")
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
         .env_remove("NODE_COMPILE_CACHE")
@@ -78,7 +101,7 @@ pub(super) fn command(install: Installation, data: PathBuf, entry: Entry) -> Res
         .env_remove("IVORAIGE_CHANNEL_VARIANT")
         .env_remove("IVORAIGE_DESKTOP_NODE")
         .env_remove("IVORAIGE_DESKTOP_APP_ROOT")
-        .env("IVORAIGE_INSTALL_ROOT", install.root)
+        .env("IVORAIGE_INSTALL_ROOT", &install.root)
         .env("IVORAIGE_INSTALL_REVISION", &state.revision)
         .env(
             "IVORAIGE_INSTALL_STATE",
@@ -86,26 +109,52 @@ pub(super) fn command(install: Installation, data: PathBuf, entry: Entry) -> Res
         )
         .env("IVORAIGE_APP_ROOT", app)
         .env("IVORAIGE_DATA_DIR", data);
-    Ok(node)
+    Ok(())
 }
 
 pub fn run(entry: Entry) -> i32 {
-    fn start(entry: Entry) -> Result<i32> {
+    fn start(entry: Entry, args: &[OsString]) -> Result<i32> {
         let exe = env::current_exe().map_err(|_| "Cannot locate launcher")?;
         let install = Installation::read(root(&exe, entry)?)?;
+        #[cfg(windows)]
+        if entry == Entry::Gui && args == ["--tray-state"] {
+            serde_json::to_writer(std::io::stdout(), &install.state)
+                .map_err(|_| "Cannot write installed tray state")?;
+            println!();
+            return Ok(0);
+        }
         let data = data_dir(
             env::var_os("IVORAIGE_DATA_DIR"),
             env::var_os("LOCALAPPDATA"),
         )?;
+        let mut node = command(&install, &data, entry)?;
+        #[cfg(windows)]
+        if entry == Entry::Gui {
+            if let Some(code) = super::tray::dispatch(&install, &data, args, &mut node)? {
+                return Ok(code);
+            }
+        }
         // status() inherits cwd and all three streams and waits for the real exit.
-        let status = command(install, data, entry)?
-            .args(env::args_os().skip(1))
+        let status = node
+            .args(args)
             .status()
             .map_err(|_| "Cannot start the installed Node runtime")?;
         Ok(status.code().unwrap_or(1))
     }
 
-    start(entry).unwrap_or_else(|reason| {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let result = start(entry, &args);
+    // An unreadable receipt or missing runtime can fail before Node starts.
+    #[cfg(windows)]
+    if entry == Entry::Gui {
+        super::tray::report(&args, result);
+    }
+    result.unwrap_or_else(|reason| {
+        #[cfg(windows)]
+        if reason == super::tray::BASIC_FAILED {
+            eprintln!("{reason}");
+            return 1;
+        }
         eprintln!("Could not start ivoraige. {reason}. Check or repair the installation.");
         1
     })

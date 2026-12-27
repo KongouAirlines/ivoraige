@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { attachHost } from './host-client.mjs'
 import { directText, readDirectText } from './direct-text.mjs'
 import { translationLanguages } from './translation-languages.mjs'
+import { installedWindowsApp } from './windows-installation.mjs'
 import { activeService, markSetup, readSetup, saveSetup, setupSamples, setupServices } from './setup-service.mjs'
 
 // A short-lived settings client. The tray's idle observer neither starts
@@ -61,6 +62,13 @@ export async function traySetup(dataDir, input, { signal, notify } = {}) {
     const current = render(snapshot)
     if (input.action === 'load') return { status: 'ready', view: current }
     if (JSON.stringify(current.version) !== JSON.stringify(input.version)) return { status: 'changed', view: current }
+    // The resident could have taken time to answer. Recheck only at the
+    // mutation boundary, before committing settings or admitting a sample.
+    if (process.env.IVORAIGE_INSTALL_STATE !== undefined) {
+      const installed = await installedWindowsApp(undefined, { fresh: true }).catch(() => null)
+      if (!installed?.tray || installed.desktop || installed.entries.web || installed.revision !== input.revision)
+        return { status: 'installation-changed' }
+    }
     if (input.action === 'skip') {
       await markSetup(invoke, 'tray', 'skipped')
       return { status: 'skipped' }

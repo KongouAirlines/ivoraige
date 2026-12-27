@@ -43,6 +43,7 @@ export function windowsComponentFiles() {
     cli: cli.map(file => 'app/' + file),
     pages: ['app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css'],
     desktop: ['app/dist/native/ivoraige-desktop.exe'],
-    tray: ['app/dist/tray/ivoraige-tray.exe'],
+    tray: ['app/dist/tray/ivoraige-tray.exe', 'app/dist/tray/ivoraige-settings.exe',
+      'app/dist/tray/LicenseRef-Slint-Royalty-free-2.0.md', 'app/dist/tray/SETTINGS-NOTICES.txt'],
   }
 }

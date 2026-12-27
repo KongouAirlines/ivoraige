@@ -311,6 +311,15 @@ function joinCandidateVersion(snapshot) {
   return JSON.stringify([snapshot.generation, snapshot.subscriptionId, items])
 }
 
+// The native caption observes only this presentation state. No credential,
+// data location or host generation is exposed to the launch pipe.
+function useDesktopPresentation(paired) {
+  useEffect(() => {
+    if (desktopView !== 'desktop' && !settingsOnly) return
+    document.documentElement.dataset.workbenchState = paired ? 'paired' : 'unpaired'
+  }, [paired])
+}
+
 function App({ dataDomainRef, ownerGeneration }) {
   const [locationState, setLocationState] = useState(() => {
     const path = route()
@@ -354,6 +363,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     return () => { pendingSettingsWrites.current-- }
   }, [])
   const lost = useSyncExternalStore(subscribeOwnerLoss, ownerSessionLost)
+  useDesktopPresentation(!lost)
   const [connected, setConnected] = useState(false)
   const [theme, setTheme] = useState(() => readPreference('ivoraige.theme') || 'system')
   const [globe, setGlobe] = useState(() => {
@@ -972,6 +982,7 @@ function App({ dataDomainRef, ownerGeneration }) {
 
 const root = createRoot(document.getElementById('root'))
 function Pairing() {
+  useDesktopPresentation(false)
   const { t, lang } = workbenchLocale(null)
   useLayoutEffect(() => {
     document.documentElement.lang = lang

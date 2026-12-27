@@ -78,7 +78,11 @@ pub fn configure<'a, R: Runtime, M: tauri::Manager<R>>(
                 "minimize"
                     if window.label() == "workbench" && crate::instance::enabled("minimize") =>
                 {
-                    window.hide().or_else(|_| window.minimize())
+                    if crate::instance::hide(&window, crate::instance::Hide::Minimize) {
+                        Ok(())
+                    } else {
+                        window.minimize()
+                    }
                 }
                 "minimize" => window.minimize(),
                 "maximize" => window.is_maximized().and_then(|maximized| {
@@ -89,6 +93,12 @@ pub fn configure<'a, R: Runtime, M: tauri::Manager<R>>(
                     }
                 }),
                 "close" => window.close(),
+                "paired" | "unpaired" => {
+                    let visible = window.is_visible().unwrap_or(false)
+                        || (window.label() == "workbench" && crate::instance::hidden());
+                    crate::instance::feedback::mounted(window.label(), action == "paired", visible);
+                    Ok(())
+                }
                 "ready" => {
                     if _diagnostics && matches!(window.is_decorated(), Ok(false)) {
                         eprintln!(

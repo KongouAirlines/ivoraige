@@ -4,8 +4,10 @@ mod active;
 mod basic;
 mod basic_window;
 mod client_config;
+mod settings_process;
 mod window;
 use serde_json::{Value, json};
+use settings_process::{SettingsApp, child};
 use sha2::{Digest, Sha256};
 use slint::{ComponentHandle, SharedString};
 use std::{
@@ -13,7 +15,7 @@ use std::{
     env, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     rc::Rc,
     sync::OnceLock,
     thread,
@@ -21,18 +23,6 @@ use std::{
 use window::Setup;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-fn child(path: &Path) -> Command {
-    let mut c = Command::new(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x08000000);
-    }
-    c.env_remove("NODE_OPTIONS")
-        .env_remove("NODE_PATH")
-        .env_remove("NODE_COMPILE_CACHE");
-    c
-}
 
 fn digest(file: &Path) -> Result<String> {
     let mut h = Sha256::new();
@@ -203,7 +193,7 @@ fn detach_pipes() -> Result<()> {
     Ok(())
 }
 
-fn tray_command(kit: &Path) -> Result<Command> {
+fn settings_app(kit: &Path) -> Result<SettingsApp> {
     let active::Active {
         root,
         data,
@@ -222,48 +212,24 @@ fn tray_command(kit: &Path) -> Result<Command> {
             ))
         )
     };
-    let app = root.join("app");
-    let mut command = child(&root.join("ivoraige-tray.exe"));
-    command
-        .current_dir(&root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .env(
-            "IVORAIGE_INSTALL_REVISION",
-            receipt["revision"].as_str().ok_or("Missing revision")?,
-        )
-        .env("IVORAIGE_APP_ROOT", &app)
-        .arg(root.join("node.exe"))
-        .arg(app.join("tray").join("bridge.mjs"))
-        .arg(data)
-        .arg(app.join("dist").join("native").join("ivoraige-desktop.exe"))
-        .arg(key);
-    Ok(command)
-}
-
-// This short-lived tray mode reads or commits shell-owned settings. It
-// creates no icon, Node process, host, WebView or resident renderer.
-fn startup_options(kit: &Path, apply: Option<(bool, bool)>) -> Result<(bool, bool)> {
-    let args = match apply {
-        None => ["options", "", "default"],
-        Some((host, login)) => [
-            "save-options",
-            if login { "on" } else { "off" },
-            if host { "on" } else { "off" },
-        ],
-    };
-    let output = tray_command(kit)?
-        .args(args)
-        .stdout(Stdio::piped())
-        .output()?;
-    if !output.status.success()
-        || output.stdout.len() != 2
-        || !output.stdout.iter().all(|b| matches!(b, b'0' | b'1'))
-    {
-        return Err("Startup settings unavailable".into());
-    }
-    Ok((output.stdout[0] == b'1', output.stdout[1] == b'1'))
+    Ok(SettingsApp {
+        runtime: root.join("node.exe"),
+        tray: root.join("ivoraige-tray.exe"),
+        desktop: root
+            .join("app")
+            .join("dist")
+            .join("native")
+            .join("ivoraige-desktop.exe"),
+        revision: receipt["revision"]
+            .as_str()
+            .ok_or("Missing revision")?
+            .into(),
+        tray_only: receipt["active"]["variant"] == "core",
+        mcp: receipt["active"]["mcp"] == true,
+        root,
+        data,
+        key,
+    })
 }
 
 fn launch(kit: &Path, source: &str) -> Result<()> {
@@ -287,7 +253,10 @@ fn launch(kit: &Path, source: &str) -> Result<()> {
     };
     #[cfg(windows)]
     detach_pipes()?;
-    let mut process = tray_command(kit)?.args([mode, intent, host]).spawn()?;
+    let mut process = settings_app(kit)?
+        .tray_command()
+        .args([mode, intent, host])
+        .spawn()?;
     if mode == "smoke" {
         for _ in 0..200 {
             if let Some(status) = process.try_wait()? {
@@ -635,13 +604,13 @@ fn finish_setup(ui: &Setup, catalog: &Catalog, original: &mut Startup, open: boo
     if let Some(previous) = *original {
         let next = (ui.get_start_host(), ui.get_start_login());
         if next != previous {
-            let current = startup_options(&dir, None)?;
+            let current = settings_app(&dir)?.startup_options(None)?;
             if current != previous {
                 *original = Some(current);
                 load_options(ui, *original);
                 return Err("Startup settings changed".into());
             }
-            if startup_options(&dir, Some(next))? != next {
+            if settings_app(&dir)?.startup_options(Some(next))? != next {
                 return Err("Startup settings unavailable".into());
             }
             *original = Some(next);
@@ -667,7 +636,8 @@ fn finish_setup(ui: &Setup, catalog: &Catalog, original: &mut Startup, open: boo
     } else {
         "launch"
     };
-    tray_command(&dir)?
+    settings_app(&dir)?
+        .tray_command()
         .args([mode, intent, "default"])
         .spawn()?;
     ui.set_failed(false);
@@ -849,7 +819,7 @@ fn graphical(kit: PathBuf, smoke: bool) -> Result<()> {
                             ui.set_finished(true);
                             if ui.get_variant() == "core" {
                                 let state = installed_kit(&ui, &rows.borrow())
-                                    .and_then(|kit| startup_options(&kit, None))
+                                    .and_then(|kit| settings_app(&kit)?.startup_options(None))
                                     .ok();
                                 load_options(&ui, state);
                                 *startup.borrow_mut() = state;
@@ -921,20 +891,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use basic::tests::Headless;
     use slint::Model;
-    use slint::platform::{
-        self, Platform, PlatformError, WindowAdapter,
-        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    };
-
-    pub(super) struct Headless;
-    impl Platform for Headless {
-        fn create_window_adapter(
-            &self,
-        ) -> std::result::Result<Rc<dyn WindowAdapter>, PlatformError> {
-            Ok(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer))
-        }
-    }
+    use slint::platform;
 
     #[test]
     fn media_and_manual_intent_are_independent_of_catalog_order() {

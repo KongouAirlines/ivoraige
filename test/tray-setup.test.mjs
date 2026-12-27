@@ -9,8 +9,8 @@ import { createInterface } from 'node:readline'
 import { traySetup } from '../src/tray-setup.mjs'
 import { textFixture } from './fixtures/text-cli.mjs'
 
-async function pipe(directory, request) {
-  const child = spawn(process.execPath, ['src/tray-setup.mjs', directory], { windowsHide: true })
+async function pipe(directory, request, env = process.env) {
+  const child = spawn(process.execPath, ['src/tray-setup.mjs', directory], { windowsHide: true, env })
   let output = '', error = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { error += chunk })
@@ -39,6 +39,10 @@ test('native settings saves a separate tray marker and requires a fresh confirma
   assert.equal((await traySetup(f.directory, sample)).status, 'invalid')
   const save = { action: 'save', version: view.version, locale: 'zh', languages: { source: 'zh-CN', target: 'ja' } }
   assert.equal((await traySetup(f.directory, save)).status, 'invalid')
+  const staleInstall = await pipe(f.directory, { ...save, confirmed: true },
+    { ...process.env, IVORAIGE_INSTALL_STATE: '{}' })
+  assert.deepEqual(staleInstall, { status: 'installation-changed' })
+  assert.equal((await app.operations.invoke('getFirstRun')).progress.tray, 'pending')
   const saved = await pipe(f.directory, { ...save, confirmed: true })
   assert.equal(saved.status, 'saved')
   assert.equal(saved.view.progress, 'complete')

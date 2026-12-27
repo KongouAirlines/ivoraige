@@ -2,8 +2,8 @@
 // Only the build uses Node. No installer process needs it to choose or fetch files.
 import { createHash, sign } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { lstat, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { copyFile, lstat, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, posix, relative, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import * as tar from 'tar'
 import { windowsComponentFiles } from '../src/host-artifacts.mjs'
@@ -32,7 +32,7 @@ export async function assembleDirectory(output, prepare) {
     await rename(stage, target)
     return result
   } catch (error) {
-    await rm(stage, { recursive: true, force: true })
+    await rm(stage, { recursive: true, force: true, maxRetries: 3 })
     throw error
   }
 }
@@ -157,9 +157,22 @@ async function writeUpdate({ app, runtime, version, output, web, desktop, tray,
   }
   for (const [id, path] of Object.entries({ desktop, tray })) {
     if (!path) continue
-    const member = required[id][0]
-    if (basename(path) !== basename(member)) throw new Error('Unexpected ' + id + ' filename')
-    assets[id] = await archive(id, dirname(path), member.slice(0, member.lastIndexOf('/')), [basename(path)])
+    const names = required[id].map(member => basename(member))
+    if (basename(path) !== names[0]) throw new Error('Unexpected ' + id + ' filename')
+    const prefix = posix.dirname(required[id][0])
+    if (id === 'desktop') {
+      assets.desktop = await archive(id, dirname(path), prefix, names)
+      continue
+    }
+    // Use our pinned Slint license even when the binaries come from another build directory.
+    const stage = await mkdtemp(join(output, '.tray-'))
+    for (const name of names) {
+      const input = name.startsWith('LicenseRef-') ? join(root, 'installer', name) : join(dirname(path), name)
+      if (!(await lstat(input)).isFile()) throw new Error('Expected regular tray input: ' + name)
+      await copyFile(input, join(stage, name))
+    }
+    assets.tray = await archive(id, stage, prefix, names)
+    await rm(stage, { recursive: true, maxRetries: 3 })
   }
   if (bootstrapper) assets.webview2 = bootstrapper
   validateManifest(manifest, { version })

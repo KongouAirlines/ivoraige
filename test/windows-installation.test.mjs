@@ -99,6 +99,11 @@ const intercept = [
   "child.spawnSync = (command, args) => { console.log(JSON.stringify({command,args})); return {status:0} }",
   "child.spawn = (command, args, {windowsHide,stdio,detached}) => {",
   "  const proc = new EventEmitter()",
+  "  if (Array.isArray(stdio)) {",
+  "    proc.stdout = new EventEmitter()",
+  "    proc.stdout.destroy = () => {}",
+  "    queueMicrotask(() => proc.stdout.emit('data', Buffer.from('window-ready\\n')))",
+  "  }",
   "  proc.unref = () => console.log(JSON.stringify({command,args,windowsHide,stdio,detached}))",
   "  queueMicrotask(() => proc.emit('spawn'))",
   "  return proc",
@@ -137,7 +142,7 @@ test('installed shell launchers resolve selected binaries and cannot be redirect
   if (process.platform === 'win32') {
     assert.deepEqual(JSON.parse(run('desktop').stdout), { command: desktop, args: ['--data-dir', dataDir] })
     assert.deepEqual(JSON.parse(run('gui').stdout), { command: desktop, args: ['--data-dir', dataDir],
-      windowsHide: true, stdio: 'ignore', detached: true })
+      windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
     const passive = JSON.parse(run('tray').stdout)
     assert.equal(passive.command, tray)
     assert.equal(passive.args[3], desktop)

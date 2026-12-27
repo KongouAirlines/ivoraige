@@ -373,7 +373,7 @@ try {
   await caption('close')
   await expectState('hidden')
   await menu(6)
-  await expectState('visible')
+  await expectState('minimized')
   await eventually(() => !named(snapshot(), tray).length, 'Tray still active')
   assert.equal(await desktopPreferences(data), null)
   await launch()
@@ -384,7 +384,7 @@ try {
   assert.equal(host.generation, generation)
   await host.dispose()
   host = undefined
-  console.log('Minimize and close hid the same view, tray exit revealed it, desktop-only exit kept the host')
+  console.log('Minimize and close hid the same view, tray exit returned it to the taskbar, desktop-only exit kept the host')
   await menu(5)
   await eventually(() => {
     const list = snapshot()

@@ -2,10 +2,13 @@
 slint::slint! {
     #[edition = "1.19"]
     import { ClientPanel } from "client-panel.slint";
-    import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+    import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
 
     export component BasicSettings inherits Window {
         in-out property <bool> en;
+        in property <bool> first;
+        in property <string> version;
+        in-out property <bool> about;
         in-out property <bool> busy;
         in-out property <bool> waiting;
         in-out property <bool> close-after-stop;
@@ -58,12 +61,38 @@ slint::slint! {
         min-height: 400px;
         background: night ? #242721 : #F5F1E5;
 
+        MenuBar {
+            Menu {
+                title: root.en ? "Help" : "帮助";
+                MenuItem {
+                    title: root.en ? "About ivoraige" : "关于 ivoraige";
+                    enabled: !root.busy;
+                    activated => { root.about = true; }
+                }
+            }
+        }
+        if root.about: VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+            alignment: center;
+            Text { text: "ivoraige " + root.version; color: root.leaf; font-size: 23px; horizontal-alignment: center; }
+            HorizontalLayout {
+                alignment: center;
+                AboutSlint { width: 240px; height: 164px; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                Button { text: root.en ? "Back to settings" : "返回设置"; clicked => { root.about = false; } }
+            }
+        }
         VerticalLayout {
+            visible: !root.about;
             spacing: 12px;
             padding: 22px;
             Text {
                 text: root.saved ? (root.en ? "Settings saved" : "设置已保存") :
-                    (root.en ? "Hello. Welcome to ivoraige." : "你好。欢迎使用 ivoraige");
+                    root.first ? (root.en ? "Hello. Welcome to ivoraige." : "你好。欢迎使用 ivoraige") :
+                    (root.en ? "Basic settings" : "基础设置");
                 color: root.leaf; font-size: 23px; font-weight: 600;
             }
             HorizontalLayout {

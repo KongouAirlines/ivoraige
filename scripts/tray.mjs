@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { webDirectory } from '../src/web-assets.mjs'
 import { installedWindowsApp, windowsEntry } from '../src/windows-installation.mjs'
-import { shellDomain, shellExecutable, startDetached } from './shell-domain.mjs'
+import { shellDomain, shellExecutable, startDetached, startWithFeedback } from './shell-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 
-export async function runTray(args, { source = false, stdout = process.stdout, signal } = {}) {
+export async function runTray(args, { source = false, waitForIcon = false, stdout = process.stdout, signal } = {}) {
   const installed = await installedWindowsApp(root)
   const usage = (installed ? 'Usage: ivoraige tray'
     : source ? 'Usage: node scripts/tray.mjs [--binary <tray.exe>]' : 'Usage: ivoraige tray --binary <tray.exe>') +
@@ -54,6 +54,20 @@ export async function runTray(args, { source = false, stdout = process.stdout, s
     options['--smoke'] ? 'smoke' : mode]
   if (!options['--smoke'] && mode === 'launch') nativeArgs.push(views[0] ?? '', host)
   const env = { ...process.env, IVORAIGE_APP_ROOT: root }
+  if (installed) {
+    // A direct CLI invocation from a version directory may not have inherited
+    // a native launcher's projection. Forward the same minimal fields either way.
+    const { installId, scope, revision, version, entries } = installed
+    env.IVORAIGE_INSTALL_ROOT = installed.root
+    env.IVORAIGE_INSTALL_REVISION = revision
+    env.IVORAIGE_INSTALL_STATE = JSON.stringify({
+      product: 'ivoraige', format: 2, installId, scope, revision,
+      active: { id: basename(dirname(installed.app)), version, entries },
+    })
+    env.IVORAIGE_DATA_DIR = dataDir
+    env.IVORAIGE_TRAY_KEY = key
+  }
+  delete env.IVORAIGE_TRAY_ACK
   // A later desktop launch reselects its own directory and matching package.
   delete env.IVORAIGE_DESKTOP_KEY
   delete env.IVORAIGE_DESKTOP_APP_ROOT
@@ -64,7 +78,10 @@ export async function runTray(args, { source = false, stdout = process.stdout, s
     if (result.error) throw result.error
     return result.status ?? 1
   }
-  await startDetached(binary, nativeArgs, root, env)
+  if (installed && waitForIcon) {
+    env.IVORAIGE_TRAY_ACK = '1'
+    await startWithFeedback(binary, nativeArgs, { cwd: root, env, tray: true, timeout: 5000 })
+  } else await startDetached(binary, nativeArgs, root, env)
   return 0
 }
 

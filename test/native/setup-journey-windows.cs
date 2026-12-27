@@ -43,6 +43,17 @@ public static class SetupJourney {
         PostMessage(window, 0x101, (IntPtr)code, (IntPtr)1);
     }
 
+    public static bool CloseToTray(int pid) {
+        IntPtr tray = Find(pid, "ivoraige.Tray"), result;
+        // Same per-domain preference message as the desktop. Enable close-to-tray.
+        return tray != IntPtr.Zero &&
+            SendMessageTimeout(tray, 0x8007, (IntPtr)16, (IntPtr)1, 2, 2000, out result) != IntPtr.Zero &&
+            (result.ToInt64() & 128) != 0;
+    }
+
+    public static bool Hidden(IntPtr window) { return !IsWindowVisible(window); }
+    public static bool OnTaskbar(IntPtr window) { return IsWindowVisible(window) && IsIconic(window); }
+
     public static string TrayOpen(int pid, bool hover, bool activate) {
         IntPtr window = Find(pid, "ivoraige.Tray");
         if (window == IntPtr.Zero) return "missing";
@@ -70,7 +81,16 @@ public static class SetupJourney {
                 if (menu == IntPtr.Zero) continue;
                 if (GetMenuState(menu, installDesktop, 0) != -1) return "install";
                 int status = GetMenuState(menu, workbench, 0), update = GetMenuState(menu, refresh, 0);
-                if (status == -1 || update == -1) return "unknown";
+                if (update == -1) return "unknown";
+                if (status == -1) {
+                    const int basicSettings = 22, byPosition = 0x400;
+                    var line = new StringBuilder(128);
+                    for (int pos = 0; pos < 10; ++pos) {
+                        GetMenuString(menu, pos, line, line.Capacity, byPosition);
+                        if (line.ToString().Contains("桌面工作台文件缺失")) return "repair";
+                    }
+                    return GetMenuState(menu, basicSettings, 0) != -1 ? "basic" : "unknown";
+                }
                 var label = new StringBuilder(100);
                 GetMenuString(menu, workbench, label, label.Capacity, 0);
                 if (label.ToString() != "打开工作台" && label.ToString() != "用桌面打开") return "missing";
