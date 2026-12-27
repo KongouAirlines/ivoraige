@@ -35,6 +35,11 @@ const validateSourceLanguage = language => {
 }
 const validatePdfExport = ({ contentMode, targetLang, provenance, binding }) => {
   if (contentMode === 'source') return
+  if (binding?.deliveryId !== undefined ||
+      (provenance?.sourceAdapterId !== undefined && provenance.sourceAdapterId !== 'babeldoc') ||
+      (provenance?.sourceAdapterVersion !== undefined && provenance.sourceAdapterVersion !== '0.1.0') ||
+      (provenance?.bindingSchemaVersion !== undefined && provenance.bindingSchemaVersion !== 1))
+    fail('Restore the original BabelDOC plugin to rebuild this translated PDF')
   const source = provenance?.language
   validateSourceLanguage(source)
   if (binding?.captureConfig?.sourceLanguage !== (source === 'en' ? undefined : source)) {
@@ -141,7 +146,7 @@ class PdfRuntime {
     await writeFile(temporary, bytes)
     const { doc } = await this.request('parse', { path: temporary,
       options: { language: file.language ?? 'en' } }, { signal: file.signal, onProgress: file.onProgress })
-    if (doc?.format !== 'pdf' || doc.sourceBinding?.adapterId !== 'babeldoc' ||
+    if (doc?.format !== 'pdf' || doc.sourceBinding?.adapterId !== 'babeldoc' || Object.hasOwn(doc.sourceBinding, 'deliveryId') ||
         !Array.isArray(doc.sourceBinding.records) || !Array.isArray(doc.units) || !doc.units.length) {
       throw new KernelError('UPSTREAM_FAILURE', 'PDF component returned invalid source bindings')
     }

@@ -9,7 +9,7 @@ import { guideFiles, guideHtml, portableLinks, releaseInfo, rootNames } from './
 import { verifySetupKit } from './verify-setup-kit.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
 import { clearReleaseWeb } from './release-web-output.mjs'
-import { readPortablePluginFiles } from './portable-plugins.mjs'
+import { readPluginToolFiles, readPortablePluginFiles } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
 import { applicationEntryFiles, hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
@@ -89,7 +89,7 @@ async function verifyNpmArchive(root, info, archive, registry) {
 
 function archiveCommand(args) {
   const command = process.platform === 'win32' ? 'tar.exe' : 'tar'
-  const result = spawnSync(command, args, { encoding: args.includes('-tf') ? 'utf8' : null, maxBuffer: 64 * 1024 * 1024 })
+  const result = spawnSync(command, args, { encoding: args.includes('-tf') ? 'utf8' : null, maxBuffer: 64 * 1024 * 1024, windowsHide: true })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(`Cannot inspect release ZIP: ${result.stderr?.toString() ?? ''}`)
   return result.stdout
@@ -127,12 +127,13 @@ async function checkArchiveDocs(root, info, archive, names) {
   }
 }
 
-async function checkArchivePlugins(root, archive, names) {
-  const expected = await readPortablePluginFiles(root)
-  const directories = new Set(['app/plugins', 'app/plugins/babeldoc', 'app/plugins/mineru'])
+export async function checkArchivePlugins(root, archive, names = archiveMembers(archive)) {
+  const expected = new Map([...await readPortablePluginFiles(root), ...await readPluginToolFiles()])
+  const directories = new Set(['app/plugins', 'app/plugins/babeldoc', 'app/plugins/mineru',
+    'app/node_modules/pnpm', 'app/node_modules/pnpm/bin', 'app/node_modules/pnpm/dist'])
   const members = []
   for (const [name, original] of names) {
-    if (!/^(?:app\/)?plugins(?:\/|$)/i.test(name)) continue
+    if (!/^(?:app\/)?plugins(?:\/|$)/i.test(name) && !/(?:^|\/)node_modules\/pnpm(?:\/|$)/i.test(name)) continue
     const directory = directories.has(name)
     if (!directory && (!name.startsWith('app/') || !expected.has(name.slice(4))))
       throw new Error('Release ZIP contains an unexpected portable plugin member: ' + name)

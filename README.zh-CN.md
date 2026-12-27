@@ -91,7 +91,7 @@ Windows x64 的本地 npm 包和便携 ZIP 都可以调用另行提供的托盘�
 
 [Windows 安装向导](installer/README.md)现可本地构建为单文件在线或离线 EXE。先选使用者和位置，再选安装内容。默认安装桌面和托盘，也可选择浏览器工作台、取消托盘，或取消全部三个选项仅使用命令行。快捷方式、登录自启和 PATH 单独选择。点击「完成」会先关闭向导，再打开所选工作台。希望稍后打开时，取消勾选「启动 ivoraige」。
 
-[组件构建](installer/README.md#windows-x64-component-inputs)自带运行环境和 CLI。完整离线版携带微软 WebView2 安装程序，桌面缺少运行时时按需使用。PDF 引擎由插件单独提供。再次打开 `ivoraige.exe` 可返回工作台，命令行和 MCP 客户端使用 `ivoraige-cli.exe`。仅装托盘时可从图标菜单打开「基础设置」。
+[组件构建](installer/README.md#windows-x64-component-inputs)自带运行环境和 CLI。完整离线版携带微软 WebView2 安装程序，桌面缺少运行时时按需使用。安装版和便携版自带离线安装插件所需的包管理工具。PDF 引擎通过插件单独提供，[Windows 插件联验](docs/plan/0.1.x/evidence/windows-plugin-delivery.md)使用独立适配器、引擎和模型包。再次打开 `ivoraige.exe` 可返回工作台，命令行和 MCP 客户端使用 `ivoraige-cli.exe`。仅装托盘时可从图标菜单打开「基础设置」。
 
 需要调整组件或修复文件时，在 Windows「已安装的应用」中选「修改」，也可从托盘打开「修改或修复安装…」。离线修改时，重新打开完整安装包并选择原来的安装范围。请先保存编辑并等待运行中的任务完成。卸载会保留个人数据。旧 Slint 预览版使用独立布局。源码检出、npm 和便携 ZIP 均未预设更新源。
 

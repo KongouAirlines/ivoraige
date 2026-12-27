@@ -21,7 +21,11 @@ redistribution remain separate P08 work.
 
 ## Configuration and activation
 
-Stop the host before installation. Use the host's local package delivery entry:
+A managed installation shares the engine through the settings profile. Each
+host keeps originals and temporary work in the `pdf` directory next to its own
+database. Back up and move that directory together with the database.
+
+For a manually configured development package, stop the host and run:
 
 ```sh
 node src/plugin-install.mjs install /absolute/profile /absolute/plugins/babeldoc \
@@ -31,8 +35,9 @@ node src/plugin-install.mjs install /absolute/profile /absolute/plugins/babeldoc
 The profile is loaded through the existing `settingsDir` option on `createApp`.
 Both `install` and `enable` must receive the same top-level `storePath` as the
 host will use at activation. The installer does not infer a database from saved
-plugin configuration. `directory` is the managed PDF resource root; preserve it with the database when backing up or
-moving a store. Runtime caches must be writable in the chosen environment. Existing parent-path
+plugin configuration. The explicit `directory` sets the development package's PDF
+resource root. Preserve it with the database when backing up or moving a store.
+Runtime caches must be writable in the chosen environment. Existing parent-path
 aliases (such as macOS `/var`) are canonicalized. The managed root itself and
 its `sources` directory/files must not be symlink escape routes.
 Do not put a different `storePath` in plugin configuration: the host's canonical

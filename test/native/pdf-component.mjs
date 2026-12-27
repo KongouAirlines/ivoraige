@@ -9,7 +9,7 @@ const source = 'The sample remained stable.'
 const translation = '样本保持稳定。'
 
 // The single Helvetica line used by scripts/smoke-distribution.mjs.
-function makePdf() {
+export function makePdf() {
   const stream = `BT /F1 18 Tf 72 720 Td (${source}) Tj ET\n`
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',

@@ -11,6 +11,8 @@ import semver from 'semver'
 import { AppBoot, IVORAIGE_DSH_COMMIT, runProfilePnpm, writeFileAtomic } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
 import { ensureProfile } from './model-settings.mjs'
+import { programAnchor } from './plugin-location.mjs'
+import { readPluginManifest, recordDelivery } from './plugin-ownership.mjs'
 import { acquireProfile, recoverProfile, snapshotProfile, commitProfile, rollbackProfile } from './plugin-profile.mjs'
 
 const require = createRequire(import.meta.url)
@@ -54,7 +56,11 @@ function bundleRows(directory, manifest) {
 // an explicitly installed pnpm. Resolve before copying packages or journalling.
 export async function resolvePnpm(command) {
   if (!command) {
-    try { return { command: process.execPath, prefix: [join(dirname(require.resolve('pnpm')), 'bin/pnpm.cjs')] } } catch { command = 'pnpm' }
+    try {
+      const bin = join(dirname(require.resolve('pnpm')), 'bin/pnpm.mjs')
+      await access(bin)
+      return { command: process.execPath, prefix: [bin] }
+    } catch { command = 'pnpm' }
   }
   const names = process.platform === 'win32' && !/\.[^/\\]+$/.test(command)
     ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').map(ext => command + ext) : [command]
@@ -65,17 +71,42 @@ export async function resolvePnpm(command) {
   }
   throw new KernelError('COMPONENT_MISSING', 'pnpm is not installed. Run npm ci for development, or install pnpm 11.25.0 and put it on PATH.')
 }
-async function pruneSources(directory) {
+async function pruneSources(directory, attempt) {
   const packages = join(directory, '.plugin-packages')
   const retained = new Set()
+  const slots = new Set(), deliveries = new Set()
   // Treat unreadable or malformed references conservatively: no collection.
   for (const base of [directory, join(directory, '.plugin-previous'), join(directory, '.plugin-transaction')]) {
     let manifest
     try { manifest = await manifestAt(base) } catch (error) { if (error.code === 'ENOENT') continue; return }
+    for (const delivery of Object.values(manifest.ivoraige?.deliveries ?? {})) {
+      if (delivery) { slots.add(delivery.slot); deliveries.add(delivery.deliveryId) }
+    }
     for (const value of Object.values(manifest.dependencies ?? {})) {
       if (typeof value === 'string' && value.startsWith('file:')) retained.add(resolve(directory, value.slice(5)))
     }
   }
+  // Only collect completed runtime slots owned by this manager. Preparations
+  // may still be downloading in parallel under a shared host lease.
+  const resources = join(directory, '.plugin-runtimes')
+  try {
+    if ((await lstat(resources)).isDirectory()) {
+      for (const entry of await readdir(resources, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !/^[a-f0-9-]{36}$/.test(entry.name) || slots.has(entry.name)) continue
+        const path = join(resources, entry.name)
+        const marker = await readFile(join(path, '.ivoraige-delivery'), 'utf8').catch(() => '')
+        if (!marker) continue
+        const owner = JSON.parse(marker)
+        if (owner.slot !== entry.name || !/^[a-f0-9]{64}$/.test(owner.deliveryId) ||
+            !/^source-[a-zA-Z0-9]{6}$/.test(owner.adapter)) continue
+        // Tasks and snapshots can outlive the last rollback point. Keep an
+        // exact copy of each distinct delivery, without activating old code.
+        if (entry.name !== attempt?.slot && !deliveries.has(owner.deliveryId))
+          retained.add(join(packages, owner.adapter))
+        else await rm(path, { recursive: true, force: true, maxRetries: 3 })
+      }
+    }
+  } catch (error) { if (error.code !== 'ENOENT') throw error }
   let entries
   try { entries = await readdir(packages, { withFileTypes: true }) } catch (error) { if (error.code === 'ENOENT') return; throw error }
   for (const entry of entries) if (entry.isDirectory() && entry.name.startsWith('source-')) {
@@ -107,14 +138,13 @@ export function parsePluginOptions(configuration) {
 
 /** All changes require a stopped host; data, credentials and record stores are never removed. */
 export async function managePlugins({ directory, action, packageDirectory, name, storePath, config,
-  signal, pnpmCommand, allowConfigOverwrite = false } = {}) {
+  signal, pnpmCommand, allowConfigOverwrite = false, delivery, beforeChange } = {}) {
   if (typeof directory !== 'string' || !directory.trim()) fail('INVALID_ARGUMENT', 'A profile directory is required')
   directory = resolve(directory)
   if (action === 'list') {
-    let manifest = {}
-    try { manifest = await manifestAt(directory) } catch (error) { if (error.code !== 'ENOENT') throw error }
+    const manifest = await readPluginManifest(directory)
     return { runtime: pluginRuntime, observation: 'read-only; concurrent or incomplete changes may not be reflected',
-      plugins: manifest.dependencies ? AppBoot.readProfilePlugins({ binName: 'dsh', profileDir: directory, installAnchor: join(directory, 'package.json') }).dependencies : [] }
+      plugins: manifest.dependencies ? AppBoot.readProfilePlugins({ binName: 'dsh', profileDir: directory, installAnchor: programAnchor }).dependencies : [] }
   }
   if (config !== undefined && (action !== 'install' || !config || typeof config !== 'object' || Array.isArray(config)))
     fail('INVALID_ARGUMENT', 'config must be an install configuration object')
@@ -124,7 +154,7 @@ export async function managePlugins({ directory, action, packageDirectory, name,
   try {
     const recovered = await recoverProfile(directory)
     await ensureProfile(directory)
-    const location = { binName: 'dsh', profileDir: directory, installAnchor: join(directory, 'package.json') }
+    const location = { binName: 'dsh', profileDir: directory, installAnchor: programAnchor }
     if (action === 'recover') return { recovered, runtime: pluginRuntime,
       plugins: AppBoot.readProfilePlugins(location).dependencies }
     if (action === 'rollback') {
@@ -136,10 +166,17 @@ export async function managePlugins({ directory, action, packageDirectory, name,
     if (action === 'install') {
       if (typeof packageDirectory !== 'string') fail('INVALID_ARGUMENT', 'A local package directory is required')
       source = await realpath(packageDirectory)
-      if (source === directory || source.startsWith(directory + sep) || directory.startsWith(source + sep)) fail('INVALID_ARGUMENT', 'Package source must be outside its profile')
+      const prepared = delivery && dirname(dirname(source)) === join(directory, '.plugin-runtimes') &&
+        basename(dirname(source)).startsWith('.prepare-') && basename(source) === 'adapter'
+      if (source === directory || (!prepared && source.startsWith(directory + sep)) || directory.startsWith(source + sep))
+        fail('INVALID_ARGUMENT', 'Package source must be outside its profile')
       const manifest = await manifestAt(source)
       check(manifest)
       name = manifest.name
+      // A plain local package must not inherit a managed runtime's overlay
+      // or replay identity. Recheck ownership under the profile writer lease.
+      if (!delivery && (await manifestAt(directory)).ivoraige?.deliveries?.[name])
+        fail('CONFLICT', 'Remove the managed plugin before replacing it with an independent package.')
       bundleRows(source, manifest)
     } else {
       if (name === 'ivoraige-model-settings') fail('PRECONDITION_FAILED', 'The host-owned settings bundle cannot be changed')
@@ -160,8 +197,11 @@ export async function managePlugins({ directory, action, packageDirectory, name,
         return true
       } })
       source = staged
-      check(await manifestAt(source))
+      const copy = await manifestAt(source)
+      check(copy)
+      if (copy.name !== name) fail('CONFLICT', 'The plugin name changed while staging the package.')
     }
+    if (beforeChange) await beforeChange(await manifestAt(directory), name, source)
     await snapshotProfile(directory)
     let validationPid
     try {
@@ -173,7 +213,11 @@ export async function managePlugins({ directory, action, packageDirectory, name,
           // the primary argv. Keep every safety restriction on that shared prefix.
           args: [...pnpmCommand.prefix, '--config.offline=true', '--config.ignore-scripts=true',
             `--store-dir=${join(directory, '.plugin-store')}`, '--config.auto-install-peers=false',
-            '--config.dedupe-peer-dependents=false', '--package-import-method=copy'],
+            '--config.dedupe-peer-dependents=false', '--package-import-method=copy',
+            '--config.manage-package-manager-versions=false',
+            `--cache-dir=${join(directory, '.plugin-manager', 'cache')}`],
+          env: { NODE_DISABLE_COMPILE_CACHE: '1', PNPM_HOME: join(directory, '.plugin-manager', 'home'),
+            NPM_CONFIG_USERCONFIG: join(directory, '.plugin-manager', 'npmrc') },
           command: pnpmCommand.command, execution: 'service', outputBytes: 32768, idleTimeoutMs: 30000,
           signal, activateNewBundles: false,
         })
@@ -184,6 +228,7 @@ export async function managePlugins({ directory, action, packageDirectory, name,
       const manifest = await manifestAt(directory)
       const bundles = (manifest.dsh?.profile?.bundles ?? []).filter(bundle => bundle !== name)
       if (action === 'install' || action === 'enable') bundles.push(name)
+      if (action === 'install' || action === 'remove') recordDelivery(manifest, name, delivery)
       AppBoot.writeProfileBundles(directory, manifest, bundles)
       if (config !== undefined) {
         if (action !== 'install' || !config || typeof config !== 'object' || Array.isArray(config)) fail('INVALID_ARGUMENT', 'config must be an install configuration object')
@@ -196,7 +241,11 @@ export async function managePlugins({ directory, action, packageDirectory, name,
       if (action === 'remove') await updateManagedConfig(directory, name)
       if (action === 'install' || action === 'enable') {
         const installed = await manifestAt(join(directory, 'node_modules', name))
-        const ids = bundleRows(join(directory, 'node_modules', name), installed).map(row => row.id)
+        const installedPath = join(directory, 'node_modules', name)
+        const resolved = AppBoot.resolveBundleDir('dsh', name, programAnchor, directory)
+        if (await realpath(resolved) !== await realpath(installedPath))
+          fail('CONFLICT', 'A program package already provides this name. Choose a different plugin package.')
+        const ids = bundleRows(installedPath, installed).map(row => row.id)
         // Fresh process: ESM caches must not validate a previous installed version.
         lease.releaseProbe()
         let validationFailure
@@ -228,7 +277,7 @@ export async function managePlugins({ directory, action, packageDirectory, name,
       await recoverProfile(directory)
       throw error
     }
-  } finally { await pruneSources(directory).catch(() => {}); lease.release() }
+  } finally { await pruneSources(directory, delivery).catch(() => {}); lease.release() }
 }
 
 // Only operational recovery fields cross the CLI boundary; never dump causes

@@ -18,6 +18,7 @@ import { Outputs } from './outputs.mjs'
 import { Parse } from './parse.mjs'
 import { SidecarFactory } from './sidecar-factory.mjs'
 import { acquireHostProfile, ownsProfile, recoverProfile } from './plugin-profile.mjs'
+import { programAnchor } from './plugin-location.mjs'
 
 const MODEL_NS = 'ivoraige-model'
 const ROUTES_NS = 'llm-pi-ai'
@@ -703,12 +704,13 @@ export async function bootModelSettings({ directory, storePath, profileLease } =
 export async function bootProfile({ directory, storePath, prepared = false } = {}) {
   directory = nonempty(directory, 'directory')
   const { profileDir, configPath, patchPath } = prepared ? { profileDir: directory, configPath: join(directory, 'cordis.yml'), patchPath: join(directory, 'cordis.patch.yml') } : await ensureProfile(directory)
+  const initial = AppBoot.loadProfileDirectory('dsh', profileDir, programAnchor)
   const profile = {
-    name: 'ivoraige', startedBundles: [PROFILE_BUNDLE], dir: profileDir, patchPath,
-    installAnchor: join(profileDir, 'package.json'), cwd: profileDir, home: join(profileDir, '.home'),
+    name: 'ivoraige', startedBundles: initial.layers.map(layer => layer.packageName), dir: profileDir, patchPath,
+    installAnchor: programAnchor, cwd: profileDir, home: join(profileDir, '.home'),
     overlays: [], telemetryDisabledEnv: undefined,
   }
-  const ctx = await AppBoot.boot('dsh', configPath, AppBoot.readProfilePatches('dsh', profile), async root => {
+  const ctx = await AppBoot.boot('dsh', configPath, AppBoot.readProfilePatches('dsh', profile, initial), async root => {
     root.provide('profileContext', profile)
     if (storePath) root.provide('ivoraige.storePath', storePath)
     Object.assign(root.loader.builtins, {

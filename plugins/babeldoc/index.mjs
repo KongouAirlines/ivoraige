@@ -55,11 +55,17 @@ const chinese = new Set(['zh', 'zh-CN', 'zh-Hans'])
 const validateSourceLanguage = language => {
   if (language !== 'en' && !chinese.has(language)) fail('PDF source capture supports only en, zh, zh-CN or zh-Hans')
 }
-const validatePdfExport = ({ contentMode, targetLang, provenance, binding }) => {
+const validatePdfExport = ({ contentMode, targetLang, provenance, binding }, deliveryId) => {
   if (contentMode === 'source') return
   if (!compatibleBinding(binding)) {
     fail(`BabelDOC translated replay requires ${ENGINE_VERSION} source bindings with ${LAYOUT_FIT_POLICY} and ${UNDERSCORE_LINE_POLICY}; reimport with the matching runtime and explicitly reconcile revisions`)
   }
+  if (binding.deliveryId !== deliveryId)
+    fail('BabelDOC translated replay requires the original plugin and runtime package. Restore it or reimport the original and reconcile revisions.')
+  const { sourceAdapterId, sourceAdapterVersion, bindingSchemaVersion } = provenance ?? {}
+  if ((deliveryId || sourceAdapterId !== undefined || sourceAdapterVersion !== undefined || bindingSchemaVersion !== undefined) &&
+      (sourceAdapterId !== 'babeldoc' || sourceAdapterVersion !== ADAPTER_VERSION || bindingSchemaVersion !== 1))
+    fail('BabelDOC source adapter or binding version differs. Restore the original plugin or reimport the original and reconcile revisions.')
   const source = provenance?.language
   validateSourceLanguage(source)
   if (binding?.captureConfig?.sourceLanguage !== (source === 'en' ? undefined : source)) {
@@ -72,8 +78,9 @@ const validatePdfExport = ({ contentMode, targetLang, provenance, binding }) => 
 
 // This runtime owns files and a subprocess only. It has no Cordis context or model access.
 class PdfRuntime {
-  constructor({ directory, storePath, client }) {
+  constructor({ directory, storePath, client, deliveryId }) {
     this.directory = directory
+    this.deliveryId = deliveryId
     // The canonical store is exclusively locked for this runtime's lifetime.
     // Different databases may share the PDF directory, but must never share a
     // newly published file: cleanup can only inspect this store's references.
@@ -166,8 +173,15 @@ class PdfRuntime {
     await writeFile(temporary, bytes)
     const { doc } = await this.request('parse', { path: temporary,
       options: { language: file.language ?? 'en' } }, { signal: file.signal, onProgress: file.onProgress })
+    // Only a live capture can invalidate the running engine. An older saved
+    // binding can block its own replay without affecting other documents.
+    if (doc?.sourceBinding?.adapterId === 'babeldoc' && !compatibleBinding(doc.sourceBinding)) {
+      this.status = { state: 'unavailable',
+        message: `PDF component returned invalid source bindings. Install the matching BabelDOC ${ENGINE_VERSION} runtime.` }
+      throw new KernelError('UPSTREAM_FAILURE', this.status.message)
+    }
     if (doc?.format !== 'pdf' || doc.sourceBinding?.adapterId !== 'babeldoc' ||
-        !compatibleBinding(doc.sourceBinding) ||
+        Object.hasOwn(doc.sourceBinding, 'deliveryId') ||
         !Array.isArray(doc.sourceBinding.records) || !Array.isArray(doc.units) || !doc.units.length) {
       throw new KernelError('UPSTREAM_FAILURE', 'PDF component returned invalid source bindings')
     }
@@ -177,7 +191,8 @@ class PdfRuntime {
     }
     for (const unit of doc.units) validatePdfTranslation(doc.sourceBinding, unit, unit.sourceText)
     return { ...doc, title: file.title ?? (file.path ? basename(file.path) : file.name ?? 'PDF document'),
-      sourceBinding: { ...doc.sourceBinding, sourcePath, sourceDigest } }
+      sourceBinding: { ...doc.sourceBinding, sourcePath, sourceDigest,
+        ...(this.deliveryId && { deliveryId: this.deliveryId }) } }
   }
 
   async publish(temporary, sourcePath, sourceDigest) {
@@ -279,7 +294,7 @@ class PdfRuntime {
   async rebuild(frozen, { signal } = {}) {
     const { sourceBinding } = frozen
     validatePdfExport({ contentMode: frozen.snapshot.contentMode ?? 'accepted-translation',
-      targetLang: frozen.snapshot.targetLang, provenance: frozen.document, binding: sourceBinding })
+      targetLang: frozen.snapshot.targetLang, provenance: frozen.document, binding: sourceBinding }, this.deliveryId)
     if (frozen.snapshot.contentMode === 'source') {
       signal?.throwIfAborted()
       const sourcePath = await this.exportSource(sourceBinding)
@@ -314,19 +329,24 @@ class PdfRuntime {
 
 export function BabelDOCSource(ctx, config = {}) {
   const storePath = ctx.get('ivoraige.storePath')
-  if (typeof config.directory !== 'string' || !config.directory ||
+  if ((config.deliveryId === undefined && (typeof config.directory !== 'string' || !config.directory)) ||
       typeof storePath !== 'string' || !storePath ||
       (config.storePath !== undefined && (typeof config.storePath !== 'string' || !config.storePath ||
         canonicalPath(config.storePath) !== canonicalPath(storePath)))) {
     throw new KernelError('INVALID_ARGUMENT', 'BabelDOC requires a directory and the host-owned store path')
   }
-  const { directory, storePath: _ignored, ...transport } = config
+  const { directory: configured, storePath: _ignored, deliveryId, ...transport } = config
+  if (deliveryId !== undefined && (typeof deliveryId !== 'string' || !/^[a-f0-9]{64}$/.test(deliveryId)))
+    throw new KernelError('INVALID_ARGUMENT', 'Invalid BabelDOC package identity')
+  // A shared profile can retain a different store's directory from installation.
+  // Managed originals always belong to the current host's store.
+  const directory = deliveryId === undefined ? configured : join(dirname(storePath), 'pdf')
   try {
     if (lstatSync(resolve(directory)).isSymbolicLink()) fail('BabelDOC directory must not be a symlink')
   } catch (error) { if (error.code !== 'ENOENT') throw error }
   const root = canonicalPath(directory)
   const client = ctx.get('ivoraige.sidecarFactory').create({ timeoutMs: 600_000, ...transport })
-  const runtime = new PdfRuntime({ directory: root, storePath, client })
+  const runtime = new PdfRuntime({ directory: root, storePath, client, deliveryId })
   ctx.effect(() => () => runtime.client.close())
   ctx.effect(() => ctx.get('ivoraige.parse').register({
     id: 'babeldoc',
@@ -352,7 +372,7 @@ export function BabelDOCSource(ctx, config = {}) {
     supports: (binding, contentMode) => binding?.adapterId === 'babeldoc' &&
       (contentMode === 'source' || runtime.status.state !== 'unavailable'),
     status: () => ({ ...runtime.status }),
-    validateExport: validatePdfExport,
+    validateExport: request => validatePdfExport(request, deliveryId),
     rebuild: (frozen, options) => runtime.rebuild(frozen, options),
   }))
 }

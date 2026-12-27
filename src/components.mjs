@@ -1,17 +1,14 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { pipeline } from 'node:stream/promises'
-import { Transform } from 'node:stream'
-import { lt } from 'semver'
+import { compareBuild } from 'semver'
 import { Service } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
 import { waitForDeadline } from './host-deadline.mjs'
 import { waitForJob } from './job-wait.mjs'
 import { COMPONENT_SETTINGS_NS } from './component-settings.mjs'
-import { downloadAsset, extractVerifiedArchive, fetchRelease, findAsset, findComponent,
-  inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath } from './component-package.mjs'
+import { findComponent, inspectComponent, loadManifest, repositoryPath } from './component-package.mjs'
+import { loadComponentRelease, stageComponent } from './component-stage.mjs'
 
 const terminal = new Set(['completed', 'failed', 'killed'])
 
@@ -70,21 +67,7 @@ export class Components extends Service {
       task: latestTaskId ? this.getTask(latestTaskId) : null }
   }
 
-  async release(signal) {
-    if (!this.releaseTag) throw new KernelError('COMPONENT_MISSING', 'No official public component catalog is configured')
-    const release = await fetchRelease(this.fetcher, this.repository, this.releaseTag, signal)
-    const manifestAsset = release.assets.find(asset => asset.name === MANIFEST_NAME)
-    if (!manifestAsset || !Number.isSafeInteger(manifestAsset.id) ||
-        !Number.isSafeInteger(manifestAsset.size) || manifestAsset.size > 1024 * 1024) {
-      throw new KernelError('UPSTREAM_FAILURE', 'Component release lacks a valid components-manifest.json asset')
-    }
-    const temporary = await mkdtemp(join(this.directory, '.catalog-'))
-    try {
-      const path = join(temporary, MANIFEST_NAME)
-      await downloadAsset(this.fetcher, this.repository, manifestAsset, path, signal)
-      return { release, manifest: await loadManifest(path) }
-    } finally { await rm(temporary, { recursive: true, force: true }) }
-  }
+  release(signal) { return loadComponentRelease(this, signal) }
 
   async catalog() {
     await mkdir(this.directory, { recursive: true })
@@ -161,24 +144,6 @@ export class Components extends Service {
     }
   }
 
-  async stageLocal(path, destination, descriptor, signal) {
-    const hash = createHash('sha256')
-    let size = 0
-    const meter = new Transform({ transform(chunk, _encoding, callback) {
-      size += chunk.length
-      if (size > descriptor.size) return callback(new KernelError('INVALID_ARGUMENT',
-        `Local asset ${descriptor.name} exceeds its declared size`))
-      hash.update(chunk)
-      callback(null, chunk)
-    } })
-    await pipeline(createReadStream(path, { signal }), meter,
-      createWriteStream(destination, { flags: 'wx' }), { signal })
-    if (size !== descriptor.size || hash.digest('hex') !== descriptor.sha256.toLowerCase()) {
-      throw new KernelError('INVALID_ARGUMENT', `Local asset ${descriptor.name} failed SHA-256 verification`)
-    }
-    return destination
-  }
-
   async performInstall(input, job, signal, state) {
     await mkdir(this.directory, { recursive: true })
     job.updateProgress('正在读取组件清单')
@@ -187,7 +152,7 @@ export class Components extends Service {
     else ({ manifest, release } = await this.release(signal))
     const component = findComponent(manifest, input)
     const installed = await this.getInstalledPdf()
-    if (installed && lt(component.version, installed.version)) {
+    if (installed && compareBuild(component.version, installed.version) < 0) {
       throw new KernelError('PRECONDITION_FAILED',
         `Cannot downgrade PDF component from ${installed.version} to ${component.version}; install the same or a newer version`)
     }
@@ -195,22 +160,9 @@ export class Components extends Service {
       `${component.platform}-${component.arch}`)
     const stage = await mkdtemp(join(this.directory, '.install-'))
     try {
-      for (const [label, descriptor] of [['package', component.package], ['assets', component.assets]]) {
-        if (!descriptor) continue
-        if (signal.aborted) throw signal.reason ?? new Error('Canceled')
-        const display = label === 'package' ? '组件' : '资源'
-        job.updateProgress(`正在校验${display}包`)
-        const archive = join(stage, descriptor.name)
-        if (input.source === 'local') await this.stageLocal(
-          join(dirname(input.manifestPath), descriptor.name), archive, descriptor, signal)
-        else await downloadAsset(this.fetcher, this.repository, findAsset(release, descriptor),
-          archive, signal, descriptor, bytes => job.updateProgress(
-            `${display}下载与校验：${(bytes / 1024 ** 2).toFixed(1)} / ${(descriptor.size / 1024 ** 2).toFixed(1)} MiB`))
-        job.updateProgress(`正在解压${display}包`)
-        await extractVerifiedArchive(archive, join(stage, 'root'), signal,
-          { assetsOnly: label === 'assets' })
-      }
-      const extracted = join(stage, 'root')
+      const extracted = await stageComponent({ stage, component, manifestPath: input.manifestPath,
+        release, repository: this.repository, fetcher: this.fetcher, signal,
+        progress: value => job.updateProgress(value) })
       await inspectComponent(extracted, component)
       if (signal.aborted) throw signal.reason ?? new Error('Canceled')
       state.committing = true
