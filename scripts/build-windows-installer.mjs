@@ -79,7 +79,7 @@ export function wizardInput(manifest, channel, fixedBytes, catalogBytes = 0, ter
   }
   for (const file of [native[2], 'SETUP-NOTICES.txt'])
     files.push('Source: "' + file + '"; DestDir: "{app}\\maintenance"; Flags: ignoreversion')
-  steps.push('  if Restoring then Exit;')
+  steps.push('  if Restoring or LocalChange then Exit;')
   acquire('catalog', offline ? 'offline.json' : 'current.json')
   for (const [id, expression] of Object.entries(predicates)) {
     const item = assets[id]
@@ -147,7 +147,8 @@ export async function buildInstallers({ inputs, output, compiler, bin, webview2,
       const put = (name, text) => writeFile(join(script, name), text, { flag: 'wx' })
       for (const name of ['setup.iss', 'maintenance.iss', 'integration.iss'])
         await copyFile(join(root, 'installer/windows', name), join(script, name))
-      await copyFile(join(root, 'desktop/icons/icon.ico'), join(script, 'icon.ico'))
+      for (const name of ['icon.ico', 'icon.png'])
+        await copyFile(join(root, 'desktop/icons', name), join(script, name))
       await mkdir(join(script, 'output'))
       await put('SETUP-NOTICES.txt', notices)
       if (terms) await put('WebView2-Terms.txt', terms)

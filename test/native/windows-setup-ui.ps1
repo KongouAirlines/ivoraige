@@ -57,9 +57,10 @@ function Assert-Clean {
 # Inno exposes the checked state through MSAA. Its owner-drawn checkboxes do
 # not implement accDoDefaultAction. Send Space only to the identified list.
 function Initialize-WizardControls {
-    Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @'
+    Add-Type -ReferencedAssemblies Accessibility, System.Drawing -TypeDefinition @'
 using System;
 using System.Text;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using Accessibility;
 
@@ -75,6 +76,77 @@ public static class WizardControls {
     [DllImport("user32")] static extern bool PostMessage(IntPtr handle, int msg, int wp, int lp);
     [DllImport("oleacc")] static extern int AccessibleObjectFromWindow(IntPtr handle, uint id,
         ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible obj);
+
+    [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32")] public static extern int GetDpiForWindow(IntPtr window);
+    [DllImport("user32")] static extern bool SetPhysicalCursorPos(int x, int y);
+    [DllImport("user32")] static extern void mouse_event(int flags, int x, int y, int data, UIntPtr extra);
+    [DllImport("user32")] static extern bool GetClientRect(IntPtr window, out Rectangle bounds);
+    [DllImport("user32")] static extern int MapWindowPoints(IntPtr from, IntPtr to, ref Point origin, int count);
+    [DllImport("user32")] static extern bool PrintWindow(IntPtr window, IntPtr dc, int flags);
+
+    public static void DoubleClick(int x, int y) {
+        if (!SetPhysicalCursorPos(x, y)) throw new Exception("Guest cursor unavailable");
+        for (int i = 0; i < 2; i++) {
+            mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+        }
+    }
+
+    // Detect the repeated narrow boxes seen in the Chinese component labels.
+    // Require five identical spans with an edge across several consecutive rows.
+    // This tests the original rendering failure, not the meaning of every glyph.
+    static bool RepeatedBoxes(Bitmap image, Rectangle list, int dpi) {
+        int streak = 0, ink = 0;
+        var row = new byte[list.Width];
+        for (int y = list.Top; y < list.Bottom; y++) {
+            for (int x = 0; x < row.Length; x++) row[x] = image.GetPixel(list.Left + x, y).G;
+            int edges = 0;
+            bool boxes = false;
+            for (int x = 0; !boxes && x + 1 < row.Length; x++) {
+                if (Math.Abs(row[x] - row[x + 1]) < 50) continue;
+                edges++;
+                for (int span = 3; span <= dpi / 8 && x + 5 * span <= row.Length; span++) {
+                    int i = 0;
+                    while (i < 4 * span && row[x + i] == row[x + span + i]) i++;
+                    if (i == 4 * span) { boxes = true; break; }
+                }
+            }
+            if (edges >= 12) ink++;
+            streak = boxes ? streak + 1 : 0;
+            if (streak >= Math.Max(3, dpi / 24)) return true;
+        }
+        if (ink < dpi / 8) throw new Exception("No readable component list captured");
+        return false;
+    }
+
+    // UIA must initialize in the default DPI context. Use physical pixels only
+    // while rendering the wizard's own client area, never the desktop.
+    public static bool Capture(IntPtr window, string file, IntPtr list) {
+        var previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
+        if (previous == IntPtr.Zero) throw new Exception("Cannot use physical pixels");
+        try {
+            Rectangle bounds;
+            if (!IsWindowVisible(window) || !GetClientRect(window, out bounds)) throw new Exception("Missing wizard");
+            using (var image = new Bitmap(bounds.Width, bounds.Height)) {
+                using (var graphics = Graphics.FromImage(image)) {
+                    var dc = graphics.GetHdc();
+                    try {
+                        if (!PrintWindow(window, dc, 3)) throw new Exception("Cannot print wizard");
+                    } finally { graphics.ReleaseHdc(dc); }
+                }
+                if (!String.IsNullOrEmpty(file)) image.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+                if (list == IntPtr.Zero) return false;
+                Rectangle area;
+                var origin = new Point();
+                if (!GetClientRect(list, out area) || MapWindowPoints(list, window, ref origin, 1) == 0)
+                    throw new Exception("Missing component bounds");
+                area.Offset(origin);
+                if (!bounds.Contains(area)) throw new Exception("Component list outside wizard");
+                return RepeatedBoxes(image, area, GetDpiForWindow(window));
+            }
+        } finally { SetThreadDpiAwarenessContext(previous); }
+    }
 
     public static void Click(IntPtr handle) {
         if (!IsWindowVisible(handle) || !PostMessage(handle, 0xf5, 0, 0)) // BM_CLICK
@@ -133,7 +205,9 @@ function Get-SetupWindow($class) {
 
 function Get-Button($window, $caption) {
     if (!$window) { return }
+    # The native scope command links can surface as panes after Explorer has initialized UIA.
     $buttons = [OrCondition]::new(
+        [PropertyCondition]::new([AutomationElement]::ClassNameProperty, 'CCCommandLink'),
         [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Button),
         [PropertyCondition]::new([AutomationElement]::ClassNameProperty, 'TNewButton'))
     foreach ($button in $window.FindAll([TreeScope]::Descendants, $buttons)) {
@@ -147,7 +221,7 @@ function Get-Button($window, $caption) {
 function Press-Button($button) {
     # A synchronous Invoke can block behind a modal failure or consent dialog.
     $native = $button.Current.NativeWindowHandle
-    if ($native -and $button.Current.ClassName -in 'TNewButton', 'Button') {
+    if ($native -and $button.Current.ClassName -in 'CCCommandLink', 'TNewButton', 'Button') {
         [WizardControls]::Click([IntPtr]$native)
     } else { Invoke-Control $button }
 }

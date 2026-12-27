@@ -7,6 +7,36 @@ const ID: &str = "3867d9c1-9ccb-4053-8851-3fd42f03fd14";
 const SLOT: &str = "0.1.0-012345abcdef";
 
 #[test]
+fn only_same_version_changes_can_reuse_the_installed_catalog() {
+    let online = OsStr::new("online");
+    assert_eq!(
+        payload("reuse", online, Some(VERSION)),
+        Ok(Payload::Installed)
+    );
+    assert_eq!(payload("reuse", online, None), Err(Failure::Existing));
+    assert_eq!(
+        payload("reuse", online, Some("0.0.0")),
+        Err(Failure::Existing)
+    );
+    assert_eq!(
+        payload("reuse", OsStr::new("offline"), Some(VERSION)),
+        Err(Failure::Existing)
+    );
+    assert_eq!(
+        payload("install", online, Some(VERSION)),
+        Ok(Payload::Online)
+    );
+    assert_eq!(
+        payload("restore", online, Some(VERSION)),
+        Ok(Payload::Previous)
+    );
+    assert_eq!(
+        payload("resume", OsStr::new("offline"), Some(VERSION)),
+        Ok(Payload::Offline)
+    );
+}
+
+#[test]
 fn explicit_switches_retain_all_eight_selections() {
     for i in 0..8 {
         let value = format!("{i:03b}");

@@ -99,15 +99,33 @@ fn registered(root: &Path, scope: Scope, id: &str) -> Result<Installation> {
     Ok(installation)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Payload {
+    Online,
+    Offline,
+    Installed,
+    Previous,
+}
+
+fn payload(action: &str, mode: &OsStr, active: Option<&str>) -> Result<Payload> {
+    match (action, mode.to_str()) {
+        ("reuse", Some("online")) if active == Some(VERSION) => Ok(Payload::Installed),
+        ("reuse", _) => Err(Failure::Existing),
+        ("restore", Some("online" | "offline")) => Ok(Payload::Previous),
+        (_, Some("online")) => Ok(Payload::Online),
+        (_, Some("offline")) => Ok(Payload::Offline),
+        _ => Err(Failure::Arguments),
+    }
+}
+
 struct Request<'a> {
     source: &'a Path,
     root: &'a Path,
     scope: Scope,
-    offline: bool,
+    payload: Payload,
     selection: Entries,
     runtime: bool,
     prior: Option<Installation>,
-    restore: bool,
 }
 
 impl Request<'_> {
@@ -158,7 +176,7 @@ impl Request<'_> {
             return Ok(None);
         };
         let ownership = files::Ownership::read(self.root, &current.state)?;
-        if self.restore {
+        if self.payload == Payload::Previous {
             return Ok(None);
         }
         if current.state.active.version == VERSION {
@@ -174,7 +192,7 @@ impl Request<'_> {
         let mut source = None;
         let mut version = VERSION.to_owned();
         if let Some(current) = &self.prior {
-            if self.restore {
+            if self.payload == Payload::Previous {
                 let previous = files::Ownership::read(self.root, &current.state)?
                     .previous
                     .filter(|slot| slot.supports(&self.selection))
@@ -188,7 +206,7 @@ impl Request<'_> {
         let slot = format!("{}-{}", version, &revision.simple().to_string()[..12]);
         let target = stage.join("versions").join(&slot);
         fs::create_dir_all(&target)?;
-        let mut program = if self.restore {
+        let mut program = if matches!(self.payload, Payload::Previous | Payload::Installed) {
             let mut saved = components::restore(
                 self.source,
                 source.as_deref().ok_or(Failure::Unavailable)?,
@@ -196,13 +214,21 @@ impl Request<'_> {
                 &self.selection,
                 &target,
             )
-            .map_err(|_| Failure::Unavailable)?;
-            saved.setup["holdVersion"] = VERSION.into();
+            .map_err(|_| {
+                if self.payload == Payload::Installed {
+                    Failure::Download
+                } else {
+                    Failure::Unavailable
+                }
+            })?;
+            if self.payload == Payload::Previous {
+                saved.setup["holdVersion"] = VERSION.into();
+            }
             saved
         } else {
             components::stage_from(
                 self.source,
-                self.offline,
+                self.payload == Payload::Offline,
                 &self.selection,
                 &target,
                 source.as_deref(),
@@ -223,13 +249,13 @@ impl Request<'_> {
                 if pinned["channel"]["publicKey"] != program.setup["channel"]["publicKey"] {
                     return Err(Failure::Channel);
                 }
-                if !self.restore
+                if self.payload != Payload::Previous
                     && prior.state.active.version == version
                     && let Some(hold) = pinned.get("holdVersion")
                 {
                     program.setup["holdVersion"] = hold.clone();
                 }
-            } else if self.restore || prior.state.active.version != version {
+            } else if self.payload == Payload::Previous || prior.state.active.version != version {
                 return Err(Failure::Channel);
             }
         }
@@ -293,7 +319,7 @@ impl Request<'_> {
             return Err(Failure::Existing);
         }
         let target = stage.join("versions").join(state.active.id);
-        let dependency = components::webview2(self.source, self.offline)
+        let dependency = components::webview2(self.source, self.payload == Payload::Offline)
             .and_then(|item| item.verify(self.source))
             .map_err(|_| Failure::Payload)?;
         webview::install(&dependency, &target, self.scope)?;
@@ -485,16 +511,15 @@ fn install(source: &Path, action: &str, args: &[OsString]) -> Result {
     }
     let request = Request {
         source,
-        restore: action == "restore",
+        payload: payload(
+            action,
+            mode,
+            prior.as_ref().map(|i| i.state.active.version.as_str()),
+        )?,
         prior,
         root,
         scope,
         selection,
-        offline: match mode.to_str() {
-            Some("online") => false,
-            Some("offline") => true,
-            _ => return Err(Failure::Arguments),
-        },
         runtime: match runtime.to_str() {
             Some("1") => true,
             Some("0") => false,
@@ -516,6 +541,7 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
         && matches!(
             action,
             "install"
+                | "reuse"
                 | "update"
                 | "restore"
                 | "resume"

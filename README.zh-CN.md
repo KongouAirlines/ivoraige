@@ -95,7 +95,7 @@ Windows x64 的本地 npm 包和便携 ZIP 都可以调用另行提供的托盘�
 
 需要调整组件或修复文件时，在 Windows「已安装的应用」中选「修改」，也可从托盘打开「修改或修复安装…」。离线修改时，重新打开完整安装包并选择原来的安装范围。请先保存编辑并等待运行中的任务完成。卸载会保留个人数据。旧 Slint 预览版使用独立布局。源码检出、npm 和便携 ZIP 均未预设更新源。
 
-向导安装的版本可从工作台、托盘或命令行检查更新。用 `ivoraige-cli.exe update check` 检查，再用 `update download` 下载、`update install` 安装。也可打开新版完整离线 EXE 升级，保留原来的组件选择。全机更新需要管理员授权。通过「修改」回退程序前请备份数据。详见[更新与恢复](docs/plan/0.1.0/installation-guide.md#数据与更新)。
+向导安装的版本可从工作台、托盘或命令行检查更新。用 `ivoraige-cli.exe update check` 检查，再用 `update download` 下载、`update install` 安装。也可打开新版完整离线 EXE 升级，保留原来的组件选择。全机更新需要管理员授权。通过「修改」回退程序前请备份数据。回退后如需修复旧版本，请打开该版本的完整离线 EXE。详见[更新与恢复](docs/plan/0.1.0/installation-guide.md#数据与更新)。
 
 在托盘命令后加 `--launch`，按图形启动偏好打开工作台。托盘与工作台的「设置 → 常规」共享偏好。只要图标时用 `--tray-only --no-host`，不会新建后台或窗口。
 

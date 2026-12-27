@@ -19,6 +19,7 @@ if (Test-Path -LiteralPath $result) { throw 'Fresh results required' }
 $root = Join-Path $env:LOCALAPPDATA 'Programs\ivoraige'
 $maintenance = "$root\maintenance"
 $manager = "$maintenance\ivoraige-setup.exe"
+$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'ivoraige.lnk'
 $reg = 'HKCU:\Software\ivoraige\Install'
 $arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ivoraige_is1'
 $cache = Join-Path $env:LOCALAPPDATA 'ivoraige-updates'
@@ -27,7 +28,11 @@ $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 19876)
 $online = 'ivoraige-0.1.1-windows-x64-online.exe'
 $names = @{ 'update.json' = 'offer'; 'current.json' = 'catalog' }
 $names[$online] = 'installer'
-foreach ($id in 'runtime','cli','pages','desktop','tray') { $names["ivoraige-0.1.1-win32-x64-$id.tgz"] = $id }
+$missing = @{}
+foreach ($id in 'runtime','cli','pages','desktop','tray') {
+    $names["ivoraige-0.1.1-win32-x64-$id.tgz"] = $id
+    $missing["ivoraige-0.1.0-win32-x64-$id.tgz"] = $id
+}
 $files = @{}
 
 function Write-UpdateStage($name) {
@@ -48,15 +53,24 @@ function Send-Response($client, $run, $fault) {
         $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::ASCII)
         $line = $reader.ReadLine()
         if (!$line) { return }
-        if (!($line -cmatch '^(GET|HEAD) /([A-Za-z0-9._-]+) HTTP/1\.[01]$') -or !$names.ContainsKey($Matches[2])) {
+        if (!($line -cmatch '^(GET|HEAD) /([A-Za-z0-9._-]+) HTTP/1\.[01]$')) {
             throw 'Unexpected HTTP request'
         }
         $method = $Matches[1]
-        $id = $names[$Matches[2]]
-        if ($method -eq 'HEAD' -and ($fault -ne 'add-tray' -or $id -ne 'tray')) { throw 'Unexpected HEAD request' }
+        $file = $Matches[2]
         for ($i = 0; $reader.ReadLine(); $i++) {
             if ($i -ge 64) { throw 'Too many HTTP request headers' }
         }
+        if ($missing.ContainsKey($file)) {
+            $run.requests += "404-$method-0.1.0-$($missing[$file])"
+            $response = "HTTP/1.1 404 Not Found`r`nConnection: close`r`nContent-Length: 0`r`n`r`n"
+            $bytes = [Text.Encoding]::ASCII.GetBytes($response)
+            $stream.Write($bytes, 0, $bytes.Length)
+            return
+        }
+        $id = $names[$file]
+        if (!$id) { throw 'Unexpected channel file' }
+        if ($method -eq 'HEAD' -and ($fault -ne 'add-tray' -or $id -ne 'tray')) { throw 'Unexpected HEAD request' }
         $item = $files[$id]
         if ($fault -eq 'expired') { $item = $files["expired-$id"] }
         if (!$item) { throw 'Requested a component after an expired document' }
@@ -107,15 +121,16 @@ function Invoke-Guest($name, $file, $options, $fault = '') {
     } finally { $process.Dispose() }
 }
 
-function Invoke-Setup($name, $file, $options, [switch]$Reject) {
+function Invoke-Setup($name, $file, $options, [string]$Reject = '') {
     $log = Join-Path $env:TEMP "ivoraige-update-$name.log"
     $flags = '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=en /LOG="' + $log + '" '
     $null = Invoke-Guest $name $file ($flags + $options)
     $code = $report.runs[$name].code
     if ($Reject) {
-        if (!$code -or !(Select-String -LiteralPath $log -SimpleMatch 'The previous program is incomplete' -Quiet)) {
-            throw 'Damaged rollback was not explicitly rejected'
+        if (!$code -or !(Select-String -LiteralPath $log -SimpleMatch $Reject -Quiet)) {
+            throw 'Setup did not explicitly reject the requested action'
         }
+        $report.runs[$name].rejected = $true
     } elseif ($code) { throw 'Setup failed' }
 }
 
@@ -182,6 +197,23 @@ function Check-Preferences($name, $version) {
     $info = Invoke-Update $name 'status'
     if ($info.current -cne $version -or $info.phase -ne 'idle' -or $info.download -ne $false -or
         $info.nextStart -ne $true -or $info.remind -ne $false) { throw 'Personal update settings did not persist' }
+}
+
+function Test-ManagerRejection($name, $action, $tools, $prior) {
+    $before = $report.versions[-1].manager
+    Invoke-Setup $name $manager "/ACTION=$action" -Reject 'Use the offline installer for ivoraige 0.1.0'
+    $requests = $report.runs[$name].requests
+    if ($tools -eq '0.1.0') {
+        if (!$requests.Count -or @($requests | Where-Object {
+            $_ -ne 'catalog' -and $_ -notmatch '^404-(GET|HEAD)-0\.1\.0-(runtime|cli|pages)$'
+        }).Count) { throw 'Expected only the current catalog or unavailable original archives' }
+    } elseif ($requests.Count) { throw 'Mismatched manager contacted the update channel' }
+    $state = Check-Install "$name-state" '0.1.0' $tools $null
+    if ($state.revision -cne $prior.revision -or $state.installId -cne $prior.installId -or
+        $state.active.id -cne $prior.active.id -or $report.versions[-1].manager -ne $before -or
+        (Get-ItemProperty -LiteralPath $reg).Shortcuts -ne '00' -or (Test-Path -LiteralPath $menu)) {
+        throw 'Rejected maintenance changed the installation'
+    }
 }
 
 function Get-Candidate($status) {
@@ -355,6 +387,20 @@ try {
         if ($available.version -cne '0.1.1' -or $available.phase -ne 'available') { throw 'No available update' }
         $ready = Invoke-Update 'download' 'download' 'catalog,installer,runtime,cli,pages'
     } else {
+        # The site only carries 0.1.1. Editing shortcuts on 0.1.0 needs no payload.
+        if (Test-Path -LiteralPath $menu) { throw 'Unexpected initial shortcut' }
+        Invoke-Setup 'add-start' $manager '/ACTION=modify /TASKS=startmenu'
+        $initial = Check-Install 'added-start-state' '0.1.0' '0.1.0' $initial
+        if ($report.runs['add-start'].requests.Count -or (Get-ItemProperty -LiteralPath $reg).Shortcuts -ne '10' -or
+            !(Test-Path -LiteralPath $menu -PathType Leaf)) { throw 'Failed to add the Start shortcut locally' }
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
+        if ($link.TargetPath -ne "$root\ivoraige.exe" -or $link.Arguments) { throw 'Wrong Start shortcut' }
+        Invoke-Setup 'remove-start' $manager '/ACTION=modify /TASKS=""'
+        $initial = Check-Install 'removed-start-state' '0.1.0' '0.1.0' $initial
+        if ($report.runs['remove-start'].requests.Count -or (Get-ItemProperty -LiteralPath $reg).Shortcuts -ne '00' -or
+            (Test-Path -LiteralPath $menu)) { throw 'Failed to remove the Start shortcut locally' }
+        Test-ManagerRejection 'unavailable-repair' 'repair' '0.1.0' $initial
+
         $bad = Invoke-Update 'expired-offer' 'check' 'offer' 'expired'
         if ($bad.phase -ne 'idle') { throw 'An expired offer was accepted' }
         $available = Invoke-Update 'check' 'check' 'offer'
@@ -383,7 +429,6 @@ try {
     $listener.Stop()
     if ($Automatic) {
         . (Join-Path $PSScriptRoot 'windows-workbench.ps1')
-        $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'ivoraige.lnk'
         if (!(Test-Path -LiteralPath $menu)) { throw 'Missing Start menu shortcut' }
         Start-Process -FilePath $menu
     } elseif (!$AddTray) {
@@ -392,7 +437,7 @@ try {
     }
     Wait-ForUpgrade $download
     $upgraded = Check-Install 'online-state' '0.1.1' '0.1.1' $initial
-    if ($report.versions[0].manager -eq $report.versions[1].manager) { throw 'Old maintenance EXE retained' }
+    if ($report.versions[-2].manager -eq $report.versions[-1].manager) { throw 'Old maintenance EXE retained' }
     if ($Automatic) {
         Write-UpdateStage 'window'
         $desktop = "$root\versions\$($upgraded.active.id)\app\dist\native\ivoraige-desktop.exe"
@@ -430,7 +475,7 @@ try {
     $changed[0] = $changed[0] -bxor 1
     try {
         [IO.File]::WriteAllBytes($license, $changed)
-        Invoke-Setup 'damaged-rollback' $manager '/ACTION=rollback' -Reject
+        Invoke-Setup 'damaged-rollback' $manager '/ACTION=rollback' -Reject 'The previous program is incomplete'
         $intact = Check-Install 'rejection-state' '0.1.1' '0.1.1' $null
         if ($intact.revision -cne $upgraded.revision -or $intact.installId -cne $initial.installId) {
             throw 'Rejected rollback changed the installation'
@@ -443,6 +488,20 @@ try {
     $restored = Check-Install 'restored-state' '0.1.0' '0.1.1' $upgraded
     Check-Preferences 'restored-preferences' '0.1.0'
     if ((Read-Json "$maintenance\channel.json").holdVersion -cne '0.1.1') { throw 'Missing rollback hold' }
+
+    # A newer retained manager must not turn explicit old-version maintenance
+    # into an upgrade, even when the matching newer site is reachable.
+    $listener.Start()
+    $serving = $true
+    Test-ManagerRejection 'restored-modify' 'modify' '0.1.1' $restored
+    Test-ManagerRejection 'restored-repair' 'repair' '0.1.1' $restored
+    $serving = $false
+    $listener.Stop()
+    if ((Read-Json "$maintenance\channel.json").holdVersion -cne '0.1.1') { throw 'Lost rollback hold' }
+    Invoke-Setup 'original-repair' "$Kit\before.exe" '/ACTION=repair'
+    $restored = Check-Install 'original-repair-state' '0.1.0' '0.1.0' $restored
+    if ($report.versions[-1].manager -ne $report.versions[0].manager) { throw 'Original manager not restored' }
+    Check-Preferences 'repair-preferences' '0.1.0'
 
     Invoke-Setup 'second-offline' "$Kit\after.exe" '/ACTION=update'
     $final = Check-Install 'offline-state' '0.1.1' '0.1.1' $restored

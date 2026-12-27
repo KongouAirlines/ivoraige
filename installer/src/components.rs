@@ -155,7 +155,7 @@ fn manifest(source: &Path, offline: bool) -> Checked<(Value, Value, Value)> {
     Ok((payload, setup, envelope))
 }
 
-// No network, no unverified local directory rollback. A pinned, previously
+// No network for a local change or rollback. A pinned, previously
 // installed catalog can be used after the online check period. Authenticate
 // the exact saved version, then verify each selected file while copying.
 pub fn restore(

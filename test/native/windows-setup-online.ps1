@@ -115,6 +115,8 @@ function Test-Management($installed) {
         if ($case -eq 'add-web') {
             $expected += 'pages'
             $options = $options.Replace('=base ', '=base,web ')
+        } elseif ($case -eq 'remove-web') {
+            $expected = @()
         } elseif ($case -eq 'changed-file') {
             # Damage an inert file without changing its length. Only the
             # authenticated incoming digest should reject the local copy.
