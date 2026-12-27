@@ -106,7 +106,7 @@ export async function openChannel({ installation, parent, fetcher = fetch, now =
       files: plan.components.map(id => manifest.assets[id]) }
   }
 
-  async function download(state, request) {
+  async function download(state, request, signal) {
     const update = offer(state.offer.envelope, state.offer.version)
     requireValid(semver.gt(update.version, version))
     const envelope = await fetchManifest(request, url, catalogLimit)
@@ -122,6 +122,7 @@ export async function openChannel({ installation, parent, fetcher = fetch, now =
         await transfer(body, asset, join(folder, asset.file))
       }
       await current()
+      signal?.throwIfAborted()
       requireValid(expires > now())
       state.cache = name
       state.expires = expires
@@ -251,11 +252,13 @@ export async function openChannel({ installation, parent, fetcher = fetch, now =
             state.expires = update.expires
             state.phase = 'available'
             delete state.cache
-            if (before.download) await download(state, request)
+            if (before.download) await download(state, request, signal)
           }
         } else {
-          if (state.phase === 'available') await download(state, request)
-          else requireValid(state.phase === 'ready')
+          // Only an explicit download replaces a ready candidate. Keep it
+          // until all selected archives in the fresh directory have passed.
+          requireValid(action === 'download' && (state.phase === 'available' || state.phase === 'ready'))
+          await download(state, request, signal)
         }
       } catch { state.error = true }
       return await save()

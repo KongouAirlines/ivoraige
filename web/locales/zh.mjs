@@ -5,6 +5,7 @@ export const zh = {
   'Update as administrator…': '以管理员身份更新…',
   'This version was rolled back. You can install it manually.': '已回退此版本。如需重新安装，请手动更新。',
   'Download update': '下载更新',
+  'Download update again': '重新下载更新',
   'Up to date': '已是最新版本',
   'Application updates': '应用更新',
   'Updating…': '正在处理更新…',

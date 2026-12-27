@@ -56,18 +56,18 @@ export function wizardInput(manifest, channel, fixedBytes, catalogBytes = 0, ter
   const files = []
   const embedded = []
   const steps = []
-  const pending = (file, bytes) => "PendingDownload('" + file + "', " + bytes + ')'
+  const pending = (id, file, bytes) => "PendingDownload('" + id + "', '" + file + "', " + bytes + ')'
   const sizes = ['  Installed := ' + fixedBytes + ';',
-    '  Download := ' + (offline ? 0 : pending('current.json', catalogBytes)) + ';']
+    '  Download := ' + (offline ? 0 : pending('catalog', 'current.json', catalogBytes)) + ';']
   const extract = name => "StageSetupFile('" + name + "');"
   function embed(file, name = file, compressed = false) {
     embedded.push(file)
     files.push('Source: "' + file + '"; DestName: "' + name + '"; Flags: dontcopy' +
       (compressed ? ' nocompression' : ''))
   }
-  function acquire(file, when = '') {
+  function acquire(id, file, when = '') {
     if (offline) embed(file, file, file.endsWith('.tgz'))
-    const call = offline ? extract(file) : "FetchSetupFile('" + setupUrl(channel, file) + "', '" + file + "');"
+    const call = offline ? extract(file) : "FetchSetupFile('" + id + "', '" + setupUrl(channel, file) + "', '" + file + "');"
     steps.push('  ' + when + call)
   }
   embed('setup.json')
@@ -80,7 +80,7 @@ export function wizardInput(manifest, channel, fixedBytes, catalogBytes = 0, ter
   for (const file of [native[2], 'SETUP-NOTICES.txt'])
     files.push('Source: "' + file + '"; DestDir: "{app}\\maintenance"; Flags: ignoreversion')
   steps.push('  if Restoring then Exit;')
-  acquire(offline ? 'offline.json' : 'current.json')
+  acquire('catalog', offline ? 'offline.json' : 'current.json')
   for (const [id, expression] of Object.entries(predicates)) {
     const item = assets[id]
     if (!item) continue
@@ -89,8 +89,8 @@ export function wizardInput(manifest, channel, fixedBytes, catalogBytes = 0, ter
     sizes.push('  ' + when + 'Installed := Installed + ' + bytes + ';')
     const get = !offline && item.files.every(member => member.sha256)
       ? when + "if not ReuseComponent('" + id + "') then " : when
-    if (!offline) sizes.push('  ' + get + 'Download := Download + ' + pending(item.file, item.bytes) + ';')
-    acquire(item.file, get)
+    if (!offline) sizes.push('  ' + get + 'Download := Download + ' + pending(id, item.file, item.bytes) + ';')
+    acquire(id, item.file, get)
   }
   const dependency = assets.webview2
   if (dependency) {

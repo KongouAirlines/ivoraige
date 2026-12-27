@@ -57,6 +57,8 @@ export function UpdateNotice({ settings = false }) {
     onClick={() => act(ready ? 'install' : 'download')}>{label} · {status.version}</button>
   const notice = <div role="status" className="update-notice">
     {action || <span>{label} · {status.version || status.current}</span>}
+    {settings && ready && status.scope && <button type="button" data-ui="quiet" disabled={working}
+      onClick={() => act('download')}>{t('Download update again')}</button>}
     {working && <span>{t('Updating…')}</span>}
     {status.held && <span>{t('This version was rolled back. You can install it manually.')}</span>}
     {(failure || status.error) && <span>{t('Update incomplete. Check again.')}</span>}

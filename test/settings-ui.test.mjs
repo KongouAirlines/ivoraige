@@ -23,7 +23,7 @@ const modelSettings = { selected: null, savedModels: [], routes: {}, credentials
   revisions: { routes: 1, selected: 1 } }
 
 function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
-  deferWrite, trialReply,
+  deferWrite, trialReply, updateStatus,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -70,6 +70,7 @@ function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project
       overrideMs: 23456, effectiveMs: 23456, builtInMs: 120000, maximumMs: 2147483647,
     } } }
     else if (path === '/settings/locale') data = { preference: null }
+    else if (path === '/desktop-updates') data = updateStatus ?? { available: false }
     else if (path === '/desktop-preferences') {
       if (options.method === 'POST') Object.assign(desktopPreferences, JSON.parse(options.body))
       data = { preferences: desktopPreferences }
@@ -1428,6 +1429,26 @@ test('service sidebar opens a full workspace page, not the settings dialog', asy
   } finally { app.close() }
 })
 
+
+test('installed update settings let users download again without triggering installation', async () => {
+  const write = Promise.withResolvers()
+  const updateStatus = { available: true, phase: 'ready', scope: 'user', version: '0.1.1', remind: true }
+  const app = fixture({ hash: '#/settings/interfaces', updateStatus, deferWrite: () => write.promise })
+  const { window, calls } = app
+  try {
+    const section = await until(() => window.document.querySelector('section[aria-label="应用更新"]'), 'update settings')
+    const [install, retry] = section.querySelectorAll('.update-notice button')
+    assert.match(install.textContent, /现在更新.*0\.1\.1/)
+    assert.equal(retry.textContent, '重新下载更新')
+    assert.equal(window.document.body.textContent.split('重新下载更新').length, 2)
+    click(window, retry)
+    await until(() => retry.disabled && install.disabled && writes(calls).length, 'pending download')
+    write.resolve()
+    await until(() => !retry.disabled && !install.disabled, 'download finished')
+    assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]),
+      [['/desktop-updates', { action: 'download' }]])
+  } finally { write.resolve(); app.close() }
+})
 
 test('interface settings reports the actual loopback MCP status and only changes it on an explicit action', async () => {
   const write = Promise.withResolvers()

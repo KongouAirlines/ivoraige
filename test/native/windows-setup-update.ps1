@@ -1,7 +1,7 @@
 ﻿# SPDX-License-Identifier: MIT
 # Run once in a disconnected Windows Sandbox with two builds signed by the
 # same test key. Only public inputs are read from the guest's mapped kit.
-param([Parameter(Mandatory)][string]$Kit, [Parameter(Mandatory)][string]$Output, [switch]$Automatic)
+param([Parameter(Mandatory)][string]$Kit, [Parameter(Mandatory)][string]$Output, [switch]$Automatic, [switch]$AddTray)
 
 $ErrorActionPreference = 'Stop'
 if ([Environment]::UserName -ne 'WDAGUtilityAccount' -or ![Environment]::Is64BitProcess -or
@@ -11,6 +11,8 @@ if ([Environment]::UserName -ne 'WDAGUtilityAccount' -or ![Environment]::Is64Bit
 if ($Kit -notmatch '^[A-Z]:\\' -or $Output -notmatch '^[A-Z]:\\' -or $env:IVORAIGE_DATA_DIR) {
     throw 'Use local guest paths and the default data directory'
 }
+if ($Automatic -and $AddTray) { throw 'Use a fresh sandbox for each update scenario' }
+$traySelected = [bool]$Automatic
 $result = Join-Path $Output 'update.json'
 if (Test-Path -LiteralPath $result) { throw 'Fresh results required' }
 [void][IO.Directory]::CreateDirectory($Output)
@@ -28,7 +30,7 @@ $names[$online] = 'installer'
 foreach ($id in 'runtime','cli','pages','desktop','tray') { $names["ivoraige-0.1.1-win32-x64-$id.tgz"] = $id }
 $files = @{}
 
-function Record-Stage($name) {
+function Write-UpdateStage($name) {
     $report.stage = $name
     [IO.File]::WriteAllText($result, ($report | ConvertTo-Json -Depth 7))
 }
@@ -46,10 +48,12 @@ function Send-Response($client, $run, $fault) {
         $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::ASCII)
         $line = $reader.ReadLine()
         if (!$line) { return }
-        if (!($line -cmatch '^GET /([A-Za-z0-9._-]+) HTTP/1\.[01]$') -or !$names.ContainsKey($Matches[1])) {
+        if (!($line -cmatch '^(GET|HEAD) /([A-Za-z0-9._-]+) HTTP/1\.[01]$') -or !$names.ContainsKey($Matches[2])) {
             throw 'Unexpected HTTP request'
         }
-        $id = $names[$Matches[1]]
+        $method = $Matches[1]
+        $id = $names[$Matches[2]]
+        if ($method -eq 'HEAD' -and ($fault -ne 'add-tray' -or $id -ne 'tray')) { throw 'Unexpected HEAD request' }
         for ($i = 0; $reader.ReadLine(); $i++) {
             if ($i -ge 64) { throw 'Too many HTTP request headers' }
         }
@@ -59,6 +63,7 @@ function Send-Response($client, $run, $fault) {
         $header = "HTTP/1.1 200 OK`r`nConnection: close`r`nCache-Control: no-store`r`nContent-Length: $($item.Length)`r`nContent-Type: application/octet-stream`r`n`r`n"
         $bytes = [Text.Encoding]::ASCII.GetBytes($header)
         $stream.Write($bytes, 0, $bytes.Length)
+        if ($method -eq 'HEAD') { return }
         $source = $item.OpenRead()
         try {
             if ($fault -eq 'damaged' -and $id -eq 'installer') {
@@ -73,7 +78,7 @@ function Send-Response($client, $run, $fault) {
 function Invoke-Guest($name, $file, $options, $fault = '') {
     $run = [ordered]@{ requests = @(); code = $null }
     $report.runs[$name] = $run
-    Record-Stage $name
+    Write-UpdateStage $name
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $file
     $start.Arguments = $options
@@ -123,13 +128,13 @@ function Invoke-Update($name, $action, $expected = '', $fault = '') {
     $run.current = $info.current
     $run.error = $info.error -eq $true
     if (($run.requests -join ',') -cne $expected -or $info.available -ne $true -or $info.busy -or
-        $info.scope -ne 'user' -or $info.canSchedule -ne $true -or $info.canNotify -ne [bool]$Automatic -or
+        $info.scope -ne 'user' -or $info.canSchedule -ne $true -or $info.canNotify -ne $traySelected -or
         $info.error -ne [bool]$fault -or $run.code -ne [int][bool]$fault) { throw 'Unexpected CLI update result' }
     return $info
 }
 
 function Check-Install($name, $version, $tools, $prior) {
-    Record-Stage $name
+    Write-UpdateStage $name
     $state = Read-Json "$maintenance\installation.json"
     $config = Read-Json "$maintenance\channel.json"
     $owned = Read-Json "$maintenance\owned.json"
@@ -143,7 +148,7 @@ function Check-Install($name, $version, $tools, $prior) {
         $registration.Revision -cne $state.revision -or $owned.revision -cne $state.revision -or
         $program.DisplayVersion -cne $version -or $program.ModifyPath -ne ('"' + $manager + '" /CURRENTUSER') -or
         $config.channel.manifest -cne 'http://127.0.0.1:19876/current.json' -or $config.version -cne $version -or
-        $entry.web -eq [bool]$Automatic -or $entry.desktop -ne [bool]$Automatic -or $entry.tray -ne [bool]$Automatic -or
+        $entry.web -ne (!$Automatic) -or $entry.desktop -ne [bool]$Automatic -or $entry.tray -ne $traySelected -or
         (Test-Path -LiteralPath "$maintenance\change.json") -or $registration.PendingIntegration) {
         throw 'Installation identity, entries or Windows integration diverged'
     }
@@ -159,7 +164,8 @@ function Check-Install($name, $version, $tools, $prior) {
         throw 'Wrong desktop selection'
     }
     foreach ($item in 'app\dist\tray\ivoraige-tray.exe','app\dist\tray\ivoraige-settings.exe') {
-        if ((Test-Path -LiteralPath "$slot\$item") -ne [bool]$Automatic) { throw 'Wrong tray selection' }
+        if ((Test-Path -LiteralPath "$slot\$item" -PathType Leaf) -ne $traySelected -or
+            ($traySelected -and !(Get-Item -LiteralPath "$slot\$item").Length)) { throw 'Wrong tray selection' }
     }
     foreach ($item in 'ivoraige.exe','ivoraige-cli.exe','bin\ivoraige.exe','maintenance\ivoraige-maintenance.exe') {
         if ([Diagnostics.FileVersionInfo]::GetVersionInfo("$root\$item").ProductVersion -cne $tools) {
@@ -178,8 +184,116 @@ function Check-Preferences($name, $version) {
         $info.nextStart -ne $true -or $info.remind -ne $false) { throw 'Personal update settings did not persist' }
 }
 
+function Get-Candidate($status) {
+    $folders = @(Get-ChildItem -LiteralPath $queue -Directory -Filter 'candidate-*')
+    if ($status.phase -ne 'ready' -or $folders.Count -ne 1 -or
+        ($folders[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Expected one verified candidate' }
+    return $folders[0].FullName
+}
+
+function Test-Redownload($status) {
+    Write-UpdateStage 'damage-cached-pages'
+    $old = Get-Candidate $status
+    $page = Join-Path $old $files.pages.Name
+    $digest = (Get-FileHash -LiteralPath $files.pages.FullName -Algorithm SHA256).Hash
+    $item = Get-Item -LiteralPath $page
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-FileHash -LiteralPath $page -Algorithm SHA256).Hash -ne $digest) { throw 'Invalid initial pages archive' }
+    $stream = [IO.File]::Open($page, 'Open', 'ReadWrite', 'None')
+    try {
+        $first = $stream.ReadByte()
+        $stream.Position = 0
+        $stream.WriteByte($first -bxor 1)
+    } finally { $stream.Dispose() }
+    if ((Get-Item -LiteralPath $page).Length -ne $files.pages.Length -or
+        (Get-FileHash -LiteralPath $page -Algorithm SHA256).Hash -eq $digest) { throw 'Failed to damage cached pages' }
+    $log = Join-Path $env:TEMP 'ivoraige-update-pages.log'
+    $revision = (Read-Json "$maintenance\installation.json").revision
+    $argsForSetup = '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=en /LOG="' + $log +
+        '" /ACTION=update /IVORAIGECACHE /EXPECTED=' + $revision
+    $null = Invoke-Guest 'damaged-pages' (Join-Path $old $online) $argsForSetup
+    $run = $report.runs['damaged-pages']
+    if ($run.code -ne 7 -or $run.requests.Count -or
+        !(Select-String -LiteralPath $log -SimpleMatch 'The downloaded files are missing or invalid' -Quiet) -or
+        (Read-Json "$maintenance\installation.json").revision -ne $revision) {
+        throw 'Setup did not reject damaged cached pages while keeping the installed copy'
+    }
+    $again = Invoke-Update 'redownload' 'download' 'catalog,installer,runtime,cli,pages'
+    $next = Get-Candidate $again
+    $replacement = Join-Path $next $files.pages.Name
+    if ($next -eq $old -or (Test-Path -LiteralPath $old) -or
+        (Get-FileHash -LiteralPath $replacement -Algorithm SHA256).Hash -ne $digest) {
+        throw 'Manual download did not replace the damaged candidate'
+    }
+    $report.pagesReplaced = $true
+    return $again
+}
+
+function Invoke-AddTray($Setup, $revision) {
+    # Keep the UI helpers and their setup-specific variables in this scope.
+    $Language = 'en'
+    . (Join-Path $PSScriptRoot 'windows-setup-ui.ps1')
+    Initialize-WizardControls
+    $run = [ordered]@{ requests = @(); code = $null }
+    $report.runs.addTray = $run
+    Write-UpdateStage 'cache-wizard'
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $Setup
+    $start.WorkingDirectory = Split-Path -Parent $Setup
+    $start.Arguments = "/CURRENTUSER /LANG=en /ACTION=update /IVORAIGECACHE /EXPECTED=$revision"
+    $start.UseShellExecute = $false
+    $started = Get-Date
+    $loader = [Diagnostics.Process]::Start($start)
+    try {
+        $wizard = Wait-For 45 { Get-SetupWindow 'TWizardForm' }
+        if (!$wizard) { throw 'No cached update wizard' }
+        $handle = [IntPtr]$wizard.Current.NativeWindowHandle
+        $change = 'Update to 0.1.1 and change options'
+        $list = Wait-List $change
+        Assert-Option 'Update to 0.1.1 and keep installed options' 1
+        Assert-Option $change 0 -toggle
+        Press 'Next'
+
+        Write-UpdateStage 'cache-options'
+        $list = Wait-List $labels.web
+        Assert-Option $labels.web 1
+        Assert-Option $labels.desktop 0
+        Assert-Option $labels.tray 0 -toggle
+        Press 'Next'
+        $list = Wait-List $labels.start
+        Assert-Option $labels.login 0
+        Press 'Next'
+
+        Write-UpdateStage 'cache-review'
+        $memo = Wait-For 10 { Read-Visible 'TNewMemo' }
+        if (!$memo -or !$memo.Contains($labels.web) -or !$memo.Contains($labels.tray) -or
+            $memo.Contains($labels.desktop) -or $memo -notmatch $labels.sizes) { throw 'Wrong update summary' }
+        $run.downloadMiB = [double]::Parse($Matches[1].Replace(',', '.'), [Globalization.CultureInfo]::InvariantCulture)
+        $run.trayBytes = $files.tray.Length
+        if ($run.downloadMiB -le 0 -or [Math]::Abs($run.downloadMiB - $run.trayBytes / 1MB) -gt 0.051) {
+            throw 'Expected the tray download size only'
+        }
+        Write-UpdateStage 'cache-install'
+        Press 'Install'
+        # Pump the loopback server while Inno waits for the additional archive.
+        $list = Wait-For 180 {
+            if ($listener.Pending()) { Send-Response $listener.AcceptTcpClient() $run 'add-tray' }
+            if ($loader.HasExited) { throw 'Cached wizard exited before Finish' }
+            $box = [WizardControls]::VisibleChild($handle, 'TNewCheckListBox')
+            if ($box -ne [IntPtr]::Zero -and [WizardControls]::State($box, $labels.open, $false) -ge 0) { return $box }
+        }
+        if (!$list -or ($run.requests -join ',') -cne 'tray') { throw 'Expected one additional tray download' }
+        Write-UpdateStage 'cache-finish'
+        Assert-Option $labels.open 1 -toggle
+        Press 'Finish'
+        if (!$loader.WaitForExit(15000)) { throw 'Cached installer did not exit' }
+        $run.code = $loader.ExitCode
+        if ($run.code -ne 0 -or (Get-InstalledProcesses)) { throw 'Unexpected installation or launch' }
+    } finally { $loader.Dispose() }
+}
+
 function Wait-ForUpgrade($path) {
-    Record-Stage 'observe-handoff'
+    Write-UpdateStage 'observe-handoff'
     $timer = [Diagnostics.Stopwatch]::StartNew()
     # The EXE loader may have exited before the caller can observe it. The
     # authoritative completion is a new registered revision and no journal.
@@ -196,7 +310,7 @@ function Wait-ForUpgrade($path) {
 }
 
 try {
-    Record-Stage 'preflight'
+    Write-UpdateStage 'preflight'
     foreach ($path in $reg, $arp, $reg.Replace('HKCU:','HKLM:'), $arp.Replace('HKCU:','HKLM:'),
              $root, $cache, "$env:LOCALAPPDATA\ivoraige") {
         if (Test-Path -LiteralPath $path) { throw 'A fresh sandbox is required' }
@@ -215,9 +329,11 @@ try {
         $offer.installer.bytes -ne $files.installer.Length -or !$offer.entries.web -or
         !$offer.entries.desktop -or !$offer.entries.tray) { throw 'Expected full 0.1.1 channel' }
 
-    $choices = if ($Automatic) { '/COMPONENTS=base,desktop,tray /TASKS=startmenu' } else { '/COMPONENTS=base,web,tray /TASKS=""' }
+    $choices = if ($Automatic) { '/COMPONENTS=base,desktop,tray /TASKS=startmenu' }
+        elseif ($AddTray) { '/COMPONENTS=base,web /TASKS=""' }
+        else { '/COMPONENTS=base,web,tray /TASKS=""' }
     Invoke-Setup 'first-offline' "$Kit\before.exe" $choices
-    if (!$Automatic) {
+    if (!$Automatic -and !$AddTray) {
         if (!(Read-Json "$maintenance\installation.json").active.entries.tray) { throw 'Missing initial tray' }
         Invoke-Setup 'remove-tray' "$Kit\before.exe" '/ACTION=modify /COMPONENTS=base,web /TASKS=""'
     }
@@ -234,6 +350,10 @@ try {
     if ($Automatic) {
         $null = Invoke-Update 'download-automatically' 'download-on'
         $ready = Invoke-Update 'download' 'check' 'offer,catalog,installer,runtime,cli,pages,desktop,tray'
+    } elseif ($AddTray) {
+        $available = Invoke-Update 'check' 'check' 'offer'
+        if ($available.version -cne '0.1.1' -or $available.phase -ne 'available') { throw 'No available update' }
+        $ready = Invoke-Update 'download' 'download' 'catalog,installer,runtime,cli,pages'
     } else {
         $bad = Invoke-Update 'expired-offer' 'check' 'offer' 'expired'
         if ($bad.phase -ne 'idle') { throw 'An expired offer was accepted' }
@@ -248,23 +368,25 @@ try {
             throw 'Bad installer left a cached candidate'
         }
         $ready = Invoke-Update 'download' 'download' 'catalog,installer,runtime,cli,pages'
+        $ready = Test-Redownload $ready
     }
-    $serving = $false
-    $listener.Stop()
-    $folders = @(Get-ChildItem -LiteralPath $queue -Directory -Filter 'candidate-*')
-    if ($ready.phase -ne 'ready' -or $folders.Count -ne 1) { throw 'Expected one verified candidate' }
-    $download = Join-Path $folders[0].FullName $online
+    $download = Join-Path (Get-Candidate $ready) $online
     $report.installerSha256 = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash
     if ($report.installerSha256 -ne $offer.installer.sha256) { throw 'Cached EXE digest mismatch' }
 
-    # The signed cache must be sufficient after the listener stops. A child
-    # launch alone is not evidence of a successful change.
+    # Only a newly selected component should need the loopback server.
+    if ($AddTray) {
+        Invoke-AddTray $download $initial.revision
+        $traySelected = $true
+    }
+    $serving = $false
+    $listener.Stop()
     if ($Automatic) {
         . (Join-Path $PSScriptRoot 'windows-workbench.ps1')
         $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'ivoraige.lnk'
         if (!(Test-Path -LiteralPath $menu)) { throw 'Missing Start menu shortcut' }
         Start-Process -FilePath $menu
-    } else {
+    } elseif (!$AddTray) {
         $started = Invoke-Update 'handoff' 'install --silent'
         if (!$started.handedOff) { throw 'CLI did not hand the update to setup' }
     }
@@ -272,7 +394,7 @@ try {
     $upgraded = Check-Install 'online-state' '0.1.1' '0.1.1' $initial
     if ($report.versions[0].manager -eq $report.versions[1].manager) { throw 'Old maintenance EXE retained' }
     if ($Automatic) {
-        Record-Stage 'window'
+        Write-UpdateStage 'window'
         $desktop = "$root\versions\$($upgraded.active.id)\app\dist\native\ivoraige-desktop.exe"
         $view = Wait-For 35 { Get-DesktopWindow }
         if (!$view -or !(Test-Page $view)) { throw 'New workbench did not open after upgrade' }
@@ -285,12 +407,17 @@ try {
             throw 'Automatic preferences changed'
         }
         $report.success = $true
-        Record-Stage 'done'
+        Write-UpdateStage 'done'
         return
     }
     Check-Preferences 'online-preferences' '0.1.1'
     if (@(Get-ChildItem -LiteralPath $queue -Directory -Filter 'candidate-*').Count) {
         throw 'Previous download not reclaimed'
+    }
+    if ($AddTray) {
+        $report.success = $true
+        Write-UpdateStage 'done'
+        return
     }
     $prior = (Read-Json "$maintenance\owned.json").previous.active
     if ($prior.id -cne $initial.active.id) { throw 'Unexpected retained version' }
@@ -340,14 +467,14 @@ try {
         (Test-Path -LiteralPath $reg) -or [IO.File]::ReadAllText($marker) -cne 'keep' -or
         @(Get-ChildItem -LiteralPath $queue -Force).Count -ne 1) { throw 'Uninstall cleanup failed' }
     $report.success = $true
-    Record-Stage 'done'
+    Write-UpdateStage 'done'
 } catch {
     $report.line = $_.InvocationInfo.ScriptLineNumber
     $report.errorType = $_.Exception.GetType().Name
     if ($_.FullyQualifiedErrorId -eq $_.Exception.Message -and $_.Exception.Message -match '^[a-zA-Z0-9 .-]+$') {
         $report.reason = $_.Exception.Message
     }
-    Record-Stage $report.stage
+    Write-UpdateStage $report.stage
     throw
 } finally {
     $listener.Stop()

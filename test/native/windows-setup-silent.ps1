@@ -173,6 +173,11 @@ function Test-InterruptedChange($info, $pathBefore) {
                  'maintenance\installation.json', 'maintenance\owned.json', 'maintenance\channel.json') {
             [IO.File]::Copy("$root\$path", "$stage\before\$path")
         }
+        $originalVersion = $old.active.version
+        if (!$partlyApplied) {
+            $old.active.version = '0.1.1'
+            Set-ItemProperty -LiteralPath $info.arp -Name DisplayVersion -Value $old.active.version
+        }
         $old.revision = $owned.revision = $next
         $old.active.id = $old.active.version + '-' + $next.Replace('-', '').Substring(0, 12)
         $old.active.entries.tray = $false
@@ -194,6 +199,15 @@ function Test-InterruptedChange($info, $pathBefore) {
             $plan = "$next|11|00|$($prior.PathAdded)||login"
             Set-ItemProperty -LiteralPath $info.install -Name PendingIntegration -Value $plan
             [IO.File]::Delete($menu)
+        }
+        if (!$partlyApplied) {
+            # Reject a same-version update after recovery, before a repair could mask stale registration.
+            Invoke-Silent "$label-inspect" $Setup '/LANG=en /CURRENTUSER /ACTION=update' $true
+            $recovered = [IO.File]::ReadAllText("$root\maintenance\installation.json") | ConvertFrom-Json
+            Require-Condition ($recovered.revision -eq $prior.Revision -and
+                $recovered.active.version -eq $originalVersion -and
+                (Get-ItemProperty -LiteralPath $info.arp).DisplayVersion -eq $originalVersion -and
+                !(Test-Path "$root\maintenance\change.json")) 'Stale display version after interruption'
         }
         Invoke-Silent "$label-recover" $Setup '/LANG=en /CURRENTUSER /ACTION=repair'
         $applied = Get-ItemProperty -LiteralPath $info.install

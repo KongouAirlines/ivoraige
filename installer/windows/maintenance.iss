@@ -53,7 +53,7 @@ end;
 
 procedure ExistingInstallation;
 var
-  State, Applied, Action, Path, Plan: String;
+  State, Applied, Action, Path, Plan, ActiveVersion, Display: String;
   Code: Integer;
 begin
   if not Existing then Exit;
@@ -67,17 +67,22 @@ begin
   Code := RunWorker('inspect', PreviousId + ' ' + Applied);
   if Code <> 0 then RaiseException(WorkerError(Code));
   State := ExpandConstant('{tmp}\existing.ini');
-  SameVersion := GetIniString('Install', 'Version', '', State) = '{#ProductVersion}';
+  ActiveVersion := GetIniString('Install', 'Version', '', State);
+  SameVersion := ActiveVersion = '{#ProductVersion}';
   PreviousRevision := GetIniString('Install', 'Revision', '', State);
   PreviousEntries := GetIniString('Install', 'Entries', '', State);
-  if (Length(PreviousRevision) <> 36) or (Length(PreviousEntries) <> 3) then
+  if (ActiveVersion = '') or (Length(PreviousRevision) <> 36) or (Length(PreviousEntries) <> 3) then
     RaiseException(CustomMessage('Exists'));
+  { Inno may have written the new version before the interrupted switch was reverted. }
+  if not RegQueryStringValue(HKA, ArpKey, 'DisplayVersion', Display) or (Display <> ActiveVersion) then
+    if not RegWriteStringValue(HKA, ArpKey, 'DisplayVersion', ActiveVersion) then
+      RaiseException(CustomMessage('Recovery'));
   if ((PreviousEntries[1] = '1') and ({#HasWeb} = 0)) or
      ((PreviousEntries[2] = '1') and ({#HasDesktop} = 0)) or
      ((PreviousEntries[3] = '1') and ({#HasTray} = 0)) then
     RaiseException(CustomMessage('Incomplete'));
   Manage := CreateInputOptionPage(wpWelcome, CustomMessage('Manage'),
-    FmtMessage(CustomMessage('ManagedVersion'), [GetIniString('Install', 'Version', '', State), ScopeName('')]),
+    FmtMessage(CustomMessage('ManagedVersion'), [ActiveVersion, ScopeName('')]),
     Target + #13#10#13#10 + CustomMessage('Preserve'), True, False);
   if SameVersion then begin
     Manage.Add(CustomMessage('Modify'));

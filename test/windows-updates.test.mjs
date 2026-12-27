@@ -99,6 +99,61 @@ test('Windows update verifies both signed documents, stages only installed featu
     await assert.rejects(f.run(action), { code: 'INVALID_ARGUMENT' })
 })
 
+test('explicit download replaces a ready candidate after a same-length archive failure at handoff', async t => {
+  const f = await fixture(t)
+  const folder = await f.ready()
+  const page = f.assets.pages
+  await writeFile(join(folder, page.file), Buffer.alloc(page.bytes))
+  // The installer detects archive corruption during extraction, after handoff.
+  assert.equal((await f.run('install')).handedOff, true)
+  f.requests.length = 0
+  await f.run('download-on')
+  assert.equal((await f.run('check')).phase, 'ready')
+  assert.deepEqual(f.requests, ['update.json'])
+  const retry = await f.run('download')
+  assert.equal(retry.error, false)
+  assert.equal(retry.phase, 'ready')
+  assert.deepEqual(f.requests, ['update.json', 'current.json', f.installer.file, f.assets.runtime.file,
+    f.assets.cli.file, page.file, f.assets.desktop.file])
+  await assert.rejects(readdir(folder), { code: 'ENOENT' })
+  const candidates = (await readdir(f.cache)).filter(name => name.startsWith('candidate-'))
+  assert.equal(candidates.length, 1)
+  const replacement = join(f.cache, candidates[0])
+  assert.deepEqual(await readFile(join(replacement, page.file)), f.site.get(page.file))
+  assert.equal((await (await f.open()).run('install')).handedOff, true)
+  assert.equal(f.launches[1].file, join(replacement, f.installer.file))
+})
+
+test('failed or cancelled replacement keeps the original download usable offline', async t => {
+  const f = await fixture(t)
+  await f.run('nextStart-on')
+  const folder = await f.ready()
+  assert.equal((await f.run('install')).handedOff, true)
+  const change = join(f.root, 'maintenance/change.json')
+  for (const fault of ['offline', 'corrupt', 'cancelled', 'maintenance']) {
+    const controller = new AbortController()
+    const retry = await f.open({ fetcher: async url => {
+      if (fault === 'offline') throw new Error('offline')
+      const name = url.pathname.split('/').at(-1)
+      if (name === f.assets.desktop.file) {
+        if (fault === 'corrupt') return new Response(Buffer.alloc(f.assets.desktop.bytes))
+        if (fault === 'cancelled') controller.abort()
+        if (fault === 'maintenance') await writeFile(change, '{}')
+      }
+      return new Response(f.site.get(name))
+    } })
+    const result = await retry.run('download', { signal: controller.signal })
+    assert.equal(result.error, true, fault)
+    assert.equal(result.phase, 'ready', fault)
+    if (fault === 'maintenance') await rm(change)
+    assert.equal((await readdir(f.cache)).filter(name => name.startsWith('candidate-')).length, 1)
+    assert.equal((await f.run('boot')).handedOff, undefined)
+  }
+  f.site.clear()
+  assert.equal((await (await f.open()).run('install')).handedOff, true)
+  assert.equal(f.launches[1].file, join(folder, f.installer.file))
+})
+
 test('one queue per copy across domains, checks disabled or throttled, handoff consumes boot even on failure', async t => {
   const f = await fixture(t, { entries: full })
   await f.run('remind-off')

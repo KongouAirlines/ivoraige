@@ -1187,6 +1187,8 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
       AppendMenuW(updates, MF_STRING | (actionable ? MF_ENABLED : MF_GRAYED),
                   tray.phase == "ready" ? applyUpdate : fetchUpdate, tray.updateText.c_str());
     }
+    if (!tray.installId.empty() && tray.phase == "ready")
+      AppendMenuW(updates, MF_STRING, fetchUpdate, L"重新下载更新");
     AppendMenuW(updates, MF_STRING, checkUpdates, L"检查更新");
     AppendMenuW(updates, MF_SEPARATOR, 0, nullptr);
     option(updates, autoDownload, L"自动下载", tray.download);

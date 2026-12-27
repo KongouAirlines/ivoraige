@@ -34,7 +34,7 @@ Use the workbench, tray or installed command line to check for and download an u
 .\ivoraige-cli.exe update status
 ~~~
 
-The check fetches a small signed offer. Download retrieves the matching signed catalog, online EXE and selected archives. A complete, unexpired download can run offline. Setup keeps the component choices and registration. If an older online installer can no longer fetch its catalog, use the original full EXE to repair or the new EXE to upgrade.
+The check fetches a small signed offer. Download retrieves the matching signed catalog, online EXE and selected archives. A complete, unexpired download can run offline with the current choices. Adding an entry in setup may require a connection. The download estimate includes only missing components. If an archive is damaged, choose **Download update again** or repeat `update download` while connected. A failed retry leaves the previous download in place. Setup keeps the component choices and registration. If an older online installer can no longer fetch its catalog, use the original full EXE to repair or the new EXE to upgrade.
 
 - Reminders start enabled. Automatic download and next-start installation start disabled. Enable them separately with `update download-on` and `update nextStart-on`. Use the corresponding `-off` commands to deactivate them. An active workbench or tray can check in the background. CLI-only installations check on request.
 - Scheduled installation applies to a current-user workbench opened through the regular shortcut. An explicit view, alternate directory, settings request, sign-in or tray-only launch keeps its original intent. The workbench opens after setup closes. All-users updates always require an interactive administrator decision.

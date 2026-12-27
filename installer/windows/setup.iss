@@ -89,8 +89,8 @@ en.RestoreFailed=The previous program is incomplete or incompatible. Your curren
 zh.RestoreFailed=上一个版本的文件不完整或不兼容。已保留现有程序。
 en.Stale=Your installation changed after this update was downloaded. Check for updates again.
 zh.Stale=下载更新后安装内容已更改。请重新检查更新。
-en.FromCache=The downloaded files are missing or incomplete. Download this update again.
-zh.FromCache=已下载的更新文件缺失或不完整。请重新下载。
+en.FromCache=The downloaded files are missing or invalid. Choose Download again in update settings.
+zh.FromCache=已下载的更新文件缺失或无效。请在更新设置中选择“重新下载”。
 en.InvalidAction=Choose change, repair, update or an available previous version.
 zh.InvalidAction=请选择修改、修复、更新或可用的上一版本。
 en.Incomplete=This installer lacks a component you have installed. Use the full installer.
@@ -589,28 +589,38 @@ begin
   Extracted.Add(FileName);
 end;
 
-{ This is a download estimate only. The worker checks the incoming
-  signature and hashes the local bytes as it copies them. }
-function ReuseComponent(const Name: String): Boolean;
+{ A staged update contains the original selection. A user may still
+  request additional components in the interactive wizard. }
+function PreviousComponent(const Name: String): Boolean;
 begin
   Result := False;
-  if not Existing or not SameVersion or DownloadAll then Exit;
-  if Manage.SelectedValueIndex = 1 then Exit;
+  if not Existing then Exit;
   if Name = 'pages' then Result := (PreviousEntries[1] = '1') or (PreviousEntries[2] = '1')
   else if Name = 'desktop' then Result := PreviousEntries[2] = '1'
   else if Name = 'tray' then Result := PreviousEntries[3] = '1'
   else Result := (Name = 'runtime') or (Name = 'cli');
 end;
 
-function PendingDownload(FileName: String; Bytes: Int64): Int64;
+function ReuseComponent(const Name: String): Boolean;
 begin
-  if CachedUpdate or Restoring or Available(Downloaded, FileName) then Result := 0 else Result := Bytes;
+  Result := Existing and SameVersion and not DownloadAll and
+    (Manage.SelectedValueIndex <> 1) and PreviousComponent(Name);
 end;
 
-procedure FetchSetupFile(Url, FileName: String);
+function FromCandidate(const Name: String): Boolean;
+begin
+  Result := CachedUpdate and ((Name = 'catalog') or PreviousComponent(Name));
+end;
+
+function PendingDownload(Name, FileName: String; Bytes: Int64): Int64;
+begin
+  if FromCandidate(Name) or Restoring or Available(Downloaded, FileName) then Result := 0 else Result := Bytes;
+end;
+
+procedure FetchSetupFile(Name, Url, FileName: String);
 begin
   if Available(Downloaded, FileName) then Exit;
-  if CachedUpdate then begin
+  if FromCandidate(Name) then begin
     { Accept only generated names beside the signed updater. The worker
       checks the catalog and component bytes in the private setup folder. }
     if not CopyFile(ExpandConstant('{src}\') + FileName, ExpandConstant('{tmp}\') + FileName, False) then
@@ -832,7 +842,10 @@ begin
 #endif
       if Code <> 0 then begin
         Result := WorkerError(Code);
-        if Code = 12 then Downloaded.Clear;
+        if Code = 12 then begin
+          Downloaded.Clear;
+          if CachedUpdate then Result := CustomMessage('FromCache');
+        end;
         if Code = 13 then RepairRuntime := True;
       end;
     except

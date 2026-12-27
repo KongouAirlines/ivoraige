@@ -26,8 +26,12 @@ test('the two x64 wizards share selection predicates but only the offline EXE co
     assert.match(code, /if \(Web or Desktop\) then (?:FetchSetupFile|StageSetupFile)\(.*-pages\.tgz'/)
     assert.match(code, /if Tray then (?:FetchSetupFile|StageSetupFile)\(.*-tray\.tgz'/)
     assert.equal((code.match(/-pages\.tgz'\);/g) ?? []).length, 1)
-    assert.ok(code.includes(offline ? 'Download := 0;' : "Download := PendingDownload('current.json', 400);"))
+    assert.ok(code.includes(offline ? 'Download := 0;' : "Download := PendingDownload('catalog', 'current.json', 400);"))
     assert.equal((code.match(/PendingDownload\(/g) ?? []).length, offline ? 0 : 6)
+    if (!offline) for (const id of ['catalog', 'runtime', 'cli', 'pages', 'desktop', 'tray']) {
+      assert.ok(code.includes("PendingDownload('" + id + "', "))
+      assert.ok(code.includes("FetchSetupFile('" + id + "', "))
+    }
     assert.ok(code.includes('if Desktop then Installed := Installed + 900;'))
     assert.equal(code.includes('https://software.example/releases/current.json'), !offline)
   }

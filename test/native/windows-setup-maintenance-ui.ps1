@@ -53,6 +53,7 @@ function Confirm-Workbench($state) {
 
 function Test-TrayMaintenance($before) {
     Record-Stage 'tray-management'
+    Set-ItemProperty -LiteralPath $arp -Name DisplayVersion -Value '0.1.1'
     $tray = Get-Process -Name ivoraige-tray
     $started = Get-Date
     if ([SetupJourney]::TrayManage($tray.Id) -ne 'available') { throw 'Missing tray maintenance action' }
@@ -71,6 +72,9 @@ function Test-TrayMaintenance($before) {
     if (!$ui.CloseMainWindow()) { throw 'Cannot cancel maintenance' }
     if (!$loader.WaitForExit(12000) -or $tray.HasExited -or (Read-Installation $true).revision -ne $before.revision) {
         throw 'Cancelling changed the installed copy or failed to close the wizard'
+    }
+    if ((Get-ItemProperty -LiteralPath $arp).DisplayVersion -ne $before.active.version) {
+        throw 'Cancelled maintenance left a stale Windows version'
     }
     $report.trayManagement = $true
 }
