@@ -15,7 +15,7 @@
 | Q01 | 导出受理冲突的快照原子性/补偿 | 按现有契约先复现；可独立于 P01 | 已合入 #46（f4858d0）；修复提交 `4e929478`，本地专项验证见 [Q01 证据](evidence/foundation-qfix.md#q01--export-admission)；[PR #46 旧 head CI](https://github.com/KongouAirlines/ivoraige/actions/runs/39927549289) 不覆盖本次修复 | [基础契约与正确性](packages/foundation.md#q01) |
 | Q02 | 产物、失败任务与快照引用释放 | P01 固定删除/恢复边界 | 已合入 #51（7eb5ad9）；[证据](evidence/foundation-q02.md#unresolvable-shared-artifact-references-2026-10-31)，[PR #51](https://github.com/KongouAirlines/ivoraige/pull/51) | [详细契约及退化](packages/foundation.md#q02) |
 | Q03 | 设置值/缺件错误与 CLI 非法 JSON/根值 | 当前协议；可独立于 P01 | 已合入 #46（f4858d0）；PR #46 的基础修复 `4e929478`、原生 DSH CAS 修复 `76758b9` 与 compat 完整修复 `a2d1fd1`；本地验证见 [Q03 基础证据](evidence/foundation-qfix.md#q03--settings-and-cli-errors)、[部分保存与 CAS 证据](evidence/foundation-qfix.md#46-cas-review-correction--native-dsh-settings-conflicts)、[compat 证据](evidence/foundation-qfix.md#46-protocol-specific-compat-review-correction)、[CLI 根值验证](evidence/foundation-qfix.md#q03-cli-json-root-validation)；[完整代码 head a2d1fd1 的 CI](https://github.com/KongouAirlines/ivoraige/actions/runs/40057038484) 已通过 | [基础契约与正确性](packages/foundation.md#q03) |
-| Q04 | 需求/协议差异及源码交付元数据收口 | 相关需求/协议与当前交付元数据；按文档域并行 | [Windows PDF 构建记录与源码](evidence/windows-pdf-component.md)与[双 EXE、更新站和签名证据](evidence/windows-update-channel.md)已在分支核实，成品待整合 | [基础契约与正确性](packages/foundation.md#q04) |
+| Q04 | 需求/协议差异及源码交付元数据收口 | 相关需求/协议与当前交付元数据；按文档域并行 | [Windows PDF 构建记录与源码](evidence/windows-pdf-component.md)与[双 EXE、更新站和签名证据](evidence/windows-update-channel.md)已在分支核实，[CI 选择与历史回放](evidence/ci-scope.md)见分支记录，成品待整合 | [基础契约与正确性](packages/foundation.md#q04) |
 | P01 | DSH/Cordis 契约、最小宿主边界与护栏 | 本规划评审 | 已合入 #45（d48ec15）：[固定 pin 证据](evidence/foundation-runtime.md)、[PR #45](https://github.com/KongouAirlines/ivoraige/pull/45)、[CI](https://github.com/KongouAirlines/ivoraige/actions/runs/39909072802)；[候选隔离 PR #47](https://github.com/KongouAirlines/ivoraige/pull/47) 未进入合并链 | [基础契约与正确性](packages/foundation.md#p01) |
 | P02 | 解析产物、原文快照及旧记录兼容 | P01、Q01 | 已合入 #48（cc36393）：[证据](evidence/foundation-p02.md)、[PR #48](https://github.com/KongouAirlines/ivoraige/pull/48)、[CI](https://github.com/KongouAirlines/ivoraige/actions/runs/39910273600) | [基础契约与正确性](packages/foundation.md#p02) |
 | P03 | 适配器身份/格式分离与导入编排 | P01、P02 | 已合入 #49（e1c5d7d）：[证据](evidence/foundation-p03.md)、[PR #49](https://github.com/KongouAirlines/ivoraige/pull/49)、[PR 检查](https://github.com/KongouAirlines/ivoraige/pull/49/checks) | [基础契约与正确性](packages/foundation.md#p03) |
@@ -53,9 +53,9 @@
 
 ## 下一批执行顺序
 
-下一批按[逐 PR 顺序](rollout.md#首发前逐个-pr)先复现 Windows 成品问题、确认 P08 能实际交付的引擎，再选安装技术和拆分发行内容。安装身份与启动先于系统集成，修改和恢复先于更新；插件使用需 P05、P08 和 U02 一起联验。结果回填上表对应工作包，按[候选范围](releases.md)判断是否放行。旧证据保留其当时环境与覆盖边界。
+按[首发执行表](rollout.md#首发前逐个-pr)，在插件交付与普通入口联验之间依次开展[CI、测试、文档清理](maintenance-review.md)，再由 P05、P08、U02 联验插件使用，最后用同一批成品核对[候选范围](releases.md)。实际结果归上表对应工作包，旧证据只说明当时的环境与覆盖边界。
 
-首发后按[结构改造顺序](rollout.md#首发后的更新顺序)和[清理审计](maintenance-review.md)继续。P01 固定的运行时升级或同 SHA 构建缩减依[专项评估](runtime-sequence.md)单独验证。以下是各支线已有的依赖关系。
+首发后按[结构改造顺序](rollout.md#首发后的更新顺序)继续。P01 固定的运行时升级或同 SHA 构建缩减依[专项评估](runtime-sequence.md)单独验证。以下是各支线已有的依赖关系。
 
 [页面顺序](desktop-ui-roadmap.md#页面迁移与功能改造同步交付)为首页先行，项目基础、普通翻译、设置并行，随后迁移项目内文档/审校/输出，最后补齐项目能力；与格式、插件和软件联动互不构成总门禁。
 

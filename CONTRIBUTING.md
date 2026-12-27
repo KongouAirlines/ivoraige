@@ -21,7 +21,11 @@ npm test
 npm run smoke:package
 ```
 
-CI runs the locked dependency set on Node.js 26.15.1 across Linux, macOS and Windows. Node 24 remains in the runtime support range but has no CI job.
+### Continuous integration
+
+Ready PRs and pushes to `main` use the [changed files](scripts/ci-scope.mjs) to select platforms and checks. Opening a draft does not start builds. Marking it ready tests the latest merge candidate. A planning-only change can run without installing dependencies. Use `node scripts/check-planning-docs.mjs --all` to check the planning set locally.
+
+Full runs use the locked dependency set on Node.js 26.15.1 across Linux, Windows and macOS. They run on the merge queue, release branches, version tags and manual dispatch. To check a branch in full, select **Actions → Kernel distribution smoke → Run workflow**. The `interact` option needs an interactive Windows desktop. Manual and release runs retain the Windows preview binaries for three days. Node 24 remains supported without a CI job.
 
 See the [development guide](docs/plan/0.1.0/development-guide.md) and, for PDF work,
 [PDF development](docs/plan/0.1.0/pdf-development.md). Default tests use a mock
