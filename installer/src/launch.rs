@@ -110,6 +110,23 @@ pub(super) fn configure(
     Ok(())
 }
 
+#[cfg(windows)]
+fn isolate_gui_streams() {
+    use windows_sys::Win32::{
+        Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
+        System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+    };
+    // Command duplicates the streams it forwards to Node. If the originals
+    // are also inheritable, a tray or desktop can keep extra, unnamed copies
+    // open after the launcher exits. Keep our own handles usable for diagnostics.
+    for kind in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        let handle = unsafe { GetStdHandle(kind) };
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
+}
+
 pub fn run(entry: Entry) -> i32 {
     fn start(entry: Entry, args: &[OsString]) -> Result<i32> {
         let exe = env::current_exe().map_err(|_| "Cannot locate launcher")?;
@@ -167,6 +184,7 @@ pub fn run(entry: Entry) -> i32 {
         let mut node = command(&install, &data, entry)?;
         #[cfg(windows)]
         if entry == Entry::Gui {
+            isolate_gui_streams();
             if let Some(code) = super::tray::dispatch(&install, &data, args, &mut node)? {
                 return Ok(code);
             }
