@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Run under the installed private Node in an offline Windows Sandbox. Only
-// the package-manager call uses an internal API. Each document operation
-// starts the installed stable console launcher in a fresh process.
+// Run under the installed private Node in an offline Windows Sandbox.
+// All plugin and document operations use the installed console launcher.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { makePdf } from './pdf-component.mjs'
 
 assert.equal(process.platform, 'win32')
@@ -28,7 +26,6 @@ const directory = join(data, 'settings'), storePath = join(data, 'store.sqlite')
 process.env.PATH = join(process.env.SystemRoot, 'System32')
 process.env.IVORAIGE_DATA_DIR = data
 delete process.env.NODE_PATH
-const options = { id: 'babeldoc', directory, storePath }
 const report = { success: false, commands: 0, version: state.active.version }
 function stage(value) {
   report.stage = value
@@ -42,7 +39,15 @@ function runFor(store, ...args) {
   if (child.error) throw child.error
   if (child.status !== 0) throw new Error(args[0] + ' failed: ' + (child.stderr || child.stdout).slice(-800))
   report.commands++
-  return JSON.parse(child.stdout)
+  const lines = child.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line))
+  if (args[0] === 'plugins' && args[1] !== 'list') {
+    const [receipt, result] = lines
+    assert.equal(result.task.taskId, receipt.taskId)
+    assert.deepEqual(result.activationResult, { id: 'babeldoc', action: args[1], applied: true })
+    return result
+  }
+  assert.equal(lines.length, 1)
+  return lines[0]
 }
 
 const target = ['--target-lang', 'zh']
@@ -62,13 +67,13 @@ try {
     assert.equal(spawnSync('where.exe', [name], { cwd: data, windowsHide: true }).status, 1)
   }
   assert.ok(!existsSync(join(version, 'app/plugins/babeldoc')))
-  const api = await import(pathToFileURL(join(version, 'app/src/plugin-delivery.mjs')))
-  const status = () => api.pluginDeliveryStatus(options)
-  const change = action => api.managePluginDelivery({ ...options, action, manifestPath })
+  const status = () => run('plugins', 'list').plugins.find(item => item.id === 'babeldoc')
+  const change = (action, store = storePath) => runFor(store, 'plugins', action, 'babeldoc',
+    ...(action === 'install' ? ['--file', manifestPath] : []))
   assert.equal((await status()).installed, false)
   await change('install')
   const initial = await status()
-  assert.ok(initial.installed && initial.enabled && initial.managed)
+  assert.ok(initial.installed && initial.enabled && initial.managed && initial.active && initial.ready)
   report.plugin = initial
 
   stage('import')
@@ -102,14 +107,13 @@ try {
   const other = join(second, 'store.sqlite')
   const peer = runFor(other, 'import', pdf, '--adapter', 'babeldoc', '--source-lang', 'en').document
   assert.ok(peer.id && existsSync(join(second, 'pdf')))
-  const changeFromOther = action => api.managePluginDelivery({ ...options, storePath: other, action, manifestPath })
   stage('remove')
-  await changeFromOther('remove')
+  await change('remove', other)
   assert.equal((await status()).installed, false)
   assert.equal(run('snapshots', doc.id, snapshot).snapshot.id, snapshot)
   report.historyAfterRemoval = true
   stage('reinstall')
-  await changeFromOther('install')
+  await change('install', other)
   assert.deepEqual(await status(), initial)
   assert.equal(render(doc.id, 'restored', '--snapshot', snapshot), snapshot)
   report.exactRestore = true

@@ -35,7 +35,8 @@ test('fixture mode stays explicit, ephemeral and separate from production', asyn
 
 test('release packaging separates the production channel from local rehearsal and the ZIP preview', () => {
   const compiler = ['--compiler', 'ISCC']
-  const published = releaseArguments([...compiler, '--channel', channel])
+  const published = releaseArguments([...compiler, '--channel', channel, '--plugin-manifest', 'plugin/components-manifest.json'])
+  assert.equal(published.values['plugin-manifest'], 'plugin/components-manifest.json')
   assert.equal(published.production, true)
   assert.equal(published.values['no-desktop'], undefined)
   const test = releaseArguments([...compiler, '--test-port', '19876', '--no-tray'])

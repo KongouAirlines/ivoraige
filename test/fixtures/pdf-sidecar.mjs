@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline'
 import { existsSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
+import { homedir } from 'node:os'
 
 const [mode = 'normal', marker] = process.argv.slice(2)
 const send = value => process.stdout.write(JSON.stringify(value) + '\n')
@@ -54,5 +55,5 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (mode === 'rebuild-error') { fail(id, -32003, 'rebuild failed'); continue }
   if (mode === 'slow') await new Promise(resolve => setTimeout(resolve, 80))
   send({ method: 'progress', params: { stage: method, done: 1, total: 2 } })
-  reply(id, { method, params })
+  reply(id, { method, params, ...(mode === 'managed' && { home: homedir() }) })
 }

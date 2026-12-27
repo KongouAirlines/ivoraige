@@ -11,6 +11,14 @@ export async function readPluginManifest(directory) {
   catch (error) { if (error.code === 'ENOENT') return {}; throw error }
 }
 
+export function pluginSelection(profile, name) {
+  return {
+    dependency: profile.dependencies?.[name],
+    enabled: profile.dsh?.profile?.bundles?.includes(name) ?? false,
+    delivery: profile.ivoraige?.deliveries?.[name],
+  }
+}
+
 export async function ownsPluginSource(directory, name) {
   const profile = await readPluginManifest(directory)
   return Object.hasOwn(profile.dependencies ?? {}, name) ||

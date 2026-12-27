@@ -60,17 +60,24 @@ ivoraige 正在准备首发。目前可从[公开源码](https://github.com/Kong
 
 ## 可选 PDF
 
-已有可信且兼容的旧组件包时，在「插件 → BabelDOC」填写后台所在电脑上的 `components-manifest.json` 完整路径，点「从本地包安装」。清单和配套的引擎、资源归档须在同一目录。按提示重启后台。请勿使用已披露解析漏洞的 0.6.4 版本。
+在工作台打开「插件 → BabelDOC → 选择 TAR 插件包 → 从本地包安装」。Windows 完整离线 EXE 不含 PDF 引擎，需另行取得可信、与本机平台匹配的 `.tar` 文件。
 
-此入口不接收单个插件 TAR。没有配套文件时，开发者可按 [PDF 开发参考](pdf-development.md)准备源码环境。支持的文档、MinerU 所需运行环境和导出限制见 [PDF 使用指南](pdf-guide.md)。
+看到「安装已准备好，重启后生效」时，保存工作并等待任务结束。通过托盘「退出 ivoraige…」或在启动后台的终端按 `Ctrl+C`，再重新打开程序。在插件详情确认「已就绪」。更多操作见 [PDF 使用指南](pdf-guide.md)。
 
 <a id="offline-independent-source-plugins"></a>
 
 ## 离线独立来源插件
 
-**只使用可信来源。** 插件以你的账户权限运行。Windows 安装版和便携版已带有私用的插件包工具，无需把它加入 PATH。BabelDOC 单文件 TAR 目前只通过了[交付接口测试](../0.1.x/evidence/windows-plugin-delivery.md)，插件页和普通命令还不能导入它。
+插件以你的账户权限运行。Windows 安装版和便携版自带插件包工具。命令行可以直接安装可信 TAR，无需解压或移动程序目录中的文件。
 
-源码开发者可查阅[独立插件的安装与恢复示例](../0.1.x/plugin-delivery-development.md#local-source-package-example)。仅安装 MinerU 桥接包不会取得 Python、引擎、OCR 模型或字体。
+```sh
+ivoraige plugins install babeldoc --file "D:/Downloads/ivoraige-babeldoc.tar"
+ivoraige plugins list
+```
+
+把示例路径换成实际文件。命令自行启动后台时，会在退出后报告是否已应用。连接常驻后台时，只等到准备完成。请先完整退出再运行 `plugins list`。使用单独的数据库或设置目录时，请沿用相同的 `--store` 和 `--settings-dir`。
+
+已有完整插件清单和同目录的适配器、引擎、资源归档时，`--file` 也可指向 `components-manifest.json`。只有引擎和资源的旧组件包不能替代独立插件。MinerU 另需本地引擎和模型，见 [MinerU 实验插件](pdf-guide.md#mineru-pdf)。
 
 ## 从源码启动
 

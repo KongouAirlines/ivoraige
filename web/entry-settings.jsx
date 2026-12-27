@@ -44,7 +44,7 @@ function CopyConnection({ address, disabled, ...attributes }) {
         if (!address) setFallback(value)
         setNotice(t('Clipboard unavailable. Select and copy the text manually.'))
       }
-    } catch { setNotice(t('Check the installation and MCP component, then try again.')) }
+    } catch { setNotice(t('Check the local service and try copying again.')) }
     finally { setPending(false) }
   }
   return <div className="mcp-copy">
@@ -117,7 +117,7 @@ export function EntrySettings({ beginSettingsWrite, version }) {
         note={t('Paste the configuration into your client. Keep the host running while you use it.')}>
         <CopyConnection disabled={!!readError} />
       </SettingRow>}
-      <SettingRow label={t('MCP HTTP interface')} note={!row.available ? t('To connect an AI client, add MCP in installation maintenance.') : undefined}>
+      <SettingRow label={t('MCP HTTP interface')} note={!row.available ? t('The current service does not offer MCP.') : undefined}>
         <SettingSwitch checked={Boolean(row.enabled)} disabled={!row.available || pending || row.busy || !!readError}
           onChange={toggle} />
       </SettingRow>

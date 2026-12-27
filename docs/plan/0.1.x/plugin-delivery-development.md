@@ -8,14 +8,20 @@ The [host contract](../../../src/plugin-install.mjs) checks the host API and [pi
 
 The [adapter boundary](../../../src/adapter-error.mjs) normalizes declared plugin errors with a known public code and a nonempty message. Unexpected failures remain internal. Installed packages run trusted code. Packaging and validation do not sandbox a plugin.
 
+## Optional official downloads
+
+Pass `--plugin-manifest FILE` to [build-release.mjs](../../../scripts/build-release.mjs) or [build-distribution.mjs](../../../scripts/build-distribution.mjs) to select one compatible Windows x64 plugin manifest. Use the exact `components-manifest.json` from [build-plugin-delivery.mjs](../../../scripts/build-plugin-delivery.mjs). The staged application records its SHA-256 and the application's release tag, for example `v0.1.0`. The source checkout and npm package keep their original metadata.
+
+Only use this option for a release that will provide the manifest and its adapter, engine and assets under the same tag in the official repository. The offline TAR remains a separate option. The installer does not preinstall a plugin. Listing plugins makes no network request. When the user requests a download, the host checks the manifest digest before retrieving the three archives. A different `--plugin-release` cannot override this source.
+
 ## Transaction and lifecycle
 
-1. [Delivery preparation](../../../src/plugin-delivery.mjs) accepts a local manifest, a self-contained TAR or a configured release. It stages the selected resources, verifies the adapter and checks runtime protocol compatibility. Preparation can run while a profile is in use. Discard staged resources if the request is cancelled.
-2. Stop every host that uses the profile before applying a change. [Profile ownership and recovery](../../../src/plugin-profile.mjs) protect the manifest, lockfile, workspace configuration, user patch and dependencies. A second check catches a changed selection before activation.
-3. The host runs DSH's package operations with offline pnpm. A fresh process checks activation so a cached import cannot hide a broken entry or missing injection. An interrupted change restores a complete snapshot. Preserve a pending journal if a worker is still alive.
+1. The [plugin page](../../../web/plugin-change.jsx) and `ivoraige plugins` share `pluginList` and `pluginChange`. The owner can upload a TAR up to 2 GiB, or use a configured GitHub release. Local paths and sibling archives are CLI-only. [Preparation](../../../src/plugin-delivery.mjs) checks package contents and compatibility within the existing job quota. A completed job with `restartRequired` is still pending.
+2. After tasks and storage close, the host releases its profile read lease while retaining the store lease. The writer in [profile recovery](../../../src/plugin-profile.mjs) refuses concurrent use or a changed selection. A [receipt](../../../src/plugin-receipt.mjs) carries a failure code or an interruption notice into the next session. It cannot replay an install.
+3. DSH changes the profile with offline pnpm. A fresh process checks the selected adapter, engine handshake, resource configuration and PDF import and replay capabilities before commit. Failure restores the previous profile. The resident host verifies the active engine once at startup and closes the probe. A one-shot `plugins list` does the same. Other commands skip this startup probe.
 4. A profile can serve multiple document stores. Removing a plugin leaves credentials, records, managed originals and frozen results in place. Restoring a package snapshot can replace later plugin configuration edits. It never restores an earlier database.
 
-The developer command `node src/plugin-install.mjs list PROFILE` inspects profile dependencies. Run `node src/plugin-install.mjs recover PROFILE` only on a stopped profile with an interrupted operation. Replace `PROFILE` with the settings directory. The low-level install command takes a package directory. TAR delivery uses the preparation API above.
+The developer command `node src/plugin-install.mjs list PROFILE` inspects profile dependencies. Run `node src/plugin-install.mjs recover PROFILE` only on a stopped profile with an interrupted operation. Replace `PROFILE` with the settings directory. The low-level install command takes a package directory. For a prepared TAR, use the [application commands](../0.1.0/installation-guide.md#可选-pdf).
 
 ## Local source package example
 

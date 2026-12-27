@@ -354,24 +354,23 @@ interface RagChunk {
 
 ### 3.8 官方组件安装（0.1.0）
 
-capabilities 的 `dataDirectory` 为可选的本机数据根目录，供首次引导展示。组件安装由可选 `ivoraige.components` 服务提供；未装配时以下操作返回 `COMPONENT_MISSING`。装配时 capabilities 的 `features` 增加 `component-installation`，由 `plugins` 描述相应插件的可用安装方式，未安装时也可从插件目录查看。安装不是文档翻译任务，不进入文档任务 SSE。
+`GET /api/plugins` 调用 `pluginList({})`，返回 `{ plugins }`，与 `capabilities.plugins` 共用目录。安装、启用、实际装配和引擎就绪分别由 `installed`、`enabled`、`active` 和 `ready` 表示。可用操作以 `actions` 为准。目录查询不下载包。未装配 `ivoraige.components` 时仍可读取目录，变更返回 `COMPONENT_MISSING`。装配时 `features` 含 `component-installation`。
 
 | 方法 | 路径 | 请求／返回 |
 |---|---|---|
-| GET | `/api/components` | `{ installed, unavailable, repository, releaseTag, restartRequired, task }`。installed 为安装元数据及本机路径，未安装为 null；task 为本进程最近一次安装任务或 null |
-| POST | `/api/components/catalog` | `{}` → `{ catalog: { repository, releaseTag, components: [{ id, version, platform, arch, protocolVersion, size, assetsIncluded }] } }`；size 为压缩包及资源总字节数 |
-| POST | `/api/components/install` | `{ id: "babeldoc" }` → `{ taskId }`；固定 Release tag，按当前平台架构选择官方组件 |
-| POST | `/api/components/local` | `{ path }` → `{ taskId }`；path 为服务端 `components-manifest.json` 路径，归档位于同目录，复用在线安装校验与激活流程 |
+| POST | `/api/plugins/change` | `{ id, action }` → `{ taskId }`。操作为 `install`、`disable`、`enable` 或 `remove` |
 | GET | `/api/components/tasks/:taskId` | `{ task: { taskId, state, progress, result, error, restartRequired } }` |
 | POST | `/api/components/tasks/:taskId/cancel` | `{}` → `{ task }` |
 
-任务状态采用 DSH jobs 的 running／stopping／completed／failed／killed；queued 仅为前端收到 taskId 时的临时展示。通过上述端点轮询。发布版本目录及保存配置属于最终激活边界，进入后取消返回 CONFLICT；退出时取消尚未激活的任务并等待清理，已进入激活边界则等待完成。重启后不续传下载；已激活版本通过 DSH settings 持久保存。安装失败不替换已有版本；完成后需手动重启服务使 PDF 装配生效。首次实际 PDF 操作才执行 sidecar 握手，安装成功不等于解析质量已验证。
+HTTP 仅限经本机所有者授权的回环请求，写入需通过会话和 CSRF 检查。JSON 安装使用宿主预设的官方发行标签。导入可信本地 TAR 时，向同一路径发送 `application/octet-stream`，`Content-Length` 为 1 字节至 2 GiB，`X-Ivoraige-Import` 为经 `encodeURIComponent` 编码的 JSON `{ id, action: "install" }`。宿主流式暂存，拒收、传输中断或准备结束后清理。专用路由和通用操作 `pluginChange` 均拒绝客户端指定服务器路径、仓库、标签或下载地址。旧 `POST /api/components/local` 已移除，通用 HTTP 操作也不能调用 `componentLocal`。
 
-远程目录和安装使用公开的 GitHub Release，所有请求均不发送 Authorization；本地清单可用于离线安装。401 表示需要公开发行物或本地安装包，404 应检查仓库、发版及公开状态，403/429 限流时提示稍后重试；下载链接失效时可重新获取或本地安装。错误不泄露签名下载地址。
+任务沿用 DSH jobs 的 `running`、`stopping`、`completed`、`failed`、`killed`，通过任务端点轮询，不进入文档任务 SSE。`completed` 且 `restartRequired: true` 表示准备完成。持有宿主的进程在完整退出、释放共享配置读锁后尝试应用。重启后以目录的实际状态和 `lastError` 为准。失败可重试，重启不会自动续传。
 
-CLI 对应 `components status|catalog|install|local --path MANIFEST|task ID|cancel ID`，共同参数沿用 §5。`install`／`local` 默认等待，完成退出 0、失败 4、取消 5；服务模式 `--url` 可使用 `--no-wait`。安装过程不支持 `--json-events`。公开源匿名访问；不提供仓库凭据操作。 0.1.0 首次正式交付不再提供旧私有组件令牌写入和状态字段，也不再提供独立即时预览模型的写入接口；即时预览使用当前编辑器服务。历史记录和模型凭据本身不被删除。
+CLI 使用 `ivoraige plugins list`、`plugins install ID [--file PATH]`、`plugins disable ID`、`plugins enable ID`、`plugins remove ID`。只有本机 CLI 的安装操作可将可信 TAR 或同目录含归档的 `components-manifest.json` 作为 `pluginChange.path`。宿主启动时可用 `--plugin-release TAG` 指定官方仓库的公开发行标签，附加 CLI 使用相同标签。默认不配置在线来源，不发送仓库凭据。
 
-0.1.0 清单契约：`version` 必须是严格 SemVer（允许 prerelease 与 build metadata，不接受 `v` 前缀、范围或不完整版本），每个 `(id, platform, arch)` 只允许一个候选版本；不同平台可并列。catalog 和本地／远程安装均在读取清单时拒绝重复候选，不由数组顺序隐式选版本。入口仍不提供版本选择参数。普通安装在下载／激活前按 SemVer 优先级比较当前有效已选组件，拒绝更旧版本并保留原选择；允许升级和同版本修复。build metadata 不改变优先级。未提供显式降级／rollback 操作。
+变更命令先输出受理结果，默认再输出终态。自持宿主的 CLI 在退出后将 `activationResult: { id, action, applied, code? }` 加入终态行。附加到常驻宿主时只等到准备结束，可用 `--no-wait` 仅取任务号。使用 `components task ID` 或 `components cancel ID` 查询或取消准备。成功返回 0，任务或应用失败返回 4，任务被取消返回 5。不支持 `--json-events`。
+
+兼容入口保留 `GET /api/components`、`POST /api/components/catalog`、`POST /api/components/install` 与 CLI `components status|catalog|install|local --path MANIFEST`。旧入口按平台和架构选择侧车包，不能用侧车的安装状态推断独立插件已激活。插件交付的清单为每个 `(id, platform, arch)` 提供唯一候选，精确核对适配器、运行时和资源身份，包括版本的构建元数据。
 
 独立启动器默认使用用户数据目录，`--data-dir` 可覆盖；同一目录已有工作台时复用实例。当前启动器不提供 `GET /api/instance`；owner 发现和配对由本机宿主注册与认证机制完成，服务仍仅监听本机回环地址。
 
@@ -420,7 +419,7 @@ Records 域的 prompt 字段写入前先将 DSH unit 版本从 1／2 提升到 3
 Windows x64 另提供独立启动命令 `ivoraige desktop|tray --binary FILE [--data-dir DIR]`。入口名放在首位，各自的 `--help` 输出用法。它们不接受业务选项或 `--json`，不在 stdout 打印会话信息。托盘命令成功表示已创建进程，桌面命令等待原生程序结束。配对、同代次退出和 HTTP MCP 开关使用[本机控制协议](../0.1.x/host-control-contract.md)。
 
 - `--json` 时 stdout 输出与该操作对应的 REST 响应体**逐字节同构**（同一序列化函数）。
-- 自持本地内核的长任务：`ivoraige translate --json-events` 输出 NDJSON，每行一个 §4 事件对象；附加到常驻 owner 时不支持 `--json-events`，应轮询 `task`。CLI 相对 `import --path`、`export --out`、`components local --path` 由 CLI 按调用者工作目录转为绝对路径后传给 owner。`--store` 选择本机 owner；`--url` 仅核验其 HTTP origin，不能单独远程连接。
+- 自持本地内核的长任务：`ivoraige translate --json-events` 输出 NDJSON，每行一个 §4 事件对象；附加到常驻 owner 时不支持 `--json-events`，应轮询 `task`。CLI 相对 `import --path`、`export --out`、`components local --path`、`plugins install --file` 由 CLI 按调用者工作目录转为绝对路径后传给 owner。`--store` 选择本机 owner；`--url` 仅核验其 HTTP origin，不能单独远程连接。
 - 退出码映射见 §1.3；stderr 只写人类可读提示，脚本不应解析。
 
 项目译稿使用 `translate DOC --target-lang LANG --mode careful --fill-missing`。补译追加 `--retry-failed-from TASK`。用 `units DOC --target-lang LANG --view current` 读取译文和覆盖数，用 `export DOC --target-lang LANG --content-mode current-translation --format md,json` 生成同一快照的两种输出。
@@ -451,7 +450,7 @@ MCP 是可选入口服务 `ivoraige.mcp`，不拥有文档或 PDF 业务逻辑�
 | `settings_select_preset` | `selectModelPreset` | 用户明确确认后，以 `settings_get` 返回的预设和版本选择免密默认服务 |
 | `runtime_settings_get` / `runtime_settings_update` | `getRuntimeSettings` / `updateRuntimeSettings` | 正式翻译的全局请求超时；与 HTTP 复用设置和修订 |
 | `settings_model_impact` / `settings_connection_update` / `settings_model_remove` / `settings_model_clear_selection` | `getModelReferenceImpact` / `updateModelConnection` / `removeModelReference` / `clearTranslationModel` | 与 HTTP 共享操作；改动前先核对影响，不发起模型调用 |
-| `component_status` / `component_catalog` / `component_install` / `component_local` / `component_task` / `component_cancel` | 对应 `component*` 操作 | 组件服务安装时注册；安装需用户明确授权 |
+| `plugins_list` / `component_status` / `component_catalog` / `component_task` | `pluginList` 及对应的 `component*` 查询 | MCP 可读取目录与任务。`pluginChange`、`componentInstall`、`componentLocal` 和 `componentCancel` 仅限所有者，不注册 MCP 工具 |
 
 resources：`ivoraige://docs/{docId}`、`ivoraige://docs/{docId}/units/{unitId}?targetLang={language}`、`ivoraige://tasks/{taskId}` 返回包含对应 JSON 的 Markdown；`ivoraige://artifacts/{artifactId}` 返回已存产物的 MIME 类型与 base64 二进制内容，读取不会重建或翻译。资源模板不提供枚举，先用列表工具取得 ID。
 
@@ -531,7 +530,7 @@ stdout 与 stderr 独立，无法以写入顺序推断接收顺序。成功和�
 
 `dsh-attachment` + `dsh-attachment-local` 可复用文件存储能力，但固定版本未提供 HTTP 下载／Range 续传管理器，也不自动产出工具需要的权重目录树。下载优先选已有实现，目录装配作为具体工具适配；本节是待验证方案，不声称已能直接照搬完整能力。
 
-0.1.0 独立发行走 §3.8 的官方组件安装：Release 中的 `components-manifest.json` 固定组件版本、平台架构、协议版本和两个 `.tar.gz` 资产的名称／字节数／SHA-256。运行时与字体模型资产分包，在用户选择 PDF 时安装到同一版本根目录；每个平台每个 tag 发布一个官方 BabelDOC 版本。下载使用 GitHub Release asset API，公开源匿名访问，另可通过本地清单安装；安装阶段校验一次，运行时不重扫资产摘要。首期可取消、失败后重试，但不支持 Range 续传。下面的跨引擎细粒度 `assets pull/remove` 仍为后续设计，不是现有命令。源码开发者可运行 `node scripts/setup-pdf.mjs`，由脚本调用 BabelDOC `--warmup` 准备本地缓存。
+0.1.0 独立插件使用 §3.8 的安装协议。`components-manifest.json` 分别记录适配器、引擎和资源三个 `.tar.gz` 的文件名、字节数和 SHA-256。离线 TAR 包含清单与这三个归档。准备时核对完整性，日常目录查询不重复散列。下列跨引擎细粒度 `assets pull/remove` 仍为设计目标。
 
 1. **资产清单**：内核内置 `assets.json`（随版本发布），每项 `{ name, urls[], sha256, sizeBytes, requiredFor }`（如 `mineru-layout`、`mineru-ocr`、`doclayout-yolo`）。
 2. **下载**：`POST /api/assets/{name}/pull` 建任务（复用任务系统，进度=字节数），由所选下载实现处理 HTTP／Range，完成时校验 digest 后标记可用；不一致清理该次残留并 failed。内容寻址入库可复用附件组件，不将下载能力归给它。

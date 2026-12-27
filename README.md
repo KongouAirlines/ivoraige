@@ -53,7 +53,9 @@ Run these commands in the repository root. The last command opens a browser. For
 
 ### Optional PDF and source plugins
 
-PDF engines are optional plugins. Check Plugins for the available tools, supported language directions and required resources. Results for scanned pages, tables and formulas vary with the engine and the source. Keep the originals and matching plugin version. A different engine cannot rebuild a PDF from the original engine's saved mapping.
+PDF engines are optional. For a trusted BabelDOC package, open **Plugins → BabelDOC → Choose TAR file** and select **Install from file**. Save your work, quit ivoraige completely and reopen it. Check for **Ready** before importing a PDF. There is no public plugin download yet.
+
+Keep the original and the matching plugin package. Rebuilding a translated PDF requires the same engine and source mapping. See the guide for supported languages, scanned pages and MinerU setup.
 
 [PDF guide](docs/plan/0.1.0/pdf-guide.md) · [Independent source plugins](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 

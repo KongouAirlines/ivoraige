@@ -2,7 +2,8 @@ import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as tar from 'tar'
 import { createApp } from '../src/app.mjs'
@@ -10,9 +11,7 @@ import { serve } from './fixtures/owner-http.mjs'
 import { runCli } from '../src/cli.mjs'
 
 async function directory(label) {
-  const root = join(process.cwd(), 'evaluation', 'runs')
-  await mkdir(root, { recursive: true })
-  return mkdtemp(join(root, `components-entries-0.1.0-${label}-`))
+  return mkdtemp(join(await realpath(tmpdir()), `components-entries-0.1.0-${label}-`))
 }
 
 async function packageFixture(root, { wrongDigest = false } = {}) {
@@ -42,7 +41,7 @@ const sink = () => {
     errors: () => stderr.join('') }
 }
 
-test('HTTP component routes expose local install and task state without a token', async t => {
+test('HTTP cleans rejected and admitted plugin uploads and exposes component task state', async t => {
   const root = await directory('http')
   const manifestPath = await packageFixture(root)
   const app = await createApp({ store: join(root, 'records.sqlite'), settingsDir: join(root, 'settings'),
@@ -60,9 +59,24 @@ test('HTTP component routes expose local install and task state without a token'
   assert.equal(catalogError.code, 'COMPONENT_MISSING')
   assert.match(catalogError.message, /official public component catalog/)
 
-  const started = await (await fetch(`${server.url}/api/components/local`, { method: 'POST',
-    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: manifestPath }) })).json()
-  assert.ok(started.taskId)
+  const change = t.mock.method(app.components, 'changePlugin')
+  const upload = metadata => fetch(`${server.url}/api/plugins/change`, { method: 'POST',
+    headers: { 'content-type': 'application/octet-stream',
+      'X-Ivoraige-Import': encodeURIComponent(JSON.stringify(metadata)) }, body: Buffer.from('incomplete TAR') })
+  const input = { id: 'babeldoc', action: 'install' }
+  assert.equal((await upload({ ...input, path: manifestPath })).status, 400)
+  assert.equal((await upload({ ...input, action: 'remove' })).status, 400)
+  assert.equal((await upload({ ...input, id: 'missing' })).status, 503)
+  const rejected = change.mock.calls[0].arguments[0].path
+  await assert.rejects(readFile(rejected), { code: 'ENOENT' })
+  const { taskId } = await (await upload(input)).json()
+  assert.ok(taskId)
+  await app.components.jobs.wait(taskId, 30_000)
+  assert.equal(app.components.getTask(taskId).state, 'failed')
+  const admitted = change.mock.calls[1].arguments[0].path
+  await assert.rejects(readFile(admitted), { code: 'ENOENT' })
+
+  const started = app.components.installLocal({ manifestPath })
   await app.components.jobs.wait(started.taskId, 30_000)
   const task = await (await fetch(`${server.url}/api/components/tasks/${started.taskId}`)).json()
   assert.equal(task.task.state, 'completed', task.task.error)
@@ -80,15 +94,22 @@ test('HTTP component routes expose local install and task state without a token'
   assert.equal(Object.hasOwn((await app.components.status()), 'credentialConfigured'), false)
 })
 
-test('HTTP reports a missing installer plugin explicitly', async t => {
-  const root = await directory('missing')
-  const app = await createApp({ store: join(root, 'records.sqlite') })
+test('HTTP lists plugins without an installer and never accepts local paths or external sources', async t => {
+  const app = await createApp()
   const server = await serve(app, { port: 0 })
-  t.after(async () => { await server.close(); await app.dispose(); await rm(root, { recursive: true, force: true }) })
-  for (const [method, path] of [['GET', '/api/components'], ['POST', '/api/components/local']]) {
-    const response = await fetch(`${server.url}${path}`, { method,
-      ...(method === 'POST' ? { headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ path: 'manifest.json' }) } : {}) })
+  t.after(async () => { await server.close(); await app.dispose() })
+  const post = (route, body) => fetch(`${server.url}/api/${route}`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  for (const route of ['plugins/change', 'operations/pluginChange']) {
+    for (const extra of [{ path: 'manifest.json' }, { repository: 'other/source' }])
+      assert.equal((await post(route, { id: 'babeldoc', action: 'install', ...extra })).status, 400)
+  }
+  assert.equal((await post('operations/componentLocal', { path: 'manifest.json' })).status, 400)
+  assert.equal((await post('components/local', { path: 'manifest.json' })).status, 404)
+  const listing = await (await fetch(`${server.url}/api/plugins`)).json()
+  assert.deepEqual(listing.plugins, (await app.operations.invoke('capabilities')).plugins)
+  for (const response of [await fetch(`${server.url}/api/components`),
+    await post('plugins/change', { id: 'babeldoc', action: 'install' })]) {
     assert.equal(response.status, 503)
     assert.equal((await response.json()).error.code, 'COMPONENT_MISSING')
   }
@@ -106,10 +127,6 @@ test('local CLI waits for installer success and exits 4 on verified package fail
   assert.equal(goodOutput.lines().length, 2)
   assert.equal(goodOutput.lines()[1].task.state, 'completed')
   assert.equal(goodOutput.lines()[1].task.restartRequired, true)
-  const clearOutput = sink()
-  assert.equal(await runCli(['--store', join(good, 'records.sqlite'), 'components', 'credential-clear'],
-    clearOutput), 2)
-  assert.match(clearOutput.errors(), /Unknown components command/)
 
   const badPath = await packageFixture(bad, { wrongDigest: true })
   const badOutput = sink()

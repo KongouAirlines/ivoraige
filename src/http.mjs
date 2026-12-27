@@ -1,8 +1,10 @@
 import { preferenceCommand } from './desktop-preferences.mjs'
 import { createServer } from 'node:http'
-import { createReadStream } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
-import { extname, relative, resolve, sep } from 'node:path'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdtemp, realpath, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { extname, join, relative, resolve, sep } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { KernelError } from './errors.mjs'
 import { serialize, errorEnvelope } from './protocol.mjs'
 import { Service } from '../dist/dsh.mjs'
@@ -11,10 +13,10 @@ import { validateHostRequest } from './host-transport.mjs'
 
 const id = '([^/]+)'
 const routes = [
+  ['GET', /^\/api\/plugins$/, 'pluginList'],
   ['GET', /^\/api\/components$/, 'componentStatus'],
   ['POST', /^\/api\/components\/catalog$/, 'componentCatalog'],
   ['POST', /^\/api\/components\/install$/, 'componentInstall'],
-  ['POST', /^\/api\/components\/local$/, 'componentLocal'],
   ['GET', new RegExp(`^/api/components/tasks/${id}$`), 'componentTask', ['taskId']],
   ['POST', new RegExp(`^/api/components/tasks/${id}/cancel$`), 'componentCancel', ['taskId']],
   ['POST', /^\/api\/documents\/import$/, 'importDocument'],
@@ -111,15 +113,49 @@ function send(res, status, body, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers })
   res.end(serialize(body))
 }
-// Keep large file bytes out of browser JSON. This encoding is exclusive to
-// authenticated document import. All metadata still goes through its schema.
+function importHeader(req) {
+  try { return JSON.parse(decodeURIComponent(req.headers['x-ivoraige-import'])) } catch {}
+}
+
+// Both the named route and generic operation use this owner-only boundary.
+// Only the in-process invocation can supply the temporary path and its disposer.
+async function changePlugin(operations, req, url, signal) {
+  if (url.search) throw new KernelError('INVALID_ARGUMENT', 'Plugin changes do not accept query parameters')
+  if (req.headers['content-type'] !== 'application/octet-stream') {
+    const body = await readBody(req)
+    if (Object.hasOwn(body, 'path')) throw new KernelError('INVALID_ARGUMENT', 'Upload a plugin TAR instead of a server path')
+    return operations.invoke('pluginChange', body, { signal })
+  }
+  const metadata = importHeader(req)
+  if (metadata?.action !== 'install' || typeof metadata.id !== 'string' || !metadata.id.trim() ||
+      Object.keys(metadata).length !== 2)
+    throw new KernelError('INVALID_ARGUMENT', 'Plugin upload requires only id and action install')
+  const length = Number(req.headers['content-length'])
+  if (!Number.isSafeInteger(length) || length < 1 || length > 2 ** 31)
+    throw new KernelError('INVALID_ARGUMENT', 'Plugin TAR requires a length from 1 byte to 2 GiB')
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-upload-'))
+  const path = join(directory, 'plugin.tar')
+  const dispose = () => rm(directory, { recursive: true, force: true, maxRetries: 3 })
+  try {
+    const file = createWriteStream(path, { flags: 'wx', mode: 0o600 })
+    await pipeline(req, file, { signal })
+    if (file.bytesWritten !== length) throw new KernelError('INVALID_ARGUMENT', 'Incomplete plugin TAR')
+    return await operations.invoke('pluginChange', { ...metadata, path }, { signal, dispose })
+  } catch (error) {
+    await dispose()
+    if (error.code === 'ENOSPC') throw new KernelError('UPSTREAM_FAILURE', 'Free up disk space and retry the upload')
+    if (signal.aborted) throw new KernelError('UPSTREAM_FAILURE', 'Plugin upload canceled', { canceled: true })
+    throw error
+  }
+}
+
+// Keep large document bytes out of browser JSON.
 async function readBinaryImport(req, url) {
   const limit = resourcePolicy.binaryImportBytes
   const length = Number(req.headers['content-length'])
   if (!Number.isSafeInteger(length) || length < 1 || length > limit)
     throw new KernelError('INVALID_ARGUMENT', 'Binary import requires a file length from 1 byte to 64 MiB')
-  let metadata
-  try { metadata = JSON.parse(decodeURIComponent(req.headers['x-ivoraige-import'])) } catch {}
+  const metadata = importHeader(req)
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || url.search ||
       ['path', 'content', 'contentBase64'].some(key => Object.hasOwn(metadata, key)))
     throw new KernelError('INVALID_ARGUMENT', 'Binary import requires file metadata without a second source')
@@ -403,7 +439,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
       }
       if (req.method === 'GET' && pathname === '/api/entries/mcp/configuration') {
         if (!app.host?.mcpConfiguration || !app.mcp)
-          throw new KernelError('COMPONENT_MISSING', 'MCP requires an installed component and a resident host.')
+          throw new KernelError('COMPONENT_MISSING', 'MCP configuration requires a resident host with MCP enabled.')
         send(res, 200, { configuration: await app.host.mcpConfiguration() })
         return
       }
@@ -434,8 +470,13 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
           ({ id, requires, longRunning, cancellable, available: app.operationCatalog.available({ id, requires }) })) }); return
       }
       const dynamicOperation = /^\/api\/operations\/([^/]+)$/.exec(pathname)
-      if (req.method === 'POST' && dynamicOperation) {
-        send(res, 200, await app.operations.invoke(decodePath(dynamicOperation[1]), await readBody(req), { signal })); return
+      if (req.method === 'POST' && (dynamicOperation || pathname === '/api/plugins/change')) {
+        const operation = dynamicOperation ? decodePath(dynamicOperation[1]) : 'pluginChange'
+        if (operation === 'componentLocal') throw new KernelError('INVALID_ARGUMENT', 'Local manifests require the CLI')
+        const result = operation === 'pluginChange' ? await changePlugin(app.operations, req, url, signal)
+          : await app.operations.invoke(operation, await readBody(req), { signal })
+        send(res, 200, result)
+        return
       }
       if (req.method === 'GET' && (pathname === '/api/events' || /^\/api\/tasks\/[^/]+\/events$/.test(pathname))) {
         events(req, res, app, pathname === '/api/events' ? undefined : decodePath(pathname.split('/')[3]), activeEvents); return

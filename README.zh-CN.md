@@ -53,7 +53,9 @@ npm start
 
 ### 可选 PDF 与独立来源插件
 
-PDF 引擎通过插件提供。在「插件」中查看可用的处理方式。使用前请核对引擎、语言方向和所需资源。扫描页识别、表格与公式的效果取决于所选引擎和原件。保留原始文件和对应的插件版本，换用另一种引擎无法直接沿用原绑定重建 PDF。
+PDF 引擎按需安装。取得可信的 BabelDOC 插件包后，打开「插件 → BabelDOC → 选择 TAR 插件包」，再点「从本地包安装」。保存工作，完整退出 ivoraige 后重新打开，看到「已就绪」再导入 PDF。目前尚未开放插件下载。
+
+请保留原件和对应的插件包。用原译稿重建 PDF 需要匹配的引擎和来源记录。支持的语言方向、扫描件限制和 MinerU 的配置见下方指南。
 
 [PDF 使用指南](docs/plan/0.1.0/pdf-guide.md) · [独立来源插件](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 

@@ -10,7 +10,7 @@ ivoraige 正在准备首次正式发布。当前没有公开的 0.1.0 安装包�
 | 连接模型，设置默认语言或试译 | [服务与设置](settings-guide.md)。使用命令行时可运行 `ivoraige setup` |
 | 在后台处理任务 | [托盘或命令行](../0.1.x/host-control-guide.md)。只装托盘也能打开基础设置，纯命令行无需图形窗口 |
 | 让本机 AI 客户端读取文档、提交译文和获取产物 | [连接 MCP](mcp-guide.md)。标准输入输出桥接需要已有后台，HTTP MCP 默认关闭 |
-| 导入 PDF 或保留版面导出 | 先按 [PDF 使用指南](pdf-guide.md)核对已装插件、引擎和资源 |
+| 导入 PDF 或保留版面导出 | 按 [PDF 使用指南](pdf-guide.md)在「插件」安装可信的 BabelDOC TAR，或从[命令行安装](installation-guide.md#offline-independent-source-plugins)。完整退出后重新打开 |
 | 为逐段翻译定制提示词 | [提示词库](prompt-library-guide.md)提供命令行操作 |
 
 Windows x64 安装版管理程序入口、快捷方式、修改、修复和卸载。便携 ZIP 自带 Node，程序目录与用户数据分开。源码和本地 npm 包也可运行命令行与 Web 工作台。macOS 桌面仅有源码预览，macOS 和 Linux 没有独立安装包。各入口的准备方式见[安装指南](installation-guide.md)。

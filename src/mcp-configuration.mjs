@@ -54,7 +54,7 @@ export async function mcpConfiguration(store, {
     await file(command, constants.X_OK, !!installation)
     return { mcpServers: { ivoraige: { command, args } } }
   } catch {
-    throw new KernelError('COMPONENT_MISSING', 'Check the active installation and MCP component before copying.')
+    throw new KernelError('COMPONENT_MISSING', 'Check the active program and CLI before copying the MCP configuration.')
   }
 }
 

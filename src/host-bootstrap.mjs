@@ -100,7 +100,7 @@ export async function createOwnedApp(options, { compose, lifetime, attach, useRe
     shutdownEntries = true
   }
   try {
-    app = await compose({ ...options, store: domain.canonicalStore }, { storeLease: domain.storeLease, generation })
+    app = await compose({ ...options, store: domain.canonicalStore }, { storeLease: domain.storeLease, generation, lifetime })
     control = new HostControl({ dataDomainRef: domain.dataDomainRef, generation, lifetime,
       getStateRevision: () => app.events && !app.events.closed ? app.events.stateRevision : null,
       onChange: () => {

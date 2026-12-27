@@ -172,6 +172,8 @@ node scripts/verify-setup-kit.mjs $windowsOutput $testPublicPem --test
 
 The rehearsal catalog lasts one day. Set `$windowsOutput` to the new `windows` directory printed by each build before verifying it. Independent builds have different signing keys. Use the [two-version procedure](../docs/plan/0.1.x/evidence/windows-update-channel.md) for an update test. Reduced builds accept `--no-web`, `--no-tray`, `--no-desktop` or `--no-webview2`. Omit `--webview2` when excluding WebView2 or desktop.
 
+For a Windows build that offers a separate official plugin download, supply `--plugin-manifest FILE` with the [matching manifest and release assets](../docs/plan/0.1.x/plugin-delivery-development.md#optional-official-downloads). Omit the option when those files are unavailable. The installed app and portable ZIP share this choice.
+
 For a production candidate use a clean, reviewed commit and a direct HTTPS `$releaseChannel` ending in `/current.json` without credentials, query or fragment. The signing environment supplies `IVORAIGE_RELEASE_KEY_FILE` and `IVORAIGE_RELEASE_PUBLIC_KEY_FILE`. Keep private keys outside source, logs, archives, CI and deployment. Verify with an independently trusted public key. Add `--registry` only to prepare a publishable npm tarball. Building publishes nothing.
 
 ~~~powershell

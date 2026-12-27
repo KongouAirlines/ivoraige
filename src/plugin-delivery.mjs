@@ -6,10 +6,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { KernelError } from './errors.mjs'
-import { extractVerifiedArchive, findComponent, inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath } from './component-package.mjs'
+import { extractVerifiedArchive, findComponent, inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath, validateManifest } from './component-package.mjs'
 import { loadComponentRelease, stageComponent } from './component-stage.mjs'
-import { managePlugins } from './plugin-install.mjs'
-import { readPluginManifest } from './plugin-ownership.mjs'
+import { pluginSelection, readPluginManifest } from './plugin-ownership.mjs'
 
 const sources = new Map([
   ['babeldoc', { name: '@ivoraige/babeldoc-source',
@@ -23,12 +22,24 @@ function sourceFor(id) {
   return source
 }
 
-function selection(profile, name) {
-  return {
-    dependency: profile.dependencies?.[name],
-    enabled: profile.dsh?.profile?.bundles?.includes(name) ?? false,
-    delivery: profile.ivoraige?.deliveries?.[name],
-  }
+function pluginComponent(manifest, id, source, platform, arch) {
+  const component = findComponent(manifest, { id, version: source.version, platform, arch })
+  if (!component.adapter || !component.assets)
+    fail('COMPONENT_MISSING', 'The adapter, engine and matching resources are all required')
+  return component
+}
+
+// The Windows builder pins the exact manifest bytes, not a re-serialization.
+// Asset integrity is checked during plugin packaging and again on download.
+export async function pluginRelease(path, version) {
+  const file = await lstat(path)
+  if (!file.isFile() || file.size > 1024 * 1024) fail('INVALID_ARGUMENT', 'Expected a plugin manifest up to 1 MiB')
+  const bytes = await readFile(path)
+  const manifest = validateManifest(JSON.parse(bytes))
+  if (manifest.components.length !== 1) fail('INVALID_ARGUMENT', 'Expected one Windows plugin')
+  const { id } = manifest.components[0]
+  pluginComponent(manifest, id, sourceFor(id), 'win32', 'x64')
+  return { tag: 'v' + version, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
 
 async function adapterContract(id, source, path) {
@@ -70,7 +81,7 @@ async function runtimeRoot(directory) {
 // enumerate archives, copy the profile or contend with its live readers.
 export async function pluginDeliveryStatus({ id, directory }) {
   const source = sourceFor(id)
-  const { dependency, enabled, delivery } = selection(await readPluginManifest(directory), source.name)
+  const { dependency, enabled, delivery } = pluginSelection(await readPluginManifest(directory), source.name)
   return {
     id, name: source.name, installed: Boolean(dependency), enabled: Boolean(dependency && enabled),
     managed: Boolean(dependency && delivery),
@@ -81,7 +92,7 @@ export async function pluginDeliveryStatus({ id, directory }) {
 // Preparation can run while the workbench owns a shared profile lease.
 // A stopped host calls apply(). Call dispose() after cancellation or completion.
 export async function preparePluginDelivery({ id, action, directory, storePath, manifestPath,
-  releaseTag, repository, fetcher = fetch, signal, progress } = {}) {
+  releaseTag, pluginRelease, repository, fetcher = fetch, signal, progress, onStage } = {}) {
   const source = sourceFor(id)
   if (!['install', 'enable', 'disable', 'remove'].includes(action))
     fail('INVALID_ARGUMENT', 'Unsupported plugin operation')
@@ -91,7 +102,7 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
   directory = resolve(directory)
   storePath = resolve(storePath)
   const name = source.name
-  const before = selection(await readPluginManifest(directory), name)
+  const before = pluginSelection(await readPluginManifest(directory), name)
   if (before.dependency && !before.delivery)
     fail('CONFLICT', 'This package is managed separately in your profile. Use its original manager.')
   if (!before.dependency && action !== 'install')
@@ -110,18 +121,18 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
       directory = await realpath(directory)
       const resources = await runtimeRoot(directory)
       stage = await mkdtemp(join(resources, '.prepare-'))
+      await onStage?.(stage)
       const bundled = /\.tar$/i.test(manifestPath ?? '')
       if (bundled) {
         const input = join(stage, 'bundle')
         await extractVerifiedArchive(manifestPath, input, signal, { bundle: true })
         manifestPath = join(input, MANIFEST_NAME)
       }
-      repository = repositoryPath(repository)
+      repository = repositoryPath(pluginRelease ? undefined : repository)
       const { manifest, release } = manifestPath ? { manifest: await loadManifest(manifestPath) } :
-        await loadComponentRelease({ directory: stage, releaseTag, repository, fetcher }, signal)
-      const component = findComponent(manifest, { id, version: source.version })
-      if (!component.adapter || !component.assets)
-        fail('COMPONENT_MISSING', 'The adapter, engine and matching resources are all required')
+        await loadComponentRelease({ directory: stage, releaseTag: releaseTag ?? pluginRelease?.tag,
+          pluginRelease, repository, fetcher }, signal)
+      const component = pluginComponent(manifest, id, source)
       extracted = await stageComponent({ stage, component, manifestPath, release,
         repository, fetcher, signal, progress, includeAdapter: true, bundled })
       packageDirectory = join(stage, 'adapter')
@@ -146,7 +157,7 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
   }
 
   async function beforeChange(profile, actualName, stagedSource) {
-    if (actualName !== name || JSON.stringify(selection(profile, name)) !== JSON.stringify(before))
+    if (actualName !== name || JSON.stringify(pluginSelection(profile, name)) !== JSON.stringify(before))
       fail('CONFLICT', 'Plugin selection changed. Refresh and retry.')
     if (action === 'install') {
       if (!stage) fail('PRECONDITION_FAILED', 'Plugin preparation has expired')
@@ -163,8 +174,12 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
   }
   return {
     id, action, dispose,
-    apply: () => managePlugins({ directory, action, name, storePath, delivery, beforeChange, signal,
-      ...(action === 'install' && { packageDirectory, config }) }),
+    async apply({ verifyRuntime = false } = {}) {
+      const { managePlugins } = await import('./plugin-install.mjs')
+      return managePlugins({ directory, action, name, storePath, delivery, beforeChange, signal,
+        ...(verifyRuntime && { verifySource: id }),
+        ...(action === 'install' && { packageDirectory, config }) })
+    },
   }
 }
 

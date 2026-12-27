@@ -103,6 +103,17 @@ export class Parse extends Service {
     .filter(adapter => !unavailable(adapter))
     .flatMap(adapter => adapter.formats ?? [adapter.id]))] }
 
+  // Only opt-in adapters run startup checks. Read-only projections and
+  // ordinary one-shot commands never launch an optional engine.
+  async probeComponents(id) {
+    for (const adapter of this.adapters.values()) {
+      if ((id && adapter.id !== id) || typeof adapter.probe !== 'function') continue
+      this.probes ??= new WeakMap()
+      if (!this.probes.has(adapter)) this.probes.set(adapter, callAdapter(adapter, 'probe'))
+      await this.probes.get(adapter)
+    }
+  }
+
   componentStatus() {
     return Object.fromEntries([...this.adapters.values()].filter(adapter => adapter.status)
       .map(adapter => [adapter.id, callAdapter(adapter, 'status')]))

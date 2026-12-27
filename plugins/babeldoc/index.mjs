@@ -93,6 +93,18 @@ class PdfRuntime {
     this.status = { state: 'unchecked', message: 'PDF component configured; verified on first import or export' }
   }
 
+  async probe() {
+    try {
+      const capabilities = await this.client.probe()
+      if (!['parse', 'rebuild'].every(key => Array.isArray(capabilities?.[key]) && capabilities[key].includes('pdf')))
+        throw new KernelError('COMPONENT_MISSING', 'The installed engine must support PDF import and replay')
+      this.status = { state: 'ready' }
+    } catch {
+      // Never forward process diagnostics or paths to a capabilities response.
+      this.status = { state: 'unavailable', message: 'Check the PDF engine and its resources or reinstall the plugin' }
+    }
+  }
+
   async request(method, params, options) {
     try {
       const result = await this.client.request(method, params, options)
@@ -354,7 +366,8 @@ export function BabelDOCSource(ctx, config = {}) {
     formats: ['pdf'],
     inputKinds: ['bytes', 'managed-resource'], cancellable: true,
     importMode: 'queued',
-    status: () => ({ ...runtime.status }),
+    ...(deliveryId && { probe: () => runtime.probe() }),
+    status: () => ({ ...runtime.status, engineVersion: ENGINE_VERSION }),
     match: file => file.format !== undefined ? (file.format.toLowerCase() === 'pdf' ? 1 : 0) :
       /\.pdf$/i.test(file.path ?? file.name ?? '') ? 0.9 : 0,
     parse: file => runtime.parse(file),
