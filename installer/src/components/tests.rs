@@ -8,6 +8,14 @@ use tar::{Builder, EntryType, Header};
 
 #[test]
 fn local_reuse_requires_signed_file_content_and_never_masks_bad_downloads() -> Checked<()> {
+    // Model a destination that accepts a prefix and then runs out of space.
+    let mut short = [0; 2];
+    let failed =
+        archive::copy_contents(b"test".as_slice(), &mut short[..], Into::into).unwrap_err();
+    assert_eq!(
+        failed.downcast_ref::<StageError>(),
+        Some(&StageError::Write)
+    );
     let source = tempfile::tempdir()?;
     let prior = tempfile::tempdir()?;
     let src = source.path();

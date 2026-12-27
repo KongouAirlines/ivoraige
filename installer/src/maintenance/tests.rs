@@ -166,6 +166,26 @@ fn interrupted_first_install_resumes_only_the_original_verified_program() {
     let extra = root.join("notes");
     fs::write(&extra, "mine").unwrap();
     fs::remove_file(src.join("current.json")).unwrap();
+
+    // Simulate interruption after versions and bin. A conflicting GUI must
+    // leave both copies and even the preceding pending CLI untouched.
+    let stage = pending.stage(&root);
+    fs::create_dir(&stage).unwrap();
+    for member in [CLI, GUI, "maintenance"] {
+        fs::rename(root.join(member), stage.join(member)).unwrap();
+    }
+    fs::write(root.join(GUI), "other").unwrap();
+    assert_eq!(publish(true), Err(Failure::Existing));
+    assert_eq!(fs::read_to_string(root.join(GUI)).unwrap(), "other");
+    assert_eq!(fs::read_to_string(stage.join(GUI)).unwrap(), "launcher");
+    assert!(stage.join(CLI).is_file() && !root.join(CLI).exists());
+    fs::remove_file(root.join(GUI)).unwrap();
+    fs::write(stage.join(GUI), "edit").unwrap();
+    assert_eq!(publish(true), Err(Failure::Existing));
+    assert!(stage.join(CLI).is_file() && !root.join(files::RECORD).exists());
+    fs::write(stage.join(GUI), "launcher").unwrap();
+    publish(true).unwrap();
+    assert!(!stage.exists() && root.join(CLI).is_file() && root.join(GUI).is_file());
     publish(true).unwrap();
     assert_eq!(
         first(

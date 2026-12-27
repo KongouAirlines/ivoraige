@@ -59,6 +59,29 @@ fn pax<R: Read>(entry: &mut tar::Entry<'_, R>) -> Checked<(String, Option<u64>)>
     Ok((path.ok_or("Missing PAX path")?, size))
 }
 
+// io::copy cannot say which side failed. Retrying a download cannot fix
+// a full destination, including when a file was only partially written.
+pub(super) fn copy_contents(
+    mut source: impl Read,
+    mut target: impl io::Write,
+    read_error: fn(io::Error) -> Box<dyn std::error::Error>,
+) -> Checked<u64> {
+    let mut buffer = [0; 16 * 1024];
+    let mut total = 0;
+    loop {
+        let n = match source.read(&mut buffer) {
+            Ok(0) => return Ok(total),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(read_error(e)),
+        };
+        target
+            .write_all(&buffer[..n])
+            .map_err(|_| StageError::Write)?;
+        total += n as u64;
+    }
+}
+
 // A previous installation is usable only if every byte copied to the new
 // version matches the *incoming signed* file list. No links or cache mirrors.
 pub(super) fn reuse(
@@ -91,8 +114,8 @@ pub(super) fn reuse(
         let copied = if let Some(output) = output {
             let path = output.join(name);
             fs::create_dir_all(path.parent().ok_or(Write)?).map_err(|_| Write)?;
-            let mut dest = File::create_new(path).map_err(|_| Write)?;
-            io::copy(&mut source, &mut dest).map_err(|_| Write)?
+            let dest = File::create_new(path).map_err(|_| Write)?;
+            copy_contents(&mut source, dest, |_| NeedArchive.into())?
         } else {
             io::copy(&mut source, &mut io::sink()).map_err(|_| NeedArchive)?
         };
@@ -171,8 +194,8 @@ pub(super) fn unpack(
                 fs::create_dir_all(parent).map_err(|_| StageError::Write)?;
                 parents.insert(parent.to_owned());
             }
-            let mut file = File::create_new(&path).map_err(|_| StageError::Write)?;
-            if io::copy(&mut entry, &mut file)? != bytes {
+            let file = File::create_new(&path).map_err(|_| StageError::Write)?;
+            if copy_contents(&mut entry, file, Into::into)? != bytes {
                 return Err("Incomplete component file".into());
             }
             files.push(name);

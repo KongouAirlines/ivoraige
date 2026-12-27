@@ -451,8 +451,19 @@ fn first(
     recover: bool,
 ) -> Result {
     let stage = files::staging(root, id);
-    let published = recover && files::real(&root.join(files::RECORD), false)?;
-    let location = if published { root } else { &stage };
+    let published = if recover {
+        files::published_prefix(&stage, root, scope)?
+    } else {
+        &[]
+    };
+    let base = |member: &str| {
+        if published.contains(&member) {
+            root
+        } else {
+            stage.as_path()
+        }
+    };
+    let location = base("maintenance");
     let state = files::verify_record(location, scope, id)?;
     if state.revision != revision
         || state.active.version != VERSION
@@ -464,14 +475,10 @@ fn first(
         // Authenticate the installed program against this installer's trust
         // root, not the interrupted directory's own key or deletion list.
         let mut owned = files::Ownership::read(location, &state)?;
-        if owned.previous.is_some()
-            || !files::real(&location.join("versions"), true)?
-            || !files::real(&location.join("bin"), true)?
-            || !files::real(&location.join(files::CHANNEL), false)?
-        {
+        if owned.previous.is_some() || !files::real(&location.join(files::CHANNEL), false)? {
             return Err(Failure::Existing);
         }
-        let slot = location.join("versions").join(state.active.id);
+        let slot = base("versions").join("versions").join(state.active.id);
         let mut verified = components::restore(source, &slot, VERSION, selection, None)
             .map_err(|_| Failure::Existing)?;
         verified.files.sort_unstable();
@@ -481,8 +488,11 @@ fn first(
         {
             return Err(Failure::Existing);
         }
-        for (src, dst) in [(GUI, GUI), (CLI, CLI), (CLI, "bin/ivoraige.exe")] {
-            let file = location.join(dst);
+        for (src, file) in [
+            (GUI, base(GUI).join(GUI)),
+            (CLI, base(CLI).join(CLI)),
+            (CLI, base("bin").join("bin/ivoraige.exe")),
+        ] {
             if !files::real(&file, false)? || fs::read(file)? != fs::read(source.join(src))? {
                 return Err(Failure::Existing);
             }
@@ -494,11 +504,11 @@ fn first(
                 u8::from(owned.created)
             ),
         )?;
-    }
-    if !published {
+        files::resume_commit(&stage, root, published.len())?;
+    } else {
         files::commit(&stage, root)?;
-        let _ = fs::remove_dir(stage);
     }
+    let _ = fs::remove_dir(stage);
     Ok(())
 }
 

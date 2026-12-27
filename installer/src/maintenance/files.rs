@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_DATA,
+    DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_DATA, MoveFileW,
 };
 
 pub(super) const CHANNEL: &str = "maintenance/channel.json";
@@ -61,6 +61,17 @@ pub fn write_receipt(
     Ok(())
 }
 
+// Unlike Windows rename with replacement, this also protects a file that
+// arrives between validation and publication.
+fn move_member(from: &Path, to: &Path, member: &str) -> Result {
+    let from = security::wide(from.join(member).as_os_str());
+    let to = security::wide(to.join(member).as_os_str());
+    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(Failure::Write);
+    }
+    Ok(())
+}
+
 pub fn commit(stage: &Path, root: &Path) -> Result {
     // Both paths share a volume. A preexisting empty directory keeps its
     // identity and ACL. Never replace another application or a new file.
@@ -68,13 +79,43 @@ pub fn commit(stage: &Path, root: &Path) -> Result {
         return Err(Failure::Location);
     }
     for (index, member) in MEMBERS.iter().enumerate() {
-        let dest = root.join(member);
-        if dest.try_exists().unwrap_or(true) || fs::rename(stage.join(member), &dest).is_err() {
+        if move_member(stage, root, member).is_err() {
             for old in MEMBERS[..index].iter().rev() {
-                let _ = fs::rename(root.join(old), stage.join(old));
+                let _ = move_member(root, stage, old);
             }
             return Err(Failure::Write);
         }
+    }
+    Ok(())
+}
+
+// An interrupted publication can only split MEMBERS at one boundary. Do not
+// guess which copy is ours when a name exists on both sides.
+pub(super) fn published_prefix(
+    stage: &Path,
+    root: &Path,
+    scope: Scope,
+) -> Result<&'static [&'static str]> {
+    security::location(root, scope)?;
+    let staged = real(stage, true)?;
+    let mut count = 0;
+    for (index, &member) in MEMBERS.iter().enumerate() {
+        let folder = !matches!(member, CLI | GUI);
+        let installed = real(&root.join(member), folder)?;
+        let pending = staged && real(&stage.join(member), folder)?;
+        match (installed, pending) {
+            (true, false) if index == count => count += 1,
+            (false, true) => {}
+            _ => return Err(Failure::Existing),
+        }
+    }
+    Ok(&MEMBERS[..count])
+}
+
+pub(super) fn resume_commit(stage: &Path, root: &Path, published: usize) -> Result {
+    // A new interruption leaves a valid prefix for the next recovery.
+    for member in &MEMBERS[published..] {
+        move_member(stage, root, member)?;
     }
     Ok(())
 }
