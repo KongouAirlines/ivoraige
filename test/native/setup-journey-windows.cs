@@ -158,7 +158,7 @@ public static class SetupJourney {
         if (!PostMessage(window, 0x8001, IntPtr.Zero, (IntPtr)0x7b)) return "unknown";
         bool submitted = false;
         try {
-            const int refresh = 1, workbench = 3, manage = 23, installDesktop = 108; // tray/main.cpp: Menu
+            const int refresh = 1, workbench = 3, manage = 23; // tray/main.cpp: Menu
             for (int attempt = 0; attempt < 60; attempt++) {
                 Thread.Sleep(25);
                 IntPtr popup = Find(pid, "#32768"), menu;
@@ -167,7 +167,6 @@ public static class SetupJourney {
                 if (SendMessageTimeout(popup, 0x1e1, IntPtr.Zero, IntPtr.Zero, 2, 500, out menu) == IntPtr.Zero)
                     return "unknown";
                 if (menu == IntPtr.Zero) continue;
-                if (GetMenuState(menu, installDesktop, 0) != -1) return "install";
                 int status = GetMenuState(menu, workbench, 0), update = GetMenuState(menu, refresh, 0);
                 if (update == -1) return "unknown";
                 if (status == -1) {

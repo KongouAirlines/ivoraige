@@ -2,6 +2,8 @@
 
 [交付顺序](../first-run-delivery.md) · [各入口](../first-run-entries.md) · [工作包](../work-packages.md) · [#139](https://github.com/KongouAirlines/ivoraige/issues/139)
 
+文中的 ZIP 安装命令只用于复查历史实现。现行入口见[安装与首次打开](../first-run-entries.md#安装完成与首次打开)。
+
 本组实现基于 [#140](https://github.com/KongouAirlines/ivoraige/pull/140)。分支验证和候选产物验收分开记录。
 
 ## 01 共享进度
@@ -147,7 +149,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 ### 维护、失效和开销
 
-- [安装联验](../../../../test/native/setup-kit.mjs)使用带中文和空格的路径、独立用户目录和仅含 System32 的 PATH。仅托盘运行原生探针和私有管道设置客户端，保存零生成，试译一次。模拟服务退出后，稳定 CLI 用原任务号读取译文。签名正确但无法启动的新运行时被拒绝，原版本仍可用。显式改装 Web、MCP 和 MinerU 后运行时从 26.13.0 切到 26.12.1。已装的 MCP 配置实际连入，语言、服务、托盘完成状态和首译均保留，图形引导仍可开始。
+- [安装联验](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-kit.mjs)使用带中文和空格的路径、独立用户目录和仅含 System32 的 PATH。仅托盘运行原生探针和私有管道设置客户端，保存零生成，试译一次。模拟服务退出后，稳定 CLI 用原任务号读取译文。签名正确但无法启动的新运行时被拒绝，原版本仍可用。显式改装 Web、MCP 和 MinerU 后运行时从 26.13.0 切到 26.12.1。已装的 MCP 配置实际连入，语言、服务、托盘完成状态和首译均保留，图形引导仍可开始。
 - 升级、回退和卸载后重装桌面均用原任务 ID 取回同一译文，翻译任务数保持为一。桌面拒绝从浏览器降为 Web。在旧式安装测试中 Web 连续启动两次，缺失 `app.js` 时拒绝回退，原活动版本不变，恢复文件后可回退。
 - [常驻测试](../../../../test/native/tray-resident-windows.mjs)把真实托盘放入独立 Windows Job。首读稳定后取两次样本，再发 64 个通知。记录累计 CPU 时间、工作集、私有提交、句柄、进程数和鉴权读取次数。计数仅覆盖托盘进程树，常驻后台、系统调度唤醒和更新助手需要分开测量。
 
@@ -211,7 +213,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 | 配对与工作台 | 两种包分别以四组语言、尺寸及主题组合配对已有后台。模拟系统打开器失败后重开成功，已用授权拒绝重复消费。无头 Edge 走完中英文、浅色与深色、正常与减少动画的设置和介绍。1440 × 900 和 390 × 844 均确认焦点开口与介绍文字分离，结束语出现时开口为零。另测重复标签页、键盘、375 × 565 缩放、表单取消和清单恢复。 |
 | 首译断线对照 | 两个包分别覆盖 TXT 导入与直接翻译，把「已受理后丢弃响应」和「未向宿主发出」各跑一次，共 8 条。用无头 Edge 实际重载。前者用 `route.fetch({ maxRetries: 0 })` 送达请求，确认响应成功且宿主已有任务后才丢弃回包，重载后按原号读取。后者等待用户明确重试，使用同一请求号。只恢复到导入完成时仍须点击翻译。每条最终均为一份文档、一个导入任务、一个翻译任务、一次回环生成。 |
 | 独立 MCP | 按原样复制已配对工作台返回的 stdio 参数，用独立工作目录的官方 SDK 连接。在无模型时导入、写入外部译文、导出、断开并按原任务重读，`llmCalls` 为 0。分别拒绝和同意预设，未创建翻译任务，HTTP MCP 保持关闭。 |
-| Windows 离线安装 | [安装器测试](../../../../installer/src/main.rs) 5 项全部通过，含实际介质。三种介质初选分别为桌面、Web、仅托盘。按上面的[复测步骤](#复测边界)运行完整的 [`setup-kit.mjs`](../../../../test/native/setup-kit.mjs) 无头联验。裁剪介质未装入未选组件。仅托盘在私有管道完成设置和一次试译。无效运行时未替换现有安装。改装组件并将 Node 26.13.0 切换至 26.12.1 后，MCP 可读原有偏好。回退、保护外来文件、卸载、重装桌面及按原号读取均通过，翻译任务仍只有一个。 |
+| Windows 离线安装 | [安装器测试](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/installer/src/main.rs) 5 项全部通过，含实际介质。三种介质初选分别为桌面、Web、仅托盘。按上面的[复测步骤](#复测边界)运行完整的 [`setup-kit.mjs`](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-kit.mjs) 无头联验。裁剪介质未装入未选组件。仅托盘在私有管道完成设置和一次试译。无效运行时未替换现有安装。改装组件并将 Node 26.13.0 切换至 26.12.1 后，MCP 可读原有偏好。回退、保护外来文件、卸载、重装桌面及按原号读取均通过，翻译任务仍只有一个。 |
 
 ### 第二轮候选的自动化检查
 
@@ -234,7 +236,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 | 命令行和托盘 | [f25f4a9](https://github.com/KongouAirlines/ivoraige/commit/f25f4a97548daa01ddd1104ffab697902a256e30)、[884e706](https://github.com/KongouAirlines/ivoraige/commit/884e706a1255959ebb4b04c4cb38a4926216fed5)、[3d54f53](https://github.com/KongouAirlines/ivoraige/commit/3d54f538509783bcde1ccaa822d79bf037774fe9) 覆盖大输入、确认后改址、原文回显、保存中断和按原任务号查回。见[直接翻译](#04-cli-直接翻译)、[命令行设置](#05-cli-初始化)、[托盘设置](#06-仅托盘基础设置)和[协议表](../../../requirements/v2.0/03_API-protocol_v2.0.md)。 |
 | 独立 MCP | [62acc82](https://github.com/KongouAirlines/ivoraige/commit/62acc8224125ac810235e9a3c73d3cd50a9d8764) 在复制配置中保留实际登记目录。独立工作目录的 SDK 进程自行连接、重连并读回同一任务。见[首次连接](#07-mcp-首次连接)。 |
 | 工作台 | [05684a5](https://github.com/KongouAirlines/ivoraige/commit/05684a5036788b7d8d33f71f889811f1fdf013e5) 在引导卸载并解锁工作台的同一轮更新中交还键盘焦点。此前用 `625da9d` 的 npm 包复现窄屏重试后焦点落在页面主体。见[介绍与首译](#10-页面介绍与首次翻译)。 |
-| 安装和更新 | [8221205](https://github.com/KongouAirlines/ivoraige/commit/82212051d729ff312d1a1e7f85d55a6555435467) 提取各组合共用的启动模块清单。[构建与更新测试](../../../../test/shell-updates.test.mjs)分别移除和清空 `src/web-assets.mjs`。两种情况都无法构建。对已签名的缺件包，更新时拒绝切换，重开仍是原安装。 |
+| 安装和更新 | [8221205](https://github.com/KongouAirlines/ivoraige/commit/82212051d729ff312d1a1e7f85d55a6555435467) 提取各组合共用的启动模块清单。[构建与更新测试](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/shell-updates.test.mjs)分别移除和清空 `src/web-assets.mjs`。两种情况都无法构建。对已签名的缺件包，更新时拒绝切换，重开仍是原安装。 |
 
 **本机回归**　运行 `node --import ./test/fixtures/host-test-env.mjs --test --test-concurrency=2 --test-timeout=180000 "test/*.test.mjs"`，1375 项中 1360 项通过，15 项按平台、文件系统权限或可选依赖等条件跳过，无失败。`npm run check:ui` 41 项通过。安装器 Rust 5 项通过，包含实际介质。较早在 `8221205` 上有一次样本库检查执行 `git status` 超时。单独重跑及本次完整复跑均通过。
 
@@ -258,8 +260,8 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 - **示例和改址**　两个包各自开启即时预览，从清单试译后点击「新建文本」。等一秒仍为空，预览接口只有两次 GET 读取设置，生成 POST 为零，模型仅调用一次。另一组在导入后、提交翻译时改写同一连接的地址。两个回环服务均未收到生成请求，未产生翻译任务，输入仍在。
 - **介绍进度保存失败**　每个包在无头 Edge 中重复两轮。阻断首次写入 `tour: complete` 的请求，1440 × 900 中文桌面视图按 Esc 退出，390 × 844 英文深色 Web 视图开启减少动态效果后点击重试。8 次均释放占用并恢复侧栏当前页焦点。退出时总共尝试一次保存，进度为 `finish`。重试时总共两次，进度为 `complete`。
 - **创建任务时断线**　分别在两个包的导入和翻译阶段模拟「受理后丢失响应」和「发送前中断」。8 次都在原标签页重载。受理后按原号读取，未送达时等用户确认再用原号重试。每次最终均为一份文档、一个导入任务、一个翻译任务和一次回环生成。
-- **跨入口补录**　在[仅托盘安装](../../../../test/native/setup-recovery-kit.mjs)中用脚本模拟终端输入，运行 CLI 设置，让模型列表在路由保存后写入失败。CLI 报告已保存的连接与短编号，退出码为 4。重启后台后从独立托盘设置进程按短编号找到原连接。未确认时无写入，确认后只保留原连接，无任务。CLI 进度仍待设置，托盘进度完成。
-- **安装和回退**　[Windows 无头安装联验](../../../../test/native/setup-kit.mjs)覆盖裁剪介质、仅托盘首译、独立 MCP、切换组件与 Node 运行时。移除回退目标 core 的 `src/web-assets.mjs` 后，回退失败，活动 Web 安装和原任务保留。恢复文件后回退成功，卸载重装仍能读回同一译文。应用始终为本次 0.1.0 构建。
+- **跨入口补录**　在[仅托盘安装](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-recovery-kit.mjs)中用脚本模拟终端输入，运行 CLI 设置，让模型列表在路由保存后写入失败。CLI 报告已保存的连接与短编号，退出码为 4。重启后台后从独立托盘设置进程按短编号找到原连接。未确认时无写入，确认后只保留原连接，无任务。CLI 进度仍待设置，托盘进度完成。
+- **安装和回退**　[Windows 无头安装联验](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-kit.mjs)覆盖裁剪介质、仅托盘首译、独立 MCP、切换组件与 Node 运行时。移除回退目标 core 的 `src/web-assets.mjs` 后，回退失败，活动 Web 安装和原任务保留。恢复文件后回退成功，卸载重装仍能读回同一译文。应用始终为本次 0.1.0 构建。
 
 这些测试使用同批构建的客户端和后台，生成请求只发往本机回环。未操作前台窗口或系统登录项。其他验收边界见下节。
 
@@ -292,7 +294,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 - **后台运行中重启**　在同一应用版本上复现了重新登录后只有托盘、后台状态长期未知。原进程已结束，原端点登记仍在。[启动检查](../../../../src/host-client.mjs)在写锁内外核实同一私有管道不存在，重新确认数据目录和端点身份，再由正常启动流程重新取得所有权。[原生托盘测试](../../../../test/native/tray-recovery-windows.mjs)和[宿主测试](../../../../test/host-observation.test.mjs)覆盖后台异常退出、活跃写者、旧菜单遇到已恢复实例和只读查询。
 - **自启与关闭**　两次连续重启后，已安装 CLI 均报告 `ready` 且后台实例标识不同。每次登录后只有一个来自该安装的托盘和一个常驻后台，没有打开工作台或首次设置。关闭自启后，启动快捷方式消失，系统启动约 87 秒后该安装仍无进程。手动打开后状态从 `ready` 经指定实例正常退出变为 `absent`。
 - **仅图标**　保留登录自启、关闭同时启动后台。系统启动约 104 秒后，单次采样只有托盘，私有内存约 1.83 MiB，工作集约 12.17 MiB，无常驻 Node 或该安装的 WebView。该读数只描述这一时刻。旧的端点记录可能使被动查询继续返回 `unknown`。补上「检查并启动后台」后重新安装，实际登录约 110 秒时托盘私有内存 1.84 MiB，工作集 12.19 MiB。读取菜单没有启动后台。用[测试驱动](../../../../test/native/tray-driver.cpp)选择该菜单项，得到一个 `ready` 后台，偏好仍为只启动图标。关闭自启后再次登录，约 76 秒时没有来自该安装的进程。
-- **桌面窗口**　初测发现额外的可见 `ConsoleWindowClass`，改为 Windows GUI 子系统并[检查实际安装文件](../../../../test/native/setup-kit.mjs)。另一次在 192 DPI、工作区 3046 × 1554 的沙盒中，初始窗口底边到达 y = 1650。改用 Tauri 的工作区限制和居中后，窗口边界为 (343, 32) 至 (2729, 1537)，语言选择和翻译方向两页的「继续」都完整显示。托盘打开的独立设置窗口为 (663, 77) 至 (2409, 1492)，同样位于工作区内。限制只在创建窗口时应用。
+- **桌面窗口**　初测发现额外的可见 `ConsoleWindowClass`，改为 Windows GUI 子系统并[检查实际安装文件](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-kit.mjs)。另一次在 192 DPI、工作区 3046 × 1554 的沙盒中，初始窗口底边到达 y = 1650。改用 Tauri 的工作区限制和居中后，窗口边界为 (343, 32) 至 (2729, 1537)，语言选择和翻译方向两页的「继续」都完整显示。托盘打开的独立设置窗口为 (663, 77) 至 (2409, 1492)，同样位于工作区内。限制只在创建窗口时应用。
 - **工作台**　全新桌面安装只包含工作台所需组件。实点问候页、语言球、英译中、启动行为、五步介绍和镂空侧边栏。无服务时选「稍后设置」，回到首页清单只完成基本设置与认识工作台两项。另一次跳过设置可直接到首页。用已安装 CLI 保存非默认回环服务，点击「发送试译」得到「太阳从东方升起。」，模型只收到一次请求，默认选择与配置版本不变。回环服务退出后界面提供重试。调整窗口尺寸后再次验证预览 0 次、发送 1 次。随后关闭并从安装入口重开，显示首页，服务仍在且未被设为默认。清单为 0/4，未把单独试译当作首次正式翻译。
 - **关闭与重开**　独立 Windows 测试桌面运行[原生界面检查](../../../../test/native/welcome-windows.mjs)和[带实际渲染的任务恢复](../../../../test/native/owner-window-windows.mjs)。关闭工作台释放了本次跟踪的全部 5 个 WebView2 进程。重开恢复同一任务并显示完成，回环生成共 1 次。
 
@@ -317,6 +319,6 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 使用 Windows x64、Node.js 26.13.0 和仓库固定版本的 DSH。首轮全量测试出现临时目录位置和超时相关的失败。改用独立用户临时目录、两个并发工作进程，两次全量回归均通过 1368 项，跳过 15 项，失败 0 项。另有 UI 检查 41 项、原生托盘动作 3 项、桌面 Rust 测试 4 项和安装器 Rust 测试 5 项通过。安装器测试包括从实际介质刷新。安装器格式检查通过。桌面 `rustfmt` 仍有 5 处差异，和上述 `main` 基线逐行对比相同。
 
-- [安装与回退](../../../../test/native/setup-kit.mjs)验证离线组件裁剪、已安装 CLI 与托盘共用配置、原生试译、MCP、替换运行时、损坏介质拒绝、回退、卸载重装与原任务保留。该测试使用隔离数据目录，没有执行在线更新。
+- [安装与回退](https://github.com/KongouAirlines/ivoraige/blob/1e28f378b6df432f59d86dd17485941c2c5e3575/test/native/setup-kit.mjs)验证离线组件裁剪、已安装 CLI 与托盘共用配置、原生试译、MCP、替换运行时、损坏介质拒绝、回退、卸载重装与原任务保留。该测试使用隔离数据目录，没有执行在线更新。
 - npm 包通过离线重装、设置、解析、冻结导出、MCP 和静态 UI 检查。Windows 便携包通过最小 PATH 下的运行时、命令帮助与 SQLite 启动检查。
 - 安装、登录和窗口结论只覆盖上述 Windows 环境。同一应用版本的组件切换与运行时替换不能证明跨应用版本升级。未验证正式发布签名、在线更新通道或其他操作系统的安装。

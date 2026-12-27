@@ -97,8 +97,6 @@ pub(super) fn configure(
         .env_remove("NODE_REDIRECT_WARNINGS")
         .env_remove("NODE_V8_COVERAGE")
         .env_remove("IVORAIGE_STORE")
-        .env_remove("IVORAIGE_CHANNEL_ROOT")
-        .env_remove("IVORAIGE_CHANNEL_VARIANT")
         .env_remove("IVORAIGE_DESKTOP_NODE")
         .env_remove("IVORAIGE_DESKTOP_APP_ROOT")
         .env("IVORAIGE_INSTALL_ROOT", &install.root)

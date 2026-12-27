@@ -50,34 +50,6 @@ test('stdio configuration checks local files without creating a host and diagnos
   try { await attempt() } finally { await app.dispose() }
 })
 
-test('installed clients use the stable path and refuse stale or incomplete slots when copying again', async t => {
-  const { directory, store } = await textFixture(t)
-  const id = 'release-00000000-0000-0000-0000-000000000000'
-  const slot = join(directory, id)
-  const folder = join(slot, 'app')
-  const command = join(directory, 'ivoraige-cli.exe')
-  await mkdir(join(folder, 'src'), { recursive: true })
-  for (const file of [command, join(slot, 'node.exe'), join(folder, 'src/cli.mjs'), join(folder, 'src/mcp.mjs')])
-    await writeFile(file, '', { mode: 0o755 })
-  const receipt = active => writeFile(join(directory, 'installation.json'), JSON.stringify({
-    product: 'ivoraige', format: 1, active,
-  }))
-  const copy = () => mcpConfiguration(store, { folder })
-  const unavailable = () => assert.rejects(copy(), { code: 'COMPONENT_MISSING' })
-  await receipt({ id, mcp: true })
-  await unavailable()
-  await writeFile(join(folder, 'desktop-channel.json'), JSON.stringify({ managed: true, mcp: true }))
-  assert.deepEqual((await copy()).mcpServers.ivoraige, { command,
-    args: ['mcp', '--stdio', '--store', store, '--registry-root', process.env.IVORAIGE_HOST_REGISTRY_ROOT] })
-  await receipt({ id: 'other', mcp: true })
-  await unavailable()
-  await receipt({ id, mcp: false })
-  await unavailable()
-  await receipt({ id, mcp: true })
-  await rename(command, command + '.off')
-  await unavailable()
-})
-
 test('format 2 MCP configuration stays on the stable CLI across versions without optional entries', async t => {
   const { directory, store } = await textFixture(t)
   const root = join(directory, '自定义 & 路径')

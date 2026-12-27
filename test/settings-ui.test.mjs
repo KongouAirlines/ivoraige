@@ -1405,7 +1405,7 @@ test('service sidebar opens a full workspace page, not the settings dialog', asy
 })
 
 
-test('installed update settings let users download again without triggering installation', async () => {
+test('installed update settings separate downloading again from starting installation', async () => {
   const write = Promise.withResolvers()
   const updateStatus = { available: true, phase: 'ready', scope: 'user', version: '0.1.1', remind: true }
   const app = fixture({ hash: '#/settings/interfaces', updateStatus, deferWrite: () => write.promise })
@@ -1420,8 +1420,11 @@ test('installed update settings let users download again without triggering inst
     await until(() => retry.disabled && install.disabled && writes(calls).length, 'pending download')
     write.resolve()
     await until(() => !retry.disabled && !install.disabled, 'download finished')
+    assert.equal(writes(calls).length, 1)
+    click(window, install)
+    await until(() => writes(calls).length === 2, 'manual update')
     assert.deepEqual(writes(calls).map(call => [call.path, JSON.parse(call.body)]),
-      [['/desktop-updates', { action: 'download' }]])
+      [['/desktop-updates', { action: 'download' }], ['/desktop-updates', { action: 'install' }]])
   } finally { write.resolve(); app.close() }
 })
 

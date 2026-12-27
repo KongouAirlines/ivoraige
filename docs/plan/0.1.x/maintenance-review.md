@@ -22,9 +22,10 @@
 
 | 范围 | 保留的检出能力 |
 | --- | --- |
-| 安装和更新 | `release-media`、`release-signing`、`pages-release` 核对签名、载荷和更新站。成品用 [Windows 矩阵](validation/desktop.md#windows-product)验证在线与离线、运行中维护、失败恢复、快捷方式及卸载。旧的无头脚本只能复现历史行为。仍有调用方的安装槽和更新逻辑保留写锁、损坏、路径和回退检查 |
+| 安装和更新 | `release-media`、`release-signing`、`pages-release` 核对签名、载荷和更新站。成品用 [Windows 矩阵](validation/desktop.md#windows-product)验证在线与离线、运行中维护、失败恢复、快捷方式及卸载。旧 ZIP 控制器、预览窗口和对应的无头脚本已退役。写锁、损坏、路径和回退由现行维护程序及安装成品覆盖 |
 | 便携和 npm | 共用未变动的归档，各类损坏各选代表样本。干净源码、许可、宿主、离线指南和页面重建对比见 [release-docs](../../../test/release-docs.test.mjs) |
 | CLI、Web、托盘和宿主 | 共用解析器的非法参数只验证一次。保留真实进程转发、权限、配对、断连、并发草稿、跨项目隔离和不同入口的实际启动。探针不能替代真实菜单及窗口操作 |
+| 清理与外部样本 | 验证实际清理顺序、失败汇总、外部目录隔离、冻结回放与已有结果保护。移除改写测试源码的子进程和重复的 Git 配置组合 |
 | 本地与 CI | `npm test` 先构建，`npm run test:ci` 使用已经构建的同一套代码，两者运行相同的主测试。`npm run check:ui` 是本地快速子集，CI 不在主测试前后再跑它。安装、便携和 npm 的实际启动路径分别验证 |
 
 **必须继续守住的风险。** `retention-domain`、`host-domain-journal`、`host-maintenance*` 保护旧库、单写者与故障恢复。`export`、`export-tasks`、`export-projection-contract`、`index-translate` 分别涉及数据隔离、冻结、并发和零模型调用。`document-terms` 验证术语适用范围。淘汰旧安装布局并不意味着可以淘汰真实用户数据夹具。质量问题按 [#59](https://github.com/KongouAirlines/ivoraige/issues/59)、[#60](https://github.com/KongouAirlines/ivoraige/issues/60)、[#61](https://github.com/KongouAirlines/ivoraige/issues/61) 的复现条件复核当前路径，保留能揭示不同错误的样本。

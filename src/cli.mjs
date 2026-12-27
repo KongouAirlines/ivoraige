@@ -317,7 +317,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         throw new KernelError('INVALID_ARGUMENT', updateHelp.trimEnd())
       const installation = await installedWindowsApp(appRoot)
       if (!installation) throw new KernelError('COMPONENT_MISSING', 'Managed updates require a Windows installation.')
-      const { openWindowsUpdates } = await import('./shell-updates.mjs')
+      const { openWindowsUpdates } = await import('./windows-updates.mjs')
       const channel = await openWindowsUpdates({ installation, dataDir: defaultDataDirectory() })
       const info = await channel.run(action, { silent: !!o.silent, signal: requestSignal })
       stdout.write(o.json ? serialize(info) + '\n' :
@@ -451,7 +451,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       }
       const staticDir = browser || installed.entries.desktop ? o['static-dir'] ?? await webDirectory(appRoot) : undefined
       const { serve } = await import('./http.mjs')
-      const updates = installed ? await (await import('./shell-updates.mjs'))
+      const updates = installed ? await (await import('./windows-updates.mjs'))
         .openWindowsUpdates({ installation: installed, dataDir: dirname(resolve(storePath(o))) })
         .catch(() => undefined) : undefined
       server = await serve(app, { updates, host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,

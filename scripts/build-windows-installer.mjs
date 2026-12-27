@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { assembleDirectory } from './build-managed-update.mjs'
 import { authenticatedPayload, digestFile } from './release-signing.mjs'
-import { settingsNotices, windowsPackages } from './settings-notices.mjs'
+import { windowsNotices, windowsPackages } from './windows-notices.mjs'
 import webview from './windows-webview2.json' with { type: 'json' }
 import { validateManifest } from '../src/install-plan.mjs'
 
@@ -139,7 +139,7 @@ export async function buildInstallers({ inputs, output, compiler, bin, webview2,
   if (compile(root, '--version').trim() !== '7.1.1') throw new Error('Unexpected ISCC version')
   const plan = await inputsForBuild(inputs, version)
   const terms = plan.offline.assets.webview2 && evergreenText(await json(join(webview2, 'evergreen-terms-en-us.json')))
-  const notices = settingsNotices(windowsPackages('maintenance'), 'maintenance') +
+  const notices = windowsNotices(windowsPackages('maintenance'), 'maintenance') +
     '\n' + await readFile(join(dirname(compiler), 'license.txt'), 'utf8')
   return assembleDirectory(output, async destination => {
     const script = await mkdtemp(join(destination, 'compile-'))

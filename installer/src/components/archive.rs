@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Checked, Dependency, input, plan::Package};
+use super::{Checked, Dependency, StageError, input, plan::Package};
 use flate2::bufread::GzDecoder;
 use sha2::{Digest, Sha256};
 use std::{
@@ -64,12 +64,13 @@ fn pax<R: Read>(entry: &mut tar::Entry<'_, R>) -> Checked<(String, Option<u64>)>
 pub(super) fn reuse(
     from: &Path,
     package: Package<'_>,
-    output: &Path,
+    output: Option<&Path>,
     files: &mut Vec<String>,
 ) -> Checked<()> {
-    super::directory(from)?;
+    use StageError::{NeedArchive, Write};
+    super::directory(from).map_err(|_| NeedArchive)?;
     if package.files.len() != package.digests.len() {
-        return Err("Signed file digests missing".into());
+        return Err(NeedArchive.into());
     }
     let mut parents = HashSet::new();
     for (name, size) in package.files {
@@ -78,20 +79,25 @@ pub(super) fn reuse(
             if !parents.insert(parent) {
                 break;
             }
-            super::directory(&from.join(parent))?;
+            super::directory(&from.join(parent)).map_err(|_| NeedArchive)?;
         }
-        let bytes = size.ok_or("No component size")?;
-        let path = output.join(name);
-        fs::create_dir_all(path.parent().ok_or("Invalid destination")?)?;
+        let bytes = size.ok_or(NeedArchive)?;
         let mut source = Hashed {
-            file: input(&from.join(name))?.take(bytes + 1),
+            file: input(&from.join(name))
+                .map_err(|_| NeedArchive)?
+                .take(bytes + 1),
             digest: Sha256::new(),
         };
-        let mut dest = File::create_new(path)?;
-        if io::copy(&mut source, &mut dest)? != bytes
-            || format!("{:x}", source.digest.finalize()) != package.digests[name]
-        {
-            return Err("Installed file differs from signed component".into());
+        let copied = if let Some(output) = output {
+            let path = output.join(name);
+            fs::create_dir_all(path.parent().ok_or(Write)?).map_err(|_| Write)?;
+            let mut dest = File::create_new(path).map_err(|_| Write)?;
+            io::copy(&mut source, &mut dest).map_err(|_| Write)?
+        } else {
+            io::copy(&mut source, &mut io::sink()).map_err(|_| NeedArchive)?
+        };
+        if copied != bytes || format!("{:x}", source.digest.finalize()) != package.digests[name] {
+            return Err(NeedArchive.into());
         }
         files.push(name.to_owned());
     }
@@ -162,10 +168,10 @@ pub(super) fn unpack(
             let path = output.join(&name);
             let parent = path.parent().ok_or("Missing output directory")?;
             if !parents.contains(parent) {
-                fs::create_dir_all(parent)?;
+                fs::create_dir_all(parent).map_err(|_| StageError::Write)?;
                 parents.insert(parent.to_owned());
             }
-            let mut file = File::create_new(&path)?;
+            let mut file = File::create_new(&path).map_err(|_| StageError::Write)?;
             if io::copy(&mut entry, &mut file)? != bytes {
                 return Err("Incomplete component file".into());
             }

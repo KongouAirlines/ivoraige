@@ -37,17 +37,8 @@ export async function runTray(args, { source = false, waitForIcon = false, stdou
   const views = ['--desktop', '--web', '--tray-only'].filter(name => options[name])
   const host = options['--host'] ? 'on' : options['--no-host'] ? 'off' : 'default'
   const web = (options['--web'] || options['--desktop']) && await webDirectory(root)
-  // Only an explicit view request needs to look up a managed selection.
-  let selected
-  if (!installed && (options['--web'] || options['--desktop']) && existsSync(join(root, 'desktop-channel.json'))) {
-    const { openUpdates } = await import('../src/shell-updates.mjs')
-    const variant = existsSync(join(root, 'dist/native/ivoraige-desktop.exe')) ? 'desktop' : web ? 'web' : 'core'
-    const channel = await openUpdates({ base: root, dataDir, variant })
-    selected = (await channel.run('status')).variant
-  }
   if (views.length > 1 || (options['--host'] && options['--no-host']) ||
-      (options['--desktop'] && (selected ? selected !== 'desktop' : !desktop || !web)) ||
-      (options['--web'] && (selected ? selected === 'core' : !web))) throw new Error(usage)
+      (options['--desktop'] && (!desktop || !web)) || (options['--web'] && !web)) throw new Error(usage)
   // The explicit CLI observer stays passive. Graphical and login launches apply preferences.
   const mode = source || options['--launch'] || views.length || host !== 'default' ? 'launch' : 'run'
   const nativeArgs = [process.execPath, join(root, 'tray/bridge.mjs'), dataDir, desktop, key,

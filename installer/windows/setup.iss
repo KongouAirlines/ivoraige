@@ -108,6 +108,8 @@ en.Incomplete=This installer lacks a component you have installed. Use the full 
 zh.Incomplete=该安装包缺少已选用的组件。请改用完整安装包。
 en.Newer=A newer version is installed. Use its installer or open Installed apps.
 zh.Newer=已安装更新的版本。请使用对应的安装包，或从“已安装的应用”打开修改。
+en.ContinueFirst=Finish the interrupted installation with your original folder and components.
+zh.ContinueFirst=继续完成上次中断的安装，沿用原目录和组件。
 en.Recovery=Reopen setup to finish an interrupted change.
 zh.Recovery=请重新打开安装程序，完成中断的维护操作。
 en.CloseIdle=Save your work and close browser tabs first. Setup will close idle ivoraige windows and background processes.
@@ -255,10 +257,11 @@ Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "S
 Root: HKA; Subkey: "Software\ivoraige\Install"; ValueType: string; ValueName: "PathAdded"; ValueData: "{code:PathOrigin}"; Flags: uninsdeletevalue; Check: AddBin; AfterInstall: AppendBin
 
 [Run]
-Filename: "{app}\maintenance\ivoraige-maintenance.exe"; Parameters: "launch {code:SetupPid}"; Description: "{cm:Launch}"; Check: HasGui; Flags: postinstall skipifsilent runasoriginaluser nowait
+Filename: "{app}\maintenance\ivoraige-maintenance.exe"; Parameters: "{code:LaunchAfterSetup}"; Description: "{cm:Launch}"; Check: HasGui; Flags: postinstall skipifsilent runasoriginaluser nowait
 
 [Code]
 const
+  ProductKey = 'Software\ivoraige';
   InstallKey = 'Software\ivoraige\Install';
   ArpKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\ivoraige_is1';
   RuntimeKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
@@ -276,6 +279,8 @@ var
   Identity, Target, Origin: String;
   Manage: TInputOptionWizardPage;
   PreviousId, PreviousRevision, PreviousEntries, PreviousOrigin, PriorTasks, PreviousLinks: String;
+  FirstPlan: String;
+  ResumingFirst, MarkedFirst: Boolean;
   SameVersion, DownloadAll: Boolean;
   CachedUpdate, ResumeWorkbench: Boolean;
   RestoreIndex: Integer;
@@ -317,6 +322,14 @@ function GetCurrentProcessId: Cardinal;
 function SetupPid(Param: String): String;
 begin
   Result := IntToStr(GetCurrentProcessId);
+end;
+
+function LaunchAfterSetup(Param: String): String;
+begin
+  { Returning to an icon after maintenance is not a first manual open. }
+  if Existing and WizardIsComponentSelected('tray') and not WizardIsComponentSelected('web or desktop') then
+    Result := 'launch-tray ' + SetupPid('')
+  else Result := 'launch ' + SetupPid('');
 end;
 
 function Scope: String;
@@ -374,7 +387,7 @@ var
   Find: TFindRec;
 begin
   Result := CustomMessage('Exists');
-  if Existing then begin
+  if Existing or ResumingFirst then begin
     if PathSame(Target, WizardDirValue) then Result := '';
     Exit;
   end;
@@ -446,12 +459,12 @@ end;
 
 function CreateStart: Boolean;
 begin
-  Result := not Existing and HasGui;
+  Result := not Existing and HasGui and not PriorStart;
 end;
 
 function CreateDesktop: Boolean;
 begin
-  Result := not Existing and HasGui;
+  Result := not Existing and HasGui and not PriorDesktop;
 end;
 
 function LinkTaken(const Location: String): Boolean;
@@ -459,7 +472,7 @@ var
   Link: String;
 begin
   Link := ExpandConstant(Location) + '\ivoraige';
-  if Existing and (((Location = '{autoprograms}') and PriorStart) or
+  if (Existing or ResumingFirst) and (((Location = '{autoprograms}') and PriorStart) or
       ((Location = '{autodesktop}') and PriorDesktop)) and OwnedLink(Location) then begin
     Result := False;
     Exit;
@@ -535,10 +548,11 @@ begin
     Search := GetEnv('PATH');
     if (Pos(';', Bin) > 0) or (Pos('%', Bin) > 0) or not ReadPath(Value, Kind) or
        ((FileSearch('ivoraige.exe', Search) <> '') and
-        not (Existing and PathSame(FileSearch('ivoraige.exe', Search), Bin + '\ivoraige.exe'))) or (FileSearch('ivoraige.cmd', Search) <> '') or
+        not ((Existing or ResumingFirst) and PathSame(FileSearch('ivoraige.exe', Search), Bin + '\ivoraige.exe'))) or (FileSearch('ivoraige.cmd', Search) <> '') or
        (FileSearch('ivoraige.com', Search) <> '') or (FileSearch('ivoraige.bat', Search) <> '') or
        (FileSearch('ivoraige.ps1', Search) <> '') then Exit;
-    if not ContainsBin(Value) and not ContainsBin(Search) then begin
+    if ResumingFirst and ContainsBin(Value) then Origin := PreviousOrigin
+    else if not ContainsBin(Value) and not ContainsBin(Search) then begin
       if Kind = 0 then Origin := 'new'
       else if Copy(Value, Length(Value), 1) = ';' then Origin := 'tail'
       else Origin := 'append';
@@ -562,7 +576,11 @@ var
   Value: String;
   Kind: Cardinal;
 begin
-  if not ReadPath(Value, Kind) or ContainsBin(Value) then RaiseException(CustomMessage('PathConflict'));
+  if not ReadPath(Value, Kind) then RaiseException(CustomMessage('PathConflict'));
+  if ContainsBin(Value) then begin
+    if ResumingFirst then Exit;
+    RaiseException(CustomMessage('PathConflict'));
+  end;
   if (Value <> '') and (Copy(Value, Length(Value), 1) <> ';') then Value := Value + ';';
   BinAdded := WritePath(Value + Bin, Kind);
   if not BinAdded then RaiseException(CustomMessage('PathConflict'));
@@ -622,7 +640,8 @@ end;
   already owns. The update site may have advanced to a different version. }
 function LocalChange: Boolean;
 begin
-  Result := False;
+  Result := ResumingFirst;
+  if Result then Exit;
 #if Online
   if not ReuseComponent('cli') or Restoring or WantsRuntime then Exit;
   Result := (not WizardIsComponentSelected('web or desktop') or PreviousComponent('pages')) and
@@ -687,7 +706,8 @@ begin
   end;
   Result := FmtMessage(CustomMessage('Scope'), [ScopeName('')]) + NewLine +
     FmtMessage(CustomMessage('Size'), [SizeLabel(Download), SizeLabel(Installed)]) + NewLine;
-  if WantsRuntime then begin
+  if ResumingFirst then Result := CustomMessage('ContinueFirst') + NewLine + NewLine + Result
+  else if WantsRuntime then begin
 #if Online
     Result := Result + CustomMessage('External') + NewLine;
 #else
@@ -795,8 +815,12 @@ function Rollback: Boolean;
 begin
   Result := True;
   if Identity = '' then Exit;
-  Result := RunWorker('rollback', Identity) = 0;
-  if Result then Identity := '';
+  if not ResumingFirst then Result := RunWorker('rollback', Identity) = 0;
+  if Result then begin
+    Identity := '';
+    if MarkedFirst then RegDeleteValue(HKA, ProductKey, 'PendingInstall');
+    MarkedFirst := False;
+  end;
 end;
 
 procedure Progress(const Key: String);
@@ -814,7 +838,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Web, Desktop, Tray, Runtime: Boolean;
-  Choices: String;
+  Choices, Bits: String;
   Code: Integer;
 begin
   if Identity <> '' then begin
@@ -823,7 +847,7 @@ begin
   end;
   { Inno recreates the task list after components are resolved. Silent and
     repair paths can reach this point without displaying the tasks page. }
-  if PreserveTasks and (WizardSilent or KeepingOptions) then
+  if ResumingFirst or (PreserveTasks and (WizardSilent or KeepingOptions)) then
     WizardSelectTasks(PriorTasks);
   if Existing then Log('Maintenance tasks: ' + PriorTasks + ' -> ' + WizardSelectedTasks(False));
   if not Existing then Target := ExpandConstant('{app}');
@@ -835,7 +859,8 @@ begin
   Desktop := WizardIsComponentSelected('desktop');
   Tray := WizardIsComponentSelected('tray');
   Runtime := WantsRuntime;
-  Choices := Mode + ' ' + Flag(Web) + Flag(Desktop) + Flag(Tray) + ' ' + Flag(Runtime);
+  Bits := Flag(Web) + Flag(Desktop) + Flag(Tray);
+  Choices := Mode + ' ' + Bits + ' ' + Flag(Runtime);
 
   if Existing then Choices := Choices + ' ' + PreviousId + ' ' + PreviousRevision;
   Fetching := False;
@@ -845,7 +870,8 @@ begin
       Progress('Extract');
       ExtractPayload(Web, Desktop, Tray, False);
       Progress('Apply');
-      if LocalChange then Code := RunWorker('reuse', Choices)
+      if ResumingFirst then Code := RunWorker('recover', PreviousId + ' ' + PreviousRevision + ' ' + Bits)
+      else if LocalChange then Code := RunWorker('reuse', Choices)
       else Code := RunWorker(WorkerAction, Choices);
 #if Online
       if (Code = 20) and Existing and not DownloadAll then begin
@@ -871,6 +897,15 @@ begin
         Code := RunWorker('resume', Choices);
       end;
 #endif
+      if (Code = 0) and not Existing and not ResumingFirst then begin
+        { Only publish a new program after setup can find it again. The user
+          who resumes a shared installation may be a different user. }
+        FirstPlan := Identity + '|' + Revision('') + '|' + Bits + '|' + ShortcutSelection('') + '|' +
+          Origin + '|' + Flag(not IsAdminInstallMode and Tray and WizardIsTaskSelected('login')) + '|' + Target;
+        MarkedFirst := RegWriteStringValue(HKA, ProductKey, 'PendingInstall', FirstPlan);
+        if MarkedFirst then Code := RunWorker('publish', Identity + ' ' + Revision('') + ' ' + Bits)
+        else Code := 15;
+      end;
       if Code <> 0 then begin
         Result := WorkerError(Code);
         if Code = 12 then begin
@@ -915,6 +950,7 @@ var
 begin
   if CurStep <> ssPostInstall then Exit;
   Integrated := True;
+  if MarkedFirst or ResumingFirst then RegDeleteValue(HKA, ProductKey, 'PendingInstall');
   FinishChange;
   { Inno counts its own files only. Include the selected program in Installed apps. }
   PayloadSize(WizardIsComponentSelected('web'), WizardIsComponentSelected('desktop'),

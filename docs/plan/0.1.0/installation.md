@@ -1,6 +1,8 @@
 # 0.1.0 安装与首次启动体验规划
 
-日期：2026-10-12。状态：实现、本机验收与 Windows Sandbox 离线闭环通过，PR #17 待 review。实施分支：`codex/0.1.0-installation`；基线：PR #10／#12 已合入的 `main/4df1d72`。软件版本仍为 `0.1.0-dev.0`。本阶段先验收 Windows，保留三平台目标；不把 Node 三平台 CI 等同于原生 PDF 发行验证。
+此页保留旧预览的验收记录。现行安装步骤见[安装指南](installation-guide.md)，维护者见[发行构建与验收](installation-maintenance.md)。
+
+2026-10-12 的状态为实现、本机验收与 Windows Sandbox 离线闭环通过，PR #17 待 review。实施分支：`codex/0.1.0-installation`；基线：PR #10／#12 已合入的 `main/4df1d72`。软件版本仍为 `0.1.0-dev.0`。本阶段先验收 Windows，保留三平台目标；不把 Node 三平台 CI 等同于原生 PDF 发行验证。
 
 ## 目标与边界
 

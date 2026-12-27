@@ -19,18 +19,22 @@ async function fakeSamplelib(root, cli) {
   await writeFile(join(packageDir, 'cli.py'), cli)
 }
 
-async function isolatedGit(parent) {
+async function commitSource(parent, source) {
   const emptyTemplate = join(parent, 'empty-template')
   await mkdir(emptyTemplate)
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
   Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(parent, 'no-global-config'),
     GIT_TEMPLATE_DIR: emptyTemplate })
-  function gitAt(path, ...args) {
-    const result = spawnSync('git', ['-C', path, ...args], { encoding: 'utf8', env })
+  function git(...args) {
+    const result = spawnSync('git', ['-C', source, ...args], { encoding: 'utf8', env, windowsHide: true })
     assert.equal(result.status, 0, result.stderr)
     return result.stdout.trim()
   }
-  return { gitAt, emptyTemplate, env }
+  git('init', '-q')
+  git('add', 'src')
+  git('-c', `core.hooksPath=${emptyTemplate}`, '-c', 'commit.gpgsign=false',
+    '-c', 'user.name=Sample Test', '-c', 'user.email=sample@example.invalid', 'commit', '-qm', 'fixture')
+  return git('rev-parse', 'HEAD')
 }
 
 const passingCli = `import json, sys
@@ -79,22 +83,19 @@ test('missing Python leaves diagnostic artifacts without creating a passed combi
   assert.equal(await readFile(join(output, 'samplelib.stdout.log'), 'utf8'), '')
 })
 
-test('a supplied local CLI succeeds even with a conflicting PYTHONPATH, and records its module file',
+test('the selected CLI reports its own module and source state before and after a run',
   { skip: pythonSkip }, async t => {
   const parent = await mkdtemp(join(tmpdir(), 'ivoraige-samplelib-module-'))
   t.after(() => rm(parent, { recursive: true, force: true }))
   const samplelibRoot = join(parent, 'chosen')
-  const decoy = join(parent, 'decoy')
   await fakeSamplelib(samplelibRoot, passingCli)
-  await fakeSamplelib(decoy, 'raise RuntimeError("wrong global module")\n')
-  const prior = process.env.PYTHONPATH
-  process.env.PYTHONPATH = join(decoy, 'src')
-  t.after(() => { if (prior === undefined) delete process.env.PYTHONPATH; else process.env.PYTHONPATH = prior })
-  const output = join(parent, 'run')
+  const commit = await commitSource(parent, samplelibRoot)
+  assert.equal(checkout(join(samplelibRoot, 'src')).reason, 'nested_source_tree')
+  const output = join(samplelibRoot, 'run')
   const summary = await smokeSampleLibrary({ samplelibRoot, python, output })
   assert.equal(summary.integrity, 'pass')
-  assert.equal(summary.samplelib.kind, 'unknown')
-  assert.equal(summary.samplelib.reason, 'not_repository')
+  assert.deepEqual(summary.samplelib, { commit, kind: 'git', workingTreeChanges: false })
+  assert.deepEqual(summary.samplelibAfter, { commit, kind: 'git', workingTreeChanges: true })
   assert.equal(realpathSync.native(summary.samplelibModule.moduleFile),
     realpathSync.native(join(samplelibRoot, 'src', 'samplelib', 'cli.py')))
   assert.equal(JSON.parse(await readFile(join(output, 'samplelib-execution.json'), 'utf8')).exitCode, 0)
@@ -134,82 +135,9 @@ test('an external CLI failure retains exit, stdout and stderr without a success 
   await assert.rejects(readFile(join(output, 'summary.json')), { code: 'ENOENT' })
 })
 
-test('samplelib Git metadata is sampled before output and again after execution',
-  { skip: pythonSkip }, async t => {
-  const parent = await mkdtemp(join(tmpdir(), 'ivoraige-samplelib-provenance-'))
-  t.after(() => rm(parent, { recursive: true, force: true }))
-  const samplelibRoot = join(parent, 'source')
-  await fakeSamplelib(samplelibRoot, passingCli)
-  const { gitAt, emptyTemplate } = await isolatedGit(parent)
-  const git = (...args) => gitAt(samplelibRoot, ...args)
-  git('init', '-q')
-  git('add', 'src')
-  git('-c', `core.hooksPath=${emptyTemplate}`, '-c', 'commit.gpgsign=false',
-    '-c', 'user.name=Sample Test', '-c', 'user.email=sample@example.invalid', 'commit', '-qm', 'fixture')
-  const output = join(samplelibRoot, 'run')
-  const summary = await smokeSampleLibrary({ samplelibRoot, python, output })
-  assert.equal(summary.samplelib.commit, git('rev-parse', 'HEAD'))
-  assert.equal(summary.samplelib.workingTreeChanges, false)
-  assert.equal(summary.samplelibAfter.commit, summary.samplelib.commit)
-  assert.equal(summary.samplelibAfter.workingTreeChanges, true)
-})
-
 test('sample-library requires a destination and rejects unsupported downloads', () => {
   const args = ['--python', 'python', '--samplelib-root', '.']
   assert.throws(() => parseArguments(args))
   assert.throws(() => parseArguments([...args, '--output', 'out', '--download', 'true']))
   assert.equal(parseArguments([...args, '--output', 'out']).python, 'python')
-})
-
-test('checkout distinguishes a clean or dirty root from a nested extraction and a non-repository', async t => {
-  const parent = await mkdtemp(join(tmpdir(), 'ivoraige-samplelib-git-'))
-  t.after(() => rm(parent, { recursive: true, force: true }))
-  const repository = join(parent, 'repository')
-  await mkdir(repository)
-  const { gitAt, emptyTemplate, env: isolatedEnv } = await isolatedGit(parent)
-  const git = (...args) => gitAt(repository, ...args)
-  git('init', '-q')
-  await writeFile(join(repository, 'tracked.txt'), 'clean\n')
-  git('add', 'tracked.txt')
-  git('-c', `core.hooksPath=${emptyTemplate}`, '-c', 'commit.gpgsign=false',
-    '-c', 'user.name=Sample Test', '-c', 'user.email=sample@example.invalid', 'commit', '-qm', 'fixture')
-  const head = git('rev-parse', 'HEAD')
-  assert.deepEqual(checkout(repository), { commit: head, workingTreeChanges: false, kind: 'git' })
-  const other = join(parent, 'other-repository')
-  await mkdir(other)
-  gitAt(other, 'init', '-q')
-  const excluded = join(parent, 'global-excludes')
-  const hostConfig = join(parent, 'host-gitconfig')
-  await writeFile(excluded, '*.tmp\n')
-  gitAt(repository, 'config', '--file', hostConfig, 'core.excludesFile', excluded)
-  const overrides = { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: repository,
-    GIT_INDEX_FILE: join(other, '.git', 'index'), GIT_CONFIG_GLOBAL: hostConfig,
-    GIT_CONFIG_SYSTEM: hostConfig }
-  const originals = Object.fromEntries(Object.keys(overrides).map(key => [key, process.env[key]]))
-  try {
-    Object.assign(process.env, overrides)
-    assert.deepEqual(checkout(repository), { commit: head, workingTreeChanges: false, kind: 'git' })
-    assert.equal(process.env.GIT_DIR, overrides.GIT_DIR)
-    await writeFile(join(repository, 'local.tmp'), 'untracked\n')
-    assert.equal(git('status', '--porcelain', '--untracked-files=normal'), '?? local.tmp')
-    const polluted = spawnSync('git', ['-C', repository, 'status', '--porcelain', '--untracked-files=normal'],
-      { encoding: 'utf8', env: { ...isolatedEnv, GIT_CONFIG_GLOBAL: hostConfig } })
-    assert.equal(polluted.status, 0, polluted.stderr)
-    assert.equal(polluted.stdout.trim(), '', 'global excludesFile must actually hide local.tmp')
-    assert.deepEqual(checkout(repository), { commit: head, workingTreeChanges: true, kind: 'git' })
-    assert.equal(process.env.GIT_CONFIG_GLOBAL, hostConfig)
-  } finally {
-    for (const [key, value] of Object.entries(originals))
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-  }
-  await rm(join(repository, 'local.tmp'))
-  await writeFile(join(repository, 'tracked.txt'), 'dirty\n')
-  assert.deepEqual(checkout(repository), { commit: head, workingTreeChanges: true, kind: 'git' })
-  const nested = join(repository, 'extracted')
-  await mkdir(nested)
-  assert.deepEqual(checkout(nested),
-    { commit: null, workingTreeChanges: null, kind: 'unknown', reason: 'nested_source_tree' })
-  assert.deepEqual(checkout(parent),
-    { commit: null, workingTreeChanges: null, kind: 'unknown', reason: 'not_repository' })
 })

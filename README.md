@@ -28,7 +28,7 @@ Version `0.1.0` is in preparation. Previous GitHub downloads have been withdrawn
 
 The Windows installer selects the desktop and tray by default. You can choose the browser workbench, use just the tray, or clear all three for the CLI alone. Only the desktop requires WebView2. The standard full offline build includes Microsoft's optional runtime installer. If you select **Open ivoraige**, the wizard closes when you click **Finish**, then the program starts.
 
-In the installation folder, `ivoraige.exe` opens the graphical entry and `ivoraige-cli.exe` handles commands and MCP. For changes or repairs, select **Modify** in Windows **Installed apps**. To work offline, reopen the matching full installer. Uninstalling keeps personal data. Portable builds also store work outside the application folder. Back up your data separately from the ZIP. See [data and updates](docs/plan/0.1.0/installation-guide.md#数据与更新).
+In the installation folder, `ivoraige.exe` opens the graphical entry and `ivoraige-cli.exe` handles commands and MCP. For changes or repairs, select **Modify** in Windows **Installed apps**. For offline maintenance or an interrupted first install, reopen the matching full installer and choose the original scope. Uninstalling keeps personal data. Portable builds also store work outside the application folder. Back up your data separately from the ZIP. See [data and updates](docs/plan/0.1.0/installation-guide.md#数据与更新).
 
 ### Quick start from source
 

@@ -134,8 +134,8 @@ async function compile(source, target, { tray = false, consoleTest = false } = {
 }
 
 async function main(args) {
-  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-tips-test', '--tray-actions-test', '--setup-startup-test', '--volume-root-test', '--tray-driver'].includes(args[0]))) {
-    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-tips-test|--tray-actions-test|--setup-startup-test|--volume-root-test|--tray-driver]')
+  if (args.length > 1 || (args.length === 1 && !['--tray', '--tray-tips-test', '--tray-actions-test', '--volume-root-test', '--tray-driver'].includes(args[0]))) {
+    throw new Error('Usage: node scripts/build-windows-host.mjs [--tray|--tray-tips-test|--tray-actions-test|--volume-root-test|--tray-driver]')
   }
   const [addon] = hostNativeFiles()
   if (!addon) {
@@ -146,8 +146,6 @@ async function main(args) {
     return compile('test/native/tray-driver.cpp', 'dist/tray/driver.exe', { tray: true, consoleTest: true })
   if (args[0] === '--volume-root-test')
     return compile('test/fixtures/windows-volume-root.cpp', 'dist/test/windows-volume-root.exe', { tray: true, consoleTest: true })
-  if (args[0] === '--setup-startup-test')
-    return compile('test/fixtures/windows-setup-startup.cpp', 'dist/test/windows-setup-startup.exe', { tray: true, consoleTest: true })
   if (args[0] === '--tray-actions-test')
     return compile('test/fixtures/windows-tray-actions.cpp', 'dist/test/windows-tray-actions.exe', { tray: true, consoleTest: true })
   if (args[0] === '--tray-tips-test')

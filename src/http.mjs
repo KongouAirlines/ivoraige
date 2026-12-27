@@ -425,9 +425,8 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
           return
         }
         if (req.method === 'POST' && updates) {
-          const { updateCommands } = await import('./shell-updates.mjs')
           const body = await readBody(req)
-          if (!body || Object.keys(body).length !== 1 || !(updates.commands ?? updateCommands).includes(body.action))
+          if (!body || Object.keys(body).length !== 1 || !updates.commands.includes(body.action))
             throw new KernelError('INVALID_ARGUMENT', 'Invalid update command')
           send(res, 200, await updates.run(body.action, { signal }))
           return

@@ -38,7 +38,9 @@ function Open-Entry([string]$options, [int]$expected = 0) {
     $start.RedirectStandardError = $true
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $child = [Diagnostics.Process]::Start($start)
+    $streams = [Threading.Tasks.Task[]]@($child.StandardOutput.ReadToEndAsync(), $child.StandardError.ReadToEndAsync())
     if (!$child.WaitForExit(45000) -or $child.ExitCode -ne $expected) { throw 'Entry failed' }
+    if (![Threading.Tasks.Task]::WaitAll($streams, 3000)) { throw 'Background process inherited launcher output' }
     return $timer.ElapsedMilliseconds
 }
 

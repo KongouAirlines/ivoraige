@@ -161,6 +161,7 @@ impl Request<'_> {
         // Keep both receipts if interrupted after publication began. Never
         // discard recovery information on an ambiguous filesystem error.
         if result != Err(Failure::RequestConsent)
+            && (self.prior.is_some() || result.is_err())
             && (self.prior.is_none() || change::pending(self.root) == Ok(false))
         {
             let _ = fs::remove_dir_all(&stage);
@@ -207,24 +208,13 @@ impl Request<'_> {
         let target = stage.join("versions").join(&slot);
         fs::create_dir_all(&target)?;
         let mut program = if matches!(self.payload, Payload::Previous | Payload::Installed) {
-            let mut saved = components::restore(
+            components::restore(
                 self.source,
                 source.as_deref().ok_or(Failure::Unavailable)?,
                 &version,
                 &self.selection,
-                &target,
+                Some(&target),
             )
-            .map_err(|_| {
-                if self.payload == Payload::Installed {
-                    Failure::Download
-                } else {
-                    Failure::Unavailable
-                }
-            })?;
-            if self.payload == Payload::Previous {
-                saved.setup["holdVersion"] = VERSION.into();
-            }
-            saved
         } else {
             components::stage_from(
                 self.source,
@@ -233,14 +223,18 @@ impl Request<'_> {
                 &target,
                 source.as_deref(),
             )
-            .map_err(|e| {
-                if e.is::<components::NeedArchive>() {
-                    Failure::Download
-                } else {
-                    Failure::Payload
-                }
-            })?
-        };
+        }
+        .map_err(
+            |error| match error.downcast_ref::<components::StageError>() {
+                Some(components::StageError::Write) => Failure::Write,
+                _ if self.payload == Payload::Previous => Failure::Unavailable,
+                Some(components::StageError::NeedArchive) => Failure::Download,
+                None => Failure::Payload,
+            },
+        )?;
+        if self.payload == Payload::Previous {
+            program.setup["holdVersion"] = VERSION.into();
+        }
         if let Some(prior) = &self.prior {
             let path = self.root.join(files::CHANNEL);
             if files::real(&path, false)? {
@@ -299,7 +293,8 @@ impl Request<'_> {
     fn publish(&self, stage: &Path) -> Result {
         match &self.prior {
             Some(current) => change::replace(current, stage),
-            None => files::commit(stage, self.root),
+            // Inno records the identity outside the target before calling publish.
+            None => Ok(()),
         }
     }
 
@@ -323,9 +318,7 @@ impl Request<'_> {
             .and_then(|item| item.verify(self.source))
             .map_err(|_| Failure::Payload)?;
         webview::install(&dependency, &target, self.scope)?;
-        self.publish(&stage)?;
-        let _ = fs::remove_dir(&stage);
-        Ok(())
+        self.publish(&stage)
     }
 }
 
@@ -446,12 +439,89 @@ fn inspect(source: &Path, root: &Path, scope: Scope, id: &OsStr, applied: &OsStr
     Ok(())
 }
 
+// Inno supplies the original identity from its scope-specific registration
+// intent. A folder alone cannot authorize recovery, even with valid receipts.
+fn first(
+    source: &Path,
+    root: &Path,
+    scope: Scope,
+    id: &str,
+    revision: &str,
+    selection: &Entries,
+    recover: bool,
+) -> Result {
+    let stage = files::staging(root, id);
+    let published = recover && files::real(&root.join(files::RECORD), false)?;
+    let location = if published { root } else { &stage };
+    let state = files::verify_record(location, scope, id)?;
+    if state.revision != revision
+        || state.active.version != VERSION
+        || &state.active.entries != selection
+    {
+        return Err(Failure::Existing);
+    }
+    if recover {
+        // Authenticate the installed program against this installer's trust
+        // root, not the interrupted directory's own key or deletion list.
+        let mut owned = files::Ownership::read(location, &state)?;
+        if owned.previous.is_some()
+            || !files::real(&location.join("versions"), true)?
+            || !files::real(&location.join("bin"), true)?
+            || !files::real(&location.join(files::CHANNEL), false)?
+        {
+            return Err(Failure::Existing);
+        }
+        let slot = location.join("versions").join(state.active.id);
+        let mut verified = components::restore(source, &slot, VERSION, selection, None)
+            .map_err(|_| Failure::Existing)?;
+        verified.files.sort_unstable();
+        owned.files.sort_unstable();
+        if verified.files != owned.files
+            || fs::read(location.join(files::CHANNEL))? != verified.setup.to_string().as_bytes()
+        {
+            return Err(Failure::Existing);
+        }
+        for (src, dst) in [(GUI, GUI), (CLI, CLI), (CLI, "bin/ivoraige.exe")] {
+            let file = location.join(dst);
+            if !files::real(&file, false)? || fs::read(file)? != fs::read(source.join(src))? {
+                return Err(Failure::Existing);
+            }
+        }
+        fs::write(
+            source.join("result.ini"),
+            format!(
+                "[Install]\r\nInstallId={id}\r\nRevision={revision}\r\nCreated={}\r\n",
+                u8::from(owned.created)
+            ),
+        )?;
+    }
+    if !published {
+        files::commit(&stage, root)?;
+        let _ = fs::remove_dir(stage);
+    }
+    Ok(())
+}
+
 fn install(source: &Path, action: &str, args: &[OsString]) -> Result {
     let [mode, directory, tail @ ..] = args else {
         return Err(Failure::Arguments);
     };
     let scope = scope(mode)?;
     let root = Path::new(directory);
+    if matches!(action, "publish" | "recover") {
+        let [id, revision, flags] = tail else {
+            return Err(Failure::Arguments);
+        };
+        return first(
+            source,
+            root,
+            scope,
+            &install_id(id)?,
+            &install_id(revision)?,
+            &entries(flags)?,
+            action == "recover",
+        );
+    }
     if action == "integration" {
         let [id, revision] = tail else {
             return Err(Failure::Arguments);
@@ -549,6 +619,8 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
                 | "inspect"
                 | "finalize"
                 | "integration"
+                | "publish"
+                | "recover"
         )
     {
         return install(directory, action, rest);
@@ -558,14 +630,14 @@ pub(super) fn run(exe: &Path, args: &[OsString]) -> Result {
         return Err(Failure::Arguments);
     }
     match (action, rest) {
-        ("launch", [pid]) => {
+        ("launch" | "launch-tray", [pid]) => {
             let pid = pid
                 .to_str()
                 .and_then(|v| v.parse::<u32>().ok())
                 .filter(|p| *p != 0)
                 .ok_or(Failure::Arguments)?;
             session::after_setup(pid)?;
-            session::start(root, None)
+            session::start(root, (action == "launch-tray").then_some("--tray-only"))
         }
         ("login-plan-add" | "login-plan-remove" | "login-apply", []) => login::plan(root, action),
         ("login-add", []) => session::start(root, Some("--setup-login")),

@@ -185,8 +185,6 @@ fn each_entry_uses_its_own_record_and_the_callers_data_directory() {
             "NODE_PATH",
             "NODE_COMPILE_CACHE",
             "IVORAIGE_STORE",
-            "IVORAIGE_CHANNEL_ROOT",
-            "IVORAIGE_CHANNEL_VARIANT",
         ] {
             assert_eq!(vars[name], None);
         }

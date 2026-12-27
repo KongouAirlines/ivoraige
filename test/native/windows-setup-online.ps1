@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
-# Run once in a clean, disconnected Windows Sandbox. The full online test
-# installer must be built for http://127.0.0.1:19876/current.json.
+# Use a clean, disconnected Windows Sandbox and the matching full test channel.
+# Online uses http://127.0.0.1:19876/current.json. Offline must make no requests.
 param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Channel,
-      [Parameter(Mandatory)][string]$Results)
+      [Parameter(Mandatory)][string]$Results, [switch]$Machine, [switch]$Offline)
 
 $ErrorActionPreference = 'Stop'
 if ([Environment]::UserName -ne 'WDAGUtilityAccount' -or ![Environment]::Is64BitProcess -or
@@ -13,13 +13,17 @@ if ($Setup -notmatch '^[A-Z]:\\.+\.exe$' -or !(Test-Path -LiteralPath $Setup -Pa
     $Channel -notmatch '^[A-Z]:\\' -or $Results -notmatch '^[A-Z]:\\' -or $env:IVORAIGE_DATA_DIR) {
     throw 'Use local guest paths and the default data directory'
 }
-$output = Join-Path $Results 'online.json'
+$kind = if ($Offline) { 'offline' } else { 'online' }
+$scope = if ($Machine) { 'machine' } else { 'user' }
+$option = if ($Machine) { '/ALLUSERS' } else { '/CURRENTUSER' }
+$output = Join-Path $Results $(if ($Machine) { "$kind-machine.json" } else { "$kind.json" })
 if (Test-Path -LiteralPath $output) { throw 'Fresh results required' }
 [void][IO.Directory]::CreateDirectory($Results)
-$root = Join-Path $env:LOCALAPPDATA 'Programs\ivoraige'
+$root = if ($Machine) { Join-Path $env:ProgramFiles 'ivoraige' } else { Join-Path $env:LOCALAPPDATA 'Programs\ivoraige' }
 $data = Join-Path $env:LOCALAPPDATA 'ivoraige'
-$reg = 'HKCU:\Software\ivoraige\Install'
-$arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ivoraige_is1'
+$hive = if ($Machine) { 'HKLM:' } else { 'HKCU:' }
+$reg = "$hive\Software\ivoraige\Install"
+$arp = "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\ivoraige_is1"
 $report = [ordered]@{ success = $false; stage = 'preflight'; installed = 0; runs = [ordered]@{} }
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 19876)
 
@@ -29,7 +33,8 @@ function Record-Stage($name) {
 }
 
 function Assert-Clean {
-    foreach ($key in $reg, $arp, $reg.Replace('HKCU:', 'HKLM:'), $arp.Replace('HKCU:', 'HKLM:'), $data) {
+    $other = if ($Machine) { 'HKCU:' } else { 'HKLM:' }
+    foreach ($key in $reg, $arp, $reg.Replace($hive, $other), $arp.Replace($hive, $other), $data) {
         if (Test-Path -LiteralPath $key) { throw 'Unexpected registration or user data' }
     }
     if ((Test-Path -LiteralPath $root) -and @(Get-ChildItem -LiteralPath $root -Force).Count) {
@@ -166,13 +171,15 @@ function Test-Choice([int]$bits, [string]$fault = '') {
     $report.runs[$name] = $run
     Record-Stage "$name-download"
     $log = Join-Path $env:TEMP "ivoraige-online-$name.log"
-    $options = '/CURRENTUSER /LANG=en /COMPONENTS=' + $choices + ' /TASKS="" /LOG="' + $log + '"'
+    $options = $option + ' /LANG=en /COMPONENTS=' + $choices + ' /TASKS="" /LOG="' + $log + '"'
     $run.code = Invoke-Guest $Setup $options $run $fault
     Record-Stage "$name-verify"
     foreach ($request in $run.requests) {
         if ($request.asset -notin $expected) { throw 'Unselected component requested' }
     }
-    if ($fault -eq 'missing') {
+    if ($Offline) {
+        if ($run.requests.Count) { throw 'Offline setup contacted the channel' }
+    } elseif ($fault -eq 'missing') {
         if (!@($run.requests | Where-Object { $_.asset -eq 'runtime' -and $_.status -eq 404 }).Count) {
             throw 'Missing component was not requested'
         }
@@ -199,7 +206,7 @@ function Test-Choice([int]$bits, [string]$fault = '') {
     $state = Get-Content -LiteralPath "$root\maintenance\installation.json" -Raw -Encoding UTF8 | ConvertFrom-Json
     $registration = Get-ItemProperty -LiteralPath $reg
     $remove = (Get-ItemProperty -LiteralPath $arp).UninstallString.Trim('"')
-    if ($state.scope -ne 'user' -or $state.format -ne 2 -or $state.active.version -ne $catalog.version -or
+    if ($state.scope -ne $scope -or $state.format -ne 2 -or $state.active.version -ne $catalog.version -or
         $state.active.id -notmatch '^\d+\.\d+\.\d+-[0-9a-f]{12}$' -or
         $registration.InstallLocation -ne $root -or $registration.InstallId -ne $state.installId -or
         $state.active.entries.web -ne $web -or $state.active.entries.desktop -ne $desktop -or
@@ -214,7 +221,7 @@ function Test-Choice([int]$bits, [string]$fault = '') {
     }
     if ((Split-Path -Parent $remove) -ne "$root\maintenance" -or
         (Split-Path -Leaf $remove) -notmatch '^unins\d+\.exe$') { throw 'Unexpected uninstaller' }
-    if ($bits -eq 0) { Test-Management $state }
+    if (!$Machine -and !$Offline -and !$bits) { Test-Management $state }
     Record-Stage "$name-uninstall"
     $count = $run.requests.Count
     $run.uninstall = Invoke-Guest $remove '' $run ''
@@ -237,7 +244,7 @@ try {
         runtime = @('runtime\node.exe')
         cli = @('app\src\cli.mjs','app\src\mcp.mjs')
         pages = @('app\dist\web\index.html','app\dist\web\app.js','app\dist\web\app.css')
-        desktop = @('app\dist\native\ivoraige-desktop.exe')
+        desktop = @('app\dist\native\ivoraige-desktop.exe','app\dist\native\DESKTOP-NOTICES.txt')
         tray = @('app\dist\tray\ivoraige-tray.exe','app\dist\tray\ivoraige-settings.exe')
     }
     $names = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
@@ -269,8 +276,10 @@ try {
     if ($bad -ceq $body -or $tampered.Length -ne $files.catalog.Length) { throw 'Unexpected catalog encoding' }
 
     $listener.Start()
-    Test-Choice 0 'missing'
-    Test-Choice 0 'signature'
+    if (!$Machine -and !$Offline) {
+        Test-Choice 0 'missing'
+        Test-Choice 0 'signature'
+    }
     foreach ($bits in 0..7) { Test-Choice $bits }
     if ($report.installed -ne 8) { throw 'Not all installation choices succeeded' }
     $report.success = $true

@@ -29,12 +29,17 @@ function Start-ExplorerSetup {
     $name = [IO.Path]::GetFileName($Setup)
     $file = Join-Path $directory $name
     Copy-Item -LiteralPath $Setup -Destination $file
-    $report.sha256 = (Get-FileHash -LiteralPath $file).Hash
-    if ($report.sha256 -ne (Get-FileHash -LiteralPath $Setup).Hash) { throw 'Installer copy differs' }
+    if (!$report.sha256) { $report.sha256 = (Get-FileHash -LiteralPath $Setup).Hash }
+    if ($report.sha256 -ne (Get-FileHash -LiteralPath $file).Hash) { throw 'Installer copy differs' }
     $context = [WizardControls]::SetThreadDpiAwarenessContext([IntPtr](-4))
     if (!$context.ToInt64()) { throw 'Physical Explorer coordinates unavailable' }
     try {
         $shell = New-Object -ComObject Shell.Application
+        if ($report.pairedAgain) {
+            # Explorer can open behind the running workbench in the sandbox.
+            $shell.MinimizeAll()
+            Start-Sleep -Milliseconds 800
+        }
         Start-Process -FilePath "$env:WINDIR\explorer.exe" -ArgumentList ('/select,"' + $file + '"')
         $point = Wait-For 20 {
             foreach ($folder in $shell.Windows()) {
@@ -100,6 +105,79 @@ function Read-Summary([bool]$gui) {
     return $sizes
 }
 
+function Open-Wizard($step) {
+    $started = Get-Date
+    if ($Explorer) {
+        Record-Stage "$step-double-click"
+        $loader = Start-ExplorerSetup
+    } else {
+        $loader = Start-Process -FilePath $Setup -ArgumentList "/LANG=$Language" -PassThru
+    }
+    Record-Stage "$step-scope"
+    $scope = Wait-For 45 {
+        $dialog = Get-SetupWindow '#32770'
+        if (!$dialog) { $dialog = Get-SetupWindow 'TTaskDialogForm' }
+        if (Get-Button $dialog $labels.machine) { Get-Button $dialog $labels.user }
+    }
+    if (!$scope) { throw 'Current user was not recommended' }
+    Press-Button $scope
+    Record-Stage "$step-wizard"
+    $wizard = Wait-For 15 { Get-SetupWindow 'TWizardForm' }
+    if (!$wizard) { throw 'Missing wizard' }
+    $handle = [IntPtr]$wizard.Current.NativeWindowHandle
+    $report.dpi = [WizardControls]::GetDpiForWindow($handle)
+    $ui = Get-Process -Id $wizard.Current.ProcessId
+    $null = $ui.Handle # Keep the exit timestamp available after a fast Finish.
+}
+
+function Change-Desktop([int]$current) {
+    $step = if ($current) { 'remove-desktop' } else { 'restore-desktop' }
+    $previous = Get-ItemProperty -LiteralPath $registration
+    # Reopen a fresh copy while the previously selected application is running.
+    . Open-Wizard $step
+    Record-Stage "$step-maintenance"
+    $modify = if ($Language -eq 'zh') { '修改组件、快捷方式和启动选项' } else { 'Change components, shortcuts or startup options' }
+    $list = Wait-List $modify
+    Assert-Option $modify 1
+    Save-WizardPage $step
+    Press 'Next'
+    $list = Wait-List $labels.desktop
+    Assert-Option $labels.desktop $current -toggle
+    Assert-Option $labels.tray 1
+    Assert-Option $labels.web 0
+    Press 'Next'
+    $list = Wait-List $labels.start
+    Assert-Option $labels.start 1
+    Press 'Next'
+    if (!(Get-InstalledProcesses)) { throw 'Application stopped before confirmation' }
+    Record-Stage "$step-install"
+    Press 'Install'
+    $list = Wait-List $labels.open 120
+    Assert-Option $labels.open 1
+    $record = Get-Content -LiteralPath "$install\maintenance\installation.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    $reg = Get-ItemProperty -LiteralPath $registration
+    if ($record.installId -ne $previous.InstallId -or $record.revision -eq $previous.Revision -or
+        $record.revision -ne $reg.Revision -or $record.active.entries.desktop -eq [bool]$current -or
+        !$record.active.entries.tray -or $record.active.entries.web -or (Get-InstalledProcesses)) {
+        throw 'Maintenance left an inconsistent installation'
+    }
+    Press 'Finish'
+    if (!$loader.WaitForExit(18000) -or $loader.ExitCode -ne 0) { throw 'Maintenance failed' }
+    Record-Stage "$step-launch"
+    $tray = Wait-For 25 { Get-InstalledProcesses | Where-Object Name -eq 'ivoraige-tray' }
+    if (!$tray) { throw 'No tray after changing desktop' }
+    if ($current) {
+        if (Wait-For 3 { Get-InstalledProcesses | Where-Object Name -in 'ivoraige-settings','ivoraige-desktop','node' }) {
+            throw 'Maintenance opened a window or host instead of just the icon'
+        }
+        $report.iconOnly = $true
+    } else {
+        $view = Wait-For 35 { Get-DesktopWindow }
+        if (!$view -or !(Test-Page $view)) { throw 'No paired workbench after adding desktop' }
+        $report.desktopRestored = $true
+    }
+}
+
 function Assert-LaunchToken($role, $process) {
     $facts = [SetupJourney]::InspectToken($process.Id)
     $sameLogon = $facts.SameLogon($shellToken)
@@ -124,28 +202,7 @@ try {
     if ((Test-Path 'HKLM:\Software\ivoraige\Install') -or (Test-Path "$env:LOCALAPPDATA\ivoraige") -or
         $env:IVORAIGE_DATA_DIR) { throw 'Use a clean guest' }
     Initialize-WizardControls
-    $started = Get-Date
-    if ($Explorer) {
-        Record-Stage 'double-click'
-        $loader = Start-ExplorerSetup
-    } else {
-        $loader = Start-Process -FilePath $Setup -ArgumentList "/LANG=$Language" -PassThru
-    }
-    Record-Stage 'scope'
-    $scope = Wait-For 45 {
-        $dialog = Get-SetupWindow '#32770'
-        if (!$dialog) { $dialog = Get-SetupWindow 'TTaskDialogForm' }
-        if (Get-Button $dialog $labels.machine) { Get-Button $dialog $labels.user }
-    }
-    if (!$scope) { throw 'Current user was not recommended' }
-    Press-Button $scope
-    Record-Stage 'destination'
-    $wizard = Wait-For 15 { Get-SetupWindow 'TWizardForm' }
-    if (!$wizard) { throw 'Missing wizard' }
-    $handle = [IntPtr]$wizard.Current.NativeWindowHandle
-    $report.dpi = [WizardControls]::GetDpiForWindow($handle)
-    $ui = Get-Process -Id $wizard.Current.ProcessId
-    $null = $ui.Handle # Keep the exit timestamp available after a fast Finish.
+    . Open-Wizard 'first'
     if (!(Wait-For 8 { (Read-Visible 'TNewPathEdit') -eq $install })) { throw 'Unexpected default install location' }
     Assert-Clean
     Press 'Next'
@@ -314,6 +371,10 @@ try {
         throw 'Tray was lost or duplicated during reopen'
     }
     $report.pairedAgain = $true
+    if ($Explorer) {
+        Change-Desktop 1
+        Change-Desktop 0
+    }
     $report.success = $true
     Record-Stage 'done'
 } catch {

@@ -13,8 +13,9 @@ end;
 
 function InitializeSetup: Boolean;
 begin
-  Existing := RegKeyExists(HKA, InstallKey);
-  Result := Existing = RegKeyExists(HKA, ArpKey);
+  Existing := RegKeyExists(HKA, ArpKey);
+  ResumingFirst := not Existing and RegQueryStringValue(HKA, ProductKey, 'PendingInstall', FirstPlan);
+  Result := ResumingFirst or (Existing = RegKeyExists(HKA, InstallKey));
   if Existing then
     Result := Result and RegQueryStringValue(HKA, InstallKey, 'InstallId', PreviousId) and
       (Length(PreviousId) = 36) and (Pos('"',PreviousId) = 0) and RegQueryStringValue(HKA, InstallKey, 'InstallLocation', Target) and
@@ -51,11 +52,50 @@ end;
 
 #include "integration.iss"
 
+procedure InterruptedFirst;
+var
+  Login, Value: String;
+begin
+  PreviousId := TakeField(FirstPlan);
+  PreviousRevision := TakeField(FirstPlan);
+  PreviousEntries := TakeField(FirstPlan);
+  PreviousLinks := TakeField(FirstPlan);
+  PreviousOrigin := TakeField(FirstPlan);
+  Login := TakeField(FirstPlan);
+  Target := FirstPlan;
+  if (Length(PreviousId) <> 36) or (Length(PreviousRevision) <> 36) or
+     (Pos('"', PreviousId + PreviousRevision + Target) <> 0) or (Pos('\', PreviousId) <> 0) or
+     (Pos('/', PreviousId) <> 0) or (Length(PreviousEntries) <> 3) or not ValidLinks(PreviousLinks) or
+     not ValidOrigin(PreviousOrigin) or (Target = '') then RaiseException(CustomMessage('Exists'));
+  if RegKeyExists(HKA, InstallKey) then begin
+    if not RegQueryStringValue(HKA, InstallKey, 'InstallId', Value) or (PreviousId <> Value) or
+       (RegQueryStringValue(HKA, InstallKey, 'InstallLocation', Value) and not PathSame(Value, Target)) or
+       (RegQueryStringValue(HKA, InstallKey, 'Revision', Value) and (PreviousRevision <> Value)) then
+      RaiseException(CustomMessage('Exists'));
+  end else if not FileExists(AddBackslash(Target) + 'maintenance\installation.json') and
+      not FileExists(AddBackslash(Target) + '.ivoraige-' + PreviousId + '\maintenance\installation.json') then begin
+    { No published or staged receipt. Normal empty-directory rules still apply. }
+    ResumingFirst := False;
+    Exit;
+  end;
+  if HasSwitch('DIR') and not PathSame(WizardDirValue, Target) then RaiseException(CustomMessage('FixedDir'));
+  WizardForm.DirEdit.Text := Target;
+  RestoreSelection;
+  PriorStart := (PreviousLinks[1] = '1') and OwnedLink('{autoprograms}');
+  PriorDesktop := (PreviousLinks[2] = '1') and OwnedLink('{autodesktop}');
+  PriorTasks := OptionName('startmenu', PreviousLinks[1] = '1') +
+    ',' + OptionName('desktopicon', PreviousLinks[2] = '1') +
+    ',' + OptionName('addpath', PreviousOrigin <> '') +
+    ',' + OptionName('login', (Login = '1') and not IsAdminInstallMode) + ',!webview2';
+  WizardSelectTasks(PriorTasks);
+end;
+
 procedure ExistingInstallation;
 var
   State, Applied, Action, Path, Plan, ActiveVersion, Display: String;
   Code: Integer;
 begin
+  if ResumingFirst then InterruptedFirst;
   if not Existing then Exit;
   if HasSwitch('DIR') and not PathSame(WizardDirValue, Target) then
     RaiseException(CustomMessage('FixedDir'));
@@ -135,8 +175,8 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := ((PageID = wpSelectComponents) and (WizardForm.ComponentsList.Items.Count = 1)) or
-    (Existing and (PageID = wpSelectDir)) or
-    (KeepingOptions and ((PageID = wpSelectComponents) or (PageID = wpSelectTasks)));
+    ((Existing or ResumingFirst) and (PageID = wpSelectDir)) or
+    ((ResumingFirst or KeepingOptions) and ((PageID = wpSelectComponents) or (PageID = wpSelectTasks)));
 end;
 
 procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);

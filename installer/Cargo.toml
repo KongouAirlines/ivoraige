@@ -6,8 +6,6 @@ license = "MIT"
 publish = false
 
 [features]
-default = ["preview"]
-preview = ["dep:slint", "dep:tempfile"]
 settings = ["dep:slint"]
 maintenance = [
     "dep:base64", "dep:ed25519-dalek", "dep:flate2", "dep:tar", "dep:uuid",
@@ -29,16 +27,6 @@ path = "src/bin/ivoraige-settings.rs"
 required-features = ["settings"]
 test = false
 
-[[bin]]
-name = "ivoraige-setup"
-path = "src/main.rs"
-required-features = ["preview"]
-
-[[bin]]
-name = "ivoraige-preview-cli"
-path = "src/bin/ivoraige-preview-cli.rs"
-required-features = ["preview"]
-
 [dependencies]
 base64 = { version = "0.23", optional = true }
 ed25519-dalek = { version = "2.2", features = ["pem"], optional = true }
@@ -49,7 +37,6 @@ slint = { version = "=1.19.1", optional = true, default-features = false, featur
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tempfile = { version = "3", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_WindowsProgramming", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
