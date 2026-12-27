@@ -4,14 +4,15 @@ import { syncBuiltinESMExports } from 'node:module'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createApp } from '../src/app.mjs'
 import { runCli } from '../src/cli.mjs'
 import { serve } from './fixtures/owner-http.mjs'
 import { errorEnvelope } from '../src/protocol.mjs'
-import { AppBoot, Service, z } from '../dist/dsh.mjs'
-import { ensureProfile } from '../src/model-settings.mjs'
+import { Service, z } from '../dist/dsh.mjs'
+import { managePlugins } from '../src/plugin-install.mjs'
+import { bootModelSettings, ensureProfile } from '../src/model-settings.mjs'
 import BabelDOCSource from '../plugins/babeldoc/index.mjs'
 import { Pdf } from '../src/adapters/pdf.mjs'
 
@@ -76,11 +77,9 @@ test('DSH owns BabelDOC across restart, disablement, missing files and removal d
   const manifest = JSON.parse(await readFile(join(settingsDir, 'package.json'), 'utf8'))
   const bundles = [...manifest.dsh.profile.bundles]
   const dir = join(settingsDir, 'node_modules', name)
-  await fs.cp(new URL('../plugins/babeldoc/', import.meta.url), dir, { recursive: true })
-  manifest.dependencies = { [name]: '0.1.1' }
-  AppBoot.writeProfileBundles(settingsDir, manifest, [...bundles, name])
-  const deliveryId = 'a'.repeat(64)
-  await writeFile(patchPath, JSON.stringify([old, { id: 'ivoraige-babeldoc', config: { ...f.config, deliveryId } }]))
+  const change = (action, options) => managePlugins({ directory: settingsDir, storePath: f.store, name, action, ...options })
+  await change('install', { packageDirectory: fileURLToPath(new URL('../plugins/babeldoc/', import.meta.url)),
+    config: f.config })
   const developer = { ...options, pdf: { command: 'unused' } }
   app = await f.open(developer)
   const profile = app.ctx.get('profileContext')
@@ -90,7 +89,7 @@ test('DSH owns BabelDOC across restart, disablement, missing files and removal d
   assert.equal(app.outputs.adapters.get('pdf').version, '0.1.1')
   const doc = await importPdf(app)
   const binding = app.records.record(doc.id).sourceBinding
-  assert.equal(binding.deliveryId, deliveryId)
+  assert.equal(binding.deliveryId, undefined)
   await app.dispose()
 
   async function checkAbsent(config) {
@@ -101,16 +100,15 @@ test('DSH owns BabelDOC across restart, disablement, missing files and removal d
     assert.deepEqual(await readFile(binding.sourcePath), pdf)
     await app.dispose()
   }
-  AppBoot.writeProfileBundles(settingsDir, manifest, bundles)
+  await change('disable')
   await checkAbsent(options)
+  await change('enable')
   await fs.rm(dir, { recursive: true })
-  AppBoot.writeProfileBundles(settingsDir, manifest, [...bundles, name])
   await checkAbsent(developer)
-  delete manifest.dependencies[name]
-  manifest.ivoraige = { deliveries: { [name]: null } }
-  AppBoot.writeProfileBundles(settingsDir, manifest, bundles)
-  await writeFile(patchPath, JSON.stringify([old]))
+  await change('remove')
+  assert.deepEqual(JSON.parse(await readFile(patchPath, 'utf8')), [old])
   await checkAbsent(options)
+  await checkAbsent(developer)
 })
 
 test('BabelDOC independent package imports, freezes, reopens and routes PDF/MD/JSON without models', async t => {
@@ -549,6 +547,22 @@ test('BabelDOC keeps the pinned exact source-language binding contract', async t
   }
 })
 
+
+test('only a development mount honors an explicit PDF directory in a shared profile', async t => {
+  const f = await fixture(t)
+  const configured = join(f.dir, 'custom')
+  for (const managed of [false, true]) {
+    const host = await bootModelSettings({ directory: join(f.dir, 'settings'), storePath: f.store })
+    try {
+      await host.ctx.plugin(BabelDOCSource, { ...f.config, directory: configured,
+        ...(managed && { deliveryId: 'a'.repeat(64) }) })
+      const { sourceBinding } = await host.ctx.get('ivoraige.parse').parse({ format: 'pdf', content: pdf, language: 'en' })
+      const root = managed ? f.config.directory : configured
+      assert.equal(dirname(sourceBinding.sourcePath), join(root, 'sources'))
+      assert.deepEqual(await readFile(sourceBinding.sourcePath), pdf)
+    } finally { await host.dispose() }
+  }
+})
 
 test('BabelDOC canonicalizes ancestor aliases but rejects a symlink managed root', async t => {
   const f = await fixture(t), app = await f.open()

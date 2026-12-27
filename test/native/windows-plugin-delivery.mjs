@@ -35,8 +35,9 @@ function stage(value) {
   writeFileSync(join(results, 'delivery.json'), JSON.stringify(report, null, 2) + '\n')
 }
 
-function run(...args) {
-  const child = spawnSync(cli, ['--json', '--store', storePath, ...args], {
+const run = (...args) => runFor(storePath, ...args)
+function runFor(store, ...args) {
+  const child = spawnSync(cli, ['--json', '--store', store, '--settings-dir', directory, ...args], {
     cwd: data, windowsHide: true, encoding: 'utf8', timeout: 180_000 })
   if (child.error) throw child.error
   if (child.status !== 0) throw new Error(args[0] + ' failed: ' + (child.stderr || child.stdout).slice(-800))
@@ -95,13 +96,20 @@ try {
   stage('enable')
   await change('enable')
   assert.equal(render(doc.id, 'replay', '--snapshot', snapshot), snapshot)
+  stage('shared-profile')
+  const second = join(data, 'second library')
+  mkdirSync(second)
+  const other = join(second, 'store.sqlite')
+  const peer = runFor(other, 'import', pdf, '--adapter', 'babeldoc', '--source-lang', 'en').document
+  assert.ok(peer.id && existsSync(join(second, 'pdf')))
+  const changeFromOther = action => api.managePluginDelivery({ ...options, storePath: other, action, manifestPath })
   stage('remove')
-  await change('remove')
+  await changeFromOther('remove')
   assert.equal((await status()).installed, false)
   assert.equal(run('snapshots', doc.id, snapshot).snapshot.id, snapshot)
   report.historyAfterRemoval = true
   stage('reinstall')
-  await change('install')
+  await changeFromOther('install')
   assert.deepEqual(await status(), initial)
   assert.equal(render(doc.id, 'restored', '--snapshot', snapshot), snapshot)
   report.exactRestore = true
@@ -109,6 +117,10 @@ try {
   run('export', doc.id, '--format', 'pdf', '--out', source, '--content-mode', 'source')
   assert.deepEqual(readFileSync(source), readFileSync(pdf))
   report.originalPreserved = true
+  const peerSource = join(second, 'original.pdf')
+  runFor(other, 'export', peer.id, '--format', 'pdf', '--out', peerSource, '--content-mode', 'source')
+  assert.deepEqual(readFileSync(peerSource), readFileSync(pdf))
+  report.sharedProfile = true
   report.success = true
   stage('done')
 } catch (error) {

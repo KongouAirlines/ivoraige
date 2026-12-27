@@ -329,15 +329,18 @@ class PdfRuntime {
 
 export function BabelDOCSource(ctx, config = {}) {
   const storePath = ctx.get('ivoraige.storePath')
-  if (typeof config.directory !== 'string' || !config.directory ||
+  if ((config.deliveryId === undefined && (typeof config.directory !== 'string' || !config.directory)) ||
       typeof storePath !== 'string' || !storePath ||
       (config.storePath !== undefined && (typeof config.storePath !== 'string' || !config.storePath ||
         canonicalPath(config.storePath) !== canonicalPath(storePath)))) {
     throw new KernelError('INVALID_ARGUMENT', 'BabelDOC requires a directory and the host-owned store path')
   }
-  const { directory, storePath: _ignored, deliveryId, ...transport } = config
+  const { directory: configured, storePath: _ignored, deliveryId, ...transport } = config
   if (deliveryId !== undefined && (typeof deliveryId !== 'string' || !/^[a-f0-9]{64}$/.test(deliveryId)))
     throw new KernelError('INVALID_ARGUMENT', 'Invalid BabelDOC package identity')
+  // A shared profile can retain a different store's directory from installation.
+  // Managed originals always belong to the current host's store.
+  const directory = deliveryId === undefined ? configured : join(dirname(storePath), 'pdf')
   try {
     if (lstatSync(resolve(directory)).isSymbolicLink()) fail('BabelDOC directory must not be a symlink')
   } catch (error) { if (error.code !== 'ENOENT') throw error }

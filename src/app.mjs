@@ -27,7 +27,7 @@ import { ProjectPdfTools } from './project-pdf-tools.mjs'
 import { Operations } from './operations.mjs'
 import { MarkdownSource } from './adapters/markdown-source.mjs'
 import { bootModelSettings } from './model-settings.mjs'
-import { ownsPluginSource } from './plugin-ownership.mjs'
+import { legacyPdfSource, ownsPluginSource } from './plugin-ownership.mjs'
 import { createOwnedApp } from './host-bootstrap.mjs'
 import { inspectRetentionDomain } from './retention-domain.mjs'
 import { McpRegistry } from './mcp-registry.mjs'
@@ -137,7 +137,7 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
       // removal. Do not resurrect the old component or override that choice
       // with a developer config. Other explicit adapter conflicts still fail.
       const installedPdf = components && ctx.get('ivoraige.componentsSettings')?.selected()
-      if ((pdf || installedPdf) && !(settingsDir && await ownsPluginSource(settingsDir, '@ivoraige/babeldoc-source'))) {
+      if ((pdf || installedPdf) && !(settingsDir && await ownsPluginSource(settingsDir, legacyPdfSource))) {
         if (!pdf && !ctx.get('ivoraige.parse').adapters.has('babeldoc') && !ctx.get('ivoraige.outputs').adapters.has('pdf')) {
           pdf = await ctx.get('ivoraige.components').getInstalledPdf()
         }

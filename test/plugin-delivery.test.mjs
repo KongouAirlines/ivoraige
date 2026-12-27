@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import * as tar from 'tar'
+import { Storage, StorageDomain, StorageSqlite } from '../dist/dsh.mjs'
+import { Exporter } from '../src/export.mjs'
+import { Importer } from '../src/import.mjs'
+import { Records } from '../src/records.mjs'
+import { SidecarFactory } from '../src/sidecar-factory.mjs'
 import { packPluginAdapter } from '../scripts/build-plugin-delivery.mjs'
 import { managePluginDelivery, pluginDeliveryStatus, preparePluginDelivery } from '../src/plugin-delivery.mjs'
 import { managePlugins } from '../src/plugin-install.mjs'
@@ -86,6 +92,14 @@ test('a live host can prepare a verified plugin but only a stopped profile can a
   assert.ok(original.managed && original.installed && original.enabled)
   assert.match(original.deliveryId, /^[a-f0-9]{64}$/)
   assert.equal(original.version, version)
+  const overlay = await readFile(join(directory, 'cordis.patch.yml'), 'utf8')
+  const replace = spawnSync(process.execPath, [join(import.meta.dirname, '../src/plugin-install.mjs'),
+    'install', directory, join(import.meta.dirname, '../plugins/babeldoc'), JSON.stringify({ storePath: options.storePath })],
+  { encoding: 'utf8', windowsHide: true, timeout: 30_000 })
+  assert.equal(replace.status, 1, replace.stderr)
+  assert.equal(JSON.parse(replace.stderr.trim().split('\n').at(-1)).code, 'CONFLICT')
+  assert.equal(await readFile(join(directory, 'cordis.patch.yml'), 'utf8'), overlay)
+  assert.deepEqual(await state(), original)
   const [slot] = await readdir(slots)
   const runtime = join(slots, slot)
   assert.equal(await readFile(join(runtime, 'assets/model'), 'utf8'), 'inert model')
@@ -167,4 +181,88 @@ test('distinct deliveries survive the rollback window, failed activation leaves 
   await assert.rejects(managePluginDelivery(options), { code: 'PRECONDITION_FAILED' })
   assert.equal((await readdir(slots)).length, 2)
   assert.deepEqual(await pluginDeliveryStatus(options), { ...second, enabled: false })
+})
+
+test('stores sharing a profile retain their own PDF originals and frozen replay after reinstall from the other store', async t => {
+  const { root, directory, options, component } = await fixture(t)
+  const bundle = join(root, 'plugin.tar')
+  await tar.c({ cwd: root, file: bundle },
+    ['components-manifest.json', component.adapter.name, component.package.name, component.assets.name])
+  const a = join(root, 'A', 'records.sqlite')
+  const b = join(root, 'B', 'records.sqlite')
+  for (const store of [a, b]) await mkdir(dirname(store))
+  const change = (storePath, action) => managePluginDelivery({ ...options, manifestPath: bundle, storePath, action })
+
+  // Only replace the inert engine. Use the delivered bundle, DSH loader and
+  // on-disk records for both capture and replay.
+  t.mock.method(SidecarFactory.prototype, 'create', () => ({
+    close() {},
+    async request(method, params) {
+      if (method === 'parse') {
+        const sourceText = await readFile(params.path, 'utf8')
+        return { doc: { format: 'pdf', chapters: [], resources: [],
+          units: [{ order: 0, kind: 'body', sourceText, translatable: true }],
+          sourceBinding: { adapterId: 'babeldoc', engineVersion: version,
+            captureConfig: { babeldoc: version, layoutFitPolicy: 'fit-box-v1', underscoreLinePolicy: 'ascii-alnum-base-v1' },
+            records: [{ order: 0, requestText: sourceText }] } } }
+      }
+      assert.equal(method, 'rebuild')
+      const { units, sourceBinding } = JSON.parse(await readFile(params.revisionsRef))
+      const original = await readFile(sourceBinding.sourcePath, 'utf8')
+      await writeFile(params.out, original + ':' + units[0].text)
+      return { path: params.out }
+    },
+  }))
+
+  async function withStore(storePath, run) {
+    const host = await bootModelSettings({ directory, storePath })
+    const { ctx } = host
+    try {
+      await ctx.plugin(Storage)
+      await ctx.plugin(StorageSqlite, { path: storePath })
+      await ctx.plugin(StorageDomain, { backend: 'sqlite' })
+      await ctx.plugin(Records, { storageVersion: 2 })
+      const records = ctx.get('ivoraige.records')
+      await records.ready
+      await ctx.plugin(Importer)
+      await ctx.plugin(Exporter, { root: join(dirname(storePath), 'exports') })
+      return await run(records, ctx.get('ivoraige.export'))
+    } finally { await host.dispose() }
+  }
+
+  await change(a, 'install')
+  const { deliveryId } = await pluginDeliveryStatus(options)
+  const saved = []
+  for (const store of [a, b]) {
+    const original = store === a ? '%PDF-A' : '%PDF-B'
+    await withStore(store, async records => {
+      const { document: { id } } = await records.importDocument({ format: 'pdf', content: Buffer.from(original) },
+        { sourceId: 'shared', language: 'en' })
+      const binding = records.record(id).sourceBinding
+      assert.equal(dirname(binding.sourcePath), join(dirname(store), 'pdf', 'sources'))
+      assert.equal(binding.deliveryId, deliveryId)
+      const [unit] = records.listUnits(id, { targetLang: 'zh' })
+      const revision = await records.writeRevision(unit.id, { targetLang: 'zh', text: '译文', baseRevisionId: null })
+      await records.acceptRevision(revision.id, { expectedAcceptedRevisionId: null })
+      const snapshot = await records.createSnapshot(id, { targetLang: 'zh' })
+      saved.push({ store, original, id, snapshot, binding })
+    })
+  }
+
+  await change(b, 'remove')
+  await change(b, 'install')
+  assert.equal((await pluginDeliveryStatus(options)).deliveryId, deliveryId)
+  const config = JSON.parse(await readFile(join(directory, '.plugin-config.json')))[name].config
+  assert.equal(config.directory, undefined)
+  for (const { store, original, id, snapshot, binding } of saved) {
+    await withStore(store, async (records, exporter) => {
+      assert.deepEqual(records.record(id).sourceBinding, binding)
+      const render = async mode => {
+        const { artifacts } = await exporter.exportDocument(id, { ...mode, outputs: [{ format: 'pdf' }] })
+        return readFile(artifacts[0].path, 'utf8')
+      }
+      assert.equal(await render({ contentMode: 'source' }), original)
+      assert.equal(await render({ targetLang: 'zh', snapshotId: snapshot.id }), original + ':译文')
+    })
+  }
 })

@@ -4,7 +4,7 @@
 // node_modules, so profile snapshots never copy the models.
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { KernelError } from './errors.mjs'
 import { extractVerifiedArchive, findComponent, inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath } from './component-package.mjs'
 import { loadComponentRelease, stageComponent } from './component-stage.mjs'
@@ -12,7 +12,7 @@ import { managePlugins } from './plugin-install.mjs'
 import { readPluginManifest } from './plugin-ownership.mjs'
 
 const sources = new Map([
-  ['babeldoc', { name: '@ivoraige/babeldoc-source', directory: 'pdf',
+  ['babeldoc', { name: '@ivoraige/babeldoc-source',
     adapterVersion: '0.1.1', version: '0.7.1+ivoraige.3' }],
 ])
 
@@ -135,8 +135,7 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
       destination = join(resources, slot)
       const relocate = path => join(destination, relative(extracted, path))
       config = {
-        directory: join(dirname(storePath), source.directory), command: relocate(runtime.command),
-        args: runtime.args, deliveryId,
+        command: relocate(runtime.command), args: runtime.args, deliveryId,
         modelDirs: Object.fromEntries(Object.entries(runtime.modelDirs).map(([key, path]) => [key, relocate(path)])),
       }
     }

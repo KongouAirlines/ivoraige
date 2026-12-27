@@ -173,6 +173,10 @@ export async function managePlugins({ directory, action, packageDirectory, name,
       const manifest = await manifestAt(source)
       check(manifest)
       name = manifest.name
+      // A plain local package must not inherit a managed runtime's overlay
+      // or replay identity. Recheck ownership under the profile writer lease.
+      if (!delivery && (await manifestAt(directory)).ivoraige?.deliveries?.[name])
+        fail('CONFLICT', 'Remove the managed plugin before replacing it with an independent package.')
       bundleRows(source, manifest)
     } else {
       if (name === 'ivoraige-model-settings') fail('PRECONDITION_FAILED', 'The host-owned settings bundle cannot be changed')
@@ -193,7 +197,9 @@ export async function managePlugins({ directory, action, packageDirectory, name,
         return true
       } })
       source = staged
-      check(await manifestAt(source))
+      const copy = await manifestAt(source)
+      check(copy)
+      if (copy.name !== name) fail('CONFLICT', 'The plugin name changed while staging the package.')
     }
     if (beforeChange) await beforeChange(await manifestAt(directory), name, source)
     await snapshotProfile(directory)

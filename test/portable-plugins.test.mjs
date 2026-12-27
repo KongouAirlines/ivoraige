@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -39,8 +39,14 @@ test('portable plugin staging copies the real manifest files and excludes local 
 })
 
 test('private pnpm installs and removes a local plugin without system tools or the checkout', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'ivoraige-plugin-tool-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const temp = await mkdtemp(join(tmpdir(), 'ivoraige-plugin-tool-'))
+  t.after(() => rm(temp, { recursive: true, force: true }))
+  // TEMP can be an alias (macOS /var or a Windows short name). Exercise that
+  // case everywhere and use one physical root for resolution and both pnpm runs.
+  const target = join(temp, 'target'), alias = join(temp, 'alias')
+  await mkdir(target)
+  await symlink(target, alias, 'junction')
+  const dir = await realpath(alias)
   const root = resolve(import.meta.dirname, '..')
   const app = join(dir, 'app')
   await stagePortablePlugins(root, app)
