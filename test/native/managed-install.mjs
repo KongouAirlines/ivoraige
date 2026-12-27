@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { buildManagedUpdate } from '../../scripts/build-managed-update.mjs'
+import { buildManagedUpdate } from '../../scripts/build-managed-update-format1.mjs'
 import { installBundle } from '../../src/managed-install.mjs'
 import { hostNativeFiles } from '../../src/host-artifacts.mjs'
 

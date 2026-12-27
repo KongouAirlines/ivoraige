@@ -1,5 +1,29 @@
 # Windows installation preview
 
+## Windows x64 component inputs
+
+This build produces three directories for the [single-file installer and update channel](../docs/plan/0.1.x/installation.md#implementation-choice). It uses an ephemeral signing key. Keep these test inputs private. The native wizard and release tooling will consume this format in later steps.
+
+After preparing the pinned Node and DSH checkout, run the following in a fresh Windows x64 build tree with MSVC, the Windows SDK, Rust and Cargo. Use a new output path. Set `$webView2` to a local folder containing both Microsoft originals identified by [the build lock](../scripts/windows-webview2.json). Obtain them directly from Microsoft under the applicable [WebView2 terms](https://developer.microsoft.com/microsoft-edge/api/eula/webview2?locale=en-us). Review the [intake and distribution requirements](../docs/plan/0.1.x/evidence/windows-component-inputs.md#webview2) before changing that lock.
+
+~~~powershell
+npm run build
+node scripts/build-windows-host.mjs --tray
+node scripts/build-distribution.mjs
+cargo build --locked --release --manifest-path desktop/Cargo.toml
+node scripts/build-setup.mjs --output evaluation/runs/windows-inputs-0.1.0 --webview2 $webView2
+~~~
+
+`--desktop FILE` and `--tray FILE` select matching builds by path. `--no-desktop`, `--no-web` and `--no-tray` omit individual entries. `--no-webview2` omits both dependency installers. A desktop selection then requires an existing Evergreen Runtime. The installer never removes that shared runtime. Use `--stage PATH` to select the prepared directory containing `app` and `runtime`.
+
+- `online` contains only the bootstrap configuration and, for desktop builds with dependency support, the Microsoft bootstrapper.
+- `offline` contains a signed offline inventory, one copy of each supplied program archive, the configuration and the optional Microsoft standalone installer.
+- `channel` contains the time-limited signed catalog and program archives. It contains no standalone Microsoft executable. The test channel is a placeholder. Neither signing keys nor published URLs are required for these checks.
+
+Use `node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs` to check assembly, explicit selections and failed transfers. See the [measured inputs and remaining work](../docs/plan/0.1.x/evidence/windows-component-inputs.md).
+
+## Reproducing the format 1 preview
+
 These commands exercise the Rust/Slint preview from PR #127. The [Windows installer comparison](../docs/plan/0.1.x/evidence/windows-installer-comparison.md) covers the separate single-file experiments and the [selected implementation](../docs/plan/0.1.x/installation.md#implementation-choice). The preview still uses the original ZIP layout. Reproducing its behavior does not qualify a release.
 
 Build on Windows x64 with the repository's Node and MSVC toolchains, a Rust toolchain with Cargo (tested with 1.100.1), and the normal development dependencies. Use a private test directory as TEMP and TMP. Use a separate interactive session for the last three checks in the first block. They briefly display setup and real tray icons. The startup probe writes a volatile HKCU preference key for a fresh randomized test domain and removes it on normal exit. It does not register a login item.
@@ -11,7 +35,7 @@ node scripts/build-windows-host.mjs --setup-startup-test
 node scripts/build-windows-host.mjs --tray-driver
 node scripts/build-distribution.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
-node scripts/build-setup.mjs desktop/target/release/ivoraige-desktop.exe C:\path\to\another-supported\node.exe
+node scripts/build-setup-format1.mjs desktop/target/release/ivoraige-desktop.exe C:\path\to\another-supported\node.exe
 node test/native/setup-kit.mjs "PATH_PRINTED_AFTER_READY" --ui --startup
 node test/native/setup-scope.mjs "PATH_PRINTED_AFTER_READY"
 node test/native/managed-install.mjs --menu
@@ -72,12 +96,14 @@ See [test evidence and remaining release criteria](../docs/plan/0.1.x/evidence/m
 
 ## Preparing a production release candidate
 
+The release command below still builds the format 1 ZIP preview during migration.
+
 The fixture commands above remain unchanged. They are not production media.
 For a release candidate, use a fresh clean checkout at the reviewed commit on
 Windows x64, the official Node.js executable pinned in .node-version (with npm), the MSVC and Rust
 toolchains, and run `npm ci`. Use a clean build directory, not an earlier dist
 tree. The orchestrator clears generated dist/web before building; it leaves other
-outputs alone. Do not invoke build-setup.mjs --production directly on a retained
+outputs alone. Do not invoke build-setup-format1.mjs --production directly on a retained
 stage; matching metadata alone does not establish artifact provenance. No command
 below creates a tag, uploads a Release or publishes to npm.
 
@@ -100,10 +126,9 @@ node scripts/build-release.mjs --channel $releaseChannel --desktop
 The entry point builds the pinned application, Web assets, native host, tray,
 portable ZIP, npm tarball and setup kit from the same clean source commit.
 Omit `--desktop` for core and Web media. Desktop builds remain a preview; this
-is not a declaration of Tauri 3 stability. MinerU bridge media is opt-in with
-`--mineru` only after that component's distribution approval; the engine,
-its Python environment, model weights, and font assets are not provided by
-this switch.
+is not a declaration of Tauri 3 stability. Production setup no longer accepts
+a separate MinerU option. The format 1 test fixture retains its historical
+flags for protocol regression only. PDF engines are separate plugin inputs.
 
 The produced `media/offline.json` is a signed offline inventory for the entire
 kit. Copy the entire setup directory for offline use: do not distribute the

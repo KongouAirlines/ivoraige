@@ -8,14 +8,12 @@ import { spawnSync } from 'node:child_process'
 import { copyUserDocs, releaseInfo } from './release-docs.mjs'
 import { stagePortablePlugins } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
+import { nodeVersionRequired, nodeSha256Required } from './windows-node.mjs'
 import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const version = packageJson.version
-const nodeVersionRequired = '26.15.1'
-// Official https://nodejs.org/dist/v26.15.1/SHASUMS256.txt, win-x64/node.exe.
-const nodeSha256Required = 'b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e'
 if (process.platform !== 'win32' || process.arch !== 'x64') {
   throw new Error('Windows distribution builds must run on Windows x64')
 }

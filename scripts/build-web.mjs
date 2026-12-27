@@ -3,6 +3,7 @@ import { unzipSync } from 'fflate'
 import { mkdir, copyFile, cp, readFile, writeFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pinnedClientPlugin } from './web-client-build.mjs'
+import { designImages, kitFiles } from './release-web-output.mjs'
 import { buildWebGuides } from './release-docs.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -32,9 +33,6 @@ for (const name of ['bridge-day.webp', 'bridge-night.webp'])
   await rm(resolve(outdir, 'assets', name), { force: true })
 await cp(resolve(root, 'web/assets'), resolve(outdir, 'assets'), { recursive: true })
 const design = resolve(root, 'docs/assets/0.1.x/ui')
-const kitFiles = ['ui/tokens.css', 'ui/controls.css', 'ui/symbols.svg',
-  'brand/ivoraige-mark-day.svg', 'brand/ivoraige-mark-night.svg',
-  'brand/ivoraige-lockup-day.svg', 'brand/ivoraige-lockup-night.svg']
 const kit = unzipSync(await readFile(resolve(design, 'ivoraige-svg-kit.zip')), {
   filter: entry => kitFiles.includes(entry.name),
 })
@@ -43,7 +41,7 @@ for (const name of kitFiles) {
   // Keep the existing public SVG URLs when sourcing them directly from the design kit.
   await writeFile(resolve(outdir, 'assets', name.split('/')[1]), kit[name])
 }
-for (const name of ['paper-day.jpg', 'paper-night.jpg', 'flowers.png']) {
+for (const name of designImages) {
   await copyFile(resolve(design, name), resolve(outdir, 'assets', name))
 }
 await buildWebGuides(root, outdir)
