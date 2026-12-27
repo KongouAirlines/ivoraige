@@ -74,8 +74,13 @@ export class Outputs extends Service {
     const candidates = [...this.adapters.values()].filter(adapter =>
       (adapter.formats ?? [adapter.id]).includes(format) &&
       (adapterId === undefined ? !adapter.explicitOnly : adapter.id === adapterId))
-    if (!candidates.length) throw new KernelError(adapterId ? 'COMPONENT_MISSING' : 'INVALID_ARGUMENT',
-      `Output adapter for ${format} is not installed`, { format, adapterId })
+    if (!candidates.length) {
+      // Import-time formats can explain a missing plugin, never select its replacement.
+      if (adapterId || provenance?.availableOutputs?.includes(format))
+        throw new KernelError('COMPONENT_MISSING', `Output adapter for ${format} is not installed`,
+          { reason: 'output-adapter-missing', format, adapterId })
+      throw new KernelError('INVALID_ARGUMENT', `Unknown output format: ${format}`, { format })
+    }
     const compatible = candidates.filter(adapter =>
       available(adapter, contentMode) &&
       (binding === undefined || callAdapter(adapter, 'supports', [binding, contentMode])))

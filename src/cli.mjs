@@ -575,6 +575,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   } catch (error) {
     if (error.name === 'AbortError') error = new KernelError('UPSTREAM_FAILURE', 'Request canceled', { canceled: true })
     const mapped = errorEnvelope(error)
+    if (mapped.body.error.code === 'COMPONENT_MISSING' && mapped.body.error.details.reason === 'output-adapter-missing')
+      mapped.body.error.message = 'Enable or reinstall the matching plugin, restart ivoraige, and retry the export.'
     const flags = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv
     if (flags.includes('--json') && !mcpStdio) stdout.write(`${serialize(mapped.body)}\n`)
     stderr.write(`${mapped.body.error.message}\n`)
