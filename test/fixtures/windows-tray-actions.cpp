@@ -27,8 +27,11 @@ int wmain(int argc, wchar_t** argv) {
         current.output = ivoraige::observer::observe(tray.dataDir, nullptr, &current.owner, &tray.witnessed);
         const auto state = applyObservation(tray, current);
         std::cout << state << (tray.canStart ? " start" : "") << (tray.canOpen ? " open" : "")
+                  << (tray.canCheckStart ? " check" : "")
                   << (tray.canStop ? " stop" : "") << (tray.mcp >= 0 ? " mcp" : "")
                   << (tray.absent ? " absent" : "") << std::endl;
+      } else if (line == "check" && tray.canCheckStart && tray.retired.empty()) {
+        std::cout << explicitAction(tray, start, L"start") << std::endl;
       } else if (line == "recover" && tray.canStart && !tray.retired.empty()) {
         std::cout << explicitAction(tray, start, L"start") << std::endl;
       } else if (line == "workbench" && tray.canOpen && !tray.retired.empty()) {

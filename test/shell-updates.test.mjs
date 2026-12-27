@@ -240,3 +240,15 @@ for (const corrupt of ['signature', 'download', 'older', 'expired', 'cache', 'pa
     assert.deepEqual(await readdir(f.dataDir), [])
   })
 }
+
+test('managed archive duplicate member is rejected before extraction', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ivoraige-update-preflight-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await writeFile(join(root, 'same.txt'), 'fixture only')
+  const archive = join(root, 'duplicates.tgz')
+  await tar.c({ cwd: root, file: archive, gzip: true }, ['same.txt', 'same.txt'])
+  const destination = join(root, 'unpacked')
+  await mkdir(destination)
+  await assert.rejects(unpack(archive, destination, 'core', '0.1.0'), /Invalid release/)
+  assert.deepEqual(await readdir(destination), [])
+})

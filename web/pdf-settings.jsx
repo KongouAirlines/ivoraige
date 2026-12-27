@@ -24,7 +24,7 @@ export function PdfSettings({ api, Button = KitButton, ErrorBox, capabilities, r
   const desktop = new URLSearchParams(location.search).get('view') === 'desktop'
   const status = capabilities?.components?.babeldoc
   const managed = capabilities?.features?.includes('component-installation')
-  const installMethods = descriptor?.installMethods ?? (!descriptor && managed ? ['local'] : [])
+  const installMethods = descriptor?.installMethods ?? []
   const catalogEnabled = installMethods.includes('catalog')
   const localEnabled = installMethods.includes('local')
   const [component, setComponent] = useState(null)

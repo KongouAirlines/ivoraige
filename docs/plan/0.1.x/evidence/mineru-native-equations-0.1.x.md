@@ -46,3 +46,9 @@ node --import ./test/fixtures/host-test-env.mjs scripts/mineru-layout-live.mjs \
 `npm test` 通过 1,324 项，跳过 54 项，失败 0 项。独立打包安装、离线重装及冻结导出检查通过。本机 Python 边界检查 36 项、配套环境 3 项通过。另跑五页版面测试，26 次本地翻译替身调用，导出 0 次。用旧样本库 `64a0253` 运行默认 Markdown 检查通过，显式开启 `--modes all` 则拒绝缺少模式的报告，未生成成功摘要。
 
 上述结果限本机环境。没有使用外部翻译服务，也未做 Windows 实机或通用科研 PDF 质量验收。
+
+### 审查回归：可选公式裁图失败
+
+在 Linux x86_64、Python 3.12、MinerU 4.0.10、DocVortex 0.6.21 下同步主分支后，新增两页原创 PDF 的投影 3、5 回放对照。模拟第 1 页裁图抛出 ValueError，修复前两种投影均因 `MinerU native equation could not be replayed` 无法导出；修复后三平台 CI 前的本地 Python 检查证实两种投影都生成 PDF，邻近标题修订保留，第 2 页成功裁图的等式区域像素一致，原件和冻结库存文件字节不变，页码提示保留。另模拟 PDFium/PNG 失败及仅低分辨率裁图失败，后一种保留高清原图且不调用识别器；37 项边界检查通过。
+
+配套环境定向运行 `PageChecks.test_final_layout_warning_pages`、`PageChecks.test_native_equation_pixels_survive_title_replacement_with_and_without_a_transcript` 及 `PageChecks.test_saved_projection_crop_failure_keeps_rendering_other_blocks`，3 项通过。完整文档检查的既有选区 OCR 测试因本机未预装 OCR 模型且回放进程禁止网络而未通过；不据此宣称全量模型回归完成。

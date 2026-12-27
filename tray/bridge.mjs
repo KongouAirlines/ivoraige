@@ -12,6 +12,7 @@ let root = bootstrap
 let runtime = process.execPath
 const phases = new Set(['starting', 'ready', 'draining', 'stopping', 'failed'])
 const observeLocal = async options => (await import('../src/host-client.mjs')).observeHost(options)
+const canRestartLocal = async options => (await import('../src/host-client.mjs')).canRestartWindowsHost(options)
 
 function startProcess(file, args) {
   return new Promise((resolveResult, reject) => {
@@ -30,7 +31,7 @@ async function localFile(path) {
 // The bridge is an action client. It never starts another CLI to poll state.
 export async function trayAction({ action, dataDir, desktop = '', generation = '' }, {
   observe = observeLocal, stop, start = startProcess, isFile = nonemptyFile, attach, summary,
-  pause = sleep, now = Date.now,
+  pause = sleep, now = Date.now, canRestart = canRestartLocal,
 } = {}) {
   const store = join(dataDir, 'store.sqlite')
   async function readState(timeoutMs) {
@@ -47,7 +48,11 @@ export async function trayAction({ action, dataDir, desktop = '', generation = '
     const recovering = action === 'recover'
     if (recovering && !isHostUuid(generation)) return 'unknown'
     const initial = await readState(5000)
-    if (recovering ? initial !== 'unknown' : initial !== 'absent' && initial !== 'temporary') return initial
+    if (recovering) {
+      if (initial !== 'unknown') return initial
+    } else if (initial === 'unknown') {
+      if (!await canRestart({ store })) return initial
+    } else if (initial !== 'absent' && initial !== 'temporary') return initial
     const launchFailed = await start(runtime, [join(root, 'src/launch.mjs'), '--no-open', '--data-dir', dataDir])
     const until = now() + 12_000
     while (now() < until) {

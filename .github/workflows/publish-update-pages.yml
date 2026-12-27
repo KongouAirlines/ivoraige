@@ -1,0 +1,117 @@
+name: Publish signed update channel (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing approved release tag (for example v0.1.0)
+        required: true
+        type: string
+      renewed_manifest:
+        description: Optional externally signed replacement current.json envelope (public data)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-update-channel
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      manifest_sha256: ${{ steps.stage.outputs.manifest_sha256 }}
+    steps:
+      - name: Validate selected release tag
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Download immutable release inputs and verify locally
+        id: stage
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RENEWED_MANIFEST: ${{ inputs.renewed_manifest }}
+          IVORAIGE_RELEASE_PUBLIC_KEY_PEM: ${{ vars.IVORAIGE_RELEASE_PUBLIC_KEY_PEM }}
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: https://kongouairlines.github.io/ivoraige/updates/windows-x64/current.json
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          archive="ivoraige-${version}-setup-offline-win32-x64.zip"
+          directory="$RUNNER_TEMP/release-input"
+          mkdir "$directory"
+          test -n "$IVORAIGE_RELEASE_PUBLIC_KEY_PEM"
+          printf '%s\n' "$IVORAIGE_RELEASE_PUBLIC_KEY_PEM" > "$RUNNER_TEMP/trusted-release-public.pem"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$directory" \
+            --pattern "$archive" --pattern 'setup-archives-build-evidence.json' --pattern 'setup-archives-build-evidence.sig'
+          mv "$directory/setup-archives-build-evidence.json" "$directory/build-evidence.json"
+          mv "$directory/setup-archives-build-evidence.sig" "$directory/build-evidence.sig"
+          extra=()
+          if [[ -n "$RENEWED_MANIFEST" ]]; then
+            printf '%s\n' "$RENEWED_MANIFEST" > "$RUNNER_TEMP/renewed-current.json"
+            extra=(--renewed "$RUNNER_TEMP/renewed-current.json")
+          fi
+          node scripts/stage-pages.mjs --archive "$directory/$archive" \
+            --key "$RUNNER_TEMP/trusted-release-public.pem" --channel "$CHANNEL" \
+            --output "$RUNNER_TEMP/pages-site" "${extra[@]}"
+          printf 'manifest_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/pages-site/updates/windows-x64/current.json" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/pages-site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the verified static update site
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  verify:
+    needs: [prepare, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - name: Read deployed manifest and payloads directly
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          IVORAIGE_RELEASE_PUBLIC_KEY_PEM: ${{ vars.IVORAIGE_RELEASE_PUBLIC_KEY_PEM }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.manifest_sha256 }}
+          CHANNEL: https://kongouairlines.github.io/ivoraige/updates/windows-x64/current.json
+        run: |
+          set -euo pipefail
+          test -n "$EXPECTED_SHA"
+          printf '%s\n' "$IVORAIGE_RELEASE_PUBLIC_KEY_PEM" > "$RUNNER_TEMP/trusted-release-public.pem"
+          node scripts/verify-pages-channel.mjs --channel "$CHANNEL" \
+            --key "$RUNNER_TEMP/trusted-release-public.pem" --version "${RELEASE_TAG#v}" \
+            --manifest-sha256 "$EXPECTED_SHA"

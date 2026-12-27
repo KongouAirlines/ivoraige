@@ -620,8 +620,19 @@ def native_equation(pdf, page, block, geometry, bounds, recognize):
         return None
     # The transcript is for text views. Keep the glyphs independently so
     # surrounding text or an OCR mistake can never change the visible PDF.
-    image = equation_crop(pdf, page.page_idx, bounds, 8)
-    small = equation_crop(pdf, page.page_idx, bounds, 4) if recognize and template.count("?") == 1 else None
+    try:
+        image = equation_crop(pdf, page.page_idx, bounds, 8)
+    except (ValueError, ArithmeticError, RuntimeError, OSError):
+        # Optional native crop: PDFium can reject a nonempty rectangle after
+        # pixel rounding, or PNG encoding can fail. Keep the old render block.
+        return None
+    small = None
+    if recognize and template.count("?") == 1:
+        try:
+            small = equation_crop(pdf, page.page_idx, bounds, 4)
+        except (ValueError, ArithmeticError, RuntimeError, OSError):
+            # Recognition is optional; don't discard the high-resolution crop.
+            pass
     formula = checked_power(template, small, image)
     return EquationBlock(type="equation", bbox=block.bbox, index=block.index,
                          content=formula, image_base64="data:image/png;base64," + b64encode(image).decode("ascii"))

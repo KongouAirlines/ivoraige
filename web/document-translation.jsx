@@ -167,7 +167,6 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     } catch { return '' }
   })
   const [started, setStarted] = useState(null)
-  const [legacyBatch, setLegacyBatch] = useState(null)
   const [termsOpen, setTermsOpen] = useState(false)
   const [withContext, setWithContext] = useState(true)
   const [editing, setEditing] = useState(null)
@@ -219,7 +218,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
   const currentView = supportsCurrent && (!requestedTaskId || !!started || job?.fillMissing || job?.termRefresh)
   const exportJob = useTask(owned && exportTaskId ? projectTask(exportTaskId) : null,
     tick, taskRevision(exportTaskId), taskStateSynchronized && !!taskState)
-  const waiting = !!legacyBatch || !!translationTaskId && (!translation.task && !translation.error || !!job && (active.has(job.state) || job.state === 'paused'))
+  const waiting = !!translationTaskId && (!translation.task && !translation.error || !!job && (active.has(job.state) || job.state === 'paused'))
   const savedTargets = document?.savedTargetLanguages ?? []
   const preferred = (requestedTaskId || waiting ? job?.targetLang : null) || recentTarget || last?.targetLang || savedTargets[0] ||
     historical.at(-1)?.targetLang || servicePreference?.languages?.target || 'zh-CN'
@@ -306,7 +305,8 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     finally { running.current = false; if (alive.current) setBusy(false) }
   }
   function start(retryFailedFrom, unitId, remaining = [], termPreviewKey, confirmedUnitIds) {
-    const background = supportsBatch && remaining.length > 0
+    const background = remaining.length > 0
+    if (background && !supportsBatch) return
     if (prior && !retryFailedFrom && !termPreviewKey && !window.confirm(t('Translate without using the previous result? This may incur charges for text you have already translated.'))) return
     setBlockedRetry(null)
     void perform(async current => {
@@ -332,26 +332,12 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
         if (currentView) {
           rememberLanguage(targetLang)
           setStarted(taskId)
-          setLegacyBatch(!background && remaining.length ? { taskId, remaining } : null)
           setNotice(null)
           setTick(value => value + 1)
         } else onTask?.(taskId)
       }
     })
   }
-  // Older hosts accept only one source task per request.
-  useEffect(() => {
-    if (!legacyBatch || busy || running.current) return
-    if (translation.error || result.error || !currentView || translationTaskId !== legacyBatch.taskId ||
-        job && !active.has(job.state) && !['paused', 'succeeded'].includes(job.state)) {
-      setLegacyBatch(null)
-      return
-    }
-    if (job?.state !== 'succeeded' || shown?.completedTask !== legacyBatch.taskId || result.loading || editing || review) return
-    const pending = legacyBatch.remaining.filter(id => groups.some(group => group.taskId === id))
-    setLegacyBatch(null)
-    if (pending.length) start(pending[0], undefined, pending.slice(1))
-  }, [legacyBatch, busy, translation.error, result.error, currentView, translationTaskId, job, shown, result.loading, editing, review])
   function applyHistory(run) {
     void perform(async current => {
       const summary = await post('/operations/applyDirectTranslation', {
@@ -602,7 +588,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
                 onClick={() => setPage({ taskId: resultId, cursors: [shown.nextFailureCursor], jumped: true, focusFailure: true })}>
                 {t('Next failed page')}
               </Button>}
-              {has('translate') && (currentView ? groups.length > 0 &&
+              {has('translate') && (currentView ? groups.length > 0 && (groups.length === 1 || supportsBatch) &&
                 <Button variant="secondary" disabled={!canRetry}
                   onClick={() => start(groups[0].taskId, undefined, groups.slice(1).map(group => group.taskId))}>
                   {t('Retry all failed segments')}</Button> :
@@ -611,7 +597,6 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
             {!(job?.batchRetry && waiting) && <p className="hint">{supportsBatch && groups.length > 1 ?
               t('All failed segments will run as one background task. Each keeps its original model, prompt and terminology. Charges may apply.') :
               t('Retrying starts a new task with the original model and terminology and may incur charges. The current result stays available.')}</p>}
-            {!supportsBatch && (legacyBatch || groups.length > 1) && <p className="hint">{t('Keep this page open to start each remaining group. Closing it does not stop the active task.')}</p>}
           </>}
         </div>}
         <div className="direct-result-table" ref={documentView}>

@@ -4,7 +4,7 @@ import { Icon, Select } from './ui.jsx'
 import { SettingRow } from './settings-row.jsx'
 import { changeDefaultLanguage, defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
-import { isModelManagerPath, isServicePath, isPdfDetailPath, isLegacyPdfSettingsPath, canonicalPdfDetail, pdfPluginPath, settingsNavigationItems, settingsPageId } from './settings-navigation.mjs'
+import { isModelManagerPath, isServicePath, settingsNavigationItems, settingsPageId } from './settings-navigation.mjs'
 import './settings-window.css'
 
 export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, close, onGuardChange, refreshKey,
@@ -18,9 +18,6 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
   const lastPage = useRef(null)
   const servicePage = isServicePath(path)
   const managerEntry = isModelManagerPath(path)
-  const pdfEntry = isPdfDetailPath(path)
-  const legacyPdfEntry = isLegacyPdfSettingsPath(path)
-  const hasPdf = pages.some(page => page.id === 'pdf')
   const id = settingsPageId(path)
   const shownAppearance = id === 'appearance' && Boolean(appearance)
   const items = settingsNavigationItems(pages, { appearance: Boolean(appearance), entries: Boolean(entries),
@@ -30,7 +27,7 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
   const shownPreview = id === 'translation/preview' && Boolean(translation?.preview)
   const firstSetting = items[0]?.id
   const active = pages.find(page => page.id === id)
-  const title = pdfEntry ? t('PDF component') : servicePage ? t('Services') : managerEntry ? t('Models and connections') : t('Settings')
+  const title = servicePage ? t('Services') : managerEntry ? t('Models and connections') : t('Settings')
   useEffect(() => { if (active) lastPage.current = active }, [active])
   const retained = !active && lastPage.current?.id === id ? lastPage.current : null
   const page = active || retained
@@ -59,10 +56,9 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
     return () => { if (previousFocus?.isConnected) previousFocus.focus() }
   }, [confirmationOpen])
   const Surface = standalone ? 'main' : 'dialog'
-  const surfaceType = servicePage ? ' service-page' : standalone ? ' standalone-settings' : managerEntry || pdfEntry ? '' : ' full-page-settings'
-  const showNavigation = !pdfEntry && (!managerEntry || !active)
-  const links = !standalone && hasPdf && !resourceLinks.some(link => link.href === pdfPluginPath || link.href === '/plugins')
-    ? [...resourceLinks, { href: pdfPluginPath, label: t('Open PDF component') }] : resourceLinks
+  const surfaceType = servicePage ? ' service-page' : standalone ? ' standalone-settings' : managerEntry ? '' : ' full-page-settings'
+  const showNavigation = !managerEntry || !active
+  const links = resourceLinks
   return <Surface data-ui={standalone ? undefined : 'dialog'} ref={dialog}
     className={`settings-window${surfaceType}`} aria-labelledby="settings-title"
     onKeyDown={event => {
@@ -86,7 +82,7 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
     onCancel={standalone ? undefined : event => { event.preventDefault(); confirmation ? answerConfirmation(false) : close?.() }}>
     <div className="settings-main" inert={confirmation ? '' : undefined}>
     <header className="settings-window-header"><h1 id="settings-title">{title}</h1>
-      {close && <button type="button" data-ui="icon" aria-label={pdfEntry ? t('Close PDF component') : managerEntry ? t('Close model manager') : t('Close settings')} onClick={close}><Icon name="close" /></button>}
+      {close && <button type="button" data-ui="icon" aria-label={managerEntry ? t('Close model manager') : t('Close settings')} onClick={close}><Icon name="close" /></button>}
     </header>
     <div className="settings-window-body">{showNavigation && <div className="settings-navigation">
       {!managerEntry && <nav className="settings-category-navigation" aria-label={t('Settings navigation')}>
@@ -106,9 +102,6 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
       </nav>}
     </div>}<section className="settings-content" aria-label={items.find(item => item.id === id)?.label || page?.label || t('Settings content')}>
       {capabilities.error && <ErrorBox message={capabilities.error}/>}
-      {legacyPdfEntry && <p className="notice">{t('PDF resources have moved to component details.')}{' '}
-        <button data-ui="text-link" onClick={() => navigate(canonicalPdfDetail(path))}>{t('Open component details')}</button>
-      </p>}
       {retained && <div role="alert" className="notice error">{t('This settings plugin was unloaded. Review your unsaved changes before leaving.')}</div>}
       {shownPreview ? <div className="settings-preference-page">
         {translation.mount ? <div ref={translation.mount} /> : translation.preview}
@@ -124,9 +117,8 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
           managerEntry ? next.replace(/^\/settings\/models(?=\?|$)/, servicePage ? '/services' : '/models') : next,
           { confirmed: true })}
         capabilities={capabilities.value} refreshCapabilities={refreshCapabilities} fullWorkspace={servicePage}/>
-        : <div className="settings-empty"><h2>{pdfEntry ? t('PDF component unavailable') : id ? t('Settings page unavailable') : t('No settings pages')}</h2>
-          <p>{pdfEntry ? t('This host has no PDF component or resource installer. Close this window to use the available formats.')
-            : t('Choose an available settings page or close this window to return to the workbench.')}</p>
+        : <div className="settings-empty"><h2>{id ? t('Settings page unavailable') : t('No settings pages')}</h2>
+          <p>{t('Choose an available settings page or close this window to return to the workbench.')}</p>
           <button data-ui="secondary" onClick={refreshCapabilities}>{t('Refresh page')}</button></div>}
     </section></div></div>
     {confirmation && <div className="settings-confirm-overlay"><section className="settings-confirm" role="alertdialog" aria-modal="true" aria-labelledby="settings-confirm-title" aria-describedby="settings-confirm-message">

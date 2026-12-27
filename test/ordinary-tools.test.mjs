@@ -132,11 +132,9 @@ test('the explicit formal service drives real HTTP preview and redirects cannot 
   const modelRef = { connectionId: 'local', model: 'fixture+/同名' }
   const configured = { model: modelRef.model, api: 'openai-completions', contextWindow: 8192, maxTokens: 512 }
   await app.operations.invoke('updateSettings', { ...configured, provider: 'default-local', baseURL: unintended + '/v1' })
-  const { settings } = await app.operations.invoke('updateSettings', { ...configured, provider: modelRef.connectionId,
+  await app.operations.invoke('updateSettings', { ...configured, provider: modelRef.connectionId,
     baseURL: intended + '/v1', credentialRef: 'LOCAL_ORDINARY_PREVIEW_KEY', select: false })
   await app.operations.invoke('setCredential', { ref: 'LOCAL_ORDINARY_PREVIEW_KEY', value: 'fixture-secret' })
-  await app.operations.invoke('updatePreviewSettings', { reference: modelRef,
-    selectedRevision: settings.revisions.selected, routesRevision: settings.revisions.routes })
   const server = await serve(app, { port: 0, mcp: false })
   closed.push(() => server.close())
   const url = server.url + '/api/ordinary/preview'

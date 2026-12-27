@@ -316,6 +316,33 @@ class NativeEquationTest(unittest.TestCase):
             self.assertEqual(warnings, {"pdf_formula_fallback": {3}})
             crop.assert_called_once_with(pdf, 3, (10, 20, 70, 40), 8)
 
+    def test_primary_crop_failure_is_local_and_optional_recognition_crop_keeps_image(self):
+        from unittest.mock import MagicMock
+
+        pdf = MagicMock()
+        pdf.page_size.return_value = (100, 100)
+        pdf.page_char_count.return_value = len(self.chars)
+        geometry = Struct(chars=self.chars)
+        pdf.get_page_chars_with_geometry.return_value = geometry
+        opened = MagicMock()
+        opened.return_value.__enter__.return_value = pdf
+        modules = {"docvortex.schema": Struct(EquationBlock=Struct),
+                   "docvortex.document.pdf": Struct(PDFDocument=opened)}
+        bounds = (10, 20, 70, 40)
+        with patch.dict(sys.modules, modules), patch("pdf_pages.read_power") as read:
+            for failure in (ValueError("empty bitmap"), RuntimeError("PDFium"), OSError("PNG")):
+                with self.subTest(failure=type(failure)), patch("pdf_pages.equation_crop", side_effect=failure):
+                    warnings = {}
+                    preserve_saved_equations(Struct(pages=[self.page]), b"pdf", {"rotations": []}, set(), warnings)
+                    self.assertIs(self.page.blocks[0], self.block)
+                    self.assertEqual(warnings, {"pdf_formula_fallback": {3}})
+                with patch("pdf_pages.equation_crop", side_effect=[b"large", failure]) as crop:
+                    kept = native_equation(pdf, self.page, self.block, geometry, bounds, True)
+                    self.assertEqual(kept.content, "")
+                    self.assertEqual(kept.image_base64, "data:image/png;base64,bGFyZ2U=")
+                    self.assertEqual([call.args[-1] for call in crop.call_args_list], [8, 4])
+            read.assert_not_called()
+
     def test_only_the_frozen_source_crop_takes_precedence_over_typesetting(self):
         saved = Struct(type="equation", content="P^{7}=r^{3}", image_path="images/a.png")
         regular = Struct(type="equation", content="x+y", image_path="images/b.png")

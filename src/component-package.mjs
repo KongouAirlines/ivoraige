@@ -9,7 +9,6 @@ import { valid } from 'semver'
 import { KernelError } from './errors.mjs'
 
 export const MANIFEST_NAME = 'components-manifest.json'
-export const TOKEN_REF = 'IVORAIGE_COMPONENTS_GITHUB_TOKEN'
 const MAX_MANIFEST_BYTES = 1024 * 1024
 const HASH = /^[0-9a-f]{64}$/i
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -58,19 +57,16 @@ export function validateManifest(value) {
   return { schemaVersion: 1, components }
 }
 
-function requestHeaders(token, accept) {
+function requestHeaders(accept) {
   const headers = { Accept: accept, 'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'ivoraige-components' }
-  if (token) headers.Authorization = `Bearer ${token}`
   return headers
 }
 
-async function githubFailure(response, subject, token) {
+async function githubFailure(response, subject) {
   const { status, headers } = response
-  if (status === 401) return upstream(`${subject} failed (HTTP 401): ${token ?
-    'saved GitHub token is invalid or expired; replace it or explicitly clear it to retry a public release anonymously' :
-    'GitHub requires authorization for this release; use an official public release or a local package'}`)
-  if (status === 404) return upstream(`${subject} failed (HTTP 404): check the repository and release version; this release may also be inaccessible${token ? ' with the saved token' : ' without a token'}`)
+  if (status === 401) return upstream(`${subject} failed (HTTP 401): use an official public release or a local package`)
+  if (status === 404) return upstream(`${subject} failed (HTTP 404): check the repository and release version and whether the release is public`)
   if (status === 403 || status === 429) {
     let limited = status === 429 || headers.get('x-ratelimit-remaining') === '0' ||
       headers.has('retry-after')
@@ -81,8 +77,7 @@ async function githubFailure(response, subject, token) {
       } catch { /* A body is not required for status handling. */ }
     }
     if (limited) return upstream(`${subject} failed (HTTP ${status}): GitHub rate limit reached; retry later`)
-    return upstream(`${subject} failed (HTTP 403): GitHub denied access; check ${token ?
-      'the saved token permissions' : 'whether the release is public'} and the release visibility`)
+    return upstream(`${subject} failed (HTTP 403): GitHub denied access; check whether the release is public`)
   }
   return upstream(`${subject} failed (HTTP ${status})`)
 }
@@ -103,11 +98,11 @@ async function fetchChecked(fetcher, url, options, signal) {
   return response
 }
 
-async function followAsset(fetcher, url, token, signal) {
+async function followAsset(fetcher, url, signal) {
   assertGitHubApi(url)
   let redirected = false
   let response = await fetchChecked(fetcher, url,
-    { headers: requestHeaders(token, 'application/octet-stream') }, signal)
+    { headers: requestHeaders('application/octet-stream') }, signal)
   for (let hops = 0; hops < 5 && response.status >= 300 && response.status < 400; hops++) {
     const location = response.headers.get('location')
     if (!location) throw upstream('Component asset redirect lacks a location')
@@ -124,26 +119,26 @@ async function followAsset(fetcher, url, token, signal) {
   }
   if (!response.ok || response.status >= 300) {
     if (redirected) throw upstream(`Component asset download link failed (HTTP ${response.status}); retry to obtain a fresh link or install the package locally`)
-    throw await githubFailure(response, 'Component asset request', token)
+    throw await githubFailure(response, 'Component asset request')
   }
   return response
 }
 
-export async function fetchRelease(fetcher, repository, releaseTag, token, signal) {
+export async function fetchRelease(fetcher, repository, releaseTag, signal) {
   repository = repositoryPath(repository)
   if (typeof releaseTag !== 'string' || !releaseTag.trim()) throw invalid('releaseTag is required for remote catalog')
   const url = `https://api.github.com/repos/${repository}/releases/tags/${encodeURIComponent(releaseTag)}`
   const response = await fetchChecked(fetcher, url,
-    { headers: requestHeaders(token, 'application/vnd.github+json') }, signal)
-  if (!response.ok) throw await githubFailure(response, 'Component release request', token)
+    { headers: requestHeaders('application/vnd.github+json') }, signal)
+  if (!response.ok) throw await githubFailure(response, 'Component release request')
   const release = await response.json()
   if (!Array.isArray(release.assets)) throw upstream('Component release has no assets')
   return release
 }
 
-export async function downloadAsset(fetcher, repository, asset, token, path, signal, expected, onProgress) {
+export async function downloadAsset(fetcher, repository, asset, path, signal, expected, onProgress) {
   const url = `https://api.github.com/repos/${repositoryPath(repository)}/releases/assets/${asset.id}`
-  const response = await followAsset(fetcher, url, token, signal)
+  const response = await followAsset(fetcher, url, signal)
   if (!response.body) throw upstream('Component asset response is empty')
   const hash = createHash('sha256')
   let size = 0

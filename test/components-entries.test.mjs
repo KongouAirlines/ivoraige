@@ -52,7 +52,7 @@ test('HTTP component routes expose local install and task state without a token'
 
   const before = await (await fetch(`${server.url}/api/components`)).json()
   assert.equal(before.installed, null)
-  assert.equal(before.credentialConfigured, false)
+  assert.equal(Object.hasOwn(before, 'credentialConfigured'), false)
   const catalog = await fetch(`${server.url}/api/components/catalog`, { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: '{}' })
   assert.equal(catalog.status, 503)
@@ -70,14 +70,14 @@ test('HTTP component routes expose local install and task state without a token'
   const after = await (await fetch(`${server.url}/api/components`)).json()
   assert.equal(after.installed.version, '0.6.4')
   assert.equal(after.task.taskId, started.taskId)
-  assert.equal(after.credentialConfigured, false)
+  assert.equal(Object.hasOwn(after, 'credentialConfigured'), false)
   const canceled = await (await fetch(`${server.url}/api/components/tasks/${started.taskId}/cancel`,
     { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()
   assert.equal(canceled.task.state, 'completed')
   const retired = await fetch(`${server.url}/api/components/credential`, { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'legacy-client-token' }) })
   assert.equal(retired.status, 404)
-  assert.equal((await app.components.status()).credentialConfigured, false)
+  assert.equal(Object.hasOwn((await app.components.status()), 'credentialConfigured'), false)
 })
 
 test('HTTP reports a missing installer plugin explicitly', async t => {

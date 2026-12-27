@@ -141,7 +141,7 @@ test('first launch keeps text usable without PDF and reuses the same running wor
   await assert.rejects(readFile(fileURLToPath(opened[1])))
   assert.equal((await fetch(`${first.url}/api/capabilities`)).status, 401)
   const status = await first.app.operations.invoke('componentStatus')
-  assert.equal(status.credentialConfigured, false)
+  assert.equal(Object.hasOwn(status, 'credentialConfigured'), false)
   assert.equal(status.installed, null)
 })
 

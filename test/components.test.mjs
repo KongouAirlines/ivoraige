@@ -74,7 +74,7 @@ test('component metadata and verified asset downloads consume valid Brotli respo
   assert.deepEqual(await fetchRelease(fetcher, 'owner/repo', 'v0.1.0'), release)
   const destination = join(directory, 'fixture.tar.gz')
   const expected = { size: bytes.length, sha256: hash(bytes) }
-  assert.deepEqual(await downloadAsset(fetcher, 'owner/repo', release.assets[0], undefined,
+  assert.deepEqual(await downloadAsset(fetcher, 'owner/repo', release.assets[0],
     destination, undefined, expected), expected)
   assert.deepEqual(await readFile(destination), bytes)
   assert.deepEqual(requested, ['/repos/owner/repo/releases/tags/v0.1.0', '/repos/owner/repo/releases/assets/1'])
@@ -86,7 +86,7 @@ test('interrupted asset body reports actionable download guidance without raw ne
   const fetcher = async () => new Response(new ReadableStream({
     start(controller) { controller.error(new TypeError('terminated: private signed URL')) },
   }))
-  await assert.rejects(downloadAsset(fetcher, 'owner/repo', { id: 1 }, 'test-token',
+  await assert.rejects(downloadAsset(fetcher, 'owner/repo', { id: 1 },
     join(directory, 'archive.tar.gz')), error => {
     assert.equal(error.code, 'UPSTREAM_FAILURE')
     assert.match(error.message, /代理/)
@@ -327,7 +327,7 @@ test('retired component credentials never accompany public requests', async t =>
   const app = await boot(directory, fetcher)
   t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
   await app.ctx.credentials.set('IVORAIGE_COMPONENTS_GITHUB_TOKEN', 'private-example-token')
-  assert.equal((await app.components.status()).credentialConfigured, false)
+  assert.equal(Object.hasOwn((await app.components.status()), 'credentialConfigured'), false)
   assert.equal((await app.components.catalog()).components[0].id, 'babeldoc')
   const { taskId } = app.components.install()
   await app.components.jobs.wait(taskId, 30_000)
@@ -353,33 +353,32 @@ test('anonymous catalog and installation omit Authorization on every request', a
   }
   const app = await boot(directory, fetcher)
   t.after(async () => { await app.dispose(); await rm(directory, { recursive: true, force: true }) })
-  assert.equal((await app.components.status()).credentialConfigured, false)
+  assert.equal(Object.hasOwn((await app.components.status()), 'credentialConfigured'), false)
   assert.equal((await app.components.catalog()).components[0].id, 'babeldoc')
   const { taskId } = app.components.install()
   await app.components.jobs.wait(taskId, 30_000)
   assert.equal(app.components.getTask(taskId).state, 'completed', app.components.getTask(taskId).error)
   assert.ok(requests.some(row => row.url.startsWith('https://objects.githubusercontent.com/')))
   assert.ok(requests.every(row => !Object.hasOwn(row.headers, 'Authorization') && row.redirect === 'manual'))
-  assert.equal((await app.components.status()).credentialConfigured, false)
+  assert.equal(Object.hasOwn((await app.components.status()), 'credentialConfigured'), false)
 })
 
 test('release and asset HTTP failures give safe, actionable status guidance', async () => {
   const cases = [
-    { status: 401, token: 'test-token', match: /invalid or expired/ },
-    { status: 401, token: null, match: /requires authorization/ },
-    { status: 404, token: null, match: /repository and release version/ },
-    { status: 403, token: 'test-token', match: /denied access/ },
-    { status: 403, token: null, headers: { 'x-ratelimit-remaining': '0' }, match: /rate limit reached/ },
-    { status: 403, token: null, body: { message: 'You have exceeded a secondary rate limit' }, match: /rate limit reached/ },
-    { status: 429, token: null, match: /rate limit reached/ },
+    { status: 401, match: /public release or a local package/ },
+    { status: 404, match: /repository and release version/ },
+    { status: 403, match: /denied access/ },
+    { status: 403, headers: { 'x-ratelimit-remaining': '0' }, match: /rate limit reached/ },
+    { status: 403, body: { message: 'You have exceeded a secondary rate limit' }, match: /rate limit reached/ },
+    { status: 429, match: /rate limit reached/ },
   ]
-  for (const { status, token, headers, body, match } of cases) {
+  for (const { status, headers, body, match } of cases) {
     const response = () => new Response(JSON.stringify(body ?? { message: 'secret URL and token must stay hidden' }),
       { status, headers })
     for (const request of ['release', 'asset']) {
       const run = request === 'release' ?
-        fetchRelease(async () => response(), 'owner/repo', 'v0.1.0', token) :
-        downloadAsset(async () => response(), 'owner/repo', { id: 1 }, token, '/unused')
+        fetchRelease(async () => response(), 'owner/repo', 'v0.1.0') :
+        downloadAsset(async () => response(), 'owner/repo', { id: 1 }, '/unused')
       await assert.rejects(run, error => {
         assert.equal(error.code, 'UPSTREAM_FAILURE')
         assert.match(error.message, match)
@@ -392,7 +391,7 @@ test('release and asset HTTP failures give safe, actionable status guidance', as
 
 test('network failures do not expose a token or a signed download URL', async () => {
   const fetcher = async () => { throw new Error('private-token https://signed.example/?signature=secret') }
-  await assert.rejects(fetchRelease(fetcher, 'owner/repo', 'v0.1.0', 'private-token'), error => {
+  await assert.rejects(fetchRelease(fetcher, 'owner/repo', 'v0.1.0'), error => {
     assert.equal(error.code, 'UPSTREAM_FAILURE')
     assert.match(error.message, /network or proxy/)
     assert.doesNotMatch(error.message, /private-token|signature=secret/)
@@ -408,13 +407,13 @@ test('a signed asset host failure gives safe link guidance without blaming the G
     return headers.length === 1 ? new Response(null, { status: 302, headers: { location: signedUrl } }) :
       new Response(JSON.stringify({ message: 'private-secret' }), { status: 403 })
   }
-  await assert.rejects(downloadAsset(fetcher, 'owner/repo', { id: 1 }, 'test-token', '/unused'), error => {
+  await assert.rejects(downloadAsset(fetcher, 'owner/repo', { id: 1 }, '/unused'), error => {
     assert.equal(error.code, 'UPSTREAM_FAILURE')
     assert.match(error.message, /fresh link or install the package locally/)
     assert.doesNotMatch(error.message, /saved token|test-token|private-secret|signature=/)
     return true
   })
-  assert.equal(headers[0].Authorization, 'Bearer test-token')
+  assert.equal(headers[0].Authorization, undefined)
   assert.equal(headers[1].Authorization, undefined)
 })
 

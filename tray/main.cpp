@@ -77,7 +77,7 @@ struct Tray {
   bool webInstalled = false, preferBrowser = false, iconOnly = false, launchHost = true;
   bool closeToTray = false, minimizeToTray = false, quitDesktopOnly = false;
   bool absent = false, minimized = false;
-  bool canStart = false, canOpen = false, activeTasks = false;
+  bool canStart = false, canCheckStart = false, canOpen = false, activeTasks = false;
   notification::Icon* artwork = nullptr; // UI thread only
   notification::Mark mark = notification::Mark::idle;
   std::wstring checked;
@@ -620,6 +620,11 @@ std::string applyObservation(Tray& tray, const Completion& result) {
   fields >> state >> gen;
   tray.absent = state == "absent";
   tray.canStart = result.action == refresh && (tray.absent || state == "temporary");
+  // A tray-only login may have no handle from the preceding Windows session.
+  // Offer a check on demand. Only the bridge can verify the missing pipe and
+  // free writer lease. This observation grants no control over a live owner.
+  tray.canCheckStart = result.action == refresh && result.output == "unknown" &&
+                       !tray.witnessed.process && !result.owner.process;
   tray.canOpen = result.action == refresh && tray.absent;
   if (result.action == refresh) {
     tray.retired.clear();
@@ -799,6 +804,7 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }
   if (tray.canStart) AppendMenuW(menu, MF_STRING | enabled, start, L"启动后台");
+  else if (tray.canCheckStart) AppendMenuW(menu, MF_STRING | enabled, start, L"检查并启动后台");
   const auto action = tray.mcp == 1 ? mcpOff : mcpOn;
   if (tray.canStop && tray.mcp != -2) {
     const auto label = tray.mcp == 1 ? L"关闭 HTTP MCP" : tray.mcp == 0 ? L"开启 HTTP MCP" :
@@ -1167,7 +1173,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         tray.owner.reset();
         tray.generation.clear();
         tray.summary.clear();
-        tray.canStop = tray.canOpen = tray.canStart = false;
+        tray.canStop = tray.canOpen = tray.canStart = tray.canCheckStart = false;
         tray.mark = notification::Mark::active;
         tray.mcp = -1;
         tray.status = L"原进程已结束，正在核实宿主状态";

@@ -25,6 +25,8 @@ cargo test --locked --release --manifest-path installer/Cargo.toml -- --include-
 node test/native/managed-install.mjs --headless
 ```
 
+The kit builder runs MSVC x64 `dumpbin /dependents` on both Rust launchers before printing `Ready`. They use the Windows Universal CRT and link the VC runtime statically. Test a fresh installation without the VC redistributable as well. A successful launch on a development machine can hide this dependency. The installed desktop must use the Windows GUI subsystem. Verify that opening the workbench from the tray creates no extra console window.
+
 ## Using a test kit
 
 The kit includes a console executable, `ivoraige-cli.exe`, next to the GUI launcher. It reads the active slot each time it starts and passes arguments and streams directly to the selected runtime. Use `node test/native/setup-kit.mjs "PATH_PRINTED_AFTER_READY" --headless` for a temporary installation, CLI, repair, rollback and removal check without a window or tray icon. Supply a second supported Node executable to the build command to exercise a runtime change.
@@ -64,3 +66,221 @@ The GUI and `ivoraige-setup.exe --request FILE.json` use the same controller. Re
 The earlier CLI layout has no per-file digest record for a previous release. It checks the application's version, required dependencies and nonempty entry files under the maintenance lock before switching. A missing Web script leaves the active installation and rollback choice intact. Restore the previous files from trusted media before retrying.
 
 See [test evidence and remaining release criteria](../docs/plan/0.1.x/evidence/managed-update-0.1.x.md).
+
+
+## Preparing a production release candidate
+
+The fixture commands above remain unchanged. They are not production media.
+For a release candidate, use a fresh clean checkout at the reviewed commit on
+Windows x64, the official Node.js executable pinned in .node-version (with npm), the MSVC and Rust
+toolchains, and run `npm ci`. Use a clean build directory, not an earlier dist
+tree. The orchestrator clears generated dist/web before building; it leaves other
+outputs alone. Do not invoke build-setup.mjs --production directly on a retained
+stage; matching metadata alone does not establish artifact provenance. No command
+below creates a tag, uploads a Release or publishes to npm.
+
+The production builder requires an externally managed Ed25519 signing key and
+the separately established matching public key. Use an authorized key for the
+chosen channel; test keys must stay on test channels. Keep the private key
+outside the checkout, generated kit, CI artifact, and logs. The application
+ships only the public key. The release manifest's signature is not Windows
+Authenticode signing and does not establish SmartScreen reputation.
+
+Set the two file paths in the signing environment, and set the actual HTTPS
+manifest address in `$releaseChannel` before running:
+
+```powershell
+$env:IVORAIGE_RELEASE_KEY_FILE = $approvedPrivateKeyPath
+$env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
+node scripts/build-release.mjs --channel $releaseChannel --desktop
+```
+
+The entry point builds the pinned application, Web assets, native host, tray,
+portable ZIP, npm tarball and setup kit from the same clean source commit.
+Omit `--desktop` for core and Web media. Desktop builds remain a preview; this
+is not a declaration of Tauri 3 stability. MinerU bridge media is opt-in with
+`--mineru` only after that component's distribution approval; the engine,
+its Python environment, model weights, and font assets are not provided by
+this switch.
+
+The produced `media/offline.json` is a signed offline inventory for the entire
+kit. Copy the entire setup directory for offline use: do not distribute the
+launcher by itself. `media/current.json` is the separate signed online
+inventory, valid for 30 days from assembly. The files named by it must be
+served beside the manifest when the chosen channel is published. Refresh it
+with the same approved signing identity before expiry; do not relax expiry
+checks or point production to fixture URLs. The builder verifies local
+signatures and content but does not contact the channel or verify hosting.
+The current updater rejects redirects: the manifest and sibling assets must be
+served by direct HTTPS 200 responses. Do not assume GitHub Release download URLs
+work without confirming the actual channel behavior.
+
+Append `--registry` only when preparing an npm registry candidate. It removes
+the private flag from the staged tarball manifest, never from the checkout.
+Otherwise the tarball remains a local installation candidate. Validate the
+name/version, maintainers' publishing access and registry choice separately
+before release. Registry candidate assembly does not reserve the name, login,
+upload, or change a dist-tag.
+
+The production builder also prints a separate setup archive directory. It
+contains the full offline ZIP, an online bootstrap ZIP (setup executables,
+setup.json, tools and signed evidence only, without application components or
+media), and detached Ed25519-signed archive evidence (build-evidence.json and
+build-evidence.sig). Verify either ZIP independently before extraction, with
+both evidence files next to the ZIP and the trusted public key obtained
+separately. The online ZIP depends on the authorized channel; it is not an
+offline installer.
+
+The setup builder prints the Ready directory. Verify the full kit there, or
+the extracted offline kit, and explicitly select online verification when
+checking an extracted online ZIP. Use a disposable Windows user/VM and private
+temporary directory for native offline tests.
+
+~~~powershell
+node scripts/verify-setup-kit.mjs $offlineZip $approvedPublicKeyPath --archive-offline
+node scripts/verify-setup-kit.mjs $onlineZip $approvedPublicKeyPath --archive-online
+node scripts/verify-setup-kit.mjs $kit $approvedPublicKeyPath
+node scripts/verify-setup-kit.mjs $extractedOnlineKit $approvedPublicKeyPath --online
+$env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
+node test/native/setup-kit.mjs $kit --production --headless
+node scripts/verify-candidate.mjs $commit $portableEvidence $npmEvidence
+~~~
+
+The signed kit evidence authenticates exact serialized bytes under the trusted
+release public key, including source commit, channel, setup.json, both EXEs,
+tools and media; it cannot be replaced along with a malicious executable.
+The detached signature and evidence themselves are excluded from their file
+inventory. The online verifier checks the exact signed bootstrap subset; the
+default offline verifier requires the complete kit and both signed media
+envelopes. The production native test verifies the complete kit again before
+running the installer. This verifies the Ivoraige release identity, not
+Authenticode or Windows publisher trust.
+The npm and portable evidence retain
+their existing format and exact-source verification. Run installed-package
+smoke for both after final assembly; exercise real clean Windows installation
+without VC redistributable, and check missing WebView2 behavior. The existing
+fixture tests still cover runtime replacement and invalid media. Production
+headless tests do not contact the real channel or alter user startup settings.
+
+Before public distribution, review the actual artifact inventories, component
+licenses and corresponding source, include SHA-256 checksums and release notes,
+and choose the intended update channel and install combinations. Test the
+public download and cross-version update only after the relevant release
+operator has approved the channel and uploaded the matching signed files.
+
+## GitHub release and Pages update-channel operation
+
+The proposed public update catalog lives at:
+
+    https://kongouairlines.github.io/ivoraige/updates/windows-x64/current.json
+
+The channel URL and Ed25519 public key are embedded in installed setup media.
+Keep the URL directly reachable and the same release identity for later
+versions. GitHub Releases hosts the downloadable versioned ZIPs and npm hosts
+the registry package; Pages hosts only the online signed current catalog and
+its referenced component files. GitHub release download redirects are acceptable
+for the deployment workflow fetching an asset, not for the installed updater,
+which requires direct HTTPS responses and verifies signed byte lengths and hashes.
+
+Before the first public deployment (manual maintainer decisions):
+
+- Merge the reviewed preparation workflow and choose the exact release source
+  commit. In repository Settings / Pages choose GitHub Actions as the source.
+  Configure the github-pages deployment environment before its first run: restrict
+  to main and set an authorized required reviewer. The workflow runs only on
+  manual dispatch and the deploy job requires the environment's approval. An
+  environment created automatically on first use may not have approval rules.
+- Create the long-term Ed25519 release identity under the operator's control,
+  outside the repository, and make a protected backup separately. Do not commit
+  or upload the private key; keep the public key and fingerprint independently
+  verified. For example, the operator can use local OpenSSL to create an Ed25519
+  PEM private key and export its public PEM:
+
+  ~~~powershell
+  openssl genpkey -algorithm ED25519 -out $privateKeyPath
+  openssl pkey -in $privateKeyPath -pubout -out $publicKeyPath
+  node --input-type=module -e "import { createHash, createPublicKey } from 'node:crypto'; import { readFileSync } from 'node:fs'; console.log(createHash('sha256').update(createPublicKey(readFileSync(process.argv[1])).export({type:'spki',format:'der'})).digest('hex'))" $publicKeyPath
+  ~~~
+
+  The creation command is for the operator, not an automated CI step. Use a
+  new private file on an encrypted, access-controlled location and verify the
+  backup can be restored. The current builder takes a readable PEM file; do not
+  put it in the checkout or a temporary upload directory. A future CI secret
+  could be considered only in a separately approved protected signing workflow;
+  the recommended first release keeps the private key offline. Set the
+  repository Actions variable IVORAIGE_RELEASE_PUBLIC_KEY_PEM to the independently
+  verified **public PEM only**, not the private key or package registry token.
+- Build and independently verify production candidates with this key and exact
+  channel. The offline ZIP and both detached archive evidence files must be
+  immutable for that version. In addition to normal release assets, upload the
+  archive evidence JSON and signature under the unambiguous asset names
+  setup-archives-build-evidence.json and setup-archives-build-evidence.sig.
+  They are copied from the archive output directory, not from the extracted kit's
+  different build-evidence files. Preserve original names locally for verification.
+- After explicit release authorization, create the version tag pointing at the
+  verified commit and prepare the corresponding GitHub Release. The manual
+  workflow Publish signed update channel (manual) accepts that release tag on
+  main. It downloads the signed offline ZIP and its detached archive evidence,
+  verifies the precise source and independently established key, creates the
+  static Pages artifact (current.json and the signed assets only), and submits a
+  protected deployment. No binaries are committed to the code branch. If the
+  repository token cannot read draft release assets, do not broaden permissions
+  automatically: publish the approved Release first, deploy Pages immediately
+  afterward, and publish the npm candidate after the live channel verifies in
+  the same release window. These separate services cannot publish atomically.
+
+The workflow's read-only final job checks the live catalog bytes against the
+staged hash, validates its signature and version, and downloads each declared
+payload via direct HTTPS 200 to verify signed byte lengths and digests. A failed
+job may reflect a stale Pages cache rather than a corrupt stored package. Repeat
+the read-only check after the deployment stabilizes; never bypass a hash mismatch
+or switch to following redirects. The same verification can be run manually:
+
+~~~powershell
+node scripts/verify-pages-channel.mjs --channel $releaseChannel --key $approvedPublicKeyPath --version $releaseVersion
+~~~
+
+To prepare a local static site without publishing (from the clean release
+checkout, with the offline ZIP and its original archive evidence alongside it):
+
+~~~powershell
+node scripts/stage-pages.mjs --archive $offlineZip --key $approvedPublicKeyPath --channel $releaseChannel --output $newSiteDirectory
+~~~
+
+A catalog expires after 30 days for **online** delivery. The immutable signed
+offline kit remains verifiable and usable after that date; its online catalog
+is authenticated as historical data, not treated as valid online. Keep the
+released ZIP and signed evidence unchanged. Before expiry, renew only the
+public current.json envelope using the original released media and the same
+independently protected release key:
+
+~~~powershell
+node scripts/renew-update-manifest.mjs --media $releasedKitMedia --channel $releaseChannel --output $newCurrentFile
+~~~
+
+Supply the existing private and public key file paths as for build-release.
+This command verifies the original signed media, changes only expires, and
+writes a new signed current envelope to a new file. Dispatch the same release
+tag again with renewed_manifest set to the single-line JSON from that public
+envelope; it must describe exactly the matching immutable assets, not a newly
+built binary. No private key or npm token is sent to the Pages workflow. Renew
+several days before expiry rather than disabling the freshness check.
+
+Pages is appropriate for an initial open-source release, not an unlimited
+binary CDN. Official [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+include a 1 GB published site ceiling and a 100 GB/month soft bandwidth limit.
+The current full static media set is approximately 125 MB, including the
+bundled Node runtime. Keep versioned complete archives on Releases for
+reinstallation and rollback; the installation's local previous slot also
+supports rollback. Pages serves the current set, so a deployment replaces the
+old catalog and files. Some names (Node and tray binaries) are not versioned;
+a cached old catalog racing a newer deployment may cause a safe digest failure
+and retry. Do not overwrite a version's signed artifacts in Releases or weaken
+client verification to hide that transition. Monitor usage and plan an
+alternative CDN/storage service if needed. Preserve the existing direct
+channel URL and key for installed clients (for example, continue serving the
+old path until a reviewed client migration); redirecting it alone is not a
+compatible migration.
+
+See [Pages workflow configuration](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
+and [deployment environment protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).

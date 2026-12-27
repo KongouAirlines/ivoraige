@@ -36,7 +36,7 @@ for (const withDirect of [false, true]) test(`manual text saves and restores wit
     let payload = { items: [], nextCursor: null }
     if (path === '/api/capabilities') payload = { features: ['documents', 'tasks'], inputFormats: ['txt'],
       operations: ['importDocument', 'getSettings', ...(withDirect ? ['listDirectTranslationUnits'] : [])].map(id => ({ id, available: true })), settingsPages: [] }
-    else if (path === '/api/settings/modelconfig') payload = { settings: { selected: null, previewDefault: null } }
+    else if (path === '/api/settings/modelconfig') payload = { settings: { selected: null } }
     else if (path === '/api/documents/import') payload = { document }
     else if (path === '/api/documents/doc.1') payload = { document }
     else if (path === '/api/documents/doc.1/units') payload.items = [unit]

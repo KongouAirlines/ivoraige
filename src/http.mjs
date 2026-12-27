@@ -87,7 +87,6 @@ const routes = [
   ['GET', /^\/api\/settings\/modelconfig$/, 'getSettings'],
   ['PATCH', /^\/api\/settings\/modelconfig$/, 'updateSettings'],
   ['POST', /^\/api\/settings\/modelconfig\/preset$/, 'selectModelPreset'],
-  ['PATCH', /^\/api\/settings\/modelconfig\/preview$/, 'updatePreviewSettings'],
   ['POST', /^\/api\/settings\/modelconfig\/impact$/, 'getModelReferenceImpact'],
   ['PATCH', /^\/api\/settings\/modelconfig\/connection$/, 'updateModelConnection'],
   ['POST', /^\/api\/settings\/modelconfig\/remove$/, 'removeModelReference'],

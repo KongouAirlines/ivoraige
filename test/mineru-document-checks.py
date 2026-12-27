@@ -144,6 +144,65 @@ class PageChecks(TestCase):
                     self.assertEqual("".join(c["char"] for c in pdf.get_page_chars(0)), "Edited")
                 self.assertIsNone(ImageChops.difference(original, region(output.read_bytes())).getbbox())
 
+    def test_saved_projection_crop_failure_keeps_rendering_other_blocks(self):
+        # Two native pages let an optional crop fail on one page and verify
+        # that an independent candidate on the next page is still recovered.
+        single = native_pdf()
+        writer = PdfWriter()
+        writer.append(PdfReader(BytesIO(single)))
+        writer.append(PdfReader(BytesIO(single)))
+        stream = BytesIO()
+        writer.write(stream)
+        source = stream.getvalue()
+        heading = {"type": "paragraph_title", "index": 0, "bbox": [.05, .06, .5, .25],
+                   "level": 2, "content": [{"type": "text", "content": "Title"}]}
+        formula = {"type": "paragraph_title", "index": 1, "bbox": [.29, .42, .51, .65],
+                   "level": 2, "content": [{"type": "text", "content": "𝑃! = 𝑟3"}]}
+        for layout in (False, True):
+            with self.subTest(layout=layout), TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                (root / "source.pdf").write_bytes(source)
+                result = ParseResult.from_dict({
+                    "schema": "docvortex.middle", "schema_version": "2.0", "is_full_document": True,
+                    "metadata": {"file_suffix": "pdf", "producer": {"name": "mineru", "version": "4.0.10"}},
+                    "extensions": {"mineru": {"tier": "flash", "parse_mode": "txt"}, "docvortex_layout": {
+                        "version": 1, "pages": [{"page_idx": i, "width_pt": 200, "height_pt": 100}
+                                                for i in range(2)]}},
+                    "pages": [{"page_idx": i, "blocks": [heading, formula]} for i in range(2)]})
+                result.save(FileBasedDataWriter(str(root)))
+                middle = json.loads((root / "middle_json.json").read_bytes())
+                plan = {"ocr": [], "rotations": [], "repaired": False, "normalized": False}
+                projection = dict(project(middle, layout=layout), pagePlan=plan, figureLabels={})
+                (root / "projection.json").write_text(json.dumps(projection), encoding="utf8")
+                frozen = {item.relative_to(root).as_posix(): item.read_bytes()
+                          for item in root.rglob("*") if item.is_file()}
+                files = [dict(path=name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+                         for name, data in frozen.items()]
+                output = root / "out.pdf"
+                replacement = dict(pageIndex=0, blockIndex=0, index=0, bbox=heading["bbox"],
+                                   sourceText="Title", text="Edited")
+
+                def crop(pdf, page, bounds, scale):
+                    if page == 0:
+                        raise ValueError("simulated empty bitmap")
+                    return equation_crop(pdf, page, bounds, scale)
+
+                with patch("pdf_pages.equation_crop", side_effect=crop) as cropped, \
+                        patch("pdf_pages.read_power") as read:
+                    replay = runner.rebuild(dict(bundlePath=str(root), outputPath=str(output),
+                                                 layout="original", files=files, replacements=[replacement],
+                                                 rotations=[], projectionVersion=projection["version"]))
+                    read.assert_not_called()
+                self.assertEqual([call.args[1] for call in cropped.call_args_list], [0, 1])
+                self.assertEqual(replay["warningPages"]["pdf_formula_fallback"], [0, 1])
+                with PDFDocument(str(output)) as pdf, PDFDocument(source) as original:
+                    self.assertIn("Edited", "".join(c["char"] for c in pdf.get_page_chars(0)))
+                    region = (58, 42, 102, 65)
+                    before = Image.open(BytesIO(equation_crop(original, 1, region, 8))).convert("L")
+                    after = Image.open(BytesIO(equation_crop(pdf, 1, region, 8))).convert("L")
+                    self.assertIsNone(ImageChops.difference(before, after).getbbox())
+                self.assertEqual({name: (root / name).read_bytes() for name in frozen}, frozen)
+
     def test_original_and_crop(self):
         with TemporaryDirectory() as directory:
             path = Path(directory).resolve() / "source.pdf"

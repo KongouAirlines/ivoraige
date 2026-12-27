@@ -16,7 +16,9 @@ class WindowsDesktopProbe {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
 
-    static int CloseSettings(Process desktop) {
+    // Process.MainWindowHandle can be an input indicator or another auxiliary
+    // window in the same process. Target the caption set by the native shell.
+    static IntPtr FindWindow(Process desktop, bool settings) {
         IntPtr selected = IntPtr.Zero;
         EnumWindows(delegate(IntPtr window, IntPtr context) {
             int pid;
@@ -24,10 +26,18 @@ class WindowsDesktopProbe {
             if (pid != desktop.Id) return true;
             var title = new StringBuilder(128);
             GetWindowText(window, title, title.Capacity);
-            if (title.ToString() == "ivoraige Settings" || title.ToString() == "ivoraige \u8bbe\u7f6e")
-                selected = window;
-            return true;
+            var caption = title.ToString();
+            bool matches = settings
+                ? caption == "ivoraige Settings" || caption == "ivoraige \u8bbe\u7f6e"
+                : caption == "ivoraige \u00b7 Translation workbench" || caption == "ivoraige \u00b7 \u7ffb\u8bd1\u5de5\u4f5c\u53f0";
+            if (matches) selected = window;
+            return !matches;
         }, IntPtr.Zero);
+        return selected;
+    }
+
+    static int CloseSettings(Process desktop) {
+        var selected = FindWindow(desktop, true);
         if (selected == IntPtr.Zero || !PostMessage(selected, 0x10, IntPtr.Zero, IntPtr.Zero)) return 5;
         for (int i = 0; i < 150 && IsWindow(selected); i++) Thread.Sleep(100);
         return IsWindow(selected) || desktop.HasExited ? 6 : 0;
@@ -44,7 +54,9 @@ class WindowsDesktopProbe {
                     StringComparison.OrdinalIgnoreCase)) return 3;
             if (args.Length == 3) return CloseSettings(desktop);
             try {
-                if (!desktop.CloseMainWindow() || !desktop.WaitForExit(15000)) return 4;
+                var workbench = FindWindow(desktop, false);
+                if (workbench == IntPtr.Zero || !PostMessage(workbench, 0x10, IntPtr.Zero, IntPtr.Zero) ||
+                    !desktop.WaitForExit(15000)) return 4;
                 return desktop.ExitCode;
             } finally {
                 // Failed-run cleanup is confined to the verified fixture.

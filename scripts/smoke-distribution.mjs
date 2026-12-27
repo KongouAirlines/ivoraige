@@ -449,9 +449,9 @@ try {
   assert.ifError(runtimeProbe.error)
   assert.equal(runtimeProbe.status, 0, `Packaged runtime probe failed: ${runtimeProbe.stderr}`)
   evidence.nodeVersion = runtimeProbe.stdout.trim()
-  assert.equal(evidence.nodeVersion, '26.13.0', 'Portable smoke must use the validated bundled Node release')
+  assert.equal(evidence.nodeVersion, '26.15.1', 'Portable smoke must use the validated bundled Node release')
   evidence.nodeSha256 = digest(await readFile(runtime))
-  assert.equal(evidence.nodeSha256, '14319838b3f355e0398c13569a90270bce4fc68f25189f58c59b03dadae0e6d5',
+  assert.equal(evidence.nodeSha256, 'b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e',
     'Portable runtime must match the official Windows x64 Node.js executable')
 
   const first = await startServer(packageDirectory, dataDirectory)

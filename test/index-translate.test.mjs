@@ -126,6 +126,52 @@ test('DSH dispatches a keyless completion and frozen export performs no addition
   assert.deepEqual(second.stats.tokens.translation, { input: null, output: null })
 })
 
+test('a public trial requires an explicit saved pair and a fixed example, independent of the default', async t => {
+  const f = await fixture(t)
+  const saved = await f.select()
+  await f.invoke('clearTranslationModel', { selectedRevision: saved.revisions.selected })
+  const before = await f.get()
+  const input = { confirmed: true, sampleId: 'sunrise', ...revisions(before),
+    modelRef: { connectionId: saved.selected.provider, model } }
+  const run = patch => f.invoke('trialTranslation', { ...input, ...patch })
+  for (const patch of [{ sampleId: 'custom' }, { confirmed: false }, { modelRef: undefined },
+    { sourceText: 'private draft' }, { routesRevision: undefined }]) {
+    await assert.rejects(run(patch), { code: 'INVALID_ARGUMENT' })
+  }
+  await assert.rejects(run({ modelRef: { connectionId: 'missing', model } }), { code: 'PRECONDITION_FAILED' })
+  await assert.rejects(run({ routesRevision: before.revisions.routes + 1 }), { code: 'CONFLICT' })
+  await assert.rejects(run({ selectedRevision: saved.revisions.selected }), { code: 'CONFLICT' })
+  assert.equal(f.calls.length, 0)
+  f.endpoint().reply(200, { choices: [{ finish_reason: 'stop', message: { content: '太阳从东方升起。' } }] })
+  assert.deepEqual(await run(), { text: '太阳从东方升起。', tokens: { input: null, output: null }, apiVersion: '2.0' })
+  assert.equal(f.calls.length, 1)
+  const request = JSON.parse(f.calls[0].body)
+  assert.equal(request.model, model)
+  assert.equal(request.max_tokens, 512)
+  assert.doesNotMatch(JSON.stringify(f.calls[0].headers), /authorization|api-key|cookie/i)
+  assert.deepEqual(JSON.parse(request.messages[0].content.split('\n\n').at(-1)),
+    { sourceLang: 'en', targetLang: 'zh-CN', sourceText: 'The sun rises in the east.' })
+  assert.deepEqual(await f.get(), before)
+  assert.deepEqual((await f.invoke('listTasks')).items, [])
+  assert.deepEqual((await f.invoke('listDocuments')).items, [])
+})
+
+test('trial rejects echoed source, incomplete output, and rate limits without replaying a sample', async t => {
+  const f = await fixture(t)
+  const saved = await f.select()
+  const run = () => f.invoke('trialTranslation', { sampleId: 'weather', confirmed: true,
+    ...revisions(saved), modelRef: { connectionId: saved.selected.provider, model } })
+  f.endpoint().reply(200, { choices: [{ finish_reason: 'stop', message: { content: '今天天气很好。' } }] })
+  await assert.rejects(run(), { code: 'UPSTREAM_FAILURE' })
+  f.endpoint().reply(200, { choices: [{ finish_reason: 'length', message: { content: 'The weather' } }] })
+  await assert.rejects(run(), { code: 'UPSTREAM_FAILURE' })
+  f.endpoint().reply(429, { error: { message: 'untrusted service response' } })
+  await assert.rejects(run(), error => error.code === 'UPSTREAM_FAILURE' && error.details.reason === 'rate-limited' &&
+    !error.message.includes('untrusted'))
+  assert.equal(f.calls.length, 3)
+  assert.deepEqual((await f.invoke('listTasks')).items, [])
+})
+
 test('rate limiting, redirects and malformed replies stop without retry or partial writes', async t => {
   const f = await fixture(t)
   await f.select()

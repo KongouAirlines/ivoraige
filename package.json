@@ -2,6 +2,15 @@
   "name": "ivoraige",
   "version": "0.1.0",
   "private": true,
+  "description": "Composable translation and document-processing infrastructure for people and AI.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KongouAirlines/ivoraige.git"
+  },
+  "homepage": "https://github.com/KongouAirlines/ivoraige#readme",
+  "bugs": {
+    "url": "https://github.com/KongouAirlines/ivoraige/issues"
+  },
   "type": "module",
   "bin": {
     "ivoraige": "./src/cli.mjs",
@@ -43,7 +52,7 @@
     "COPYING.LESSER"
   ],
   "engines": {
-    "node": ">=24.22.1 <25 || >=26.12.1 <27"
+    "node": ">=24.24.0 <25 || >=26.15.1 <27"
   },
   "scripts": {
     "start": "node src/launch.mjs",
@@ -51,42 +60,42 @@
     "build:distribution": "npm run build && node scripts/build-distribution.mjs",
     "setup:dsh": "node scripts/setup-dsh.mjs",
     "build": "node scripts/build-windows-host.mjs && node scripts/build.mjs && node scripts/build-web.mjs",
-    "test": "npm run build && node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/*.test.mjs",
+    "test": "npm run build && node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 test/*.test.mjs tray/bridge.test.mjs",
     "pack:npm": "npm run build && node scripts/pack-npm.mjs",
     "smoke:package": "node scripts/smoke-package.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "followups": "node scripts/followups.mjs",
     "check:ui": "npm run build && node --import ./test/fixtures/host-test-env.mjs --test test/ui-style.test.mjs test/direct-project-navigation-ui.test.mjs test/workbench-efficiency-ui.test.mjs test/workbench-locale.test.mjs test/pdf-coverage-ui.test.mjs",
-    "test:ci": "node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=120000 test/*.test.mjs"
+    "test:ci": "node scripts/build-windows-probe.mjs && node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=120000 test/*.test.mjs tray/bridge.test.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "0.87.1",
-    "@eslint-community/regexpp": "4.12.2",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
-    "@standard-schema/spec": "1.1.0",
     "ajv": "8.20.0",
-    "chokidar": "4.0.3",
-    "esbuild": "0.28.2",
-    "execa": "10.0.0",
-    "js-yaml": "4.3.2",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
-    "resolve.exports": "2.0.3",
     "semver": "7.8.6",
-    "tar": "7.5.22",
-    "undici": "7.28.0",
+    "tar": "8.2.1",
+    "undici": "7.30.4",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "0.87.1",
+    "@eslint-community/regexpp": "4.12.2",
     "@modelcontextprotocol/client": "2.4.0",
+    "@standard-schema/spec": "1.1.0",
+    "chokidar": "4.0.3",
     "css-tree": "3.2.1",
+    "esbuild": "0.28.2",
+    "execa": "10.0.0",
     "fflate": "0.8.3",
+    "js-yaml": "4.3.2",
     "jsdom": "27.4.0",
     "marked": "18.1.3",
     "marked-gfm-heading-id": "4.1.4",
-    "pnpm": "11.25.0"
+    "pnpm": "11.25.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "resolve.exports": "2.0.3"
   },
   "license": "(LGPL-3.0-or-later AND MIT)"
 }

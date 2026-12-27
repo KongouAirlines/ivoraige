@@ -1,22 +1,56 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { gte } from 'semver'
 import packageInfo from '../package.json' with { type: 'json' }
 import lockInfo from '../package-lock.json' with { type: 'json' }
 
-const minimumVersions = new Map([
-  ['zod', '4.6.7'],
-  ['fast-uri', '3.1.9'],
-])
+import { bundledMinimumVersions as minimumVersions, installedMinimumVersions, assertSecurityBaseline,
+  assertProductionSecurityBaseline } from './fixtures/dependency-security-baseline.mjs'
 
+test('security baseline rejects known affected dependency versions', () => {
+  for (const [name, version] of [
+    ['tar', '8.0.3'], ['undici', '7.30.3'], ['ws', '8.23.3'], ['hono', '4.13.27'],
+  ]) {
+    assert.throws(() => assertSecurityBaseline(name, version, installedMinimumVersions.get(name)), /is below/)
+  }
+})
+
+
+test('production security baseline checks nested and scoped actual manifests', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-security-closure-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const modules = join(directory, 'node_modules')
+  async function install(path, name, version) {
+    const target = join(modules, path)
+    await mkdir(target, { recursive: true })
+    await writeFile(join(target, 'package.json'), JSON.stringify({ name, version }))
+  }
+  for (const name of ['zod', 'fast-uri', 'tar', 'undici', 'hono'])
+    await install(name, name, installedMinimumVersions.get(name))
+  await install('@test/consumer', '@test/consumer', '1.0.0')
+  const nested = '@test/consumer/node_modules/hono'
+  await install(nested, 'hono', '4.13.27')
+  await assert.rejects(assertProductionSecurityBaseline(modules), /hono@4\.13\.27 is below/)
+  await install(nested, 'hono', installedMinimumVersions.get('hono'))
+  await assertProductionSecurityBaseline(modules)
+  // An optional production appearance of a dev-only package is still checked.
+  await install('@test/consumer/node_modules/ws', 'ws', '8.23.3')
+  await assert.rejects(assertProductionSecurityBaseline(modules), /ws@8\.23\.3 is below/)
+  await install('@test/consumer/node_modules/ws', 'ws', installedMinimumVersions.get('ws'))
+  await assertProductionSecurityBaseline(modules)
+  await rm(join(modules, 'fast-uri'), { recursive: true })
+  await assert.rejects(assertProductionSecurityBaseline(modules), /Missing installed production dependency: fast-uri/)
+})
 test('lockfile and installed packages retain the dependency security baseline', async () => {
-  for (const [name, minimum] of minimumVersions) {
+  for (const [name, minimum] of installedMinimumVersions) {
     const suffix = `node_modules/${name}`
     const entries = Object.entries(lockInfo.packages).filter(([path]) => path === suffix || path.endsWith(`/${suffix}`))
     assert.ok(entries.length, `Missing locked dependency: ${name}`)
     for (const [path, locked] of entries) {
-      assert.ok(gte(locked.version, minimum), `${path}@${locked.version} is below ${minimum}`)
+      assertSecurityBaseline(path, locked.version, minimum)
       const installed = JSON.parse(await readFile(new URL(`../${path}/package.json`, import.meta.url), 'utf8'))
       assert.equal(installed.version, locked.version, `Installed/locked version mismatch: ${path}`)
     }

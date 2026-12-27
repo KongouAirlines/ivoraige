@@ -91,7 +91,7 @@ test('only witnessed death permits explicit recovery of the same resident public
   assert.equal(await view(), 'retired start open')
   assert.equal(await view('workbench'), 'workbench ' + generation)
   const cold = watch()
-  assert.equal(await cold(), 'unknown', 'A cold observer never authenticated the old owner')
+  assert.equal(await cold(), 'unknown check', 'A cold observer can request verification, never control the old owner')
   assert.equal((await observeHostSummary(location)).status, 'unknown')
   const { directory } = await readHostCandidate(location)
   const file = join(directory, (await readdir(directory)).find(name => /^host-[a-f0-9]+\.json$/.test(name)))
@@ -108,6 +108,7 @@ test('only witnessed death permits explicit recovery of the same resident public
   assert.equal((await observeHostSummary(location)).status, 'unknown')
   const lock = await acquireStoreLock(location.store)
   try {
+    assert.equal(await cold('check'), 'unknown', 'A competing writer blocks a cold launch')
     assert.equal(await first('recover'), 'start-failed', 'Recovery must respect a competing writer')
     assert.equal((await observeHostSummary(location)).status, 'unknown')
   } finally { lock.release() }
@@ -116,6 +117,8 @@ test('only witnessed death permits explicit recovery of the same resident public
   assert.equal(fresh.status, 'ready')
   assert.equal(started, 'ready ' + fresh.generation)
   assert.notEqual(fresh.generation, generation)
+  assert.equal(await cold('check'), started, 'A stale menu must reuse a replacement that is already ready')
+  assert.equal(await cold(), 'ready open stop mcp')
   assert.equal(await view('workbench'), 'changed')
   assert.equal(await second('recover'), 'changed', 'A menu opened on the dead generation must recheck')
   assert.equal(await second(), 'ready open stop mcp')

@@ -13,7 +13,7 @@ Current `0.1.0` source line (prebuilt Releases were withdrawn on 2026-10-19 whil
 
 - Rebuilt the text workbench with TXT/Markdown import, shared CLI/HTTP/SSE, local owner IPC pairing, and React pages for documents, revisions, tasks and settings. DSH profiles and named credentials persist model routing; translation tasks support fast acceptance, careful drafts, pause/resume/cancel, manual revision acceptance and rollback.
 - Added language-scoped revisions, applicability checks, frozen export snapshots, source-mode export (`--content-mode source`), task/artifact retention (`abandon`, `delete-owned`, cleanup), and Markdown/JSON output from the same accepted revisions without invoking a translation model during export.
-- Added MCP (`stdio` and opt-in Streamable HTTP) over the shared kernel, a local per-unit translation prompt library, and plugin/component management with anonymous public sources and explicit private-source credentials.
+- Added MCP (`stdio` and opt-in Streamable HTTP) over the shared kernel, a local per-unit translation prompt library, and plugin/component management with anonymous public sources and locally supplied manifests.
 - Added optional PDF support via the separate BabelDOC sidecar (`0.7.1+ivoraige.3`) and an opt-in experimental MinerU 4.0.10 source/replay bridge package.
 - Added local npm tarball packaging (`npm run pack:npm`), isolated package smoke tests, and cross-platform CI on Windows, Linux and macOS.
 - Added the v2.0 architecture, UI and API protocol baseline in `docs/requirements/v2.0/` and incremental `0.1.x` planning in `docs/plan/0.1.x/`.
@@ -21,7 +21,7 @@ Current `0.1.0` source line (prebuilt Releases were withdrawn on 2026-10-19 whil
 ### Changed
 
 - Adopted split open-source licensing: core **LGPL-3.0-or-later**, listed business modules **MIT**, separate BabelDOC Python plugin **AGPL-3.0-only**, with DCO 1.1 sign-off for new contributions.
-- Tightened the supported Node.js security range to `>=24.22.1 <25 || >=26.12.1 <27`, with Node.js `26.13.0` as the default runtime and CI target across Linux, macOS and Windows.
+- Tightened the supported Node.js security range to `>=24.24.0 <25 || >=26.15.1 <27`, with Node.js `26.15.1` as the default runtime and CI target across Linux, macOS and Windows.
 - Archived the retired MVP as `0.0.0` on independent branch `codex/archive-mvp-0.0.0` at commit `27eec14`, replacing the old business services, CLI and tests while retaining the pinned DSH bridge/build method, requirements and evaluation material.
 
 ## [0.0.0] - 2026-10-03

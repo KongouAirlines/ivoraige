@@ -78,7 +78,7 @@ for (const outcome of ['success', 'failure']) {
     assert.ok(pending)
 
     assert.equal((await contender.request({ type: 'probe' }, 'probe')).state, 'busy')
-    // Opt in locally to crossing the old PowerShell operation deadline.
+    // Opt in locally to a prolonged native registry operation while the exclusive writer remains held.
     if (outcome === 'success' && process.env.IVORAIGE_TEST_LONG_REGISTRY_FENCE === '1') {
       await delay(15_250, undefined, { signal: t.signal })
       assert.equal((await contender.request({ type: 'probe' }, 'probe')).state, 'busy')

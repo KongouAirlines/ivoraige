@@ -20,9 +20,9 @@ The goal is a shared foundation for people and AI: choose the capabilities you n
 
 ![The v1.4 watercolor workbench showing a Chinese field note, its English draft and the current paragraph marked in the directory](docs/assets/0.1.0/workbench.jpg)
 
-*The 0.1.0 source workbench with the v1.4 watercolor UI. The sample shows the second paragraph of a field note and its manually entered English draft.*
+*Earlier 0.1.0 development screenshot with the v1.4 watercolor UI. The sample shows the second paragraph of a field note and its manually entered English draft.*
 
-Choose **Settings → General → Interface language** to follow your system or select English or Simplified Chinese. The home screen, document library, project import and text translation use this preference. The workbench and its separate settings window share it. Switching languages keeps your draft. If you leave the editor immediately, the discard prompt uses the language now on screen. Document languages are selected in the translation editor. On macOS, English passages use Georgia and Chinese passages use Songti SC. The workbench includes Inter for interface text and IBM Plex Mono for segment numbers.
+Choose **Settings → General → Interface language** to follow your system or select English or Simplified Chinese. The home screen, projects, document import and text translation use this preference. The workbench and its separate settings window share it. Switching languages keeps your draft. If you leave the editor immediately, the discard prompt uses the language now on screen. Document languages are selected in the translation editor. On macOS, English passages use Georgia and Chinese passages use Songti SC. The workbench includes Inter for interface text and IBM Plex Mono for segment numbers.
 
 On your first visit to Home, choose your interface language and usual translation direction. If the host offers tray preferences, you can also set startup and window behavior. Skip setup at any time and resume from Home. Opening a project, a task or a separate settings window goes directly there.
 
@@ -67,7 +67,7 @@ You can still save and reopen a handwritten translation without a model. An exis
 
 **Run 0.1.0 from source.** Follow the [installation guide (中文)](docs/plan/0.1.0/installation-guide.md). The previous Releases and their attachments have been withdrawn; prebuilt downloads will return in a later release. The source repository is public.
 
-Use Node.js **26.13.0** with npm by default (`.node-version`). Node 24 is retained only for compatibility; the supported range remains `>=24.22.1 <25 || >=26.12.1 <27`. Later stable patches within either supported major are suitable for source use; Node 25 and future majors are outside the current supported range. CI validates Node.js 26.13.0 on Linux, macOS, and Windows; Node 24 remains supported but no longer has a CI job. The DSH bundle targets Node 26. Windows portable builds require the official fixed Node.js 26.13.0 executable and its matching license.
+Use Node.js **26.15.1** with npm by default (`.node-version`). Node 24 is retained only for compatibility; the supported range remains `>=24.24.0 <25 || >=26.15.1 <27`. Later stable patches within either supported major are suitable for source use; Node 25 and future majors are outside the current supported range. CI validates Node.js 26.15.1 on Linux, macOS, and Windows; Node 24 remains supported but no longer has a CI job. The DSH bundle targets Node 26. Windows portable builds require the official fixed Node.js 26.15.1 executable and its matching license.
 
 Windows x64 source builds require the MSVC C++ x64 tools and a Windows SDK. The build produces the Node-API v8 owner module at `dist/host/win32-x64/ivoraige.node`. Windows-enabled npm tarballs and portable ZIPs bundle this module so installation and owner IPC can run without PowerShell 5.1, PowerShell 7 or a local compiler. See the [development guide](docs/plan/0.1.0/development-guide.md) and [owner control guide](docs/plan/0.1.x/host-control-guide.md).
 
@@ -89,7 +89,7 @@ Use `ivoraige host observe --store FILE --json` for a read-only status check. It
 
 On Windows x64, both the local npm package and portable ZIP can launch separately supplied desktop and tray programs. Use `ivoraige tray --binary FILE --data-dir DIR` for the tray alone or `ivoraige desktop --binary FILE --data-dir DIR` for a window. Use `ivoraige.cmd` in the ZIP. Supply only a matching executable you trust. The tray can enable or disable HTTP MCP for the selected running owner. See [optional Windows entries](docs/plan/0.1.x/host-control-guide.md#optional-windows-entries).
 
-The [Windows installation preview](installer/README.md) uses a standalone Rust and Slint window for component selection, repair, rollback and removal. Test kits include a private runtime. Refreshing the media list keeps your workbench and optional components selected. If a required package is missing, choose another source or explicitly change the selection before applying. Rollback checks the previous release files and entry points before switching, leaving the active version and data intact if validation fails. The tray can start without Node when the host, workbench and automatic checks are off. Source checkouts, npm and portable ZIPs have no default update channel.
+The [Windows installation preview](installer/README.md) uses a standalone Rust and Slint window for component selection, repair, rollback and removal. Local candidate and test kits include an embedded runtime; see the installer guide for the distinction between test fixtures and release media. Refreshing the media list keeps your workbench and optional components selected. If a required package is missing, choose another source or explicitly change the selection before applying. Rollback checks the previous release files and entry points before switching, leaving the active version and data intact if validation fails. The tray can start without Node when the host, workbench and automatic checks are off. Source checkouts, npm and portable ZIPs have no default update channel.
 
 Add `--launch` to the tray command to use graphical startup preferences. The workbench and tray share **Settings → General**. Use `--tray-only --no-host` for an icon without a new owner or window.
 
@@ -127,7 +127,9 @@ For PDF workflows, prepare the optional Windows development environment using th
 
 ## What works today
 
-The 0.1.x preview includes an optional [Index-Translate preset](docs/plan/0.1.0/settings-guide.md#index-translate). Selecting it saves a keyless connection locally. Translation sends text to bilibili. The integration was tested with simulated responses.
+In **Services → Models**, choose **Test translation** next to any saved model. Select a direction, read the public example, then choose **Send sample**. Only that service receives the example. Your default service, draft and task history stay unchanged. The request counts toward any usage limits or charges set by the provider.
+
+The optional [Index-Translate preset](docs/plan/0.1.0/settings-guide.md#index-translate) saves a keyless connection locally. A translation request sends text to bilibili.
 
 **First formal source version: `0.1.0`.** Features and the interface are still evolving.
 
@@ -139,7 +141,7 @@ The 0.1.x preview includes an optional [Index-Translate preset](docs/plan/0.1.0/
 | Access | Local browser workbench, optional Windows desktop source preview, CLI, HTTP/SSE, and MCP over stdio or Streamable HTTP. |
 | Platforms | The Node.js kernel has been tested on Windows, Linux, and macOS. PDF development setup has been verified on Windows x64; prebuilt downloads are currently unavailable. |
 
-These capabilities describe the `0.1.0` source. You can build a local npm tarball yourself. Component management supports anonymous public sources and explicitly authorized private sources, but the previous default Release has been withdrawn.
+These capabilities describe the `0.1.0` source. You can build a local npm tarball yourself. Component management supports anonymous public sources and local manifests, but the previous default Release has been withdrawn. In the workbench, open Plugins and select the component you need.
 
 Scanned PDF OCR, bilingual PDF output, EPUB, Zotero integration, and general file-processing utilities are future work. Online models receive the text you translate and may charge your provider account. A local workbench does not imply fully offline or free translation. See [capabilities and limits (中文)](docs/plan/0.1.0/capabilities.md).
 
@@ -181,7 +183,7 @@ The first 0.1.x UI milestone connects the shared welcome page to document import
 2. **Bring documents, review and output into projects.** Adding a document to a project should carry its source and revision history with it. Document-level export and recovery of earlier tasks by ID remain part of the migration.
 3. **Extend project workflows.** Saved workflows, reusable templates and partial reruns follow once project membership and records are in place. [Page-by-page roadmap (中文)](docs/plan/0.1.x/desktop-ui-roadmap.md#页面迁移与功能改造同步交付)
 
-Optional formats and file-processing tools, richer review and integrations such as KT and Zotero progress on their own dependencies. Dedicated Index-Translate API support and a lower-priority option to install ivoraige inside DSH are also planned. [0.1.x work packages (中文)](docs/plan/0.1.x/work-packages.md) · [Earlier 0.1.0 roadmap (中文)](docs/plan/0.1.0/roadmap.md)
+Optional formats and file-processing tools, richer review and integrations such as KT and Zotero progress on their own dependencies. Installing ivoraige inside DSH is a lower-priority option under consideration. [0.1.x work packages (中文)](docs/plan/0.1.x/work-packages.md) · [Earlier 0.1.0 roadmap (中文)](docs/plan/0.1.0/roadmap.md)
 
 ## Explore and contribute
 

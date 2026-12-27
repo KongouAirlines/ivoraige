@@ -38,7 +38,7 @@ C1 象牙印记用一条闭合路径绘成。象牙从左缘镂空，向右下�
 
 新增页面默认继承工作区底色。需要独立表面时从上表取值。可继续使用 `--bg-base`、`--bg-raised` 和 `--bg-sunken`，分别对应 `--bg`、`--paper` 和 `--soft`。单个页面不覆盖共享底色变量。v1.3 素材包中的默认色由[产品主题](../../../web/app.css)统一覆盖，实际验收以本表和构建产物为准。
 
-象牙桥插画只用于欢迎页，侧栏花束随可用高度缩小。[日间纹理](../../assets/0.1.x/ui/paper-day.jpg) · [夜间纹理](../../assets/0.1.x/ui/paper-night.jpg) · [透明花束](../../assets/0.1.x/ui/flowers.png) · [欢迎页视觉建议](../../plan/0.1.x/desktop-ui-roadmap.md#视觉建议)
+早期欢迎页象牙桥插画已由语言球面替代，侧栏花束随可用高度缩小。[日间纹理](../../assets/0.1.x/ui/paper-day.jpg) · [夜间纹理](../../assets/0.1.x/ui/paper-night.jpg) · [透明花束](../../assets/0.1.x/ui/flowers.png) · [欢迎页视觉建议](../../plan/0.1.x/desktop-ui-roadmap.md#视觉建议)
 
 ## 排版与阅读布局
 

@@ -7,7 +7,6 @@ import { createRoot } from 'react-dom/client'
 import { Settings } from './model-settings.jsx'
 import { RuntimeSettings } from './runtime-settings.jsx'
 import { sameModelManagerView } from './model-settings-state.mjs'
-import { PdfSettings } from './pdf-settings.jsx'
 import { PluginCatalog } from './plugin-catalog.jsx'
 import { SettingsWindow } from './settings-window.jsx'
 import { AppearanceSettings } from './appearance-settings.jsx'
@@ -16,8 +15,7 @@ import { createSettingsRuntime } from './settings-runtime.mjs'
 import {
   isSettingsPath, isTranslationSettings,
   isSettingsOverlayPath,
-  isModelManagerPath, isServicePath, isPluginListPath, canonicalPluginPath,
-  isPdfDetailPath, pdfPluginPath, samePdfDetail,
+  isModelManagerPath, isServicePath, isPluginListPath, samePluginDetail,
   initialSettingsLocation,
   settingsLocation,
   readSettingsHistory,
@@ -478,13 +476,10 @@ function App({ dataDomainRef, ownerGeneration }) {
   }, [dataDomainRef, taskId, projectLocation?.projectId])
   const settingsOpen = isSettingsOverlayPath(locationState.path)
   const servicePage = isServicePath(locationState.path)
-  const pluginPage = isPluginListPath(locationState.path) &&
-    (!isPdfDetailPath(locationState.path) || Array.isArray(capabilities.value?.plugins))
-  const catalogExists = useRef(false)
-  catalogExists.current = Array.isArray(capabilities.value?.plugins)
+  const pluginPage = isPluginListPath(locationState.path)
   const hideWorkspace = servicePage || pluginPage
   const resourceEntry = isModelManagerPath(locationState.path) ? '/services'
-    : pluginPage ? '/plugins' : isPdfDetailPath(locationState.path) ? pdfPluginPath : path
+    : pluginPage ? '/plugins' : path
   const locationRef = useRef(locationState)
   const captureRouteVisit = useCallback(() => {
     const visit = locationRef.current
@@ -503,7 +498,7 @@ function App({ dataDomainRef, ownerGeneration }) {
   const workspaceDirty = useRef(false)
   const onWorkspaceDirtyChange = useCallback(dirty => { workspaceDirty.current = dirty }, [])
   const [settingsRuntime] = useState(() =>
-    createSettingsRuntime({ general: GeneralSettings, models: Settings, runtime: RuntimeSettings, pdf: PdfSettings })
+    createSettingsRuntime({ general: GeneralSettings, models: Settings, runtime: RuntimeSettings })
   )
   const settingsPages = useSyncExternalStore(settingsRuntime.subscribe, settingsRuntime.getSnapshot)
   const [settingsError, setSettingsError] = useState('')
@@ -549,12 +544,11 @@ function App({ dataDomainRef, ownerGeneration }) {
   const moveSettings = useCallback(
     async (next, { replace = false, confirmed = false } = {}) => {
       next = hashRoute(next)
-      if (catalogExists.current) next = canonicalPluginPath(next)
       if (settingsOnly && !isSettingsPath(next)) return
       const current = locationRef.current
       if (next === current.path || restoringRef.current !== null) return
       if (isSettingsOverlayPath(current.path) && !confirmed &&
-        !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next) && !(await allowSettingsExit())) return
+        !sameModelManagerView(current.path, next) && !samePluginDetail(current.path, next) && !(await allowSettingsExit())) return
       const state = settingsLocation(current, next)
       if (locationRef.current !== current || !allowWorkspaceExit(current, state)) return
       const meta = nextSettingsHistory(historyRef.current, current, next, replace)
@@ -570,12 +564,6 @@ function App({ dataDomainRef, ownerGeneration }) {
     },
     [allowSettingsExit, allowWorkspaceExit]
   )
-
-  useEffect(() => {
-    const next = canonicalPluginPath(locationState.path)
-    if (catalogExists.current && next !== locationState.path)
-      void moveSettings(next, { replace: true, confirmed: true })
-  }, [locationState.path, capabilities.value, moveSettings])
 
   // Every in-app link and programmatic navigation uses the same history writer.
   useEffect(() => {
@@ -670,7 +658,7 @@ function App({ dataDomainRef, ownerGeneration }) {
         }
         const state = settingsLocation(current, next)
         const exitsSettings = isSettingsOverlayPath(current.path) &&
-          !sameModelManagerView(current.path, next) && !samePdfDetail(current.path, next)
+          !sameModelManagerView(current.path, next) && !samePluginDetail(current.path, next)
         if (!confirmedTraversal &&
           ((exitsSettings && !(await allowSettingsExit())) || !allowWorkspaceExit(current, state))) {
           const delta = reverseSettingsTraversal(previous, target)
@@ -805,7 +793,6 @@ function App({ dataDomainRef, ownerGeneration }) {
     {lost ? t('Local authorization required') : connected ? t('Connected') : t('Connecting')}
   </span>
 
-  const redirectingLegacyPlugin = catalogExists.current && canonicalPluginPath(locationState.path) !== locationState.path
   const retryEntry = () => { setEntryWriteError(''); reloadEntry(n => n + 1) }
   const firstService = { service, settings: translationSettings.value, beginSettingsWrite, refresh() {
     if (entryReadError || entryWriteError) retryEntry()
@@ -820,7 +807,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     sampleRequested.current = true
     if (!await moveSettings('/translate')) sampleRequested.current = false
   }
-  const settingsSurface = settingsOpen && !pluginPage && !redirectingLegacyPlugin ? (
+  const settingsSurface = settingsOpen && !pluginPage ? (
         <SettingsWindow
           introduction={<IntroductionSettings first={first} onTour={replay} standalone={settingsOnly} />}
           touring={!!first.tour}
@@ -910,8 +897,8 @@ function App({ dataDomainRef, ownerGeneration }) {
           <div className="content-scroll">
             {(sessionError || capabilities.error) && <ErrorBox message={sessionError || capabilities.error} />}
             {servicePage && settingsSurface}
-            {pluginPage && <PluginCatalog key={canonicalPluginPath(locationState.path).split('?')[0]}
-              path={canonicalPluginPath(locationState.path)} capabilities={capabilities.value}
+            {pluginPage && <PluginCatalog key={locationState.path.split('?')[0]}
+              path={locationState.path} capabilities={capabilities.value}
               api={api} Button={Button} ErrorBox={ErrorBox} refreshCapabilities={refreshCapabilities}
               refreshKey={capabilityTick} onGuardChange={onGuardChange}
               confirmation={confirmation} answerConfirmation={answerConfirmation} />}

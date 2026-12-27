@@ -15,7 +15,7 @@ import { errorEnvelope } from '../src/protocol.mjs'
 import { serve } from './fixtures/owner-http.mjs'
 import { bootModelSettings } from '../src/model-settings.mjs'
 
-test('settings pages follow mounted plugins, including unavailable PDF, without duplicates', async t => {
+test('PDF adapter follows mount and disposal without registering an application setting', async t => {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   await ctx.plugin(SettingsPages)
@@ -26,35 +26,41 @@ test('settings pages follow mounted plugins, including unavailable PDF, without 
   const mount = () => ctx.plugin(Pdf, { directory: join(tmpdir(), 'unused-pdf'), command: 'missing' })
   const first = mount()
   await first
-  assert.deepEqual(registry.list(), [{ id: 'pdf', label: 'PDF', order: 20 }])
+  assert.deepEqual(registry.list(), [])
   assert.equal(ctx.get('ivoraige.parse').componentStatus().babeldoc.state, 'unchecked')
   await first.dispose()
   assert.deepEqual(registry.list(), [])
+  assert.equal(ctx.get('ivoraige.parse').componentStatus().babeldoc, undefined)
   const second = mount()
   await second
-  assert.deepEqual(registry.list(), [{ id: 'pdf', label: 'PDF', order: 20 }])
+  assert.deepEqual(registry.list(), [])
+  assert.equal(ctx.get('ivoraige.parse').componentStatus().babeldoc.state, 'unchecked')
   await second.dispose()
   assert.deepEqual(registry.list(), [])
+  assert.equal(ctx.get('ivoraige.parse').componentStatus().babeldoc, undefined)
 })
 
-test('capabilities settings entry follows model and PDF pages independently', async t => {
+test('capabilities settings and plugin catalog follow model settings and PDF independently', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-settings-pages-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const cases = [
     [{}, []],
     [{ settingsDir: join(directory, 'models') }, ['general', 'models', 'runtime']],
-    [{ pdf: { command: 'missing' } }, ['pdf']],
-    [{ settingsDir: join(directory, 'both'), pdf: { command: 'missing' } }, ['general', 'models', 'runtime', 'pdf']],
+    [{ pdf: { command: 'missing' } }, []],
+    [{ settingsDir: join(directory, 'both'), pdf: { command: 'missing' } }, ['general', 'models', 'runtime']],
   ]
   for (const [options, expected] of cases) {
-    const app = await createApp({ store: join(directory, `${expected.join('-') || 'none'}.sqlite`), ...options })
+    const app = await createApp({ store: join(directory, `${expected.join('-') || 'none'}${options.pdf ? '-pdf' : ''}.sqlite`), ...options })
     try {
-      const { settingsPages, features } = await app.operations.invoke('capabilities')
+      const { settingsPages, features, plugins, components } = await app.operations.invoke('capabilities')
       assert.deepEqual(settingsPages.map(page => page.id), expected)
       if (expected.includes('general')) assert.deepEqual(settingsPages.find(page => page.id === 'general').labels, { en: 'General', zh: '通用' })
       if (expected.includes('models')) assert.equal(settingsPages.find(page => page.id === 'models').label, '模型')
       assert.equal(features.includes('settings'), expected.length > 0)
-      if (expected.includes('pdf')) assert.equal((await app.operations.invoke('capabilities')).components.babeldoc.state, 'unchecked')
+      const pdf = plugins.find(plugin => plugin.id === 'babeldoc')
+      assert.equal(pdf.enabled, Boolean(options.pdf))
+      assert.equal(pdf.readiness, options.pdf ? 'unchecked' : 'unavailable')
+      if (options.pdf) assert.equal(components.babeldoc.state, 'unchecked')
     } finally { await app.dispose() }
   }
 })
@@ -185,10 +191,12 @@ test('HTTP subscribers receive mount and unmount changes and capabilities lose t
       buffer += decoder.decode(chunk.value, { stream: true })
     }
   }
-  const fiber = app.ctx.plugin(Pdf, { directory: join(directory, 'pdf'), command: 'missing' })
+  const fiber = app.ctx.plugin({ apply(ctx) {
+    ctx.effect(() => ctx.get('ivoraige.settingsPages').register({ id: 'extension', label: 'Extension', order: 20 }))
+  } })
   await fiber
   assert.deepEqual(await nextEvent(), { type: 'settings.pages.changed', data: {
-    settingsPages: [{ id: 'pdf', label: 'PDF', order: 20 }],
+    settingsPages: [{ id: 'extension', label: 'Extension', order: 20 }],
   } })
   await fiber.dispose()
   assert.deepEqual(await nextEvent(), { type: 'settings.pages.changed', data: { settingsPages: [] } })

@@ -10,7 +10,8 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createApp, startHost } from '../src/app.mjs'
-import { attachHost, exitAndObserve, observeHost, withDiscoveryDeadline } from '../src/host-client.mjs'
+import { attachHost, canRestartWindowsHost, exitAndObserve, observeHost, withDiscoveryDeadline } from '../src/host-client.mjs'
+import { missingWindowsEndpoint } from '../src/host-transport.mjs'
 import { hostRegistryDirectory, readHostCandidate } from '../src/host-domain.mjs'
 import { acquireStoreLock } from '../src/store-lock.mjs'
 
@@ -105,6 +106,41 @@ test('a crash leaves unknown discovery until explicit startup reclaims the lock 
     const stopped = await exitAndObserve({ ...f, expectedGeneration: observed.generation })
     assert.equal(stopped.exitObservation.observation, 'stopped')
     assert.deepEqual(await next.stopped, [0, null])
+  })
+
+test('a Windows tray launch can reclaim a missing endpoint after restart without changing passive discovery',
+  { skip: process.platform !== 'win32', timeout: 90_000 }, async t => {
+    const f = await fixture(t)
+    assert.equal(await canRestartWindowsHost(f), false)
+    const first = await f.launch()
+    const original = await observeHost(f)
+    assert.equal(original.status, 'ready')
+    assert.equal(await canRestartWindowsHost(f), false)
+    first.child.kill('SIGKILL')
+    await first.stopped
+    const { directory, record } = await readHostCandidate(f)
+    const confirm = await missingWindowsEndpoint(directory, record.domainId)
+    const lease = await acquireStoreLock(f.store)
+    try { assert.equal(await canRestartWindowsHost(f), false) }
+    finally { lease.release() }
+    assert.equal(await canRestartWindowsHost(f), true)
+    assert.deepEqual(await observeHost(f), { status: 'unknown' })
+    const bridge = action => execute(process.execPath, ['tray/bridge.mjs', action, dirname(f.store)],
+      { cwd: root, env: { ...process.env, IVORAIGE_HOST_REGISTRY_ROOT: f.registryRoot },
+        timeout: 30_000, windowsHide: true }).then(result => result.stdout.trim())
+    assert.equal(await bridge('status'), 'unknown')
+    const next = await bridge('start')
+    const current = await observeHost(f)
+    try {
+      assert.equal(current.status, 'ready')
+      assert.equal(next, 'ready ' + current.generation)
+      assert.notEqual(current.generation, original.generation)
+      assert.equal(await confirm(), false)
+      assert.equal(await canRestartWindowsHost(f), false)
+      assert.equal(await bridge('start'), next)
+    } finally {
+      if (current.status === 'ready') await exitAndObserve({ ...f, expectedGeneration: current.generation })
+    }
   })
 
 test('a live embedding process never becomes stopped on a cleanup receipt alone', async t => {

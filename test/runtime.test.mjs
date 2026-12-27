@@ -14,27 +14,27 @@ import lockInfo from '../package-lock.json' with { type: 'json' }
 
 test('development, CI and portable defaults stay on the validated Node 26 release', async () => {
   const version = (await readFile(new URL('../.node-version', import.meta.url), 'utf8')).trim()
-  assert.equal(version, '26.13.0')
+  assert.equal(version, '26.15.1')
   const workflow = await readFile(new URL('../.github/workflows/kernel-smoke.yml', import.meta.url), 'utf8')
   const setup = parse(workflow).jobs['package-smoke'].steps.find(step => step.uses?.startsWith('actions/setup-node@'))
   assert.equal(setup.with['node-version'], version)
   for (const script of ['build-distribution', 'smoke-distribution']) {
     const source = await readFile(new URL(`../scripts/${script}.mjs`, import.meta.url), 'utf8')
     assert.ok(source.includes(`'${version}'`), script)
-    assert.ok(source.includes('14319838b3f355e0398c13569a90270bce4fc68f25189f58c59b03dadae0e6d5'), script)
+    assert.ok(source.includes('b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e'), script)
   }
   const license = await readFile(new URL(`../scripts/NODE-LICENSE-v${version}.txt`, import.meta.url), 'utf8')
   assert.match(license, /Node.js is licensed for use/)
 })
 
 test('the runtime policy excludes unpatched and unvalidated Node release lines', () => {
-  assert.equal(SUPPORTED_NODE_RANGE, '>=24.22.1 <25 || >=26.12.1 <27')
+  assert.equal(SUPPORTED_NODE_RANGE, '>=24.24.0 <25 || >=26.15.1 <27')
   assert.equal(lockInfo.packages[''].engines.node, packageInfo.engines.node)
-  for (const version of ['24.22.1', '24.23.0', '26.12.1', '26.13.0']) {
+  for (const version of ['24.24.0', '24.24.1', '26.15.1', '26.15.2']) {
     assert.doesNotThrow(() => assertSupportedNode(version), version)
   }
-  for (const version of ['22.23.4', '24.22.0', '25.0.0', '26.7.0', '26.12.0',
-    '27.0.0', '26.13.0-rc.1', 'invalid']) {
+  for (const version of ['22.23.4', '24.23.0', '25.0.0', '26.7.0', '26.15.0',
+    '27.0.0', '26.15.1-rc.1', 'invalid']) {
     assert.throws(() => assertSupportedNode(version), { code: 'ERR_UNSUPPORTED_NODE_VERSION' }, version)
   }
 })

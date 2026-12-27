@@ -14,14 +14,16 @@ const bundle = await readFile(new URL('../dist/web/app.js', import.meta.url), 'u
 
 const capabilities = {
   features: ['settings', 'workbench', 'documents', 'tasks', 'projects'],
-  settingsPages: [{ id: 'models', label: '模型', order: 10 }, { id: 'pdf', label: 'PDF', order: 20 }],
+  settingsPages: [{ id: 'models', label: '模型', order: 10 }],
+  plugins: [{ id: 'babeldoc', label: 'BabelDOC', category: 'PDF', installed: false, enabled: false,
+    readiness: 'unavailable', installable: false, installMethods: [] }],
   inputFormats: ['txt', 'md'], components: {},
 }
 const modelSettings = { selected: null, savedModels: [], routes: {}, credentials: {},
   revisions: { routes: 1, selected: 1 } }
 
 function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project/documents/doc/review', modelReadFails = 0, previewReadFails = 0, deferModelSave = false,
-  deferWrite,
+  deferWrite, trialReply,
   settingsPages = capabilities.settingsPages, initialSettings = modelSettings, operations, features = capabilities.features,
   translationPreference, ordinarySession, entryPreviewGrant, completeTranslation = false, languages = ['zh-CN'] } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -53,6 +55,7 @@ function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project
     const path = String(url).replace(/^\/api/, '')
     calls.push({ path, method: options.method ?? 'GET', body: options.body })
     if (options.method && options.method !== 'GET') await deferWrite?.(path)
+    if (path === '/operations/trialTranslation' && trialReply) return trialReply(options)
     if (path.startsWith('/state?')) return new Promise(resolve => snapshots.push(value =>
       resolve({ ok: true, status: 200, json: async () => value })))
     if (path === '/settings/modelconfig' && failures-- > 0) {
@@ -101,7 +104,7 @@ function fixture({ desktopPreferences = null, hash = '#/projects/fixture-project
       const destination = before && candidate && new URL(before).origin !== candidate
         ? { requiresConfirmation: true, origins: [candidate] } : null
       data = { impact: { connectionId: target.connectionId, destination, models: settings.savedModels.filter(row => matches(row.provider, row.model)).map(row => row.model),
-        formalModel: formal ? settings.selected.model : null, previewModel: null, taskCount: 1, resumableCount: 1,
+        formalModel: formal ? settings.selected.model : null, taskCount: 1, resumableCount: 1,
         tasks: [{ id: 'task.sample', model: 'alpha', state: 'paused' }],
         taskReferencesAvailable: true, blockers: formal ? ['formal-default'] : [], revisions: settings.revisions } }
     }
@@ -276,20 +279,26 @@ test('PDF component detail uses the same overlay history and returns to projects
     assert.deepEqual(items.map(item => item.textContent), ['外观与界面', '接口'])
     assert.equal(items[0].getAttribute('aria-current'), 'page')
     assert.equal(window.document.querySelector('.workspace-nav a[href="#/plugins/pdf"]'), null)
-    const pdf = await until(() => dialog.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF detail link did not register')
-    click(window, pdf)
-    await until(() => window.location.hash === '#/plugins/pdf' &&
-      window.document.querySelector('#settings-title')?.textContent === 'PDF 组件', 'PDF detail did not open')
+    const link = await until(() => dialog.querySelector('.settings-resource-links a[href="#/plugins"]'), 'Plugin catalog link did not register')
+    click(window, link)
+    await until(() => window.location.hash === '#/plugins' && window.document.querySelector('.plugin-catalog'), 'Plugin catalog did not open')
+    assert.equal(window.document.querySelector('dialog[open]'), null)
+    click(window, window.document.querySelector('.plugin-catalog a[href="#/plugins/babeldoc"]'))
+    await until(() => window.location.hash === '#/plugins/babeldoc' && window.document.querySelector('.plugin-catalog[aria-label="BabelDOC"]'), 'PDF detail did not open')
     assert.equal(window.document.querySelector('.settings-navigation'), null)
-    click(window, window.document.querySelector('button[aria-label="关闭 PDF 组件"]'))
-    await until(() => window.location.hash === '#/projects' && !window.document.querySelector('dialog[open]'), 'close did not return to project history entry')
+    window.history.back()
+    await until(() => window.location.hash === '#/plugins', 'Back did not reach catalog')
+    window.history.back()
+    await until(() => window.location.hash === '#/settings/appearance', 'Back did not recover settings')
+    window.history.back()
+    await until(() => window.location.hash === '#/projects' && !window.document.querySelector('dialog[open]'), 'Back did not return to projects')
     assert.ok(window.document.querySelector('.projects-page'))
   } finally { app.close() }
 })
 
 test('settings categories show only available preferences and keep unknown contribution order', () => {
   const future = Array.from({ length: 12 }, (_, order) => ({ id: `future-${order}`, label: `Future ${order}`, order }))
-  const pages = Object.freeze([capabilities.settingsPages[1], ...future, capabilities.settingsPages[0],
+  const pages = Object.freeze([...future, capabilities.settingsPages[0],
     { id: 'data', label: 'Data' }, { id: 'runtime', label: '全局运行' }])
   const items = settingsNavigationItems(pages, { appearance: true })
   assert.deepEqual(items.slice(0, 3).map(item => [item.id, item.label]),
@@ -378,8 +387,7 @@ test('future pages stay clickable and dynamic removal retains the active draft w
   const { React, createRoot, SettingsWindow } = window.SettingsWindowTest
   const Page = ({ available }) => React.createElement('input', { 'aria-label': 'contribution draft',
     defaultValue: 'unsaved draft', disabled: !available })
-  const runtime = createSettingsRuntime({ models: Page, pdf: Page, future: Page, another: Page })
-  const pdf = { id: 'pdf', label: 'PDF', order: 10 }
+  const runtime = createSettingsRuntime({ models: Page, future: Page, another: Page })
   const future = { id: 'future', label: 'Future contribution', order: 20 }
   const another = { id: 'another', label: 'Another contribution', order: 30 }
   let path = '/settings'
@@ -388,26 +396,26 @@ test('future pages stay clickable and dynamic removal retains the active draft w
     const [current, setCurrent] = React.useState(path)
     return React.createElement(SettingsWindow, { runtime, path: current,
       navigate: next => { path = next; navigations.push(next); setCurrent(next) },
-      capabilities: {}, close() {}, refreshCapabilities() {} })
+      capabilities: {}, close() {}, refreshCapabilities() {}, resourceLinks: [{ href: '/plugins', label: 'Plugins' }] })
   }
   const root = createRoot(window.document.getElementById('root'))
   const categories = () => [...window.document.querySelectorAll('.settings-category-navigation button')].map(node => node.textContent)
   const navButton = label => [...window.document.querySelectorAll('.settings-navigation button')].find(node => node.textContent === label)
-  const pdfLink = () => window.document.querySelector('.settings-resource-links a[href="#/plugins/pdf"]')
+  const catalogLink = () => window.document.querySelector('.settings-resource-links a[href="#/plugins"]')
   try {
-    await runtime.sync([pdf])
+    await runtime.sync([])
     root.render(React.createElement(Harness))
-    await until(pdfLink, 'PDF-only fallback link missing')
+    await until(catalogLink, 'Plugin catalog link missing')
     assert.equal(path, '/settings')
     assert.deepEqual(categories(), [])
-    await runtime.sync([pdf, future, another])
+    await runtime.sync([future, another])
     await until(() => navButton('Future contribution')?.getAttribute('aria-current') === 'page', 'first available setting was not selected')
     assert.ok(navButton('Another contribution'))
     assert.equal(path, '/settings/future')
     assert.deepEqual(categories(), ['Future contribution', 'Another contribution'])
     const draft = window.document.querySelector('input[aria-label="contribution draft"]')
     draft.value = 'keep this draft'
-    await runtime.sync([pdf])
+    await runtime.sync([])
     await until(() => draft.disabled, 'removed page must disable its retained form')
     assert.match(window.document.querySelector('[role="alert"]').textContent, /已卸载/)
     assert.equal(draft.value, 'keep this draft')
@@ -415,10 +423,12 @@ test('future pages stay clickable and dynamic removal retains the active draft w
     assert.equal(path, '/settings/future')
     assert.deepEqual(navigations, ['/settings/future'])
     assert.match(window.document.querySelector('nav').textContent, /没有可用的设置页面/)
-    click(window, pdfLink())
-    await until(() => path === '/plugins/pdf' && !window.document.querySelector('[role="alert"]'), 'remaining detail inaccessible')
+    await runtime.sync([another])
+    await until(() => navButton('Another contribution'), 'remaining setting inaccessible')
+    click(window, navButton('Another contribution'))
+    await until(() => path === '/settings/another' && !window.document.querySelector('[role="alert"]'), 'remaining setting did not open')
     await runtime.sync([])
-    await until(() => window.document.querySelector('input[aria-label="contribution draft"]')?.disabled, 'removed PDF detail can still submit')
+    await until(() => window.document.querySelector('input[aria-label="contribution draft"]')?.disabled, 'removed setting can still submit')
   } finally {
     root.unmount()
     await runtime.dispose()
@@ -426,16 +436,16 @@ test('future pages stay clickable and dynamic removal retains the active draft w
   }
 })
 
-test('a missing models deep link keeps its query and offers the installed PDF detail without creating another settings group', async () => {
+test('a missing models deep link keeps its query and offers the plugin catalog without creating another settings group', async () => {
   const app = fixture({ hash: '#/settings/models?provider=missing&model=literal%252Fvalue',
-    settingsPages: [capabilities.settingsPages[1]] })
+    settingsPages: [] })
   try {
-    const pdfLink = await until(() => app.window.document.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF navigation missing')
+    const catalogLink = await until(() => app.window.document.querySelector('.settings-resource-links a[href="#/plugins"]'), 'Plugin catalog navigation missing')
     assert.equal(app.window.location.hash, '#/settings/models?provider=missing&model=literal%252Fvalue')
     assert.match(app.window.document.querySelector('.settings-content').textContent, /设置页面不可用/)
     assert.ok(!app.window.document.querySelector('.settings-category-navigation button[aria-current="page"]'))
-    click(app.window, pdfLink)
-    await until(() => app.window.location.hash === '#/plugins/pdf', 'PDF fallback not clickable')
+    click(app.window, catalogLink)
+    await until(() => app.window.location.hash === '#/plugins', 'Plugin catalog not clickable')
     assert.deepEqual(writes(app.calls), [])
   } finally { app.close() }
 })
@@ -660,6 +670,96 @@ const twoConnections = {
   savedModels: [{ provider: independentConnection, model: 'same/model' }, { provider: 'custom', model: 'different-model' }],
 }
 
+test('without trial capability saved services still support normal model actions', async () => {
+  const app = fixture({ hash: '#/services', initialSettings: twoConnections,
+    operations: [{ id: 'trialTranslation', available: false }] })
+  try {
+    const { document } = app.window
+    await until(() => document.querySelectorAll('.saved-service').length === 2, 'no saved services')
+    assert.equal(document.querySelector('.saved-service button[aria-expanded]'), null)
+    assert.ok(document.querySelector('.saved-service button:enabled'))
+    assert.deepEqual(writes(app.calls), [])
+  } finally { app.close() }
+})
+
+test('service test shows a public sample first, pins the chosen connection and drops late responses', async () => {
+  const replies = []
+  const initialSettings = { ...twoConnections, selected: { provider: 'custom', model: 'same/model' },
+    savedModels: twoConnections.savedModels.map(item => ({ ...item, model: 'same/model' })) }
+  const app = fixture({ hash: '#/services', initialSettings, operations: [{ id: 'trialTranslation', available: true }],
+    trialReply: options => new Promise(resolve => replies.push({ signal: options.signal, resolve })) })
+  const { window, calls } = app
+  const { document } = window
+  const buttons = () => [...document.querySelectorAll('.saved-service button[aria-expanded]')]
+  const panel = () => document.querySelector('.model-trial')
+  const action = () => panel()?.querySelector('button')
+  try {
+    await until(() => buttons().length === 2, 'missing per-service test buttons')
+    assert.match(buttons()[0].getAttribute('aria-label'), /one\.example/)
+    assert.doesNotMatch(buttons()[0].getAttribute('aria-label'), /not-visible/)
+    click(window, buttons()[0])
+    const select = await until(() => panel()?.querySelector('select'), 'missing sample')
+    assert.equal(select.getAttribute('aria-label'), '试译方向')
+    assert.equal(panel().querySelector('.trial-source[lang="en"]').textContent, 'The sun rises in the east.')
+    select.value = 'weather'
+    select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await until(() => panel()?.querySelector('.trial-source[lang="zh-CN"]')?.textContent === '今天天气很好。', 'missing full sample')
+    assert.deepEqual(writes(calls), [])
+    const send = action()
+    click(window, send)
+    click(window, send)
+    await until(() => replies.length, 'sample did not start')
+    assert.equal(send.disabled, true)
+    assert.equal(replies[0].signal.aborted, false)
+    assert.equal(replies.length, 1)
+    assert.deepEqual(JSON.parse(writes(calls)[0].body), { sampleId: 'weather', confirmed: true,
+      modelRef: { connectionId: independentConnection, model: 'same/model' }, selectedRevision: 1, routesRevision: 1 })
+    assert.equal(select.disabled, true)
+    click(window, buttons()[1])
+    await until(() => replies[0].signal.aborted && buttons()[1].getAttribute('aria-expanded') === 'true', 'old trial still active')
+    replies[0].resolve({ ok: true, json: async () => ({ text: 'stale reply' }) })
+    click(window, action())
+    await until(() => replies.length === 2, 'second service was not called')
+    assert.equal(JSON.parse(writes(calls)[1].body).modelRef.connectionId, 'custom')
+    replies[1].resolve({ ok: true, json: async () => ({ text: '太阳从东边升起。' }) })
+    await until(() => panel()?.querySelector('[lang="zh-CN"].trial-output')?.textContent === '太阳从东边升起。', 'missing output')
+    assert.doesNotMatch(document.body.textContent, /stale reply/)
+    assert.equal(writes(calls).length, 2)
+    assert.ok(writes(calls).every(call => call.path === '/operations/trialTranslation'))
+  } finally { app.close() }
+})
+
+test('failed trials are explicit, can be stopped, and stale settings require reloading', async () => {
+  const replies = []
+  const app = fixture({ hash: '#/models', initialSettings: twoConnections, languages: ['en'],
+    operations: [{ id: 'trialTranslation', available: true }],
+    trialReply: options => new Promise(resolve => replies.push({ signal: options.signal, resolve })) })
+  const { window, calls } = app
+  const panel = () => window.document.querySelector('.model-trial')
+  const action = () => panel()?.querySelector('button')
+  try {
+    click(window, await until(() => window.document.querySelector('.saved-service button[aria-expanded]'), 'test missing'))
+    await until(() => action()?.textContent === 'Send sample', 'not localized')
+    click(window, action())
+    const stop = await until(() => [...panel().querySelectorAll('button')].find(button => button.textContent === 'Stop waiting'), 'cannot stop')
+    click(window, stop)
+    await until(() => replies[0]?.signal.aborted && action()?.textContent === 'Send sample', 'not stopped')
+    replies[0].resolve({ ok: true, json: async () => ({ text: 'ignore this reply' }) })
+    click(window, action())
+    await until(() => replies.length === 2, 'not sent after cancel')
+    replies[1].resolve({ ok: false, json: async () => ({ error: { code: 'UPSTREAM_FAILURE', message: 'sensitive detail' } }) })
+    await until(() => action()?.textContent === 'Retry', 'retry not offered')
+    assert.doesNotMatch(panel().textContent, /sensitive detail|ignore this reply/)
+    click(window, action())
+    await until(() => replies.length === 3, 'explicit retry did not start')
+    replies[2].resolve({ ok: false, json: async () => ({ error: { code: 'CONFLICT' } }) })
+    await until(() => action()?.textContent === 'Reload settings', 'expected conflict')
+    click(window, action())
+    await until(() => calls.filter(c => c.path === '/settings/modelconfig').length === 2, 'settings not reloaded')
+    assert.equal(writes(calls).length, 3)
+  } finally { app.close() }
+})
+
 test('model sidebar and settings alias share one draft and preserve the unsaved workbench behind it', async () => {
   const app = fixture({ initialSettings: twoConnections })
   const { window, calls } = app
@@ -715,11 +815,11 @@ test('connection list uses configured route identities, does not expose query st
   } finally { app.close() }
 })
 
-test('model manager does not advertise an entry when only PDF settings are mounted', async () => {
-  const app = fixture({ hash: '#/models', settingsPages: capabilities.settingsPages.filter(page => page.id === 'pdf') })
+test('model manager does not advertise an entry when only the plugin catalog is available', async () => {
+  const app = fixture({ hash: '#/models', settingsPages: [] })
   try {
     const { window, calls } = app
-    await until(() => window.document.querySelector('.settings-resource-links a[href="#/plugins/pdf"]'), 'PDF detail entry did not mount')
+    await until(() => window.document.querySelector('.settings-resource-links a[href="#/plugins"]'), 'Plugin catalog link did not mount')
     assert.equal(window.document.querySelector('.workspace-nav a[href="#/services"]'), null)
     assert.match(window.document.querySelector('dialog[open]').textContent, /设置页面不可用/)
     assert.ok(!calls.some(call => call.path === '/settings/modelconfig'))
@@ -791,8 +891,8 @@ test('two queued service preference changes guard closing until the last respons
   } finally { first.resolve(); second.resolve(); app.close() }
 })
 
-test('legacy preview settings link opens the preview category without a separate model chooser', async () => {
-  const app = fixture({ hash: '#/settings/models?tab=preview', operations: translationOps, features: translationFeatures,
+test('current preview settings route opens the preview category without a separate model chooser', async () => {
+  const app = fixture({ hash: '#/settings/translation/preview', operations: translationOps, features: translationFeatures,
     initialSettings: translationServiceFixtures })
   const { window, calls } = app
   const doc = window.document

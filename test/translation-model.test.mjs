@@ -98,6 +98,58 @@ test('DSH pi-ai uses a credential reference and returns a constrained translatio
   assert.doesNotMatch(JSON.stringify(result), /private-local-secret/)
 })
 
+test('trial uses only the requested same-name service, never a default, task, editor, or prompt binding', async t => {
+  const started = Promise.withResolvers()
+  const f = await fixture(t, [{ text: 'The weather is nice today.', usage: { prompt_tokens: 22, completion_tokens: 5 } },
+    { hang: true, beforeRespond: started.resolve }])
+  const app = await createApp({ store: join(f.directory, 'trial.sqlite'), settingsDir: join(f.directory, 'settings') })
+  f.closeWithFixture(() => app.dispose())
+  const invoke = (id, params, options) => app.operations.invoke(id, params, options)
+  const model = 'shared-model'
+  for (const provider of ['primary', 'second']) {
+    await invoke('updateSettings', { provider, model, api: 'openai-completions',
+      baseURL: f.translation.providers.local.baseURL + '/' + provider, credentialRef: 'TRIAL_' + provider.toUpperCase(),
+      contextWindow: 8192, maxTokens: 128, select: provider === 'primary' })
+    await invoke('setCredential', { ref: 'TRIAL_' + provider.toUpperCase(), value: 'fixture-' + provider })
+  }
+  const before = (await invoke('getSettings')).settings
+  const progress = await invoke('getFirstRun')
+  const entry = await invoke('getTranslationEntry')
+  assert.equal(before.selected.provider, 'primary')
+  const trial = signal => invoke('trialTranslation', { confirmed: true, sampleId: 'weather',
+    modelRef: { connectionId: 'second', model }, routesRevision: before.revisions.routes,
+    selectedRevision: before.revisions.selected }, { signal })
+  const gate = Promise.withResolvers()
+  const holding = app.operations.withModelAdmission(() => gate.promise)
+  const queued = new AbortController()
+  const canceled = trial(queued.signal)
+  queued.abort()
+  gate.resolve()
+  await holding
+  await assert.rejects(canceled, error => error.details?.canceled === true)
+  assert.equal(f.requests.length, 0)
+  const result = await trial()
+  assert.equal(result.text, 'The weather is nice today.')
+  assert.deepEqual(result.tokens, { input: 22, output: 5 })
+  assert.equal(f.requests.length, 1)
+  assert.equal(f.requests[0].path, '/v1/second/chat/completions')
+  assert.equal(f.requests[0].headers.authorization, 'Bearer fixture-second')
+  assert.equal(f.requests[0].body.max_tokens ?? f.requests[0].body.max_completion_tokens, 128)
+  assert.deepEqual(JSON.parse(f.requests[0].body.messages.at(-1).content),
+    { sourceText: '今天天气很好。', sourceLang: 'zh-CN', targetLang: 'en' })
+  const controller = new AbortController()
+  const pending = trial(controller.signal)
+  await started.promise
+  await app.operations.withModelAdmission(() => {})
+  controller.abort()
+  await assert.rejects(pending, error => error.details?.canceled === true)
+  assert.equal(f.requests.length, 2)
+  assert.deepEqual((await invoke('getSettings')).settings, before)
+  assert.deepEqual(await invoke('getFirstRun'), progress)
+  assert.deepEqual(await invoke('getTranslationEntry'), entry)
+  assert.deepEqual((await invoke('listTasks')).items, [])
+})
+
 test('the DSH request distinguishes a short target from neighboring context', async t => {
   const f = await fixture(t, [{ text: '样本量' }])
   const shortLabel = { ...basis, sourceText: 'Sample size', effectiveContext: {

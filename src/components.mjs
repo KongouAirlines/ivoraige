@@ -65,7 +65,6 @@ export class Components extends Service {
     const installed = await this.getInstalledPdf()
     const latestTaskId = [...this.tasks.keys()].at(-1)
     return { installed, unavailable: selected && !installed ? 'Selected PDF component is missing or invalid' : null,
-      credentialConfigured: false, // Compatibility field; release credentials are no longer read or used.
       repository: this.repository, releaseTag: this.releaseTag ?? null,
       restartRequired: [...this.tasks.values()].some(row => row.restartRequired),
       task: latestTaskId ? this.getTask(latestTaskId) : null }
@@ -73,7 +72,7 @@ export class Components extends Service {
 
   async release(signal) {
     if (!this.releaseTag) throw new KernelError('COMPONENT_MISSING', 'No official public component catalog is configured')
-    const release = await fetchRelease(this.fetcher, this.repository, this.releaseTag, null, signal)
+    const release = await fetchRelease(this.fetcher, this.repository, this.releaseTag, signal)
     const manifestAsset = release.assets.find(asset => asset.name === MANIFEST_NAME)
     if (!manifestAsset || !Number.isSafeInteger(manifestAsset.id) ||
         !Number.isSafeInteger(manifestAsset.size) || manifestAsset.size > 1024 * 1024) {
@@ -82,7 +81,7 @@ export class Components extends Service {
     const temporary = await mkdtemp(join(this.directory, '.catalog-'))
     try {
       const path = join(temporary, MANIFEST_NAME)
-      await downloadAsset(this.fetcher, this.repository, manifestAsset, null, path, signal)
+      await downloadAsset(this.fetcher, this.repository, manifestAsset, path, signal)
       return { release, manifest: await loadManifest(path) }
     } finally { await rm(temporary, { recursive: true, force: true }) }
   }
@@ -200,7 +199,7 @@ export class Components extends Service {
         const archive = join(stage, descriptor.name)
         if (input.source === 'local') await this.stageLocal(
           join(dirname(input.manifestPath), descriptor.name), archive, descriptor, signal)
-        else await downloadAsset(this.fetcher, this.repository, findAsset(release, descriptor), null,
+        else await downloadAsset(this.fetcher, this.repository, findAsset(release, descriptor),
           archive, signal, descriptor, bytes => job.updateProgress(
             `${display}下载与校验：${(bytes / 1024 ** 2).toFixed(1)} / ${(descriptor.size / 1024 ** 2).toFixed(1)} MiB`))
         job.updateProgress(`正在解压${display}包`)
