@@ -168,6 +168,36 @@ and choose the intended update channel and install combinations. Test the
 public download and cross-version update only after the relevant release
 operator has approved the channel and uploaded the matching signed files.
 
+## Reproduce the offline installer journey
+
+The portable smoke test and the headless setup request never click the
+installer, use the tray menu or wait for a workbench page. For the Windows
+x64 ZIP candidate, use a clean interactive Windows Sandbox with Windows
+PowerShell 5.1 and UI Automation. Verify the archive against its signed
+release evidence as above. Use a fresh directory under an existing parent.
+
+~~~powershell
+node scripts/run-setup-journey.mjs stage $offlineZip evaluation/runs/offline-gui-1
+~~~
+
+Compare the staged SHA-256 to the verified digest. Open the generated
+`offline.wsb` once. The guest has networking and clipboard sharing disabled.
+Only the archive and probes go into the read-only input mapping. The only
+writable mapping is this run's empty results directory. Leave the guest
+desktop interactive until `results/guest.json` says `finished`. Close the
+Sandbox to discard the installation. Then run this on the host.
+
+~~~powershell
+node scripts/run-setup-journey.mjs report evaluation/runs/offline-gui-1
+~~~
+
+Exit zero requires positive GUI evidence. A missing guest login, a partial
+report or a successful probe that observed a broken product returns nonzero.
+Use the [reproduction record](../docs/plan/0.1.x/evidence/windows-setup-journey.md)
+to interpret the stages. Keep raw evidence local. This exercises the old ZIP
+and its same-version repair. Repeat the journey on the new EXE with its own
+wizard and maintenance checks before release.
+
 ## GitHub release and Pages update-channel operation
 
 The proposed public update catalog lives at:

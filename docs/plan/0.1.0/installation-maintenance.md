@@ -45,6 +45,10 @@ C:\Input\node.exe C:\Input\run-sandbox-acceptance.mjs
 
 `C:\Results` 自动回传阶段进度 `report.json`、`environment.json`、分离的 stdout／stderr、退出码、`evidence.json` 和已下载的产物。失败时也会回传已有证据。`report.json` 的 `scope` 为 `core-and-pdf` 或 `core-only`。`passed` 为真且进程退出码为零表示所记录的范围通过。脚本进程被强制终止时可能仅有未完成的进度记录。基础 smoke 的 `cleanVmAcceptance: false` 是其默认环境标签，是否为真实沙盒须结合运行环境记录确认。
 
+### 离线安装器的真实界面
+
+上述脚本只覆盖便携包。Windows x64 离线安装 ZIP 另走[安装器沙盒步骤](../../../installer/README.md#reproduce-the-offline-installer-journey)。先核对签名和文件摘要，使用全新的沙盒，确保安装界面可交互。探针通过图形界面安装和修复，不传 `--request`。报告同时给出测试阶段和产品结果，探针执行完毕仍可能判定产品失败。见[候选复现记录](../0.1.x/evidence/windows-setup-journey.md)。
+
 ## 发布前的文档核对
 
 - 英文 README 与中文版功能、平台和限制一致；截图来自该阶段真实界面，样本可公开。
