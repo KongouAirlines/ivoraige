@@ -26,6 +26,12 @@ Current `0.1.0` source line (prebuilt Releases were withdrawn on 2026-10-19 whil
 - Tightened the supported Node.js security range to `>=24.24.0 <25 || >=26.15.1 <27`, with Node.js `26.15.1` as the default runtime and CI target across Linux, macOS and Windows.
 - Archived the retired MVP as `0.0.0` on independent branch `codex/archive-mvp-0.0.0` at commit `27eec14`, replacing the old business services, CLI and tests while retaining the pinned DSH bridge/build method, requirements and evaluation material.
 
+### Fixed
+
+- The tray now waits for the basic settings window and ignores internal tool windows.
+- Scripts that start the Windows tray or desktop with redirected output can now finish while the application stays open.
+- When a previously available export plugin is missing, the CLI explains how to restore it, including when connected to a running workbench.
+
 ## [0.0.0] - 2026-10-03
 
 MVP (M0–M4) historical implementation, retired and archived on `codex/archive-mvp-0.0.0` (commit `27eec14`).

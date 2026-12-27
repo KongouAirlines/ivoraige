@@ -928,6 +928,8 @@ BOOL CALLBACK findBasic(HWND window, LPARAM target) {
   DWORD pid = 0;
   GetWindowThreadProcessId(window, &pid);
   if (pid != search.pid || !IsWindowVisible(window) || GetWindow(window, GW_OWNER)) return TRUE;
+  // The event loop can expose a visible helper before the settings window.
+  if (GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return TRUE;
   search.handle = window;
   return FALSE;
 }

@@ -46,7 +46,7 @@
 | 409 | `CONFLICT` | 并发写冲突（修订版本过期、同类任务在跑） | 3 |
 | 412 | `PRECONDITION_FAILED` | 前置不满足（如无 accepted 译文而导出） | 3 |
 | 502 | `UPSTREAM_FAILURE` | 模型/解析 sidecar 失败，details 含 stage 与上游摘要 | 4 |
-| 503 | `COMPONENT_MISSING` | sidecar/权重等组件缺失，details 含安装指引 | 3 |
+| 503 | `COMPONENT_MISSING` | 缺少组件、插件或权重。挂接后台时 `details` 可只含安全的 `reason`，如 `output-adapter-missing`，此时由 CLI 显示恢复指引 | 3 |
 | 500 | `INTERNAL` | 未预期错误，details 含 traceId（对应日志行） | 4 |
 
 任务被取消时，任务状态接口返回 `state: "canceled"`（200）；直接请求中的操作被取消返回 499 语义以 `UPSTREAM_FAILURE` + `details.canceled: true` 表达，CLI 映射退出码 5。

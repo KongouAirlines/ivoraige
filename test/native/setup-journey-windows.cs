@@ -8,6 +8,7 @@ using System.Threading;
 
 public static class SetupJourney {
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32")] static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32")] static extern bool IsIconic(IntPtr window);
     [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
     [DllImport("user32", CharSet = CharSet.Unicode)]
@@ -108,14 +109,24 @@ public static class SetupJourney {
         return IsWindowVisible(window) && !IsIconic(window) && MonitorFromWindow(window, 0) != IntPtr.Zero;
     }
 
-    static IntPtr Find(int pid, string type) {
+    static IntPtr Find(int pid, string type, string title = null) {
         IntPtr window = IntPtr.Zero;
-        while ((window = FindWindowEx(IntPtr.Zero, window, type, null)) != IntPtr.Zero) {
+        while ((window = FindWindowEx(IntPtr.Zero, window, type, title)) != IntPtr.Zero) {
             int owner;
             GetWindowThreadProcessId(window, out owner);
             if (owner == pid) return window;
         }
         return IntPtr.Zero;
+    }
+
+    // Winit also owns a visible, untitled event target. Never send WM_CLOSE to it.
+    public static bool BasicWindow(int pid, bool close) {
+        foreach (var title in new[] { "ivoraige · 基础设置", "ivoraige · Basic settings" }) {
+            var window = Find(pid, null, title);
+            if (!Visible(window) || (GetWindowLong(window, -20) & 0x08000080) != 0) continue;
+            return !close || PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero);
+        }
+        return false;
     }
 
     static void Key(IntPtr window, int code) {
