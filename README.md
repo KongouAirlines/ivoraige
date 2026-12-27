@@ -57,6 +57,8 @@ PDF engines are optional. For a trusted BabelDOC package, open **Plugins → Bab
 
 Keep the original and the matching plugin package. Rebuilding a translated PDF requires the same engine and source mapping. See the guide for supported languages, scanned pages and MinerU setup.
 
+MinerU can preserve isolated equations as images in the translated PDF. Check the exponents on the indicated pages. [Formula recovery and limits](docs/plan/0.1.0/pdf-guide.md#独立公式).
+
 [PDF guide](docs/plan/0.1.0/pdf-guide.md) · [Independent source plugins](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 
 ## What works today

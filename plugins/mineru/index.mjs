@@ -879,6 +879,10 @@ export function MinerUSource(ctx, config = {}) {
         ...(plan?.overlap?.length ? { overlap: plan.overlap } : {}) }
       if (version === 4) parseOptions.tableProjection = 4
       if (version === 5) parseOptions.layoutProjection = 5
+      // A recovered equation changes the source units. Keep earlier title
+      // captures and image-only fallbacks independently replayable.
+      if (plan?.nativeFormulas?.length)
+        parseOptions.nativeMath = files.find(file => file.path === 'middle_json.json').sha256
       const bundlePath = bundleOf(root, storePath, sourceDigest, parseOptions)
       if (version !== undefined && !richProjection(version) || richProjection(version) !== files.some(file => file.path === 'projection.json'))
         fail('UPSTREAM_FAILURE', 'MinerU translation projection is incompatible')
@@ -899,6 +903,7 @@ export function MinerUSource(ctx, config = {}) {
             plan.repaired !== files.some(file => file.path === 'repaired.pdf') ||
             !checkPages(plan.tagged ?? []) || plan.tagged?.some(i => plan.ocr.includes(i)) ||
             !checkPages(plan.overlap ?? []) || plan.overlap?.some(i => plan.ocr.includes(i)) ||
+            (plan.nativeFormulas !== undefined && (version !== 5 || !Array.isArray(plan.nativeFormulas))) ||
             !checkPages(plan.recoveredTables ?? []) || plan.recoveredTables?.some(i => !plan.ocr.includes(i)) ||
             !checkPages(plan.readingOrder ?? []) || !checkPages(plan.layoutSkipped ?? []) ||
             !checkPages(plan.scripts ?? []) || !Array.isArray(plan.rotations) ||
@@ -918,6 +923,29 @@ export function MinerUSource(ctx, config = {}) {
         report('MinerU adjusted tagged figures or columns', plan.tagged ?? [])
         report('MinerU detected possible overlapping columns', plan.overlap ?? [])
         report('MinerU restored script positions, check formulas', plan.scripts ?? [])
+        if (plan.nativeFormulas?.length) {
+          const views = new Map(structured.pages.map(page => [page.page_idx, page.blocks]))
+          const assets = new Set(files.map(file => file.path))
+          const positions = new Set(), recovered = new Set(), images = new Set()
+          for (const pair of plan.nativeFormulas) {
+            if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(i => Number.isSafeInteger(i) && i >= 0))
+              fail('UPSTREAM_FAILURE', 'MinerU native equation position is invalid')
+            const [page, pos] = pair
+            const key = pair.join('/')
+            const block = middle.pages[page]?.blocks?.[pos]
+            const view = views.get(page)?.[pos]
+            if (positions.has(key) || plan.ocr.includes(page) || block?.type !== 'equation' ||
+                typeof block.content !== 'string' || block.content !== view?.content ||
+                typeof block.image_path !== 'string' || !block.image_path.startsWith('images/') ||
+                !assets.has(block.image_path) || block.image_path !== view.image_source)
+              fail('UPSTREAM_FAILURE', 'MinerU native equation does not match its source crop')
+            positions.add(key)
+            if (block.content) recovered.add(page)
+            else images.add(page)
+          }
+          report('MinerU recovered equations, check exponents', [...recovered])
+          report('MinerU kept formula images without a reliable transcription', [...images])
+        }
         report('MinerU recovered scanned columns, check values', plan.recoveredTables ?? [])
         report('MinerU adjusted column order', plan.readingOrder ?? [])
         report('Some visual regions could not be checked', plan.layoutSkipped ?? [])

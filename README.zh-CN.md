@@ -57,6 +57,8 @@ PDF 引擎按需安装。取得可信的 BabelDOC 插件包后，打开「插件
 
 请保留原件和对应的插件包。用原译稿重建 PDF 需要匹配的引擎和来源记录。支持的语言方向、扫描件限制和 MinerU 的配置见下方指南。
 
+MinerU 可在译文 PDF 中保留[独立公式](docs/plan/0.1.0/pdf-guide.md#独立公式)的原图。请按页码提示核对指数。
+
 [PDF 使用指南](docs/plan/0.1.0/pdf-guide.md) · [独立来源插件](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 
 ## 当前能力

@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { createApp } from '../src/app.mjs'
+import { KernelError } from '../src/errors.mjs'
+import { Service } from '../dist/dsh.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -95,7 +97,68 @@ runpy.run_module('samplelib.cli', run_name='__main__')
 
 // This is a synthetic integration smoke, not a sample catalog or observation exporter.
 // It deliberately uses a real temporary store, manual revisions, task exports and restart.
-export async function createFrozenFixture(directory) {
+// The original Markdown check also runs against the accepted-only samplelib.
+// The opt-in TXT cases exercise real admission, retry and direct-task binding.
+const txtCases = [
+  { name: 'accepted', mode: 'accepted-translation', expected: ['revision', 'skip', 'skip'] },
+  { name: 'current-fallback', mode: 'current-translation', expected: ['accepted', 'not-needed', 'request-envelope'] },
+  { name: 'direct-fallback', mode: 'direct-translation', expected: ['revision', 'not-needed', 'request-envelope'] },
+  { name: 'current-retried', mode: 'current-translation', expected: ['accepted', 'not-needed', 'draft'] },
+  { name: 'direct-success', mode: 'direct-translation', expected: ['revision', 'not-needed', 'revision'] },
+]
+
+async function exerciseModes(app, exported, calls) {
+  const targetLang = 'zh-CN'
+  const { id: projectId } = await app.records.createProject('Export contracts')
+  const { document } = await app.records.importDocument({
+    format: 'txt', content: 'Open the window.\n\n7.25\n\nLeave by the east gate.',
+  }, { projectId, sourceId: 'original:samplelib-modes-0.1.x', language: 'en' })
+  const units = app.records.listUnits(document.id, { targetLang })
+  assert.equal(units.length, 3)
+  const revision = await app.records.writeRevision(units[0].id, { targetLang, text: '请开窗。', baseRevisionId: null })
+  await app.records.acceptRevision(revision.id, { expectedAcceptedRevisionId: null })
+  await exported(document, 'txt-source', { contentMode: 'source' })
+
+  let reject = false
+  class OfflineFixture extends Service {
+    constructor(ctx) { super(ctx, 'ivoraige.translationModel') }
+    async translate({ basis }) {
+      calls.push(basis.sourceText)
+      assert.ok([units[0].sourceText, units[2].sourceText].includes(basis.sourceText))
+      if (reject && basis.sourceText === units[2].sourceText)
+        throw new KernelError('UPSTREAM_FAILURE', 'Controlled rejection',
+          { stage: 'model', diagnostic: 'request-envelope' })
+      return { text: basis.sourceText === units[2].sourceText ? '请从东门离开。' : '请把窗户打开。', modelId: 'offline-fixture' }
+    }
+  }
+  await app.ctx.plugin(OfflineFixture)
+  async function translate(settings) {
+    const { taskId } = await app.tasks.submit(document.id, { targetLang, ...settings })
+    const task = await app.tasks.wait(taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    return taskId
+  }
+
+  let previous
+  for (const { name, mode, expected } of txtCases) {
+    reject = expected.includes('request-envelope')
+    const settings = { contentMode: mode, targetLang }
+    if (mode === 'accepted-translation') settings.onMissingAccepted = 'skip'
+    if (mode === 'current-translation') {
+      const before = calls.length
+      const taskId = await translate({ mode: 'careful', fillMissing: true, ...(previous ? { retryFailedFrom: previous } : {}) })
+      if (previous) assert.deepEqual(calls.slice(before), [units[2].sourceText])
+      previous = taskId
+    }
+    if (mode === 'direct-translation') settings.translationTaskId = await translate({ mode: 'direct' })
+    const data = JSON.parse(await exported(document, 'txt-' + name, settings))
+    assert.equal(data.translationTaskId, settings.translationTaskId)
+    assert.equal(data.contentMode, mode)
+    assert.deepEqual(data.units.map(({ decision: d }) => d.status ?? d.reason ?? d.type), expected)
+  }
+}
+
+export async function createFrozenFixture(directory, { allModes = false } = {}) {
   directory = resolve(directory)
   const ivoraige = checkout(root)
   await mkdir(dirname(directory), { recursive: true })
@@ -116,32 +179,40 @@ export async function createFrozenFixture(directory) {
       { targetLang: 'zh-CN', text: '契约示例', baseRevisionId: null })
     await app.records.acceptRevision(revision.id, { expectedAcceptedRevisionId: null })
 
-    async function exported(name, settings) {
-      const submitted = await app.tasks.exportDocument(document.id,
-        { ...settings, outputs: [{ format: 'json' }] })
+    const saved = [], calls = []
+    async function exported(doc, name, settings) {
+      const before = calls.length
+      const submitted = await app.tasks.exportDocument(doc.id, { ...settings, outputs: [{ format: 'json' }] })
       const task = await app.tasks.wait(submitted.taskId)
-      assert.equal(task.state, 'succeeded')
+      assert.equal(task.state, 'succeeded', task.error?.message)
       assert.equal(task.stats.llmCalls, 0)
+      assert.equal(calls.length, before)
+      assert.equal(task.artifacts[0].snapshotId, settings.snapshotId ?? submitted.snapshotId)
       const bytes = await readFile(task.artifacts[0].path)
-      await writeFile(join(directory, `${name}.json`), bytes, { flag: 'wx' })
-      return { snapshotId: submitted.snapshotId, bytes }
+      await writeFile(join(directory, name + '.json'), bytes, { flag: 'wx' })
+      if (!settings.snapshotId) {
+        const { contentMode, targetLang } = settings
+        saved.push({ doc, name, bytes, replay: { contentMode, targetLang, snapshotId: submitted.snapshotId } })
+      }
+      return bytes
     }
 
-    const source = await exported('source', { contentMode: 'source' })
-    const translated = await exported('translated', { targetLang: 'zh-CN', onMissingAccepted: 'skip' })
-    assert.deepEqual(JSON.parse(translated.bytes).units.map(unit => unit.decision.type),
+    await exported(document, 'source', { contentMode: 'source' })
+    const translated = await exported(document, 'translated',
+      { contentMode: 'accepted-translation', targetLang: 'zh-CN', onMissingAccepted: 'skip' })
+    assert.deepEqual(JSON.parse(translated).units.map(unit => unit.decision.type),
       ['revision', 'skip', 'keepOriginal'])
+    if (allModes) await exerciseModes(app, exported, calls)
     await app.dispose()
     app = await createApp(options)
     assert.equal(app.ctx.get('llm'), undefined)
-    const sourceReplay = await exported('source-replay', { contentMode: 'source', snapshotId: source.snapshotId })
-    const translatedReplay = await exported('translated-replay',
-      { targetLang: 'zh-CN', snapshotId: translated.snapshotId })
-    assert.deepEqual(sourceReplay.bytes, source.bytes)
-    assert.deepEqual(translatedReplay.bytes, translated.bytes)
+    assert.equal(app.ctx.get('ivoraige.translationModel'), undefined)
+    for (const { doc, name, bytes, replay } of saved)
+      assert.deepEqual(await exported(doc, name + '-replay', replay), bytes)
     const summary = { ivoraige, node: process.version,
-      input: 'original synthetic Markdown', units: 3,
+      input: allModes ? 'original synthetic Markdown and TXT' : 'original synthetic Markdown', units: 3,
       decisions: { revision: 1, skip: 1, keepOriginal: 1 },
+      ...(allModes ? { offlineFixtureCalls: calls.length, replayedSnapshots: saved.length } : {}),
       llmCalls: 0, restartReplay: 'byte-identical', pdf: 'not_run', ocr: 'not_run',
       translationQuality: 'not_assessed', visualQuality: 'not_assessed' }
     await writeFile(join(directory, 'kernel-check.json'), JSON.stringify(summary, null, 2) + '\n', { flag: 'wx' })
@@ -151,43 +222,81 @@ export async function createFrozenFixture(directory) {
 
 export function parseArguments(args) {
   const options = {}
+  const usage = 'Expected --samplelib-root PATH --python PYTHON --output NEW_DIRECTORY [--modes all]'
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index]
     const value = args[index + 1]
-    if (!['--samplelib-root', '--python', '--output'].includes(key) ||
+    if (!['--samplelib-root', '--python', '--output', '--modes'].includes(key) ||
         !value || value.startsWith('--') || Object.hasOwn(options, key))
-      throw new Error('Expected --samplelib-root PATH --python PYTHON --output NEW_DIRECTORY')
+      throw new Error(usage)
     options[key] = value
   }
-  if (Object.keys(options).length !== 3)
-    throw new Error('Expected --samplelib-root PATH --python PYTHON --output NEW_DIRECTORY')
-  return { samplelibRoot: resolve(options['--samplelib-root']), python: options['--python'], output: resolve(options['--output']) }
+  if (!options['--samplelib-root'] || !options['--python'] || !options['--output'] ||
+      (options['--modes'] && options['--modes'] !== 'all')) throw new Error(usage)
+  return { samplelibRoot: resolve(options['--samplelib-root']), python: options['--python'],
+    output: resolve(options['--output']), allModes: options['--modes'] === 'all' }
 }
 
-export async function smokeSampleLibrary({ samplelibRoot, python, output }) {
-  samplelibRoot = resolve(samplelibRoot)
-  output = resolve(output)
-  const samplelib = checkout(samplelibRoot)
-  const summary = await createFrozenFixture(output)
-  const reportPath = join(output, 'samplelib-report.json')
+async function auditPair(samplelibRoot, python, output, name) {
+  const prefix = name ? 'samplelib-txt-' + name : 'samplelib'
+  const file = suffix => join(output, prefix + suffix)
+  const reportPath = file('-report.json')
   const result = spawnSync(python, ['-I', '-B', '-c', boundSamplelib, samplelibRoot,
-    join(output, 'samplelib-module.json'), '--root', samplelibRoot, 'ivoraige-exports',
-    '--source-export', join(output, 'source.json'), '--translation-export', join(output, 'translated.json'),
+    file('-module.json'), '--root', samplelibRoot, 'ivoraige-exports',
+    '--source-export', join(output, name ? 'txt-source.json' : 'source.json'),
+    '--translation-export', join(output, name ? 'txt-' + name + '.json' : 'translated.json'),
     '--output', reportPath], { cwd: samplelibRoot,
     encoding: 'utf8', shell: false, timeout: 30_000, maxBuffer: 1024 * 1024 })
-  await writeFile(join(output, 'samplelib.stdout.log'), result.stdout ?? '', { flag: 'wx' })
-  await writeFile(join(output, 'samplelib.stderr.log'), result.stderr ?? '', { flag: 'wx' })
+  await writeFile(file('.stdout.log'), result.stdout ?? '', { flag: 'wx' })
+  await writeFile(file('.stderr.log'), result.stderr ?? '', { flag: 'wx' })
   const execution = { exitCode: result.status, signal: result.signal,
     error: result.error ? { code: result.error.code, message: result.error.message } : null }
-  await writeFile(join(output, 'samplelib-execution.json'), JSON.stringify(execution, null, 2) + '\n', { flag: 'wx' })
+  await writeFile(file('-execution.json'), JSON.stringify(execution, null, 2) + '\n', { flag: 'wx' })
   if (result.error || result.signal || result.status !== 0)
-    throw new Error(`samplelib ivoraige-exports failed (${result.error?.code ?? result.signal ?? `exit ${result.status}`}). Inspect samplelib-execution.json and retained stdout/stderr in the run directory.`)
+    throw new Error(`samplelib ivoraige-exports failed (${result.error?.code ?? result.signal ?? `exit ${result.status}`}). Inspect ${prefix}-execution.json and retained stdout/stderr in the run directory.`)
   const report = JSON.parse(await readFile(reportPath, 'utf8'))
   assert.equal(report.scope, 'ivoraige_frozen_export_integrity')
   assert.equal(report.status, 'pass')
-  assert.equal(report.explicit_skips, true)
   assert.equal(report.counts?.source_units, 3)
+  return report
+}
+
+function checkMode(report, { name, mode, expected }) {
+  const count = label => expected.filter(value => value === label).length
+  const fallbacks = count('request-envelope')
+  const skip = count('skip')
+  const keepOriginal = count('not-needed') + fallbacks
+  assert.equal(report.translation_mode, mode, name + ' requires mode-aware samplelib')
+  assert.equal(report.translation_completeness, 'not_assessed')
+  assert.equal(report.capture_summary_status, 'not_available')
+  assert.equal(report.counts.export_units, 3)
+  assert.equal(report.explicit_skips, skip > 0)
+  assert.equal(report.explicit_fallbacks, fallbacks > 0)
+  assert.equal(report.counts.fallbacks, fallbacks)
+  assert.deepEqual(report.counts.decisions, { revision: 3 - skip - keepOriginal, skip, keepOriginal })
+  assert.deepEqual(report.counts.revision_statuses,
+    { draft: count('draft'), accepted: count('accepted'), unspecified: count('revision') })
+  assert.deepEqual(report.counts.keep_original_reasons, {
+    'not-needed': count('not-needed'), 'request-envelope': fallbacks, 'context-echo': 0,
+    'placeholder-mismatch': 0, 'model-failure': 0, unspecified: 0,
+  })
+  return { name, mode, decisions: report.counts.decisions, fallbacks,
+    revisionStatuses: report.counts.revision_statuses, keepOriginalReasons: report.counts.keep_original_reasons }
+}
+
+export async function smokeSampleLibrary({ samplelibRoot, python, output, allModes = false }) {
+  samplelibRoot = resolve(samplelibRoot)
+  output = resolve(output)
+  const samplelib = checkout(samplelibRoot)
+  const summary = await createFrozenFixture(output, { allModes })
+  const report = await auditPair(samplelibRoot, python, output)
+  assert.equal(report.explicit_skips, true)
   assert.deepEqual(report.counts?.decisions, summary.decisions)
+  if (allModes) {
+    summary.txt = []
+    for (const spec of txtCases)
+      summary.txt.push(checkMode(await auditPair(samplelibRoot, python, output, spec.name), spec))
+  }
   const complete = { ...summary, samplelib, samplelibAfter: checkout(samplelibRoot),
     samplelibModule: JSON.parse(await readFile(join(output, 'samplelib-module.json'), 'utf8')),
     integrity: 'pass' }
