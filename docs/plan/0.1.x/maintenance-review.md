@@ -13,6 +13,8 @@
 - [离线帮助清单](../../../scripts/release-docs.mjs)包括七份 `0.1.0` 指南和能力说明，以及 `0.1.x/host-control-guide.md`。移动它们时同步核对 npm 文件范围、站内锚点及便携归档。工作台图片与共用样式仍是构建输入。
 - [MVP 归档](../mvp/README.md)中的实验代码指回原提交。仅留在开发机的产物以路径标识，避免把它们当作可下载的附件。
 
+[指南整理后的构建](https://github.com/KongouAirlines/ivoraige/commit/d22c2592de432e2115ef783f781dfd63b4b9d493)在断网 Windows 沙盒中分别从仅含命令行和 Web 的离线安装版、解压后的便携版启动，在独立项目中从本地 npm 包的 `.bin` 命令启动。三个入口均通过 `help`、`serve`、`host observe` 和 `host exit --wait`。每次读取 8 份随包 HTML，内容与构建结果一致，36 处内部链接及锚点均可到达。未测试公共下载站或 npm 发布。
+
 <a id="tests"></a>
 ## 测试删改清单
 

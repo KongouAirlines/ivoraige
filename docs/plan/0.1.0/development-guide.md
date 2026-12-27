@@ -70,7 +70,7 @@ Windows 的跨进程管道测试用系统 .NET Framework 的 `csc.exe` 编译测
 
 优先通过所属插件接入功能并复用 DSH 基础设施；设计时明确能力归属、依赖、缺件行为与生命周期，并验证实际边界。组合原则见 [ADR-0002](../../decisions/0002-plugin-composition-0.1.0.md)；现行规范与拟议目标的层次见[设计导航](../../requirements/README.md)。新能力按 [0.1.x 工作包](../0.1.x/work-packages.md)逐项实现和验收，规划存在不代表契约已启用。
 
-修改行为或配置时同步更新 `README.md` 与 `README.zh-CN.md`：用户操作写入用户指南，历史验证写入阶段实施记录，未完成事项记入 [follow-ups](../follow-ups/README.md)。文档路径按软件版本命名，保留既有历史链接。源码构建包含 MCP stdio／Streamable HTTP 入口，客户端配置与权限边界见 [MCP 指南](mcp-guide.md)。HTTP MCP 默认关闭，显式 `serve --mcp-enabled` 才挂载 `/mcp`；stdio `mcp --stdio --store FILE` 仅附加已有常驻 owner，不单独占有数据库。实际验证范围见 [MCP 实施记录](mcp.md)。
+修改行为或配置时同步更新 `README.md` 与 `README.zh-CN.md`：用户操作写入用户指南，历史验证写入阶段实施记录，未完成事项记入 [follow-ups](../follow-ups/README.md)。文档路径按软件版本命名，保留既有历史链接。源码构建包含 MCP stdio／Streamable HTTP 入口，客户端配置与权限边界见 [MCP 指南](mcp-guide.md)。HTTP MCP 默认关闭。使用 `serve --mcp-enabled` 启动，或从已授权的设置页或托盘为当前后台启用 `/mcp`。`mcp --stdio --store FILE` 仅连接已运行的后台，不单独占用数据库。实际验证范围见 [MCP 实施记录](mcp.md)。
 
 ## 0.1.x 基础与生命周期专题
 

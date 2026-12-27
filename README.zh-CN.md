@@ -24,7 +24,7 @@
 | --- | --- |
 | Windows x64 在线或完整离线 EXE | 双击向导，选择使用者、位置、入口和快捷方式。在线安装需要对应的下载站点。断网请用完整离线包 |
 | Windows x64 便携 ZIP | 解压到单独目录，运行 `ivoraige.cmd` 打开浏览器工作台。运行 `ivoraige.cmd help` 查看命令 |
-| 本地 npm 包 | 按[安装指南](docs/plan/0.1.0/installation-guide.md)安装后，用 `ivoraige web` 打开工作台，或用 `ivoraige help` 查看命令 |
+| 本地 npm 包 | [在项目内安装](docs/plan/0.1.0/installation-guide.md#自行构建本地-npm-包)后运行 `./node_modules/.bin/ivoraige web`，PowerShell 使用 `.\node_modules\.bin\ivoraige.cmd web`。全局安装后可用 `ivoraige web` |
 
 安装版默认选择桌面和托盘。你也可以选择浏览器工作台、单独使用托盘，或取消三个选项只保留命令行。只有桌面需要 WebView2，默认的完整离线包带有可选的微软运行时安装程序。如果勾选了「启动 ivoraige」，点击「完成」会先关闭向导，再启动程序。
 

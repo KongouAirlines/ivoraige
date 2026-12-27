@@ -6,7 +6,7 @@
 
 ### 派生运行时与捕获策略
 
-当前 PDF 路线处理**原生文本英文 PDF ↔ 中文单语 PDF**（导入后在同一工作台翻译、人工修改和接受译文，再从冻结快照生成 PDF、Markdown、JSON；PDF 来源绑定由 BabelDOC 自身捕获，导出回放只读取已接受译文，绝不调用翻译模型）。扫描件 OCR、双语 PDF、MinerU 跨引擎映射及三系统独立打包仍待验证。
+当前支持原生文本英文 PDF 与中文 PDF 之间的单语翻译。BabelDOC 在导入时记录来源。用户可在工作台翻译、修改和接受译文，从同一份冻结快照导出 PDF、Markdown 和 JSON。回放使用选定快照，不调用翻译模型。命令行未指定内容模式时默认导出已接受的译文，其他模式见 [PDF 使用指南](pdf-guide.md)。扫描件 OCR、双语 PDF、MinerU 跨引擎映射及三系统独立打包仍待验证。
 
 - **派生版本 `0.7.1+ivoraige.3`**：配套源码使用 `0.7.1+ivoraige.3` 原生派生运行时。新捕获同时固定 `captureConfig.underscoreLinePolicy: ascii-alnum-base-v1` 和 `captureConfig.layoutFitPolicy: fit-box-v1`；相同标记用于捕获与回放，运行时必须提供匹配的原生能力标记。
   - **下划线策略（`ascii-alnum-base-v1`）**：使用邻近同字体、字号、名义基线的 ASCII 字母或数字墨迹范围，仅调整临时分行范围，不移动字形。

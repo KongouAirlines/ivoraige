@@ -24,7 +24,7 @@ Version `0.1.0` is in preparation. Previous GitHub downloads have been withdrawn
 | --- | --- |
 | Windows x64 online or full offline installer | Double-click the EXE. Choose who will use it, where it goes, the entries you want and the shortcuts to create. The online installer needs its matching download site. Use the full offline EXE without a connection |
 | Windows x64 portable ZIP | Extract it into its own folder. Run `ivoraige.cmd` for the browser workbench or `ivoraige.cmd help` for commands |
-| Locally built npm package | Follow the [installation guide](docs/plan/0.1.0/installation-guide.md). Run `ivoraige web` to open the workbench or `ivoraige help` for commands |
+| Locally built npm package | [Install in a project](docs/plan/0.1.0/installation-guide.md#自行构建本地-npm-包) and run `./node_modules/.bin/ivoraige web` (`.\node_modules\.bin\ivoraige.cmd web` in PowerShell). Use `ivoraige web` for a global install |
 
 The Windows installer selects the desktop and tray by default. You can choose the browser workbench, use just the tray, or clear all three for the CLI alone. Only the desktop requires WebView2. The standard full offline build includes Microsoft's optional runtime installer. If you select **Open ivoraige**, the wizard closes when you click **Finish**, then the program starts.
 

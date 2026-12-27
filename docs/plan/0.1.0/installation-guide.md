@@ -97,7 +97,7 @@ npm start
 
 在已执行 `npm ci` 和 `npm run setup:dsh` 的源码目录运行 `npm run pack:npm -- <输出目录>`。如需支持 Windows，请在 Windows x64 上打包。macOS 和 Linux 构建的包仅限这两个平台。
 
-在新项目目录使用对应的本地包。需要受支持的 Node.js 和网络连接以安装依赖，无需再次准备 DSH。
+把本地包放入有 `package.json` 的项目目录。若在空目录试用，先运行 `npm init -y`，避免 npm 将包安装到上级项目。安装依赖需要受支持的 Node.js 和网络连接，无需再次准备 DSH。
 
 ```sh
 npm install ./ivoraige-0.1.0.tgz
