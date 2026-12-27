@@ -220,8 +220,9 @@ try {
             [Security.AccessControl.PropagationFlags]::None,
             [Security.AccessControl.AccessControlType]::Allow))
     }
+    $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
     $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-        [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),
+        $users,
         [Security.AccessControl.FileSystemRights]::Modify,
         [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
         [Security.AccessControl.PropagationFlags]::InheritOnly,
@@ -233,6 +234,26 @@ try {
     Assert-Unregistered (Get-ScopeInfo 'machine')
     Require-Condition (@(Get-ChildItem -LiteralPath $unsafeRoot -Force).Count -eq 0 -and
         (Get-Acl -LiteralPath $unsafeRoot).Sddl -ceq $acl) 'Untrusted destination changed'
+    # Only the physical parent grants Users the right to replace a child.
+    # A SUBST drive hides that parent from the installer's lexical walk.
+    $parent = Join-Path $env:ProgramFiles "ivoraige mapped parent $tag"
+    if (Test-Path -LiteralPath $parent) { throw 'Fresh mapping fixture required' }
+    $access.PurgeAccessRules($users)
+    $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        $users,
+        [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles,
+        [Security.AccessControl.AccessControlType]::Allow))
+    [void][IO.Directory]::CreateDirectory($parent, $access)
+    $mapped = [IO.Directory]::CreateDirectory("$parent\mapped").FullName
+    subst.exe Q: $mapped
+    Require-Condition ($LASTEXITCODE -eq 0) 'Could not create guest drive mapping'
+    try {
+        Invoke-Silent 'mapped-root' $Setup '/LANG=en /ALLUSERS /COMPONENTS=base /DIR="Q:\ivoraige"' $true
+        Assert-Unregistered (Get-ScopeInfo 'machine')
+        Require-Condition (@(Get-ChildItem -LiteralPath $mapped -Force).Count -eq 0) 'Mapped destination changed'
+    } finally {
+        subst.exe Q: /D
+    }
     $argsMachine = '/ALLUSERS /COMPONENTS=base,web'
     if ($MachineDesktop) { $argsMachine += ',desktop' }
     Test-Installation 'machine' $argsMachine

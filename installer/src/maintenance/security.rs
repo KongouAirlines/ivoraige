@@ -6,7 +6,11 @@ use std::{
     ffi::{OsStr, c_void},
     fs,
     io::ErrorKind,
-    os::windows::{ffi::OsStrExt, fs::MetadataExt},
+    os::windows::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
     path::{Component, Path, Prefix},
     ptr::{addr_of_mut, null_mut},
 };
@@ -22,8 +26,9 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_DELETE_CHILD, FILE_WRITE_ATTRIBUTES, FILE_WRITE_EA, GetDriveTypeW, WRITE_DAC,
-        WRITE_OWNER,
+        FILE_DELETE_CHILD, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES, FILE_WRITE_EA, GetDriveTypeW,
+        GetFinalPathNameByHandleW, VOLUME_NAME_NONE, WRITE_DAC, WRITE_OWNER,
     },
     System::{
         SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE},
@@ -201,6 +206,34 @@ impl Principals {
     }
 }
 
+// SUBST can present a directory on a fixed disk as a drive. Only an actual
+// volume root has no hidden ancestors and can safely omit DELETE above.
+fn check_drive(drive: &OsStr) -> Result {
+    if unsafe { GetDriveTypeW(wide(drive).as_ptr()) } != 3 {
+        // DRIVE_FIXED
+        return Err(Failure::Location);
+    }
+    let handle = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(drive)
+        .map_err(|_| Failure::Location)?;
+    // With the volume name removed, a normalized root is just "\" and NUL.
+    let mut path = [0u16; 2];
+    let len = unsafe {
+        GetFinalPathNameByHandleW(
+            handle.as_raw_handle(),
+            path.as_mut_ptr(),
+            path.len() as u32,
+            VOLUME_NAME_NONE,
+        )
+    };
+    if len != 1 || path[0] != b'\\' as u16 {
+        return Err(Failure::Location);
+    }
+    Ok(())
+}
+
 pub fn location(root: &Path, scope: Scope) -> Result {
     let mut parts = root.components();
     if !matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
@@ -216,11 +249,7 @@ pub fn location(root: &Path, scope: Scope) -> Result {
     }) {
         return Err(Failure::Location);
     }
-    let drive = wide(OsStr::new(&text[..3]));
-    if unsafe { GetDriveTypeW(drive.as_ptr()) } != 3 {
-        // DRIVE_FIXED
-        return Err(Failure::Location);
-    }
+    check_drive(OsStr::new(&text[..3]))?;
     let trusted = Principals::new(scope)?;
     for dir in root.ancestors().collect::<Vec<_>>().into_iter().rev() {
         match fs::symlink_metadata(dir) {
