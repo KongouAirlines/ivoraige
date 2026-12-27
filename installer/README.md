@@ -1,5 +1,7 @@
 # Windows installation preview
 
+These commands exercise the Rust/Slint preview from PR #127. The [Windows installer comparison](../docs/plan/0.1.x/evidence/windows-installer-comparison.md) covers the separate single-file experiments and the [selected implementation](../docs/plan/0.1.x/installation.md#implementation-choice). The preview still uses the original ZIP layout. Reproducing its behavior does not qualify a release.
+
 Build on Windows x64 with the repository's Node and MSVC toolchains, a Rust toolchain with Cargo (tested with 1.100.1), and the normal development dependencies. Use a private test directory as TEMP and TMP. Use a separate interactive session for the last three checks in the first block. They briefly display setup and real tray icons. The startup probe writes a volatile HKCU preference key for a fresh randomized test domain and removes it on normal exit. It does not register a login item.
 
 ```powershell

@@ -20,7 +20,7 @@
 
 - 基础安装包含运行环境、内核和 CLI。桌面、Web、托盘分别可取消，也允许构建时不携带托盘。显式终端安装可指定无托盘或纯 CLI；不根据调用进程猜测选择。仅托盘无需页面、桌面壳或 WebView2，初次只启图标的默认值见[启动默认值](desktop-lifecycle.md#启动默认值)。
 - Windows 标准版随基础 CLI 提供 MCP 连接能力，默认不启用 HTTP MCP。客户端配置和 HTTP 服务开关分开处理。安装向导不展示 stdio、模型或插件选项；连接说明从[应用设置和 CLI](first-run-entries.md)进入。PDF 引擎从普通插件入口管理。
-- 桌面和 Web 共享一份页面，移除最后一个消费者才回收。仅桌面不自动启用浏览器入口。WebView2 运行时安装程序是可选组件，完整包默认携带。选择桌面且目标范围缺少可用运行时时才建议安装。用户跳过依赖时可返回改选或先在系统补齐。全机不能仅凭管理员个人安装判定满足。精简构建若缺件，提示补齐或取消桌面，已装共享运行时不随卸载删除。参考[微软分发说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。
+- 桌面和 Web 共享一份页面，移除最后一个消费者才回收。仅桌面不自动启用浏览器入口。WebView2 安装程序是可选组件。完整离线包默认携带微软原版 x64 Evergreen Standalone，固定本次打包文件的版本、来源和摘要。运行时继续由微软更新。选择桌面且目标范围缺少可用运行时时才建议安装，在线版此时才需要获取引导程序。用户跳过依赖时可返回改选或先在系统补齐。全机不能仅凭管理员个人安装判定满足。精简构建若缺件，提示补齐或取消桌面，已装共享运行时不随卸载删除。参考[微软分发说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。
 
 ## 首次安装的工作台初选
 
@@ -80,9 +80,12 @@ Windows 登记负责定位实例，安装管理者提交版本、组件、范围
 <a id="implementation-choice"></a>
 ## 安装技术选择依据
 
-用相同的小型原生入口、真实 Node 载荷和共享页面做可丢弃样例。跨当前用户和全机两种范围，比较单 EXE 离线及在线、路径选择、系统登记、普通权限回到原用户、修改修复、锁定文件回退、卸载归属、启动时间、磁盘峰值、构建许可证和维护代码量。不能在同一套程序文件上叠加两个独立更新器。选定后仅保留一个生产实现。
+根据[两种范围的安装、修改与故障试验](evidence/windows-installer-comparison.md)，Windows x64 选用 **Inno Setup 7.1.1 负责向导和系统集成，Rust 负责原生组件变更**。这是一套安装与维护流程。先在新目录准备和试运行，再切换已选内容。首发继续使用现有签名信任根，正式接入时固定[编译器](https://jrsoftware.org/isdl.php)版本与摘要。
 
-- [VS Code 的 Inno 安装工程](https://github.com/microsoft/vscode/blob/main/build/win32/code.iss)展示入口和系统集成。重点实测取消勾选后删除旧文件、跨范围更新及失败恢复。
-- [DSH 的 NSIS 实现](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/apps/desktop/scripts/installer.nsh)和[目录替换](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/apps/desktop/scripts/installer-directories.nsh)可对照交互与回退，另测全机和按需修改。
-- [CPython 安装工程](https://github.com/python/cpython/blob/3.13/Tools/msi/bundle/bundle.wxs)展示 Burn 组合。验证 MSI 功能、缓存、修复、升级和自定义操作的回退范围，按所选版本核对 [WiX 条款](https://docs.firegiant.com/wix/osmf/)。
-- 当前 Rust/Slint 控件和原生 CLI 可独立评估复用。对照原型测量仍需自写的登记、权限、回退和维护逻辑。安装向导可替换，基础设置须继续独立运行。
+- 向导、系统维护入口、更新安装和离线重装都调用这一流程。Inno 提供安装对象、位置、组件、快捷方式、进度与完成页，独占对应范围的系统登记、快捷方式、PATH 变更和卸载记录。保留未提升的原用户会话，全机写入交给提升后的阶段。完成时由原用户发起启动，激活成功与安装完成分别报告。
+- Rust 模块无需预装 Node，独占受管产品文件、归属清单、用户选择和活动版本。Inno 的文件项不覆盖或递归删除这些目录。在线与离线使用同一份版本化组件定义。原[应用更新入口](../../../src/shell-updates.mjs)改为提交更新请求、保存偏好和读取状态，停止直接写安装目录。
+- 安装器不接管业务进程的退出。[Inno 默认会尝试关闭占用程序](https://jrsoftware.org/ishelp/topic_setup_closeapplications.htm)，正式安装和静默维护均显式设置 `CloseApplications=no`、`RestartApplications=no`。由应用检查任务与草稿，协调允许退出的实例并验证退出结果。仍有占用就推迟或让用户重试。只恢复事先约定的入口，避免定时更新弹窗。
+- 活动记录是生效组合的唯一依据。先写独立目录，核验并试运行。受保护的全机目录只接受提升后的写入，提升进程不执行用户插件。提交时记录原修订和目标修订。首次安装、修改、自动升级和回退均要核对系统登记与生效选择是否一致。中断后凭记录完成或撤回，禁止在安装已结束的 `[Run]` 阶段才切换文件。成功之前保留前一套可用文件。正常启动无须扫描历史目录。清理只针对可归属且不再使用的文件，系统共享运行时与各用户插件、数据另管。
+- 继续保留独立基础设置、控制台入口和不用托盘也能启动的路径。Windows 安装器不创建插件容器，不负责新建用户 Profile。macOS、Linux 可以共享组件定义和签名清单，不沿用 Windows 权限模型。
+
+对照工程见 [VS Code 的 Inno 安装工程](https://github.com/microsoft/vscode/blob/main/build/win32/code.iss)、[DSH 的 NSIS 安装流程](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/apps/desktop/scripts/installer.nsh)和 [CPython 的 Burn 组合](https://github.com/python/cpython/blob/3.13/Tools/msi/bundle/bundle.wxs)。选型样例尚未接入生产发行。只有[成品验收](validation/desktop.md#windows-product)通过，才切换对外下载与维护入口。
