@@ -18,6 +18,7 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 // A stable name keeps MSVC template symbols independent of the checkout path.
 namespace ivoraige::tray {
@@ -400,32 +401,77 @@ std::wstring startupLink(const Tray& tray) {
   return std::wstring(path) + L"\\ivoraige-" + tray.key + L".lnk";
 }
 
-bool loginToggle(const Tray& tray) {
+enum class LoginAction { check, enable, disable, toggle };
+
+// A data domain can be shared by two installations. The filename alone
+// never establishes ownership. Don't resolve the link or invoke its target.
+bool loginLink(const Tray& tray, LoginAction action) {
+  using enum LoginAction;
   if (tray.startup.empty()) return false;
-  if (GetFileAttributesW(tray.startup.c_str()) != INVALID_FILE_ATTRIBUTES)
-    return DeleteFileW(tray.startup.c_str()) != FALSE;
-  const auto init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  if (FAILED(init)) return false;
-  wchar_t binary[32768]{};
-  const auto length = GetModuleFileNameW(nullptr, binary, ARRAYSIZE(binary));
-  IShellLinkW* link = nullptr;
-  bool saved = false;
-  if (length && length < ARRAYSIZE(binary) &&
-      SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
-    // Use the console-free native entry; never persist a one-shot CLI override.
+  const auto path = tray.startup.c_str();
+  const auto attributes = GetFileAttributesW(path);
+  const bool exists = attributes != INVALID_FILE_ATTRIBUTES;
+  if (!exists) {
+    if (GetLastError() != ERROR_FILE_NOT_FOUND) return false;
+    if (action == check || action == disable) return action == disable;
+  } else if (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) {
+    return action == disable;
+  }
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return false;
+  const bool result = [&]() -> bool {
+    winrt::com_ptr<IShellLinkW> link;
+    winrt::com_ptr<IPersistStream> persist;
+    winrt::com_ptr<IStream> stream;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(link.put()))) ||
+        FAILED(link->QueryInterface(IID_PPV_ARGS(persist.put()))) ||
+        FAILED(CreateStreamOnHGlobal(nullptr, TRUE, stream.put()))) return false;
+    wchar_t binary[32768]{};
+    const auto length = GetModuleFileNameW(nullptr, binary, ARRAYSIZE(binary));
+    if (!length || length >= ARRAYSIZE(binary)) return false;
+    const auto target = tray.launcher.empty() ? binary : tray.launcher.c_str();
     const auto args = !tray.installId.empty() ? L"--login --data-dir " + quote(tray.dataDir) :
         !tray.launcher.empty() ? L"--login" : quote(tray.node) + L" " + quote(tray.bridge) + L" " + quote(tray.dataDir) +
         L" " + quote(tray.desktop) + L" " + tray.key + L" login \"\" default";
-    IPersistFile* file = nullptr;
-    if (SUCCEEDED(link->SetPath(tray.launcher.empty() ? binary : tray.launcher.c_str())) && SUCCEEDED(link->SetArguments(args.c_str())) &&
-        SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))) {
-      saved = SUCCEEDED(file->Save(tray.startup.c_str(), TRUE));
-      file->Release();
+    constexpr DWORD limit = 1024 * 1024;
+    FILE_DISPOSITION_INFO erase{ TRUE };
+    DWORD transferred = 0;
+    if (exists) {
+      // Hold the very file we inspected through deletion, excluding writers
+      // and replacement. Foreign or edited shortcuts are left untouched.
+      const bool remove = action == disable || action == toggle;
+      Handle input(CreateFileW(path, GENERIC_READ | (remove ? DELETE : 0), FILE_SHARE_READ,
+                               nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+      BY_HANDLE_FILE_INFORMATION info{};
+      if (input.value == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(input.value, &info)) return false;
+      if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || info.nFileSizeHigh ||
+          !info.nFileSizeLow || info.nFileSizeLow > limit) return action == disable;
+      std::vector<BYTE> bytes(info.nFileSizeLow);
+      if (!ReadFile(input.value, bytes.data(), info.nFileSizeLow, &transferred, nullptr) ||
+          transferred != info.nFileSizeLow || FAILED(stream->Write(bytes.data(), transferred, nullptr)) ||
+          FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr))) return false;
+      wchar_t savedTarget[32768]{}, savedArgs[32768]{};
+      if (persist->Load(stream.get()) != S_OK ||
+          link->GetPath(savedTarget, ARRAYSIZE(savedTarget), nullptr, SLGP_RAWPATH) != S_OK ||
+          link->GetArguments(savedArgs, ARRAYSIZE(savedArgs)) != S_OK ||
+          wcscmp(savedTarget, target) || args != savedArgs) return action == disable;
+      return !remove || SetFileInformationByHandle(input.value, FileDispositionInfo, &erase, sizeof(erase));
     }
-    link->Release();
-  }
+    // Save into memory first. CREATE_NEW also protects a simultaneous owner.
+    STATSTG info{};
+    if (FAILED(link->SetPath(target)) || FAILED(link->SetArguments(args.c_str())) ||
+        FAILED(persist->Save(stream.get(), TRUE)) || FAILED(stream->Stat(&info, STATFLAG_NONAME)) ||
+        info.cbSize.QuadPart > limit || !info.cbSize.LowPart || FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr))) return false;
+    std::vector<BYTE> bytes(info.cbSize.LowPart);
+    if (stream->Read(bytes.data(), info.cbSize.LowPart, nullptr) != S_OK) return false;
+    Handle output(CreateFileW(path, GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (output.value == INVALID_HANDLE_VALUE) return false;
+    if (WriteFile(output.value, bytes.data(), info.cbSize.LowPart, &transferred, nullptr) &&
+        transferred == info.cbSize.LowPart) return true;
+    SetFileInformationByHandle(output.value, FileDispositionInfo, &erase, sizeof(erase));
+    return false;
+  }();
   CoUninitialize();
-  return saved;
+  return result;
 }
 
 Menu preferred(const Tray& tray, bool config = false) {
@@ -434,7 +480,7 @@ Menu preferred(const Tray& tray, bool config = false) {
 }
 
 bool loginEnabled(const Tray& tray) {
-  return !tray.startup.empty() && GetFileAttributesW(tray.startup.c_str()) != INVALID_FILE_ATTRIBUTES;
+  return loginLink(tray, LoginAction::check);
 }
 
 bool setStartupView(Tray& tray, Menu action) {
@@ -460,7 +506,7 @@ LRESULT preferences(Tray& tray, WPARAM field, LPARAM value) {
     switch (field) {
       case preferWeb: case preferDesktop: case trayOnly:
         ok = enabled && setStartupView(tray, static_cast<Menu>(field)); break;
-      case login: ok = enabled == loginEnabled(tray) || loginToggle(tray); break;
+      case login: ok = loginLink(tray, enabled ? LoginAction::enable : LoginAction::disable); break;
       case autoHost: ok = enabled == tray.launchHost || toggle(nullptr, tray, L"AutoHost", tray.launchHost); break;
       case hide: ok = enabled == tray.closeToTray || toggle(nullptr, tray, L"Hide", tray.closeToTray, tray.hideEvent); break;
       case minimize: ok = enabled == tray.minimizeToTray || toggle(nullptr, tray, L"Minimize", tray.minimizeToTray, tray.minimizeEvent); break;
@@ -643,7 +689,7 @@ void begin(HWND window, Tray& tray, Menu action) {
     case hide: toggle(window, tray, L"Hide", tray.closeToTray, tray.hideEvent); return;
     case minimize: toggle(window, tray, L"Minimize", tray.minimizeToTray, tray.minimizeEvent); return;
     case login:
-      if (!loginToggle(tray)) MessageBoxW(window, L"无法更改登录启动项。", L"ivoraige", MB_OK | MB_ICONWARNING);
+      if (!loginLink(tray, LoginAction::toggle)) MessageBoxW(window, L"无法更改登录启动项。", L"ivoraige", MB_OK | MB_ICONWARNING);
       return;
 
     case start: command = L"start"; break;
@@ -1277,20 +1323,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   LocalFree(argv);
   const bool options = mode == L"options" || mode == L"save-options" || mode == L"basic-shown";
   const bool basic = mode == L"basic";
+  const bool startup = mode == L"setup-login" || mode == L"remove-login";
   const bool graphical = mode == L"login" || mode == L"launch" || mode == L"manual";
   if (key.size() != 64 || key.find_first_not_of(L"0123456789abcdef") != key.npos ||
-      (mode != L"run" && mode != L"smoke" && !graphical && !options && !basic)) return 2;
+      (mode != L"run" && mode != L"smoke" && !graphical && !options && !basic && !startup)) return 2;
   const auto root = ivoraige::observer::environment(L"IVORAIGE_INSTALL_ROOT");
   const auto state = ivoraige::observer::environment(L"IVORAIGE_INSTALL_STATE");
   if (!state.empty()) {
     if (!std::filesystem::path(root).is_absolute()) return 2;
     tray.launcher = (std::filesystem::path(root) / L"ivoraige.exe").wstring();
     if (!applyReceipt(tray, state) || (basic && !basicOnly(tray))) return 2;
+    // Maintenance runs as the interactive user. No mutex, icon, preference
+    // change, window or JavaScript process is needed for this operation.
+    if (startup) {
+      if (count != 7) return 2;
+      tray.startup = startupLink(tray);
+      return loginLink(tray, mode == L"setup-login" ? LoginAction::enable : LoginAction::disable) ? 0 : 1;
+    }
     tray.acknowledge = ivoraige::observer::environment(L"IVORAIGE_TRAY_ACK") == L"1";
     SetEnvironmentVariableW(L"IVORAIGE_TRAY_ACK", nullptr);
     if (!SetEnvironmentVariableW(L"IVORAIGE_TRAY_KEY", key.c_str()) ||
         !SetEnvironmentVariableW(L"IVORAIGE_DATA_DIR", tray.dataDir.c_str())) return 2;
-  } else if (basic) return 2;
+  } else if (basic || startup) return 2;
   else if (mode != L"smoke") {
     // Recheck the local Web build, also required by the desktop preview.
     const auto suffix = std::wstring(L"\\tray\\bridge.mjs");

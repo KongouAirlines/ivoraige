@@ -115,7 +115,17 @@ pub(super) fn configure(
 pub fn run(entry: Entry) -> i32 {
     fn start(entry: Entry, args: &[OsString]) -> Result<i32> {
         let exe = env::current_exe().map_err(|_| "Cannot locate launcher")?;
-        let install = Installation::read(root(&exe, entry)?)?;
+        let root = root(&exe, entry)?;
+        #[cfg(windows)]
+        if entry == Entry::Gui
+            && let Some(enabled) = super::tray::login_request(args)?
+        {
+            let result = Installation::read(root)
+                .and_then(|install| super::tray::login_link(&install, enabled));
+            // A damaged receipt or removed tray cannot block uninstall.
+            return if enabled { result } else { Ok(0) };
+        }
+        let install = Installation::read(root)?;
         #[cfg(windows)]
         if entry == Entry::Gui && args == ["--tray-state"] {
             serde_json::to_writer(std::io::stdout(), &install.state)

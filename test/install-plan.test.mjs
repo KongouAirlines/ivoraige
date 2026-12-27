@@ -1,10 +1,55 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { evergreenText, setupUrl, wizardInput } from '../scripts/build-windows-installer.mjs'
+import webview from '../scripts/windows-webview2.json' with { type: 'json' }
 import { applicationEntryFiles, shellLauncherFiles, windowsComponentFiles } from '../src/host-artifacts.mjs'
 import { planInstallation, validateManifest } from '../src/install-plan.mjs'
 
 const entries = (web, desktop, tray) => ({ web, desktop, tray })
+
+test('the two x64 wizards share selection predicates but only the offline EXE contains program archives', () => {
+  for (const offline of [false, true]) {
+    const manifest = release({ offline })
+    const kind = offline ? 'standalone' : 'bootstrapper'
+    const { source, ...pin } = webview[kind]
+    manifest.assets.webview2 = { ...pin, kind }
+    const url = 'https://software.example/releases/current.json'
+    const { files, config, code, embedded } = wizardInput(manifest, url, 8400, 400, 900)
+    assert.equal(embedded.filter(file => file.endsWith('.tgz')).length, offline ? 5 : 0)
+    assert.equal(embedded.filter(file => file.includes('-runtime.tgz')).length, Number(offline))
+    assert.ok(embedded.includes(pin.file))
+    assert.match(config, /#define HasWebView2 1/)
+    assert.match(files, /DestName: "worker.exe"; Flags: dontcopy/)
+    assert.ok(!files.includes('node.exe'))
+    assert.equal((code.match(/FetchSetupFile\(/g) ?? []).length, offline ? 0 : 6)
+    assert.match(code, /if \(Web or Desktop\) then (?:FetchSetupFile|StageSetupFile)\(.*-pages\.tgz'/)
+    assert.match(code, /if Tray then (?:FetchSetupFile|StageSetupFile)\(.*-tray\.tgz'/)
+    assert.equal((code.match(/-pages\.tgz'\);/g) ?? []).length, 1)
+    assert.ok(code.includes(offline ? 'Download := 0;' : "Download := PendingDownload('current.json', 400);"))
+    assert.equal((code.match(/PendingDownload\(/g) ?? []).length, offline ? 0 : 6)
+    assert.ok(code.includes('if Desktop then Installed := Installed + 900;'))
+    assert.equal(code.includes('https://software.example/releases/current.json'), !offline)
+  }
+})
+
+test('a CLI-only setup has no GUI payload, dependency or switch', () => {
+  const cli = release({ offline: true, desktop: false, web: false, tray: false })
+  const { config, files, embedded } = wizardInput(cli, '', 0)
+  assert.equal(embedded.filter(file => file.endsWith('.tgz')).length, 2)
+  assert.doesNotMatch(files, /WebView2|-(pages|desktop|tray)\.tgz/i)
+  assert.equal((config.match(/#define Has\w+ 0/g) ?? []).length, 4)
+})
+
+test('the wizard rejects unknown runtimes, unreviewed terms and unsafe download locations', () => {
+  assert.throws(() => wizardInput(release({ offline: true }), '', 1), /WebView2/)
+  assert.throws(() => evergreenText({ source: 'unknown' }), /Microsoft/)
+  for (const channel of ['http://host/current.json', 'file:///current.json', 'https://name@host/current.json',
+    'https://host/current.json?q=1', 'https://host/current.json#frag', 'https://host/path'])
+    assert.throws(() => setupUrl(channel, 'cli.tgz'))
+  assert.throws(() => setupUrl('https://host/current.json', '../app.tgz'))
+  assert.equal(setupUrl('http://127.0.0.1:19876/current.json', 'part.tgz'), 'http://127.0.0.1:19876/part.tgz')
+})
 
 function release({ offline = false, web = true, desktop = true, tray = true, webview2 = desktop } = {}) {
   const assets = {}

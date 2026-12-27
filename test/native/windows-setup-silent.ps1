@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: MIT
+# Disposable 64-bit Windows Sandbox only. Run once with a full offline setup.
+# No WebView2 installation, alternate data directory or real desktop launch.
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Results)
+
+$ErrorActionPreference = 'Stop'
+if ([Environment]::UserName -ne 'WDAGUtilityAccount' -or ![Environment]::Is64BitProcess -or
+    !([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Elevated Windows Sandbox guest required' }
+if ($Setup -notmatch '^[A-Za-z]:\\.+\.exe$' -or !(Test-Path -LiteralPath $Setup -PathType Leaf) -or
+    $Results -notmatch '^[A-Za-z]:\\' -or $env:IVORAIGE_DATA_DIR) { throw 'Use local guest paths and the default data directory' }
+$reportPath = Join-Path $Results 'silent.json'
+if (Test-Path -LiteralPath $reportPath) { throw 'Fresh report required' }
+[void][IO.Directory]::CreateDirectory($Results)
+$report = [ordered]@{ success = $false; stage = 'preflight'; runs = [ordered]@{}; scopes = [ordered]@{} }
+$data = Join-Path $env:LOCALAPPDATA 'ivoraige'
+$occupied = Join-Path $env:LOCALAPPDATA 'Programs\ivoraige occupied'
+$startup = [Environment]::GetFolderPath('Startup')
+$shell = New-Object -ComObject WScript.Shell
+$silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+
+function Record-Stage($name) {
+    $report.stage = $name
+    [IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 6))
+}
+
+function Require-Condition([bool]$ok, [string]$reason) {
+    if (!$ok) { $report.problem = $reason; throw $reason }
+}
+
+function Get-ScopeInfo($name) {
+    $machine = $name -eq 'machine'
+    $hive = if ($machine) { 'HKLM:' } else { 'HKCU:' }
+    $base = if ($machine) { $env:ProgramFiles } else { Join-Path $env:LOCALAPPDATA 'Programs' }
+    $menu = if ($machine) { 'CommonPrograms' } else { 'Programs' }
+    $desk = if ($machine) { 'CommonDesktopDirectory' } else { 'DesktopDirectory' }
+    return @{
+        root = Join-Path $base 'ivoraige'
+        install = "$hive\Software\ivoraige\Install"
+        arp = "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\ivoraige_is1"
+        environment = if ($machine) { 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' } else { 'HKCU:\Environment' }
+        shortcuts = @((Join-Path ([Environment]::GetFolderPath($menu)) 'ivoraige.lnk'),
+                      (Join-Path ([Environment]::GetFolderPath($desk)) 'ivoraige.lnk'))
+    }
+}
+
+function Read-PathValue($info) {
+    $key = Get-Item -LiteralPath $info.environment
+    $value = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    return @{
+        value = [string]$value
+        kind = if ($null -eq $value) { 'absent' } else { [string]$key.GetValueKind('Path') }
+    }
+}
+
+function Get-LoginLinks {
+    Get-ChildItem -LiteralPath $startup -Filter 'ivoraige-*.lnk' -Force
+}
+
+function Assert-Unregistered($info) {
+    foreach ($path in @($info.install, $info.arp) + $info.shortcuts) {
+        Require-Condition (!(Test-Path -LiteralPath $path)) 'Unexpected registration or shortcut'
+    }
+}
+
+function Assert-Quiet([bool]$settled) {
+    # Brief tray processes are allowed for metadata and login link maintenance.
+    $apps = Get-Process -Name 'ivoraige-desktop','ivoraige-settings','ivoraige-tray','node' -ErrorAction SilentlyContinue
+    foreach ($app in $apps) {
+        if ($app.ProcessName -eq 'node' -and $app.Path -notlike '*\ivoraige\versions\*\runtime\node.exe') { continue }
+        if ($app.ProcessName -eq 'ivoraige-tray' -and !$settled -and
+            ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero)) { continue }
+        $report.unexpected = @{ name = $app.ProcessName; settled = $settled }
+        throw 'Unexpected application process during silent setup'
+    }
+}
+
+function Invoke-Silent($name, $file, $options, [bool]$reject = $false) {
+    Record-Stage $name
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $file
+    $start.Arguments = "$silent $options"
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = 'Hidden'
+    $start.WorkingDirectory = $env:TEMP
+    $process = [Diagnostics.Process]::Start($start)
+    while (!$process.WaitForExit(300)) {
+        if ($watch.Elapsed.TotalSeconds -gt 240) { throw 'Setup timed out' }
+        Assert-Quiet $false
+    }
+    $report.runs[$name] = @{ code = $process.ExitCode; elapsedMs = $watch.ElapsedMilliseconds }
+    Record-Stage $name
+    Require-Condition (($process.ExitCode -ne 0) -eq $reject) 'Unexpected setup exit code'
+    Start-Sleep -Milliseconds 750
+    Assert-Quiet $true
+}
+
+function Assert-Link($path, $target, $arguments) {
+    Require-Condition (Test-Path -LiteralPath $path -PathType Leaf) 'Missing shortcut'
+    $link = $shell.CreateShortcut($path)
+    Require-Condition ($link.TargetPath -eq $target -and $link.Arguments -eq $arguments) 'Incorrect shortcut'
+}
+
+function Test-Installation($scope, $choices) {
+    $info = Get-ScopeInfo $scope
+    $root = $info.root
+    $user = $scope -eq 'user'
+    $before = Read-PathValue $info
+    $tasks = 'startmenu,desktopicon,addpath'
+    if ($user) { $tasks += ',login' }
+    Invoke-Silent "$scope-install" $Setup "/LANG=en $choices /TASKS=$tasks"
+    Record-Stage "$scope-registration"
+    $receipt = Get-Content -LiteralPath "$root\maintenance\installation.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    $reg = Get-ItemProperty -LiteralPath $info.install
+    $arp = Get-ItemProperty -LiteralPath $info.arp
+    Require-Condition ($receipt.product -eq 'ivoraige' -and $receipt.format -eq 2 -and $receipt.scope -eq $scope -and
+        $receipt.installId -match '^[0-9a-f-]{36}$' -and $receipt.installId -eq $reg.InstallId -and
+        $reg.InstallLocation -eq $root -and $receipt.active.id -match '^\d+\.\d+\.\d+-[a-f0-9]{12}$') 'Invalid installation record'
+    Require-Condition ($arp.DisplayName -like 'ivoraige*' -and $arp.DisplayVersion -eq $receipt.active.version -and
+        $arp.InstallLocation.TrimEnd('\') -eq $root) 'Incorrect Windows application registration'
+    $uninstaller = $arp.UninstallString.Trim('"')
+    Require-Condition ((Split-Path -Parent $uninstaller) -eq "$root\maintenance" -and
+        (Split-Path -Leaf $uninstaller) -match '^unins\d+\.exe$') 'Unexpected uninstaller'
+    $version = Join-Path "$root\versions" $receipt.active.id
+    $entry = "$root\ivoraige.exe"
+    $owned = @($entry, "$root\ivoraige-cli.exe", "$root\bin\ivoraige.exe", "$root\maintenance\owned.json",
+        "$root\maintenance\installation.json", "$root\maintenance\ivoraige-maintenance.exe",
+        $uninstaller, "$version\runtime\node.exe", "$version\app\src\cli.mjs")
+    foreach ($file in $owned) {
+        Require-Condition ((Get-Item -LiteralPath $file).Length -gt 0) 'Missing installation file'
+    }
+    $entries = $receipt.active.entries
+    Require-Condition ($entries.tray -eq $user -and $entries.web -eq (-not $user) -and $entries.desktop -eq $false -and
+        (Test-Path -LiteralPath "$version\app\dist\tray\ivoraige-tray.exe") -eq $user -and
+        (Test-Path -LiteralPath "$version\app\dist\tray\ivoraige-settings.exe") -eq $user -and
+        (Test-Path -LiteralPath "$version\app\dist\web\index.html") -eq (-not $user) -and
+        !(Test-Path -LiteralPath "$version\app\dist\native\ivoraige-desktop.exe")) 'Incorrect component selection'
+    Record-Stage "$scope-integration"
+    foreach ($path in $info.shortcuts) { Assert-Link $path $entry '' }
+    $after = Read-PathValue $info
+    $prefix = $before.value
+    if ($prefix -and !$prefix.EndsWith(';')) { $prefix += ';' }
+    Require-Condition ($after.value -ceq ($prefix + "$root\bin") -and
+        ($before.kind -eq 'absent' -or $before.kind -eq $after.kind)) 'Unexpected PATH change'
+    $links = @(Get-LoginLinks)
+    Require-Condition ($links.Count -eq [int]$user) 'Unexpected startup link count'
+    if ($user) {
+        Require-Condition ($links[0].Name -match '^ivoraige-[0-9a-f]{64}\.lnk$') 'Invalid startup link name'
+        Assert-Link $links[0].FullName $entry ('--login --data-dir "' + $data + '"')
+    }
+    Require-Condition (!(Test-Path -LiteralPath $data)) 'Silent setup created user data'
+    $report.scopes[$scope] = @{ registration = $true; shortcuts = $true; login = $user; path = $true; entries = $entries }
+    if ($user) {
+        [void][IO.Directory]::CreateDirectory("$root\unrelated")
+        [void][IO.Directory]::CreateDirectory($data)
+        [IO.File]::WriteAllText("$root\unrelated\keep.txt", 'not owned')
+        [IO.File]::WriteAllText("$data\keep.txt", 'user data')
+    }
+    Invoke-Silent "$scope-uninstall" $uninstaller ''
+    Record-Stage "$scope-removed"
+    # The temporary uninstaller can still be removing the original
+    # executable when its parent exits. Check the directory, then assert
+    # the final state with errors enabled.
+    for ($i = 0; $i -lt 40 -and [IO.Directory]::Exists("$root\maintenance"); $i++) {
+        Start-Sleep -Milliseconds 250
+    }
+    Assert-Unregistered $info
+    foreach ($file in $owned + @($version)) {
+        Require-Condition (!(Test-Path -LiteralPath $file)) 'Managed file or version retained'
+    }
+    Require-Condition (!(Test-Path -LiteralPath "$root\maintenance")) 'Maintenance directory retained'
+    $restored = Read-PathValue $info
+    Require-Condition ($restored.kind -eq $before.kind -and $restored.value -ceq $before.value) 'PATH not restored'
+    Require-Condition (@(Get-LoginLinks).Count -eq 0) 'Startup link not removed'
+    if ($user) {
+        Require-Condition ([IO.File]::ReadAllText("$root\unrelated\keep.txt") -ceq 'not owned' -and
+            [IO.File]::ReadAllText("$data\keep.txt") -ceq 'user data') 'Unrelated file or user data lost'
+        $report.scopes[$scope].preserved = $true
+    }
+    if (!$user) { Require-Condition (!(Test-Path -LiteralPath $root)) 'New program root retained' }
+    $report.scopes[$scope].removed = $true
+}
+
+try {
+    Record-Stage 'preflight'
+    foreach ($scope in 'machine','user') {
+        $info = Get-ScopeInfo $scope
+        Assert-Unregistered $info
+        Require-Condition (!(Test-Path -LiteralPath $info.root)) 'Existing installation directory'
+    }
+    Require-Condition (!(Test-Path -LiteralPath $data) -and !(Test-Path -LiteralPath $occupied) -and
+        @(Get-LoginLinks).Count -eq 0) 'Clean guest required'
+    Assert-Quiet $true
+    [void][IO.Directory]::CreateDirectory($occupied)
+    [IO.File]::WriteAllText("$occupied\keep.txt", 'existing')
+    Invoke-Silent 'occupied' $Setup ('/LANG=en /CURRENTUSER /COMPONENTS=base /DIR="' + $occupied + '"') $true
+    Assert-Unregistered (Get-ScopeInfo 'user')
+    Require-Condition (@(Get-ChildItem -LiteralPath $occupied -Force).Count -eq 1 -and
+        [IO.File]::ReadAllText("$occupied\keep.txt") -ceq 'existing') 'Nonempty directory changed'
+    Test-Installation 'machine' '/ALLUSERS /COMPONENTS=base,web'
+    Test-Installation 'user' '/CURRENTUSER /COMPONENTS=base,tray'
+    Assert-Quiet $true
+    $report.success = $true
+    Record-Stage 'done'
+} catch {
+    $report.line = $_.InvocationInfo.ScriptLineNumber
+    $report.errorType = $_.Exception.GetType().Name
+    Record-Stage $report.stage
+    throw
+}

@@ -133,13 +133,13 @@ fn missing(code: windows::core::HRESULT) -> bool {
 
 pub fn available(check: bool) -> bool {
     let code = match tauri_runtime_wry::webview_version() {
-        Ok(v) => return !v.is_empty() || try_system_runtime(),
+        Ok(v) => return !v.is_empty() || system_available(),
         Err(tauri_runtime_wry::wry::Error::WebView2Error(webview2_com::Error::WindowsError(e))) => {
             e.code()
         }
         Err(_) => return false,
     };
-    if missing(code) && try_system_runtime() {
+    if missing(code) && system_available() {
         return true;
     }
     if check {
@@ -148,7 +148,7 @@ pub fn available(check: bool) -> bool {
     false
 }
 
-fn try_system_runtime() -> bool {
+pub fn system_available() -> bool {
     if !unconfigured() {
         return false;
     }

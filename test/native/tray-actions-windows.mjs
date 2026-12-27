@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -24,6 +24,20 @@ if (!process.argv[2]) {
     { cwd: root, windowsHide: true, stdio: 'inherit' })
   await import('./tray-recovery-windows.mjs')
 }
+
+test('login shortcuts respect the installation and data directory without touching Startup', async t => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'tray login 测试-'))
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
+  const link = join(home, 'ivoraige.lnk'), target = join(home, 'ivoraige.exe')
+  await copyFile(probe, target)
+  const check = mode => execute(probe, [target, link, home, 'login-link', mode],
+    { windowsHide: true, timeout: 10000 })
+  await check('owned')
+  assert.deepEqual(await readdir(home), ['ivoraige.exe'])
+  await writeFile(link, 'user file')
+  await check('foreign')
+  assert.equal(await readFile(link, 'utf8'), 'user file')
+})
 
 test('installed tray registration reply reaches the detached GUI caller over its private pipe', async () => {
   const result = await startWithFeedback(probe, ['', '', '', 'acknowledge', ''],

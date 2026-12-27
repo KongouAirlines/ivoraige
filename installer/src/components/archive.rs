@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: MIT
+use super::{Checked, Dependency, input, plan::Package};
+use flate2::bufread::GzDecoder;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read},
+    path::Path,
+};
+use tar::{Archive, EntryType};
+
+struct Hashed {
+    file: io::Take<File>,
+    digest: Sha256,
+}
+
+impl Read for Hashed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.digest.update(&buf[..n]);
+        Ok(n)
+    }
+}
+
+// Hash precisely the bytes fed to the decoder. No reopening an archive
+// between checking its digest and extraction. Nothing staged is run here.
+pub(super) fn verify(
+    source: &Path,
+    asset: &Dependency,
+    read: impl FnOnce(&mut dyn Read) -> Checked<()>,
+) -> Checked<()> {
+    let file = input(&source.join(&asset.file))?;
+    let mut stream = Hashed {
+        file: file.take(asset.bytes + 1),
+        digest: Sha256::new(),
+    };
+    read(&mut stream)?;
+    if stream.file.limit() != 1 || format!("{:x}", stream.digest.finalize()) != asset.sha256 {
+        return Err(format!("Incorrect component size or SHA-256: {}", asset.file).into());
+    }
+    Ok(())
+}
+
+// Node tar emits local PAX records for long and non-ASCII names. Read
+// these in raw mode to bound their size before the tar reader allocates.
+fn pax<R: Read>(entry: &mut tar::Entry<'_, R>) -> Checked<(String, Option<u64>)> {
+    let mut path = None;
+    let mut size = None;
+    for field in entry.pax_extensions()?.ok_or("Missing PAX metadata")? {
+        let field = field?;
+        match field.key()? {
+            "path" if path.is_none() => path = Some(field.value()?.to_owned()),
+            "size" if size.is_none() => size = Some(field.value()?.parse()?),
+            "linkpath" if field.value_bytes().is_empty() => {}
+            _ => return Err("Unexpected PAX metadata".into()),
+        }
+    }
+    Ok((path.ok_or("Missing PAX path")?, size))
+}
+
+pub(super) fn unpack(
+    source: &Path,
+    mut package: Package<'_>,
+    output: &Path,
+    files: &mut Vec<String>,
+) -> Checked<()> {
+    verify(source, &package.asset, |stream| {
+        let mut gzip = GzDecoder::new(BufReader::with_capacity(64 * 1024, stream));
+        let mut archive = Archive::new(&mut gzip);
+        let mut dirs = HashSet::new();
+        let mut parents = HashSet::new();
+        let mut pending = None;
+        let mut metadata = 0;
+        for item in archive.entries()?.raw(true) {
+            let mut entry = item?;
+            let kind = entry.header().entry_type();
+            let bytes = entry.size();
+            if kind.is_pax_local_extensions() {
+                if pending.is_some() || bytes > 128 * 1024 {
+                    return Err("Invalid PAX entry".into());
+                }
+                metadata += bytes;
+                if metadata > 32 * 1024 * 1024 {
+                    return Err("Too much PAX metadata".into());
+                }
+                pending = Some(pax(&mut entry)?);
+                continue;
+            }
+            let name = if let Some((path, length)) = pending.take() {
+                if length.is_some_and(|n| n != bytes) {
+                    return Err("Conflicting entry sizes".into());
+                }
+                path
+            } else {
+                String::from_utf8(entry.path_bytes().into_owned())?
+            };
+            // Never use tar::unpack or apply ownership, timestamps or modes.
+            // Only previously validated manifest paths may produce files.
+            if entry.link_name_bytes().is_some() {
+                return Err("Unexpected component link".into());
+            }
+            if kind == EntryType::Directory {
+                let prefix = format!("{}/", name.strip_suffix('/').unwrap_or(&name));
+                if bytes != 0
+                    || dirs.len() >= 100_000
+                    || !package
+                        .files
+                        .range(prefix.as_str()..)
+                        .next()
+                        .is_some_and(|(p, _)| p.starts_with(&prefix))
+                    || !dirs.insert(prefix)
+                {
+                    return Err("Unexpected component directory".into());
+                }
+                continue;
+            }
+            if kind != EntryType::Regular
+                || package.files.get_mut(name.as_str()).and_then(Option::take) != Some(bytes)
+            {
+                return Err("Unexpected, duplicate or invalid component entry".into());
+            }
+            let path = output.join(&name);
+            let parent = path.parent().ok_or("Missing output directory")?;
+            if !parents.contains(parent) {
+                fs::create_dir_all(parent)?;
+                parents.insert(parent.to_owned());
+            }
+            let mut file = File::create_new(&path)?;
+            if io::copy(&mut entry, &mut file)? != bytes {
+                return Err("Incomplete component file".into());
+            }
+            files.push(name);
+        }
+        if pending.is_some() || package.files.values().any(Option::is_some) {
+            return Err("Incomplete component archive".into());
+        }
+        // tar consumed the first zero block. Check remaining padding and
+        // force validation of the gzip trailer, rejecting concatenated data.
+        let mut padding = Vec::new();
+        (&mut gzip)
+            .take(1024 * 1024 + 1)
+            .read_to_end(&mut padding)?;
+        if padding.is_empty()
+            || padding.len() % 512 != 0
+            || padding.iter().any(|b| *b != 0)
+            || !gzip.into_inner().fill_buf()?.is_empty()
+        {
+            return Err("Invalid component archive trailer".into());
+        }
+        Ok(())
+    })
+}

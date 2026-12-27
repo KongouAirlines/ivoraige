@@ -202,6 +202,53 @@ fn wait_for_ack(mut pipe: impl Read + Send + 'static, timeout: Duration) -> Resu
     }
 }
 
+// Maintenance owns the default data domain. Never accept a one-shot
+// --data-dir override, fall through to Node or start a resident tray here.
+pub(super) fn login_request(args: &[OsString]) -> Result<Option<bool>> {
+    if args == ["--setup-login"] {
+        Ok(Some(true))
+    } else if args == ["--remove-login"] {
+        Ok(Some(false))
+    } else if args
+        .iter()
+        .any(|arg| arg == "--setup-login" || arg == "--remove-login")
+    {
+        Err("Unexpected login shortcut arguments")
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn login_link(install: &Installation, enabled: bool) -> Result<i32> {
+    if !install.state.active.entries.tray {
+        return Ok(0);
+    }
+    let data = launch::data_dir(None, std::env::var_os("LOCALAPPDATA"))?;
+    let version = install.root.join("versions").join(&install.state.active.id);
+    let app = version.join("app");
+    let tray = app.join("dist/tray/ivoraige-tray.exe");
+    let (dir, key) = domain(&tray, &data)?;
+    let mut command = Command::new(tray);
+    launch::configure(&mut command, install, &app, &dir)?;
+    let mode = if enabled {
+        "setup-login"
+    } else {
+        "remove-login"
+    };
+    set_icon_args(&mut command, &version, &dir, &key, mode);
+    let status = command
+        .creation_flags(launch::NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| "Cannot start the login shortcut helper")?;
+    if !status.success() {
+        return Err("Cannot update the login shortcut");
+    }
+    Ok(0)
+}
+
 pub(super) fn dispatch(
     install: &Installation,
     data: &Path,
@@ -415,6 +462,21 @@ mod tests {
         );
         install.state.active.entries.web = true;
         assert_eq!(dispatch(&install, tmp.path(), &args, &mut node), Ok(None));
+    }
+
+    #[test]
+    fn login_shortcuts_are_private_single_argument_operations() {
+        for (flag, enabled) in [("--setup-login", true), ("--remove-login", false)] {
+            let args = [flag.into()];
+            assert_eq!(login_request(&args), Ok(Some(enabled)));
+            assert!(request(&args).is_none());
+            assert_eq!(failure(&args, Ok(1)), None);
+            for extra in ["--tray-only", "--login", "--data-dir", "--web"] {
+                assert!(login_request(&[flag.into(), extra.into()]).is_err());
+                assert!(login_request(&[extra.into(), flag.into()]).is_err());
+            }
+        }
+        assert_eq!(login_request(&["--login".into()]), Ok(None));
     }
 
     #[test]

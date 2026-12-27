@@ -59,7 +59,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   const runs = join(root, 'evaluation/runs')
   const { values } = parseArgs({ options: {
-    output: { type: 'string' }, stage: { type: 'string' },
+    output: { type: 'string' }, stage: { type: 'string' }, 'test-port': { type: 'string' },
     desktop: { type: 'string' }, tray: { type: 'string' }, webview2: { type: 'string' },
     'no-tray': { type: 'boolean' }, 'no-web': { type: 'boolean' },
     'no-desktop': { type: 'boolean' }, 'no-webview2': { type: 'boolean' },
@@ -69,13 +69,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (values[id] && values['no-' + id]) throw new Error('Conflicting options for ' + id)
   }
   if (values['no-desktop'] && values.webview2) throw new Error('WebView2 requires desktop')
+  const signing = await setupSigning({ production: false })
+  const port = values['test-port']
+  if (port !== undefined) {
+    if (!/^[1-9]\d{0,4}$/.test(port) || +port > 65535) throw new Error('Invalid loopback test port')
+    signing.channel = 'http://127.0.0.1:' + port + '/current.json'
+  }
   await buildSetup({
     stage: resolve(values.stage ?? join(runs, 'distribution-' + version, 'windows-x64')),
     output: resolve(values.output), version, web: !values['no-web'],
     desktop: !values['no-desktop'] && resolve(values.desktop ?? join(root, 'desktop/target/release/ivoraige-desktop.exe')),
     tray: !values['no-tray'] && resolve(values.tray ?? join(root, 'dist/tray/ivoraige-tray.exe')),
     webview2: !values['no-webview2'] && resolve(values.webview2 ?? join(runs, 'webview2-' + version)),
-    signing: await setupSigning({ production: false }),
+    signing,
   })
   console.log('Windows component inputs (ephemeral signing):', resolve(values.output))
 }
