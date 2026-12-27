@@ -1,6 +1,6 @@
 # 0.1.0 安装与首次启动
 
-ivoraige 正在准备首发。目前可从[公开源码](https://github.com/KongouAirlines/ivoraige)运行。尚无官方安装包、便携包或 npm 包可下载，官方在线安装、更新和插件下载服务也未开通。下文的成品操作适用于已取得的可信本地构建。
+`0.1.0` 面向 Windows x64。请在 [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) 确认有哪些发行文件。若尚无 `0.1.0` 附件，可先[从源码启动](#从源码启动)。以下安装步骤也适用于自行构建的本地包。
 
 [Windows 安装与便携入口](#windows-安装与便携入口) · [从源码启动](#从源码启动) · [本地 npm 包](#自行构建本地-npm-包) · [备份与更新](#数据与更新)
 
@@ -10,13 +10,15 @@ ivoraige 正在准备首发。目前可从[公开源码](https://github.com/Kong
 | --- | --- | --- |
 | Windows x64 安装版 | 开始菜单或安装目录中的 `ivoraige.exe` | 选择桌面、Web 和托盘，使用 Windows 的修改和卸载功能 |
 | 仅命令行安装 | 在安装目录运行 `.\ivoraige-cli.exe help` | 不需要图形入口，仍可使用 CLI 和 [MCP](mcp-guide.md) |
-| Windows x64 便携 ZIP | 完整解压到新目录，运行 `ivoraige.cmd` 打开浏览器 | 自带 Node.js，无需安装。`ivoraige.cmd help` 显示命令，`ivoraige.cmd serve` 只启动后台 |
+| Windows x64 便携 ZIP | 完整解压到新目录，运行 `ivoraige.cmd` 打开浏览器 | 自带 Node.js，无需安装。`ivoraige.cmd help` 显示命令，`ivoraige.cmd serve` 只启动后台。数据另存，移动程序目录时请单独[备份](#数据与更新) |
 
 ### 安装与选项
 
-1. 双击完整离线 EXE。在线 EXE 需要对应构建的下载服务。默认仅为当前用户安装，选「所有用户」需要管理员授权。选择本机固定磁盘上的新目录或空目录。
-2. 完整版默认选中桌面和托盘。需要从浏览器访问时另选 Web。桌面可单独运行，取消全部可选项即只装命令行。PDF 通过插件提供。
-3. 只有桌面需要 WebView2。系统缺少可用运行时时，完整离线包可提供安装程序。阅读微软条款后自行决定是否安装，也可返回取消桌面。微软会更新此共享组件，可能接收诊断及安全检查数据，详见[微软隐私声明](https://aka.ms/privacy)。
+推荐使用完整离线 EXE。在线 EXE 仅下载所选组件，需要对应的下载服务。Windows 可能提示「未知发布者」。运行下载的安装程序前，请确认来源，并将文件的 SHA-256 与发行说明中的摘要比对。
+
+1. 双击安装程序。默认仅为当前用户安装，选「所有用户」需要管理员授权。选择本机固定磁盘上的新目录或空目录。
+2. 完整版默认选中桌面和托盘。需要从浏览器访问时另选 Web。桌面可单独运行，取消全部可选项即只装命令行。
+3. 只有桌面需要 WebView2。系统缺少可用运行时时，完整离线包可提供安装程序。阅读微软条款后自行决定是否安装，也可返回取消桌面。微软会更新此共享组件，可能接收诊断数据。WebView2 默认启用 Microsoft Defender SmartScreen。启用时，SmartScreen 会收集用户信息并发送给微软。详见[微软隐私声明](https://aka.ms/privacy)和 [Edge 隐私白皮书中的 SmartScreen 说明](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen)。
 4. 有图形入口时默认添加开始菜单项。桌面快捷方式、命令行 PATH 和当前用户登录启动均按需勾选。登录启动需要托盘。确认目录、选项和空间后安装。勾选「启动 ivoraige」后，应用会在点「完成」并退出向导后启动。取消勾选即可只安装。
 
 命令行和 MCP 客户端可一直指向安装目录中的 `ivoraige-cli.exe`。添加 PATH 后，在新终端输入 `ivoraige` 即可使用命令行。便携版和 npm 包不包含桌面和托盘，已有配套程序时见[源码和便携版的图形入口](../0.1.x/host-control-guide.md#windows-desktop-preview)。
@@ -61,7 +63,9 @@ ivoraige 正在准备首发。目前可从[公开源码](https://github.com/Kong
 
 ## 可选 PDF
 
-在工作台打开「插件 → BabelDOC → 选择 TAR 插件包 → 从本地包安装」。Windows 完整离线 EXE 不含 PDF 引擎，需另行取得可信、与本机平台匹配的 `.tar` 文件。
+安装版和便携版均可直接处理 TXT 和 Markdown。`0.1.0` 不附带 BabelDOC 或 MinerU，也不提供这两个插件的官方下载。
+
+如果已有可信且适用于本机的 BabelDOC `.tar` 包，在工作台打开「插件 → BabelDOC → 选择 TAR 插件包 → 从本地包安装」。
 
 看到「安装已准备好，重启后生效」时，保存工作并等待任务结束。通过托盘「退出 ivoraige…」或在启动后台的终端按 `Ctrl+C`，再重新打开程序。在插件详情确认「已就绪」。更多操作见 [PDF 使用指南](pdf-guide.md)。
 
@@ -69,7 +73,7 @@ ivoraige 正在准备首发。目前可从[公开源码](https://github.com/Kong
 
 ## 离线独立来源插件
 
-插件以你的账户权限运行。Windows 安装版和便携版自带插件包工具。命令行可以直接安装可信 TAR，无需解压或移动程序目录中的文件。
+插件以你的账户权限运行。Windows 安装版和便携版自带插件包工具。已有兼容的 BabelDOC 插件包时，可以用以下命令本地安装，无需解压。示例使用 PATH 中的 `ivoraige`。未添加 PATH 时，在安装目录用 `.\ivoraige-cli.exe`，或在便携目录用 `.\ivoraige.cmd`。
 
 ```sh
 ivoraige plugins install babeldoc --file "D:/Downloads/ivoraige-babeldoc.tar"
@@ -78,7 +82,7 @@ ivoraige plugins list
 
 把示例路径换成实际文件。命令自行启动后台时，会在退出后报告是否已应用。连接常驻后台时，只等到准备完成。请先完整退出再运行 `plugins list`。使用单独的数据库或设置目录时，请沿用相同的 `--store` 和 `--settings-dir`。
 
-已有完整插件清单和同目录的适配器、引擎、资源归档时，`--file` 也可指向 `components-manifest.json`。只有引擎和资源的旧组件包不能替代独立插件。MinerU 另需本地引擎和模型，见 [MinerU 实验插件](pdf-guide.md#mineru-pdf)。
+已有完整插件清单和同目录的适配器、引擎、资源归档时，`--file` 也可指向 `components-manifest.json`。只有引擎和资源的旧组件包不能替代独立插件。以上安装命令仅适用于 BabelDOC。MinerU 需要另行配置插件、运行环境和模型，见 [MinerU 实验插件](pdf-guide.md#mineru-pdf)。
 
 ## 从源码启动
 

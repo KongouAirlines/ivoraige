@@ -1,10 +1,12 @@
 # 0.1.0 PDF 使用指南
 
-**插件 → BabelDOC → 选择 TAR 插件包 → 从本地包安装**。原生文字 PDF 可用 BabelDOC。扫描件、旋转页和图文混排可尝试另行配置的 [MinerU](#mineru-pdf)。两个解析器均可用时，工作台优先选中 MinerU。译文 PDF 需要用导入时的引擎重建。
+**使用前请自备兼容插件。** `0.1.0` 不附带 BabelDOC 或 MinerU，也不提供这两个插件的官方下载。没有插件时，可以先在[工作台](workbench-guide.md)导入 TXT 或 Markdown。
+
+原生文字 PDF 可用 BabelDOC。扫描件、旋转页和图文混排可尝试另行配置的 [MinerU](#mineru-pdf)。两个解析器均可用时，工作台优先选中 MinerU。译文 PDF 需要用导入时的引擎重建。
 
 ## 开始前
 
-1. **核对来源。** 插件以你的账户权限运行。目前尚无公开的官方插件包。请选可信、适用于本机的 `.tar` 文件，核对文件名和大小。无需解压。Windows 完整离线 EXE 和旧组件清单都不能在这里安装。
+1. **安装本地 BabelDOC 包。** 插件以你的账户权限运行。确认来源可信、版本与平台匹配后，在「插件 → BabelDOC → 选择 TAR 插件包」选中 `.tar` 文件，核对文件名和大小，再点「从本地包安装」。无需解压。Windows 完整离线 EXE 和旧组件清单都不能在这里安装。
 2. **等待准备。** 传输时可点「取消」，检查和解压期间可点「取消任务」。若只是进度读取失败，点「重试」查询原任务。确认失败后再核对文件和可用磁盘空间，必要时点「重选文件」。
 3. **完整退出。** 出现「安装已准备好，重启后生效」时，先保存工作，等待任务完成。若多个后台共用设置，请先停掉其他后台。关闭工作台，在托盘选择「退出 ivoraige…」，或在启动后台的终端按 `Ctrl+C`。只关浏览器标签或选「退出托盘」会保留后台。没有托盘或启动终端时，按[后台指南](../0.1.x/host-control-guide.md#检查和安全停止)停止后台。
 4. **重新打开。** 后台正常停止时才写入修改。回到「插件 → BabelDOC」，确认「已启用」和「已就绪」。若仍不可用，点「刷新」，按提示检查版本和配套文件。暂时没有可用引擎时，仍可处理 TXT 和 Markdown。
@@ -50,10 +52,6 @@ Word 导出的 PDF 有时看得见上标，复制文字却得到标点。新版 
 ## 用命令行处理同一份文档
 
 本地安装命令和路径示例见[安装指南](installation-guide.md#offline-independent-source-plugins)。用 `ivoraige plugins list` 查看当前状态。已有任务号时，`ivoraige components task ID` 查进度，`ivoraige components cancel ID` 取消准备。需要停用、启用或移除时，分别运行 `ivoraige plugins disable babeldoc`、`ivoraige plugins enable babeldoc` 或 `ivoraige plugins remove babeldoc`。
-
-打开插件页不会自动下载。若当前 Windows 版本提供了官方插件，在「插件 → BabelDOC」选择「下载并安装」，或运行 `ivoraige plugins install babeldoc`。下载失败时，可以改用同一版本的可信 TAR。当前尚无公开包。
-
-未指定官方插件来源的版本仍可用命令行选择来源。先确认官方仓库有兼容的公开标签，再把 `TAG` 替换为该标签，运行 `ivoraige plugins install babeldoc --plugin-release TAG`。也可以在启动 Web 工作台或后台时用 `ivoraige web --plugin-release TAG` 或 `ivoraige serve --plugin-release TAG`。之后连接这个后台的业务命令也要带上同一标签。
 
 下例已启用 BabelDOC。使用 MinerU 时，将 `babeldoc` 换为 `mineru`。选择数据库见[后台指南](../0.1.x/host-control-guide.md)。
 

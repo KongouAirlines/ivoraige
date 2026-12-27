@@ -1,20 +1,25 @@
 # 0.1.0 发行说明模板
 
-本模板保留在 0.1.0 维护目录，供未来实际发行时按选定软件版本填写；不要把占位符作为 Release 发布。当前从源码运行，旧 Release 和附件已撤下，历史提交与旧版本身份保留；本地可构建 npm 包不等于已经恢复分发。Windows／PDF 新包仍须单独构建并验收。
+根据[本次成品验收](installation-maintenance.md)填写。发布前替换占位符，删去维护说明，只保留已验证的下载项。
 
-## 来源与下载
+## ivoraige 0.1.0
 
-- 软件版本及 tag：`v<version>`
-- 精确源码提交：`<40-character commit SHA>`；源码链接：`https://github.com/KongouAirlines/ivoraige/tree/<commit SHA>`
-- 源码与 npm tarball：`<source/archive or tarball name>`；大小：`<bytes>`；SHA-256：`<digest>`；只列本次实际生成并检查的产物。在 Windows x64 上运行 `npm run pack:npm -- <输出目录>` 可生成含 Windows 宿主模块的正式候选 `ivoraige-<version>.tgz` 和对应的 `ivoraige-<version>.build-evidence.json`，版本取自 `package.json`。
-- Windows x64 便携包：`<asset name, bytes, digest>`；若本次没有构建和验收，明确写“未提供”，不引用旧预览附件冒充新版
-- PDF 组件清单及归档：`<asset names and SHA-256 digests>`；仅列出本次确实上传并验证的文件；旧组件 tag 不随应用版本自动改动
-- 指南：源码及 npm 包内的 `dist/web/pdf-guide.html` 可由工作台“设置 → PDF”打开，其他用户指南在 `docs/plan/0.1.0/`；Windows 包若实际提供，对应路径为 `app/dist/web/` 与 `app/docs/plan/0.1.0/`。在线源码链接若仍受访问控制，需相应仓库权限。
+[源代码](https://github.com/KongouAirlines/ivoraige/tree/v0.1.0) · 提交 `<40 位提交号>` · [安装与使用](installation-guide.md)
 
-## 实际能力和限制
+Windows x64 用户首次使用推荐完整离线安装包。桌面和托盘默认选中，可改用 Web 或仅保留命令行。只有桌面需要 WebView2。安装程序使用项目的发布签名验证组件，Windows 仍可能显示「未知发布者」。下载后可在 PowerShell 运行 `Get-FileHash .\文件名 -Algorithm SHA256` 与下表比对。
 
-根据该 tag 的[能力表](capabilities.md)和真实构建结果列出已验证入口、平台与限制。区分基础包、可选 PDF 组件及模型服务联网。注明在线模型使用可能收费，实际费用由用户的提供商决定。未在对应产物中验证的源码能力不要写成已发布包能力。许可按该提交的 [LICENSE](../../../LICENSE) 及组件声明填写：当前核心 LGPL-3.0-or-later、列明的业务模块 MIT、BabelDOC Python 插件 AGPL-3.0-only。PDF 包还须完成实际依赖、资源通知和对应源码验收，不能用组件分包代替许可核对。
+| 文件 | 用途 | 字节数 | SHA-256 |
+| --- | --- | ---: | --- |
+| `ivoraige-0.1.0-windows-x64-offline.exe` | 完整离线安装，含可选 WebView2 安装程序 | … | … |
+| `ivoraige-0.1.0-windows-x64-online.exe` | 在线下载所选组件，需要可用的下载服务 | … | … |
+| `ivoraige-0.1.0-win32-x64.zip` | 解压后运行 `ivoraige.cmd`，提供浏览器工作台和命令行 | … | … |
 
-## 验证
+可导入 TXT、Markdown，人工编辑或配置翻译服务，保存译稿，导出 Markdown 和 JSON。在线模型可能收费，费用由服务提供商决定。PDF 依赖另行提供的兼容插件，本版不附带 BabelDOC、MinerU 或其官方下载。已有可信本地包请参阅 [PDF 指南](pdf-guide.md)。
 
-对实际 npm tarball，填写 `npm run verify:release -- v<version> <对应的 .build-evidence.json>` 的结果；该命令还支持 Windows ZIP，但只在对应产物已构建、证据文件存在且 tag 指向相同的干净源码提交后运行。若发布 Windows ZIP，还要记录 Windows x64 上对实际解压包、组件安装、启动和 PDF 路径所做的检查。没有 Windows 新包时写明未构建、未验收；源码/npm 路径分别记录其实际检查，不能用 macOS 检查替代 Windows 验收。
+[许可](../../../LICENSE) · [第三方声明与对应源码](../../../THIRD_PARTY.md)
+
+## 发布前核对（不随说明发布）
+
+- 将以上相对链接换成该提交的公开地址，核对实际附件名、大小、SHA-256 及[能力表](capabilities.md)。本地 npm 候选不代表 npm registry 已发布。
+- [Pages 部署](../../../.github/workflows/publish-update-pages.yml)需要从同一 Release 读取在线 EXE、频道 TAR、`build-evidence.json` 和 `build-evidence.sig`。附件就位后再部署。回读成功前请注明在线服务尚未开通，推荐完整离线包。
+- 对同一提交、同一批文件按[维护者步骤](installation-maintenance.md#版本源码与随包指南绑定)核对候选和正式标签。记录实际双击、启动、维护、更新、卸载重装及数据保留结果，另验便携包和 npm 包。测试签名、旧预览附件和开发插件包均不对外提供。

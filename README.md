@@ -18,15 +18,19 @@ Bring in a study guide, a paper or a chapter of a novel. Write a translation you
 
 ## Get started
 
-Version `0.1.0` is in preparation. Previous GitHub downloads have been withdrawn. You can [run the source](#quick-start-from-source) now. If you have a trusted local build, use the entry that matches it.
+Version `0.1.0` targets Windows x64. Check [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) for official files. If no `0.1.0` files are listed, you can [run the source](#quick-start-from-source). The old preview downloads were withdrawn.
 
 | What you have | Where to start |
 | --- | --- |
-| Windows x64 online or full offline installer | Double-click the EXE. Choose who will use it, where it goes, the entries you want and the shortcuts to create. The online installer needs its matching download site. Use the full offline EXE without a connection |
-| Windows x64 portable ZIP | Extract it into its own folder. Run `ivoraige.cmd` for the browser workbench or `ivoraige.cmd help` for commands |
-| Locally built npm package | [Install in a project](docs/plan/0.1.0/installation-guide.md#自行构建本地-npm-包) and run `./node_modules/.bin/ivoraige web` (`.\node_modules\.bin\ivoraige.cmd web` in PowerShell). Use `ivoraige web` for a global install |
+| Full offline EXE (recommended) | Double-click to choose the user scope, folder, features and shortcuts. Includes the optional Microsoft WebView2 installer |
+| Online EXE | Downloads the selected components during setup. If the download service is unavailable, use the full offline EXE |
+| Portable ZIP | Extract it into its own folder. Run `ivoraige.cmd` for the browser workbench or `ivoraige.cmd help` for commands. There is no Windows installation step |
 
-The Windows installer selects the desktop and tray by default. You can choose the browser workbench, use just the tray, or clear all three for the CLI alone. Only the desktop requires WebView2. The standard full offline build includes Microsoft's optional runtime installer. If you select **Open ivoraige**, the wizard closes when you click **Finish**, then the program starts.
+Windows may display **Unknown publisher**. Verify the source of the installer and compare its SHA-256 hash with the one in the release notes before running it.
+
+Setup selects the desktop and tray by default. You can choose the browser workbench, use just the tray, or clear all three for the CLI alone. Only the desktop needs WebView2. If you select **Open ivoraige**, the wizard closes when you click **Finish**, then the program starts.
+
+The desktop uses WebView2 with Microsoft Defender SmartScreen enabled by default. When enabled, SmartScreen collects and sends user information to Microsoft. See the [Microsoft Privacy Statement](https://aka.ms/privacy) and the [SmartScreen section of the Microsoft Edge Privacy Whitepaper](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen).
 
 In the installation folder, `ivoraige.exe` opens the graphical entry and `ivoraige-cli.exe` handles commands and MCP. For changes or repairs, select **Modify** in Windows **Installed apps**. For offline maintenance or an interrupted first install, reopen the matching full installer and choose the original scope. Uninstalling keeps personal data. Portable builds also store work outside the application folder. Back up your data separately from the ZIP. See [data and updates](docs/plan/0.1.0/installation-guide.md#数据与更新).
 
@@ -41,7 +45,7 @@ npm run build
 npm start
 ```
 
-Run these commands in the repository root. The last command opens a browser. For the CLI, run `node src/cli.mjs help`. The [development guide](docs/plan/0.1.0/development-guide.md) covers compatible runtimes, isolated tests and packaging.
+Run these commands in the repository root. The last command opens a browser. For the CLI, run `node src/cli.mjs help`. For local npm builds, see the [installation guide](docs/plan/0.1.0/installation-guide.md#自行构建本地-npm-包). The [development guide](docs/plan/0.1.0/development-guide.md) covers compatible runtimes, isolated tests and packaging.
 
 ## Make the workflow your own
 
@@ -53,28 +57,26 @@ Run these commands in the repository root. The last command opens a browser. For
 
 ### Optional PDF and source plugins
 
-PDF engines are optional. For a trusted BabelDOC package, open **Plugins → BabelDOC → Choose TAR file** and select **Install from file**. Save your work, quit ivoraige completely and reopen it. Check for **Ready** before importing a PDF. There is no public plugin download yet.
+**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The `0.1.0` installers and portable ZIP include neither BabelDOC nor MinerU, and there is no official plugin download for this release.
 
-Keep the original and the matching plugin package. Rebuilding a translated PDF requires the same engine and source mapping. See the guide for supported languages, scanned pages and MinerU setup.
-
-MinerU can preserve isolated equations as images in the translated PDF. Check the exponents on the indicated pages. [Formula recovery and limits](docs/plan/0.1.0/pdf-guide.md#独立公式).
+If you already have a trusted BabelDOC TAR, open **Plugins → BabelDOC → Choose TAR file → Install from file**. Save your work, quit ivoraige completely and reopen it. Check for **Ready** before importing a PDF. Keep the original and the matching plugin package for future exports. Experimental MinerU support requires a separately configured runtime and models.
 
 [PDF guide](docs/plan/0.1.0/pdf-guide.md) · [Independent source plugins](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 
 ## What works today
 
 - **One workspace.** The CLI, browser, desktop and [MCP](docs/plan/0.1.0/mcp-guide.md) can use the same data directory. Browser and HTTP clients need pairing. Keep pairing links private. Quitting the tray and stopping the background service are separate actions. See [entry and background controls](docs/plan/0.1.x/host-control-guide.md).
-- **Projects and exports.** Work with project documents, terminology, resumable tasks and saved revisions. Available exports include Markdown, JSON and PDF, depending on the source and adapter. If an engine is missing, check the saved results before restoring the plugin.
+- **Projects and exports.** Work with project documents, terminology, resumable tasks and saved revisions. Export drafts or accepted translations to Markdown and JSON. If a PDF engine is missing, you can still view previously saved exports.
 - **Local data.** Before upgrading or moving your files, save open drafts, stop the service using the database and back up the database, settings and managed originals together. Rolling back the application leaves your data at its existing version.
 
 See [capabilities and limitations](docs/plan/0.1.0/capabilities.md) for details. Most linked guides are in Simplified Chinese.
 
 ## Where we are heading
 
-The first release cycle focuses on installation, maintenance, updates, uninstallation and independent plugins on Windows. The [0.1.x roadmap](docs/plan/0.1.x/rollout.md) covers Cordis and DSH integration, independently selectable entries, additional formats and integrations with other tools.
+The first release focuses on installing, using and maintaining the Windows application. Work on distributing BabelDOC and MinerU will continue in parallel after launch. The [0.1.x roadmap](docs/plan/0.1.x/rollout.md) covers Cordis and DSH integration, independently selectable entries, additional formats and integrations with other tools.
 
 ## Explore and contribute
 
 [Open an issue](https://github.com/KongouAirlines/ivoraige/issues) with what you tried and what happened. Share only original or authorized examples. Remove private text and credentials. See [contributing](CONTRIBUTING.md) for DCO sign-off and [security reporting](SECURITY.md) for private disclosures.
 
-The core uses **LGPL-3.0-or-later**. The business modules listed in [LICENSE](LICENSE) use **MIT**. The separately packaged BabelDOC Python plugin uses **AGPL-3.0-only**. See [third-party acknowledgements](THIRD_PARTY.md).
+The core uses **LGPL-3.0-or-later**. The business modules listed in [LICENSE](LICENSE) use **MIT**. The optional BabelDOC Python plugin source uses **AGPL-3.0-only**. See [third-party acknowledgements](THIRD_PARTY.md).

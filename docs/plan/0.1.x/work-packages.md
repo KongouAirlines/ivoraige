@@ -23,7 +23,7 @@
 | P05 | 独立官方插件包与安装恢复 | P04；兼容范围定案前完成运行时基线复评（不要求升级） | [#97](https://github.com/KongouAirlines/ivoraige/pull/97) 的离线安装和崩溃恢复已合入；[格式 2 程序包](evidence/windows-component-inputs.md)已分离用户插件。[插件交付](plugin-delivery-development.md)中的 [Windows 实测](evidence/windows-plugin-delivery.md)已验证桌面、Web 和 CLI 的本地安装、重启激活、停用与恢复，公开下载、跨平台发行与兼容边界待验收 | [基础契约与正确性](packages/foundation.md#p05)；[局部证据](evidence/mineru-source-p05-p06.md) |
 | P06 | MinerU 纯解析插件 | P05、验证 V01–V04 | Linux 两样本及 macOS 混合扫描、旋转、纠偏、空白、损坏结构、大文件和带标签跨栏段落实测。跨平台安装和通用质量待验 | [PDF 与独立分发](packages/pdf.md#p06)；[原生等式与冻结导出](evidence/mineru-native-equations-0.1.x.md)、[扫描列与图内文字](evidence/mineru-layout-recovery-0.1.x.md)、[原页与选区](evidence/document-pdf-checks-0.1.x.md)、[局部证据](evidence/mineru-source-p05-p06.md)、[复杂 PDF](evidence/mineru-complex-pdf-0.1.x.md) |
 | P07 | 第二同类插件与主体稳定性证明 | P06 后冻结的契约 | [#98](https://github.com/KongouAirlines/ivoraige/pull/98) 的独立 BabelDOC 来源包已合入；分支冻结后的独立安装/双来源同链证据保留；[.1历史证据](evidence/babeldoc-source-p07.md)、[.2兼容同步](evidence/babeldoc-source-p07-ivoraige2.md)；PDF质量仍分项待验 | [PDF 与独立分发](packages/pdf.md#p07) |
-| P08 | PDF 依赖闭包与独立分发 | 清单核对可并行；成包依赖 P05 | BabelDOC 0.7.1 派生来源桥、Pillow 13.0.0 和原生 fit-box-v1 已合入 #95（1bba00c）并保留本地集成候选验证；[Windows x64 引擎和资源归档](evidence/windows-pdf-component.md)在分支通过断网单页回放，[独立插件联验](evidence/windows-plugin-delivery.md)从桌面安装、导入、保存译文并下载 PDF，CLI 在两个库中验证原件及重装回放。完整许可、跨平台成包及真实文档验收未完成。[来源桥证据](evidence/babeldoc-0.7.1.md)、[Pillow 证据](evidence/pillow-13.0.0.md)、[原生集成证据](evidence/babeldoc-native-fit-0.1.x.md)、[PR #95 整合回归](evidence/pdf-pr95-integration-0.1.x.md) | [PDF 与独立分发](packages/pdf.md#p08) |
+| P08 | PDF 依赖闭包与独立分发 | 首发后两种引擎并行，分别验收；成包依赖 P05 | BabelDOC 0.7.1 派生来源桥、Pillow 13.0.0 和原生 fit-box-v1 已合入 #95（1bba00c）并保留本地集成候选验证；[Windows x64 引擎和资源归档](evidence/windows-pdf-component.md)在分支通过断网单页回放，[独立插件联验](evidence/windows-plugin-delivery.md)从桌面安装、导入、保存译文并下载 PDF，CLI 在两个库中验证原件及重装回放。完整许可、跨平台成包及真实文档验收未完成。[来源桥证据](evidence/babeldoc-0.7.1.md)、[Pillow 证据](evidence/pillow-13.0.0.md)、[原生集成证据](evidence/babeldoc-native-fit-0.1.x.md)、[PR #95 整合回归](evidence/pdf-pr95-integration-0.1.x.md) | [PDF 与独立分发](packages/pdf.md#p08) |
 | P09 | MinerU 自身重建及同译文 PDF 对照 | P06；受影响包依赖 P08 | 同引擎回放覆盖 macOS 英中长文、固定词表续篇和复杂 PDF，另测中文断行、双栏续表行距、跨页拆行与多层表头、13 页公开出版物排版及手工对齐的 BabelDOC 正文对照。通用质量与成本验收仍未完成 | [PDF 与独立分发](packages/pdf.md#p09)；[原生等式与冻结导出](evidence/mineru-native-equations-0.1.x.md)、[图表、公式与跨页正文](evidence/mineru-layout-recovery-0.1.x.md)、[成品排版检查](evidence/document-pdf-checks-0.1.x.md)、[局部证据](evidence/mineru-renderer-p09.md)、[排版与重放](evidence/mineru-complex-pdf-0.1.x.md)、[表格局部恢复](evidence/mineru-complex-pdf-0.1.x.md#单元格恢复与日期)、[续表位置](evidence/mineru-complex-pdf-0.1.x.md#续表位置与字号)、[跨页拆行](evidence/mineru-complex-pdf-0.1.x.md#跨页拆行与合并表头) |
 | P10 | 跨引擎来源映射与 PDF 重建 | P07、P09；单独批准实验范围 | 草案 | [PDF 与独立分发](packages/pdf.md#p10) |
 | P11 | 基础 PDF 工具：书签重建、OCR 可搜索副本 | 文档阶段接现有文档入口与任务/产物能力；可复用 U03 预检，不要求整个 U03、P09/P10 或特定 OCR 后端先完成 | 已纳入第 3 阶段，未实现；[#111](https://github.com/KongouAirlines/ivoraige/issues/111) | [交付边界](packages/pdf.md#p11) · [专项验收](validation/pdf.md#p11) |
@@ -53,7 +53,7 @@
 
 ## 下一批执行顺序
 
-首发前的拆分以[实施顺序](rollout.md#首发前逐个-pr)为准。按[验收矩阵](validation/desktop.md#windows-product)核对同一批安装包、插件和更新文件，实际结果归上表。
+首发前的拆分以[实施顺序](rollout.md#首发前逐个-pr)为准。按[验收矩阵](validation/desktop.md#windows-product)核对同一批安装包、便携包和更新文件。本地插件样包的验证单独记录，实际结果归上表。
 
 首发后的[结构调整](rollout.md#首发后的更新顺序)按上表的最小依赖推进。涉及工作台的交付查[页面路线](desktop-ui-roadmap.md#页面迁移与功能改造同步交付)，模型连接与预览授权查 [U-V02.preview-settings](validation/ui.md#u-v02-preview-settings)。外部软件按实际调用的[接口切片](external-api.md)分别联调。更换运行时或调整构建闭包前复核[专项评估](runtime-sequence.md)。
 
@@ -68,7 +68,7 @@
 | v1 F-07、v2 EPUB/Office 目标 | F01–F04 | DOCX/EPUB 按原分期保留；PPTX/XLSX 独立切片，不改旧主优先级、不冒充已实现 |
 | [共享接口契约](../../requirements/0.1.x/contracts.md#稳定对外接口与可调用方案)、[#41](https://github.com/KongouAirlines/ivoraige/issues/41)、[#42](https://github.com/KongouAirlines/ivoraige/issues/42) | I01/I02，复用 P04、W01–W03 及术语后端 | 共用 API、方案发布、OpenAI 包装与 KT 接入按切片验收，不新建第二任务树 |
 | v1 F-23/F-24/F-25 与历史客户端候选 | I01–I03 | 协作以公共契约及显式交接为核心，软件候选不是承诺全部完成的清单 |
-| [#28](https://github.com/KongouAirlines/ivoraige/issues/28)、[历史许可审计](../0.1.0/pdf-license-audit.md) | P08；发行前独立门禁 | 撤下旧包、加入许可证不等于实际依赖拆分或旧包问题已修 |
+| [#28](https://github.com/KongouAirlines/ivoraige/issues/28)、[历史许可审计](../0.1.0/pdf-license-audit.md) | P08；各 PDF 包分发前单独验收 | 撤下旧包、加入许可证不等于实际依赖拆分或旧包问题已修 |
 | [pdf-store-relocation](../follow-ups/pdf-store-relocation.md)、[pdf-source-restoration](../follow-ups/pdf-source-restoration.md) | P02/P03 相关兼容回归 | 资源搬迁、同源重导入复用、跨引擎迁移是不同验收 |
 | [#23](https://github.com/KongouAirlines/ivoraige/issues/23) 的 F6-3/F9-4 | 小型协议校验修复可独立，完整服务管理远期 | 同一非法 compat/reasoningEfforts 错误映射只算一类；不等待模型目录重设计 |
 | [records-update-validation](../follow-ups/records-update-validation.md) | D04 可先观察；是否优化由测量决定 | 不为性能删除事务/适用性/schema 校验 |

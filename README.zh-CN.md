@@ -18,15 +18,19 @@
 
 ## 开始使用
 
-`0.1.0` 正在准备首发。此前的 GitHub 附件已撤下，目前可以[从源码运行](#从源码快速启动)。下表也适用于自行构建或从可信渠道取得的本地测试包。
+`0.1.0` 首发面向 Windows x64。请在 [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) 查看官方文件。如果页面还没有 `0.1.0` 附件，可以先[从源码运行](#从源码快速启动)。此前的预览版下载已撤下。
 
 | 你手上有 | 从哪里开始 |
 | --- | --- |
-| Windows x64 在线或完整离线 EXE | 双击向导，选择使用者、位置、入口和快捷方式。在线安装需要对应的下载站点。断网请用完整离线包 |
-| Windows x64 便携 ZIP | 解压到单独目录，运行 `ivoraige.cmd` 打开浏览器工作台。运行 `ivoraige.cmd help` 查看命令 |
-| 本地 npm 包 | [在项目内安装](docs/plan/0.1.0/installation-guide.md#自行构建本地-npm-包)后运行 `./node_modules/.bin/ivoraige web`，PowerShell 使用 `.\node_modules\.bin\ivoraige.cmd web`。全局安装后可用 `ivoraige web` |
+| 完整离线 EXE（推荐） | 双击后选择使用者、目录、功能和快捷方式。内含可选的微软 WebView2 安装程序 |
+| 在线 EXE | 安装时下载所选组件。下载服务不可用时，请改用完整离线 EXE |
+| 便携 ZIP | 无需安装。解压到单独目录，运行 `ivoraige.cmd` 打开浏览器工作台。运行 `ivoraige.cmd help` 查看命令 |
 
-安装版默认选择桌面和托盘。你也可以选择浏览器工作台、单独使用托盘，或取消三个选项只保留命令行。只有桌面需要 WebView2，默认的完整离线包带有可选的微软运行时安装程序。如果勾选了「启动 ivoraige」，点击「完成」会先关闭向导，再启动程序。
+Windows 可能提示「未知发布者」。运行前请确认安装程序的来源，并将文件的 SHA-256 与发行说明中的摘要比对。
+
+安装版默认选择桌面和托盘。你也可以选择浏览器工作台、单独使用托盘，或取消三个选项只保留命令行。只有桌面需要 WebView2。如果勾选了「启动 ivoraige」，点击「完成」会先关闭向导，再启动程序。
+
+桌面使用 WebView2，默认启用 Microsoft Defender SmartScreen。启用时，SmartScreen 会收集用户信息并发送给微软。详见[微软隐私声明](https://aka.ms/privacy)和 [Edge 隐私白皮书中的 SmartScreen 说明](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen)。
 
 安装目录中的 `ivoraige.exe` 是图形入口，`ivoraige-cli.exe` 提供命令行和 MCP。修改或修复请在 Windows「已安装的应用」中选「修改」，断网维护或首次安装中断时，重新打开匹配版本的完整安装包并选择原来的安装范围。卸载保留个人数据。便携版也会在程序目录之外保存工作，移动 ZIP 不能代替备份。详见[数据与更新](docs/plan/0.1.0/installation-guide.md#数据与更新)。
 
@@ -41,7 +45,7 @@ npm run build
 npm start
 ```
 
-以上命令在仓库根目录运行。首次启动会打开浏览器。需要终端时用 `node src/cli.mjs help`。工具链兼容范围、隔离测试及打包见[开发指南](docs/plan/0.1.0/development-guide.md)。
+以上命令在仓库根目录运行。最后一条命令会打开浏览器。需要终端时用 `node src/cli.mjs help`。自行构建本地 npm 包见[安装指南](docs/plan/0.1.0/installation-guide.md#自行构建本地-npm-包)。工具链兼容范围、隔离测试及打包见[开发指南](docs/plan/0.1.0/development-guide.md)。
 
 ## 组合适合自己的流程
 
@@ -53,28 +57,26 @@ npm start
 
 ### 可选 PDF 与独立来源插件
 
-PDF 引擎按需安装。取得可信的 BabelDOC 插件包后，打开「插件 → BabelDOC → 选择 TAR 插件包」，再点「从本地包安装」。保存工作，完整退出 ivoraige 后重新打开，看到「已就绪」再导入 PDF。目前尚未开放插件下载。
+**首次使用可直接导入 TXT 或 Markdown。** 导入和导出 PDF 需要兼容插件。`0.1.0` 的安装包和便携 ZIP 均不含 BabelDOC 或 MinerU，本版也不提供这两个插件的官方下载。
 
-请保留原件和对应的插件包。用原译稿重建 PDF 需要匹配的引擎和来源记录。支持的语言方向、扫描件限制和 MinerU 的配置见下方指南。
-
-MinerU 可在译文 PDF 中保留[独立公式](docs/plan/0.1.0/pdf-guide.md#独立公式)的原图。请按页码提示核对指数。
+已有可信的 BabelDOC TAR 包时，打开「插件 → BabelDOC → 选择 TAR 插件包 → 从本地包安装」。保存工作，完整退出 ivoraige 后重新打开，看到「已就绪」再导入 PDF。请保留原件和对应的插件包，以便日后重新导出。实验性 MinerU 插件需要另行配置运行环境和模型。
 
 [PDF 使用指南](docs/plan/0.1.0/pdf-guide.md) · [独立来源插件](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 
 ## 当前能力
 
 - **同一份工作。** 命令行、Web、桌面和 [MCP](docs/plan/0.1.0/mcp-guide.md) 可以连接同一数据目录。浏览器与 HTTP 客户端需要配对，请勿转发配对链接。退出托盘与停止后台是两个操作，见[后台与入口](docs/plan/0.1.x/host-control-guide.md)。
-- **项目与导出。** 支持项目文档、术语、任务恢复和人工修订。可按来源和适配器导出 Markdown、JSON 或 PDF。引擎缺失时，先查看已保存的结果，再决定是否恢复插件。
+- **项目与导出。** 支持项目文档、术语、任务恢复和人工修订。可将当前译稿或人工采纳版导出为 Markdown 和 JSON。PDF 引擎缺失时仍可查看已有的导出文件。
 - **本地数据。** 升级或迁移前先保存草稿、停止使用该库的后台，备份数据库、设置和受管原件。程序回退不会把用户数据恢复到旧版本。
 
 完整支持范围见[能力与限制](docs/plan/0.1.0/capabilities.md)。
 
 ## 未来方向
 
-先验证 Windows 的安装、维护、更新、卸载和独立插件使用。在 0.1.x 内逐步整理 Cordis 与 DSH 的模块边界，保留可独立选择的命令行、Web、桌面和托盘。后续格式与软件协作见[实施规划](docs/plan/0.1.x/rollout.md)。
+首发集中在 Windows 主程序的安装、使用和维护。首发后将并行推进 BabelDOC 和 MinerU 的独立分发。在 0.1.x 内逐步整理 Cordis 与 DSH 的模块边界，保留可独立选择的命令行、Web、桌面和托盘。后续格式与软件协作见[实施规划](docs/plan/0.1.x/rollout.md)。
 
 ## 了解更多与参与
 
 欢迎在 [Issues](https://github.com/KongouAirlines/ivoraige/issues) 描述想处理的文件、已尝试的步骤和实际结果。请只附原创或允许分享的样例，删去私密内容和凭据。[贡献指南](CONTRIBUTING.md)说明 DCO 签署要求，安全问题请按[安全报告说明](SECURITY.md)提交。
 
-内核采用 **LGPL-3.0-or-later**，[许可清单](LICENSE)列出的业务模块采用 **MIT**。单独分发的可选 BabelDOC Python 插件采用 **AGPL-3.0-only**。详见[第三方致谢](THIRD_PARTY.md)。
+内核采用 **LGPL-3.0-or-later**，[许可清单](LICENSE)列出的业务模块采用 **MIT**。可选的 BabelDOC Python 插件源码采用 **AGPL-3.0-only**。详见[第三方致谢](THIRD_PARTY.md)。
