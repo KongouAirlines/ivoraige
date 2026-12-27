@@ -9,6 +9,7 @@
 | 产品与契约 | [requirements 导航](../../requirements/README.md)：[UI](../../requirements/0.1.x/ui.md)、[工作流](../../requirements/0.1.x/workflows.md)、[组合契约](../../requirements/0.1.x/contracts.md) | 目标体验、领域模型和模块／适配器接口如何定义 |
 | 版本范围 | [releases](releases.md) | 各候选版本包含哪些工作包、哪些后置；版本范围仅在此处唯一维护 |
 | 执行与验证 | [work-packages](work-packages.md) → 目标包详情 → [验证 ID](validation.md)；[任务提示词](prompts.md) | 当前未完项、前置依赖、已合入实施证据与验收标准 |
+| Windows 首发及后续改造 | [逐个 PR 的顺序与 DSH 对照](rollout.md) · [旧文档、测试与 CI 审计](maintenance-review.md) | 当前先解决什么，为什么暂留同仓，哪些旧路径可在替代后退出 |
 | 首次启动 | [工作台与语言球面](first-run.md) · [各入口设计](first-run-entries.md) · [PR 拆分与联验](first-run-delivery.md) | 如何在桌面、Web、仅托盘、CLI 和 MCP 独立开始使用，共享服务选择与首译成果 |
 | 即时翻译预览 | [预览方案](local-translation-preview.md) | 近期复用已配置模型的调用与保护边界；远期内置引擎候选另见独立研究，不构成当前实现承诺 |
 | 来源与专项 | [领域覆盖与重评](domains.md)、[输入决策](inputs-decisions.md)、[专项资料](#专项与历史参考) | 各领域由哪个工作包承接、何时触发重评，以及具体边界的决策依据 |
@@ -22,6 +23,8 @@
 - **开发独立普通翻译页（U01）**：读取[本包详情](packages/ui.md#u01)、[普通翻译设计](../../requirements/0.1.x/ui.md#独立普通文本翻译)和 [U-V01 验证标准](validation.md#u-v01)。独立普通页本身不等待 U02、项目、画布或桌面；仅预览切片另依赖 U02 模型／连接与预览设置交付及 [U-V02.preview-settings](validation/ui.md#u-v02-preview-settings) 验收，转项目接点另接 W02。
 
 ## 首轮交付链
+
+以下为基础工作包的技术依赖。实际剩余工作先走[首发前逐个 PR](rollout.md#首发前逐个-pr)，发版后按[后续更新顺序](rollout.md#首发后的更新顺序)接续。
 
 `P01 基础契约与护栏` → `P02 结构／来源` → `P03 适配器` → `P04 入口／事件` → `P05 独立安装` → `P06 无翻译的 MinerU 纯解析` → `P07 第二真实同类插件`。基础验证链见 [V01–V06](validation.md#基础验证链)，候选版本分配见 [releases](releases.md)。
 

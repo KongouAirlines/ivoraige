@@ -40,7 +40,7 @@ WebUI 与完整桌面复用业务页面和应用壳，完整桌面以 Tauri 3 �
 
 ## 插件包与安装
 
-建议先同仓维护、独立构建/分发，仓库拆分后议。官方目录首轮只允许明确来源的包；声明 hostApiRange、pluginVersion、所需服务/能力、binding/schema/sidecar 协议兼容、OS/架构、runtime/资源和配置版本。外部引擎版本独立锁定并保存来源；宿主 `0.1.x` 不要求插件也叫同一版本。
+先同仓维护、独立构建与分发，按[分仓试验](rollout.md#repositories)决定迁移。官方目录首轮只允许明确来源的包；声明 hostApiRange、pluginVersion、所需服务/能力、binding/schema/sidecar 协议兼容、OS/架构、runtime/资源和配置版本。外部引擎版本独立锁定并保存来源；宿主 `0.1.x` 不要求插件也叫同一版本。
 
 P05 是 DSH AppBoot/Loader 上的包交付薄层：沿用它们的配置与 Cordis 装配/生命周期；ivoraige 只补受控目录、兼容检查、暂存和安装恢复事务，不另造 DI、Loader 或服务注册框架。DSH 当前 eager/non-transactional 行为不自动提供该事务，失败时由交付层恢复包清单，再由既有装配链重启。
 
@@ -48,7 +48,7 @@ P05 是 DSH AppBoot/Loader 上的包交付薄层：沿用它们的配置与 Cord
 
 摘要用于发行/下载完整性，不扩展为日常文档传递反复全量 hash。首轮不承诺第三方插件安全沙箱、插件自动更新、市场、任意热卸载或跨平台统一原生包。
 
-首版 PDF 包仍是内置 adapter 对接的侧车与资产，不等于独立 Cordis 插件。installed、active、ready 与配置覆盖分别投影；单 active 无法满足旧任务精确版本时明确阻塞，不以保留目录冒充已经能恢复。首版必测精确匹配恢复与不匹配持续阻塞；切回旧包仅在提供该功能时另验显式选择、重启和失败恢复。版本身份、真实 Windows 安装和失败路径按[四接口 RFC](../../requirements/0.1.x/control-admission-rfc.md)的 B 验收，通用独立插件与第二包证据继续归 P05。
+旧 PDF 包是内置 adapter 对接的侧车与资产。新交付从普通插件入口管理，每个引擎只有一个适配器注册者；独立适配器、引擎运行时及资产分别核对版本和来源。仅安装侧车不能作为独立 Cordis 插件的证据。installed、active、ready 与配置覆盖分别投影；单 active 无法满足旧任务精确版本时明确阻塞，不以保留目录冒充已经能恢复。首版必测精确匹配恢复与不匹配持续阻塞；切回旧包仅在提供该功能时另验显式选择、重启和失败恢复。版本身份、真实 Windows 安装和失败路径按[四接口 RFC](../../requirements/0.1.x/control-admission-rfc.md)的 B 验收，通用独立插件与第二包证据继续归 P05。
 
 ## PDF 依赖与分发边界
 
