@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { defaultDataDirectory } from './data-directory.mjs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { webDirectory } from './web-assets.mjs'
+import { installedWindowsApp, windowsEntry } from './windows-installation.mjs'
 import { realpathSync } from 'node:fs'
 import { attachHost, exitAndObserve, hostConfigBinding, observeHost, observeHostSummary, persistentHostBinding, residentHttp } from './host-client.mjs'
 import { inspectHostDomain, recoverHostDomain } from './host-domain.mjs'
@@ -31,7 +32,7 @@ Choose languages and a default service in a terminal: ivoraige setup [--store FI
 Translate text or UTF-8 stdin: ivoraige text "Hello" [--from en --to zh-CN] (saves text and tasks locally)
 Open a paired browser workbench: ivoraige web [--data-dir DIR | --store FILE]
 Run the host without opening a browser: ivoraige serve [--store FILE]
-Optional Windows x64 entries: desktop|tray --binary FILE [--data-dir DIR] (use --help for options)
+Optional Windows x64 entries: desktop|tray [--data-dir DIR] (supply --binary FILE outside an installation)
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
 Host: host observe|summary|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
@@ -292,11 +293,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
     if (command === 'web') {
       const store = resolve(o['data-dir'] ? join(o['data-dir'], 'store.sqlite') : storePath(o))
-      if (!await webDirectory(appRoot)) throw new KernelError('COMPONENT_MISSING',
-        'Web workbench unavailable. Install the Web component or the full npm package, then run ivoraige web again.')
       const { launch } = await import('./web-launch.mjs')
       requestSignal.throwIfAborted()
-      const running = await launch({ store, dataDir: dirname(store), registryRoot: o['registry-root'],
+      const running = await launch({ appRoot, store, dataDir: dirname(store), registryRoot: o['registry-root'],
         shell: true, opener, stderr })
       stdout.write(running.url + '\n')
       // The browser still needs the short-lived page after an attaching
@@ -381,20 +380,24 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         }
         return 0
       }
+      const installed = await installedWindowsApp(appRoot)
+      if (o['static-dir']) windowsEntry(installed, 'web')
+      const browser = !installed || installed.entries.web
       const { startHost } = await import('./app.mjs')
       app = await startHost(await localOptions())
       if (app.reused) {
         const info = await residentHttp(app.client, { signal: requestSignal })
         if (!info.url) throw new KernelError('CONFLICT', 'Resident owner has no HTTP view', { reason: 'owner-http-unavailable' })
-        stderr.write('Run ivoraige web with the same --store to open a paired workbench.\n')
+        if (browser) stderr.write('Run ivoraige web with the same --store to open a paired workbench.\n')
         stdout.write(`${info.url}\n`)
         return 0
       }
+      const staticDir = browser || installed.entries.desktop ? o['static-dir'] ?? await webDirectory(appRoot) : undefined
       const { serve } = await import('./http.mjs')
       server = await serve(app, { host: o.host ?? '127.0.0.1', port: o.port ? Number(o.port) : 8787,
-        mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir: o['static-dir'] ?? await webDirectory(appRoot) })
+        mcp: !!o['mcp-enabled'] && !o['no-mcp'], staticDir })
       stdout.write(`${server.url}\n`)
-      stderr.write('Owner access is required. Run ivoraige web with the same --store to open a paired workbench.\n')
+      if (browser) stderr.write('Owner access is required. Run ivoraige web with the same --store to open a paired workbench.\n')
       await Promise.race([app.host.whenClosed, new Promise(resolveStop => {
         stop = resolveStop
         requestSignal.addEventListener('abort', stop, { once: true })

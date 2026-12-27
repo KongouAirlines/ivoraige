@@ -44,6 +44,7 @@ test('native-only acceptance retains its own probes on PRs and release candidate
   const plans = [
     ['windows-desktop-welcome', 'webview2-welcome', 'test/native/owner-window-windows.mjs',
       ['desktop/**', 'src/**', 'test/native/**', 'scripts/smoke-package-process.mjs']],
+    ['windows-desktop-welcome', 'webview2-welcome', 'test/native/windows-installed-entries.mjs', ['installer/**']],
     ['windows-tray', 'tray', 'scripts/tray.mjs --smoke',
       ['tray/**', 'scripts/tray.mjs', 'scripts/shell-domain.mjs', 'src/data-directory.mjs', 'src/host-notification.mjs']],
     ['macos-desktop-quit', 'quit-control', 'macos-quit-appkit', ['desktop/**', 'scripts/desktop-stop.mjs']],

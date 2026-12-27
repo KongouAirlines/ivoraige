@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { relative, resolve } from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { KernelError } from '../src/errors.mjs'
 import { existsSync } from 'node:fs'
 import { canonicalDirectory, defaultDataDirectory } from '../src/data-directory.mjs'
 import { hostNativeFiles } from '../src/host-artifacts.mjs'
@@ -29,12 +30,25 @@ export async function shellDomain(directory = defaultDataDirectory(), expectedKe
   return { dataDir, key }
 }
 
-export async function shellExecutable(path, flag = '--binary') {
+// This acknowledges process creation only. The shell reports UI readiness separately.
+export function startDetached(binary, args, cwd, env) {
+  return new Promise((ready, reject) => {
+    const child = spawn(binary, args, { cwd, env, stdio: 'ignore', windowsHide: true, detached: true })
+    child.once('error', reject)
+    child.once('spawn', () => { child.unref(); ready() })
+  })
+}
+
+export async function shellExecutable(path, flag = '--binary', installed = false) {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw new Error('These optional executables require Windows x64.')
   if (!path) throw new Error(`${flag} requires the path to the matching optional executable.`)
   const target = await realpath(resolve(path)).catch(() => null)
-  if (!target || !/\.exe$/i.test(target) || !(await stat(target).catch(() => null))?.isFile())
+  const file = target && await stat(target).catch(() => null)
+  if (installed && (!file?.isFile() || !file.size || relative(target, path) !== ''))
+    throw new KernelError('COMPONENT_MISSING', 'Repair the installed executable before starting it.',
+      { reason: 'entry-file-missing' })
+  if (!target || !/\.exe$/i.test(target) || !file?.isFile())
     throw new Error(`${flag} must point to an existing .exe file.`)
   return target
 }

@@ -89,7 +89,7 @@ Windows x64 源码构建需要 MSVC C++ x64 工具和 Windows SDK。构建产出
 
 Windows x64 的本地 npm 包和便携 ZIP 都可以调用另行提供的托盘与桌面。只起托盘用 `ivoraige tray --binary 文件 --data-dir 目录`，打开桌面用 `ivoraige desktop --binary 文件 --data-dir 目录`。便携版用 `ivoraige.cmd`。只传入来源可信、版本匹配的程序。托盘可为当前运行的后台单独启停 HTTP MCP。详见[选装入口](docs/plan/0.1.x/host-control-guide.md#optional-windows-entries)。
 
-[Windows 组件构建](installer/README.md#windows-x64-component-inputs)分别打包私有运行时、CLI、共享页面、桌面和托盘。桌面构建默认携带微软 WebView2 安装程序。PDF 引擎由插件单独提供。单文件安装向导仍在开发中。
+[Windows 组件构建](installer/README.md#windows-x64-component-inputs)分别打包私有运行时、CLI、共享页面、桌面和托盘。桌面构建默认携带微软 WebView2 安装程序。PDF 引擎由插件单独提供。[新版启动入口](installer/README.md#windows-x64-installed-launchers)可以在未安装托盘时直接打开选定的工作台，CLI 和 MCP 客户端在版本切换后仍能使用同一条命令。单文件安装向导仍在开发中。
 
 [Windows 安装预览](installer/README.md)已提供独立的 Rust 与 Slint 窗口，可选装组件、修复、回退和卸载。本地候选和测试介质均自带运行环境；实际发行介质与测试夹具的区别见安装器指南。刷新介质会保留工作台和选装组件，缺包时须补齐介质或主动更改选择后才能应用。回退前核对上一版本的文件与入口，损坏时保留当前版本和数据。仅托盘且关闭后台和自动检查、没有待切换版本时，启动无需拉起 Node。源码检出、npm 和便携 ZIP 均未预设更新源。
 

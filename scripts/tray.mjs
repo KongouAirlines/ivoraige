@@ -1,14 +1,18 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { webDirectory } from '../src/web-assets.mjs'
-import { shellDomain, shellExecutable } from './shell-domain.mjs'
+import { installedWindowsApp, windowsEntry } from '../src/windows-installation.mjs'
+import { shellDomain, shellExecutable, startDetached } from './shell-domain.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 
 export async function runTray(args, { source = false, stdout = process.stdout, signal } = {}) {
-  const usage = (source ? 'Usage: node scripts/tray.mjs [--binary <tray.exe>]' : 'Usage: ivoraige tray --binary <tray.exe>') +
-    ' [--data-dir <directory>] [--desktop-binary <desktop.exe>] [--smoke] [--launch] [--desktop|--web|--tray-only] [--host|--no-host] (Windows x64)'
+  const installed = await installedWindowsApp(root)
+  const usage = (installed ? 'Usage: ivoraige tray'
+    : source ? 'Usage: node scripts/tray.mjs [--binary <tray.exe>]' : 'Usage: ivoraige tray --binary <tray.exe>') +
+    ' [--data-dir <directory>]' + (installed ? '' : ' [--desktop-binary <desktop.exe>]') +
+    ' [--smoke] [--launch] [--desktop|--web|--tray-only] [--host|--no-host] (Windows x64)'
   if (args.length === 1 && args[0] === '--help') { stdout.write(usage + '\n'); return 0 }
   const options = Object.create(null)
   for (let index = 0; index < args.length; ) {
@@ -20,15 +24,22 @@ export async function runTray(args, { source = false, stdout = process.stdout, s
     options[name] = value
   }
   if (options['--smoke'] && !options['--data-dir']) throw new Error('--smoke requires an explicit isolated --data-dir.')
-  const binary = await shellExecutable(options['--binary'] ?? (source ? join(root, 'dist/tray/ivoraige-tray.exe') : undefined))
+  const tray = windowsEntry(installed, 'tray', options['--binary'])
+  if (options['--web']) windowsEntry(installed, 'web')
+  let desktop = installed?.desktop ?? ''
+  if (options['--desktop-binary'] || (installed && options['--desktop'])) {
+    const path = windowsEntry(installed, 'desktop', options['--desktop-binary'])
+    desktop = await shellExecutable(path, '--desktop-binary', !!installed)
+  }
+  const binary = await shellExecutable(tray ?? (source ? join(root, 'dist/tray/ivoraige-tray.exe') : undefined),
+    '--binary', !!installed)
   const { dataDir, key } = await shellDomain(options['--data-dir'], undefined, binary)
-  const desktop = options['--desktop-binary'] ? await shellExecutable(options['--desktop-binary'], '--desktop-binary') : ''
   const views = ['--desktop', '--web', '--tray-only'].filter(name => options[name])
   const host = options['--host'] ? 'on' : options['--no-host'] ? 'off' : 'default'
-  const web = await webDirectory(root)
+  const web = (options['--web'] || options['--desktop']) && await webDirectory(root)
   // Only an explicit view request needs to look up a managed selection.
   let selected
-  if ((options['--web'] || options['--desktop']) && existsSync(join(root, 'desktop-channel.json'))) {
+  if (!installed && (options['--web'] || options['--desktop']) && existsSync(join(root, 'desktop-channel.json'))) {
     const { openUpdates } = await import('../src/shell-updates.mjs')
     const variant = existsSync(join(root, 'dist/native/ivoraige-desktop.exe')) ? 'desktop' : web ? 'web' : 'core'
     const channel = await openUpdates({ base: root, dataDir, variant })
@@ -53,11 +64,7 @@ export async function runTray(args, { source = false, stdout = process.stdout, s
     if (result.error) throw result.error
     return result.status ?? 1
   }
-  await new Promise((ready, reject) => {
-    const child = spawn(binary, nativeArgs, { cwd: root, env, stdio: 'ignore', windowsHide: true, detached: true })
-    child.once('error', reject)
-    child.once('spawn', () => { child.unref(); ready() })
-  })
+  await startDetached(binary, nativeArgs, root, env)
   return 0
 }
 

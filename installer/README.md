@@ -22,6 +22,18 @@ node scripts/build-setup.mjs --output evaluation/runs/windows-inputs-0.1.0 --web
 
 Use `node --test test/install-plan.test.mjs test/release-media.test.mjs test/windows-webview2.test.mjs` to check assembly, explicit selections and failed transfers. See the [measured inputs and remaining work](../docs/plan/0.1.x/evidence/windows-component-inputs.md).
 
+## Windows x64 installed launchers
+
+The new launchers read `maintenance/installation.json` once. They use the selected version under `versions` and keep data per user. The root GUI opens the selected workbench directly. A tray is optional. A client can keep using the root `ivoraige-cli.exe` after a version switch. The optional PATH command is a console copy at `bin/ivoraige.exe`.
+
+~~~powershell
+cargo test --locked --manifest-path installer/Cargo.toml --no-default-features --lib
+cargo build --locked --release --manifest-path installer/Cargo.toml --no-default-features --bin ivoraige --bin ivoraige-cli
+node test/native/windows-installed-entries.mjs installer/target/release
+~~~
+
+Use the actual Cargo release directory when overriding `CARGO_TARGET_DIR`. This test runs both EXEs in a temporary installation with diagnostic scripts. It exercises argument boundaries, redirected streams, data paths and a change of active version. The [installed entry checks](../docs/plan/0.1.x/evidence/windows-installed-entries.md) distinguish these tests from window and setup acceptance. The format 1 build still puts the old console executable in its kits.
+
 ## Reproducing the format 1 preview
 
 These commands exercise the Rust/Slint preview from PR #127. The [Windows installer comparison](../docs/plan/0.1.x/evidence/windows-installer-comparison.md) covers the separate single-file experiments and the [selected implementation](../docs/plan/0.1.x/installation.md#implementation-choice). The preview still uses the original ZIP layout. Reproducing its behavior does not qualify a release.
