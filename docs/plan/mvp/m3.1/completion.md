@@ -32,9 +32,9 @@
 
 产物沿用忽略目录：
 
-- [真实页回放 PDF／MD／JSON](../../../../evaluation/runs/m3.1/replay-page1/published/)
-- [原创默认路线 PDF／MD／JSON](../../../../evaluation/runs/m3.1/original-default-2/published/)
-- [取消诊断](../../../../evaluation/runs/m3.1/cancel-default/)
+- 真实页回放 PDF／MD／JSON（当时的本地产物 `evaluation/runs/m3.1/replay-page1/published/`）
+- 原创默认路线 PDF／MD／JSON（当时的本地产物 `evaluation/runs/m3.1/original-default-2/published/`）
+- 取消诊断（当时的本地产物 `evaluation/runs/m3.1/cancel-default/`）
 
 首次原创临时输入缺少捕获配置字段，被适配器拒绝；补齐既有配置后通过，没有绕过适用性检查。未重跑全部 R03，也未新增逐页视觉精修。
 
@@ -60,7 +60,7 @@ UI 作为业务服务的可替换客户端，CLI、Web 或其他入口复用同�
 
 ## 补充试用与用户验收
 
-2026-09-30，使用 Zotero 中另一篇已有双语译本的论文 *Reconfigurable heat-induced spin wave lenses*（DOI：10.1063/1.4971829）进行快速试译。6 页共捕获 55 个单位，DeepSeek 正文请求 56 次（含一个失败单位的一次重试）；未用参考译文修改结果，未追加审校或样本排版修复。[试译稿](../../../../evaluation/runs/quick-zotero-lenses/draft-bilingual.md)与运行结果保存在忽略目录。
+2026-09-30，使用 Zotero 中另一篇已有双语译本的论文 *Reconfigurable heat-induced spin wave lenses*（DOI：10.1063/1.4971829）进行快速试译。6 页共捕获 55 个单位，DeepSeek 正文请求 56 次（含一个失败单位的一次重试）；未用参考译文修改结果，未追加审校或样本排版修复。试译稿（当时的本地产物 `evaluation/runs/quick-zotero-lenses/draft-bilingual.md`）与运行结果保存在忽略目录。
 
 **用户验收通过。** 用户认为效果可以，未明确观察到此前所述的漏译；摘要未翻译在本次使用中可以接受，且认为保留摘要原文更好。这是本次试用反馈，不自动改为所有任务跳过摘要的全局规则。工程中的未回调记录和占位符顺序校验失败仍作为诊断保留，不能直接等同用户可见的漏译，也不因这些诊断否定本次验收。
 
@@ -70,7 +70,7 @@ UI 作为业务服务的可替换客户端，CLI、Web 或其他入口复用同�
 
 用户要求核实后，依据 `source-snapshot.json`、`translation-result.json` 和 `retry-raw.json` 确认：**失败段不是摘要。** 它是实际 PDF 第 3 页的 `lenses-p03-u030`，内容为外加磁场 H₀ 在 YIG 薄膜平面内旋转，以及 BV／DE 自旋波相对磁场的传播方向。模型两次均生成了译文，但占位符由 `1,2,3,4,5` 改为 `1,3,2,5,4`，被本项目的严格顺序检查拒收。
 
-摘要是实际 PDF 第 2 页的 `lenses-p02-u013`，已生成中文译文，状态为 `draft`（通过结构检查），可在[对照稿](../../../../evaluation/runs/quick-zotero-lenses/draft-bilingual.md)查看。此前“摘要未翻译”记录的是用户观察与偏好，不是本次运行事实；本次并未跳过摘要。用户验收通过的结论不变。
+摘要是实际 PDF 第 2 页的 `lenses-p02-u013`，已生成中文译文，状态为 `draft`（通过结构检查），可在对照稿（当时的本地产物 `evaluation/runs/quick-zotero-lenses/draft-bilingual.md`）查看。此前“摘要未翻译”记录的是用户观察与偏好，不是本次运行事实；本次并未跳过摘要。用户验收通过的结论不变。
 
 另一个未进入回调的 IL 片段位于第 3 页，抽取文字仅为 `~`，不是一段遗漏的摘要。失败单位中的占位符载荷也是 H₀ 下标与抽取出的箭头／波浪形符号。可确认的直接阻断原因是本项目要求 token 顺序严格一致；重排与中英语序变化相伴，但是否正确保持符号归属需另行判断。本轮不修改译文或校验代码，后续把“保持 token 身份及结构关联”与“强制相同线性顺序”区分研究，不能把此次拒收直接归因为 BabelDOC 摘要处理问题或实质漏译。
 

@@ -1,6 +1,6 @@
 # Windows x64 离线候选的实际安装与维护
 
-[工作包 D04、D05](../work-packages.md) · [验收方法](../../../../installer/README.md#reproduce-the-offline-installer-journey) · [后续成品矩阵](../validation/desktop.md#windows-product)
+[工作包 D04、D05](../work-packages.md) · [验收方法](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproduce-the-offline-installer-journey) · [后续成品矩阵](../validation/desktop.md#windows-product)
 
 2026-12-27（北京时间），Windows Sandbox，Windows x64 build 26100。对 [08dcf20](https://github.com/KongouAirlines/ivoraige/tree/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5) 的同一份候选做隔离复现。离线安装 ZIP 为 `ivoraige-0.1.0-setup-offline-win32-x64.zip`，110076274 字节，暂存副本 SHA-256 与该次构建的归档记录一致。
 

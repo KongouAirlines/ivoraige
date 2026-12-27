@@ -2,23 +2,18 @@
 
 [实施顺序](rollout.md) · [验证索引](validation.md) · [工作包与证据](work-packages.md)
 
-基线为 [08dcf20](https://github.com/KongouAirlines/ivoraige/tree/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5)。`git ls-files` 统计到 `docs/plan/mvp` 下 29 份 Markdown、`0.1.x/evidence` 下 63 份、`follow-ups` 下 24 份，`test` 根部 158 份 `*.test.mjs`、`test/native` 下 17 份 MJS，以及 6 个工作流。下列是按用途和调用链核对的处置建议，未逐个证明所有文件都可达。数量不作为删减目标。
+[首发暂停时的基线](https://github.com/KongouAirlines/ivoraige/tree/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5)及[最初的审计清单](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/docs/plan/0.1.x/maintenance-review.md)保留当时的数量与风险。清理依据是现有使用路径、构建依赖和故障后果。
 
 <a id="docs"></a>
 ## 文档与旧规划
 
-以读者现在要做什么来决定保留位置。版本归 [releases](releases.md)，进展、依赖及证据归 [work-packages](work-packages.md)，改造先后归 [rollout](rollout.md)，已支持行为归[能力表](../0.1.0/capabilities.md)。旧阶段使用了相同版本号，必须看文档用途和所指提交。
+日常操作从[八份随包指南](../../README.md#使用-ivoraige)开始。仓库首页提供入口和第一份译稿的操作，Windows 构建、旧包复现与排障归[安装开发说明](../../../installer/README.md)和[发行维护](../0.1.0/installation-maintenance.md)。历史附件的验证只说明相应提交和文件。
 
-| 处理时点 | 文件或目录 | 具体动作和保留条件 |
-| --- | --- | --- |
-| 基础规划 | `installation.md`、`first-run-entries.md`、`first-run-delivery.md`、`desktop-lifecycle.md` | 统一安装默认值、维护、关闭后启动和无托盘降级。过往 PR 只说明当时验证范围。后续变更只在负责该规则的页面描述细节 |
-| 实现随改 | 根目录中英文 README、`0.1.0` 下安装、PDF、MCP 和工作台指南、`host-control-guide.md` | 分栏列出安装版、便携、npm、源码的真实入口。删除安装版的旧 ZIP 解压和选介质步骤，保留便携 ZIP 解压及仍适用的 npm 命令。外置 `--binary` 与开发依赖移至源码和维护章节。按实际签名包路径复验，未放行前不提供下载承诺 |
-| 旧实现退出时 | `installer/README.md`、[安装维护](../0.1.0/installation-maintenance.md)、`tray/README.md` | Sandbox、构建、诊断和指南绑定集中一处，组件目录留下特有构建与调试。旧 Slint 操作步骤随调用方退出；保留历史提交链接、托盘独立探针和故障恢复说明 |
-| 14 归并 | `docs/README.md`、`docs/plan/README.md`、本目录 README、`0.1.0/foundation-plan.md` | 首层只做用户、开发和设计分流；计划目录说明版本沿革；专题页保留领域依据。把重复的下一步、版本表和门槛改为链接，保留可定位的旧标题或跳转锚点 |
-| 14 校准 | [后续事项](../follow-ups/README.md)、[发版文档绑定](../follow-ups/release-documentation-binding.md)、`inputs-decisions.md` | 按稳定 ID 对照已合入代码与实际成品。把旧发布叙述标注为历史时点，重复事项指向主项，不再复制状态。仍需实测的部分单列，不能只凭 PR 合入断言完成 |
-| 归档，不作为操作指南 | `mvp`、`0.1.0/installation.md`、`public-installation.md`、`documentation.md`、`pr-review`、`0.1.x/audit` 与 `evidence` | 保留日期、基线和失败记录。移出现行操作导航，不改写历史结论、原始复核映射、稳定需求 ID 或许可资料。审计映射的 JSON、CSV 和正文先查消费者和生成关系 |
+- 版本范围归[候选范围](releases.md)，推荐顺序归[改造顺序](rollout.md)，进展与验收归[工作包索引](work-packages.md)，独立事项沿用[稳定 ID](../follow-ups/README.md)。原始审计与阶段证据按日期和提交保留。
+- [离线帮助清单](../../../scripts/release-docs.mjs)包括七份 `0.1.0` 指南和能力说明，以及 `0.1.x/host-control-guide.md`。移动它们时同步核对 npm 文件范围、站内锚点及便携归档。工作台图片与共用样式仍是构建输入。
+- [MVP 归档](../mvp/README.md)中的实验代码指回原提交。仅留在开发机的产物以路径标识，避免把它们当作可下载的附件。
 
-**易误删的构建输入。** [release-docs.mjs](../../../scripts/release-docs.mjs)选择七份 `0.1.0` 指南和能力说明，加上 `0.1.x/host-control-guide.md`，生成八份离线帮助。`package.json`、`pack-npm.mjs`、`build-distribution.mjs`、`verify-release.mjs` 和 `test/release-docs.test.mjs` 也依赖这些文件。`docs/assets` 的工作台图片和 `0.1.x/ui` 中的资源仍由发行或 Web 构建读取。先统一或交叉校验清单，改路径时同一 PR 修复站内链接、源码引用和产物测试。检验从源码归档重建、离线打开安装版与便携帮助、npm 文件一致，最后才删旧副本。
+[指南整理后的构建](https://github.com/KongouAirlines/ivoraige/commit/d22c2592de432e2115ef783f781dfd63b4b9d493)在断网 Windows 沙盒中分别从仅含命令行和 Web 的离线安装版、解压后的便携版启动，在独立项目中从本地 npm 包的 `.bin` 命令启动。三个入口均通过 `help`、`serve`、`host observe` 和 `host exit --wait`。每次读取 8 份随包 HTML，内容与构建结果一致，36 处内部链接及锚点均可到达。未测试公共下载站或 npm 发布。
 
 <a id="tests"></a>
 ## 测试删改清单

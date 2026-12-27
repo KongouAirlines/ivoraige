@@ -15,9 +15,9 @@
 | 内容 | 入口 |
 |---|---|
 | Cordis／DSH 固定源码、模块和限制 | [研究记录](cordis-harness.md) |
-| 10 项真实模块实验与命令 | [实验 README](../../../../experiments/cordis-dsh/README.md) |
+| 10 项真实模块实验与命令 | [实验 README](https://github.com/KongouAirlines/ivoraige/blob/27eec146ad8e35032d6e8a23d144164d50b823fd/experiments/cordis-dsh/README.md) |
 | pdf2zh-next／BabelDOC 注入、分块和排版证据 | [研究记录](pdf-translation-injection.md) |
-| 两页控制样本和重放脚本 | [实验 README](../../../../experiments/pdf-injection/README.md) |
+| 两页控制样本和重放脚本 | [实验 README](https://github.com/KongouAirlines/ivoraige/blob/27eec146ad8e35032d6e8a23d144164d50b823fd/experiments/pdf-injection/README.md) |
 | PDF 与逐次运行证据（本地忽略） | `evaluation/runs/m1-pdf-injection/` |
 
 第三方源码位于 `experiments/vendor/`；依赖、缓存和生成文件均忽略提交，保留项目实验代码及必要说明。未调用真实模型、未消耗翻译 API 额度、未读取留出参考答案。

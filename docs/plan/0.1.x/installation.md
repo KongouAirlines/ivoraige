@@ -1,14 +1,12 @@
 # 三端安装、组件管理与自动更新
 
-[工作包 D05](work-packages.md#状态与证据) · [桌面与托盘](desktop-lifecycle.md) · [迁移与分发](migration-distribution.md) · [更新原型验收](evidence/managed-update-0.1.x.md)
+[安装和更新指南](../0.1.0/installation-guide.md) · [开发构建](../../../installer/README.md) · [桌面与托盘](desktop-lifecycle.md) · [Windows 验收矩阵](validation/desktop.md#windows-product)
 
-[Windows x64 单文件首装](evidence/windows-setup-wizard.md)已接入下面的组件选择、系统登记和基本卸载。构建和试用方法见[安装器指南](../../../installer/README.md)。[修改和恢复](evidence/windows-maintenance.md)从同范围的系统登记定位已有副本。用 Windows 的“修改”入口管理程序，或再次打开离线安装包。仅调整快捷方式或移除功能时可以离线复用完整的已装文件。在线站点已换版时，使用原版完整离线包修复，或明确选择升级。确认后先检查占用，成功才切换版本。[更新与回退](evidence/windows-update-channel.md)使用相同组件目录和安装流程。在线升级可先下载，离线升级使用新版完整包。当前用户可选择下次从普通快捷方式启动时安装，全机变更始终由管理员确认。
-
-[PR #127](https://github.com/KongouAirlines/ivoraige/pull/127) 已在 Windows x64 接入 [Slint 安装与维护入口](../../../installer/README.md)，用临时签名介质和真实托盘、Node、桌面程序验证当前用户路径。该原型使用三种整包并单列 MinerU，拒绝已装全机实例的维护。下文为调整后的目标，Windows x64 先行；其他平台按各自原生能力单独验收。旧布局的[更新实测记录](evidence/managed-update-0.1.x.md)不覆盖新版安装。
+Windows x64 的[单文件首装](evidence/windows-setup-wizard.md)、[修改和修复](evidence/windows-maintenance.md)与[更新和回退](evidence/windows-update-channel.md)已有分支验证。下文说明设计范围，实际可用的组合与交付条件见[候选范围](releases.md)。早期 [Slint 安装原型](https://github.com/KongouAirlines/ivoraige/blob/08dcf20a11c2a23413d3f0c17a47839a40c4d4f5/installer/README.md)与[旧布局升级记录](evidence/managed-update-0.1.x.md)只用于复现原问题。
 
 ## 用户怎样安装
 
-下载页分别提供 Windows 单文件在线 EXE、完整离线 EXE 和便携 ZIP。两种 EXE 使用同一套选择和维护逻辑；无需解压、预装 Node 或选择介质。桌面仍使用 Tauri，安装界面本身不依赖 WebView2。便携版解压即用，不自动登记系统入口，明确列出默认数据位置及显式数据目录选项。npm 独立安装与升级。
+Windows 计划分发单文件在线 EXE、完整离线 EXE 和便携 ZIP。两种 EXE 使用同一套选择和维护逻辑；无需解压、预装 Node 或选择介质。桌面仍使用 Tauri，安装界面本身不依赖 WebView2。便携版解压即用，不自动登记系统入口，明确列出默认数据位置及显式数据目录选项。npm 独立安装与升级。
 
 | 入口 | 下载内容 | 离线行为 |
 | --- | --- | --- |

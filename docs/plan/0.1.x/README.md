@@ -1,6 +1,6 @@
 # 0.1.x 首轮组合能力改造规划
 
-本目录组织目标软件系列 `0.1.x` 的增量架构契约、工作包拆分、验证链与专项方案。日常使用与当前已交付能力请从 [0.1.0 能力表](../0.1.0/capabilities.md)开始。
+[用户指南](../../README.md)说明当前能做什么。本目录按软件系列记录交付顺序、技术依赖和验收依据。下方依赖图描述工作包之间的关系，实际推进顺序见[首发与后续改造](rollout.md)。
 
 ## 阅读入口与状态归属
 
@@ -16,21 +16,18 @@
 
 ## 阅读场景
 
-按任务角色按需读取，无需通读整套规划与历史审计文档：
+先在[工作包索引](work-packages.md)查找目标行，再读对应的契约和验收项。以下两条路线可直接定位到具体问题。
 
-- **新贡献者快速定位**：先看 [0.1.0 当前能力](../0.1.0/capabilities.md)，再从 [requirements 导航](../../requirements/README.md)查阅目标设计，从[执行索引](work-packages.md)查找未完成工作包；历史报告仅在溯源时按需查阅。
-- **开发适配器工作包（如 P03）**：读取[本包详情](packages/foundation.md#p03)、[解析／翻译／输出三份独立契约](../../requirements/0.1.x/contracts.md#解析翻译输出三份独立契约)、来源迁移说明和 [V02 验证标准](validation.md#v02)，无需加载无关领域或全量审查记录。
-- **开发独立普通翻译页（U01）**：读取[本包详情](packages/ui.md#u01)、[普通翻译设计](../../requirements/0.1.x/ui.md#独立普通文本翻译)和 [U-V01 验证标准](validation.md#u-v01)。独立普通页本身不等待 U02、项目、画布或桌面；仅预览切片另依赖 U02 模型／连接与预览设置交付及 [U-V02.preview-settings](validation/ui.md#u-v02-preview-settings) 验收，转项目接点另接 W02。
+- 新增格式或引擎时，先看 [P03](packages/foundation.md#p03) 的[适配器契约](../../requirements/0.1.x/contracts.md#解析翻译输出三份独立契约)，再看[迁移约束](migration-distribution.md)和 [V02](validation.md#v02)。
+- 修改普通文本翻译时，先看 [U01](packages/ui.md#u01) 的[交互设计](../../requirements/0.1.x/ui.md#独立普通文本翻译)和 [U-V01](validation.md#u-v01)。改动即时预览还须核对[服务连接和预览授权](validation/ui.md#u-v02-preview-settings)。
 
 ## 首轮交付链
 
-以下为基础工作包的技术依赖。实际剩余工作先走[首发前逐个 PR](rollout.md#首发前逐个-pr)，发版后按[后续更新顺序](rollout.md#首发后的更新顺序)接续。
-
-`P01 基础契约与护栏` → `P02 结构／来源` → `P03 适配器` → `P04 入口／事件` → `P05 独立安装` → `P06 无翻译的 MinerU 纯解析` → `P07 第二真实同类插件`。基础验证链见 [V01–V06](validation.md#基础验证链)，候选版本分配见 [releases](releases.md)。
+基础契约、来源、适配器、入口和独立安装的关系见下图。首发前按[成品验收](validation/desktop.md#windows-product)检查实际安装、插件和恢复。首发后按[更新顺序](rollout.md#首发后的更新顺序)逐项交付。
 
 ## 依赖总图
 
-下图展示实际验收所需的主要依赖关系，完整前置条件以[执行索引唯一表](work-packages.md#执行状态与依赖唯一表)为准。图中虚线表示证据关联或条件适用关系，未标条件的实线表示硬前置。共享契约与客户端适配可并行联调；`I01`／`I02` 编号不代表实现先后，KT 与 Zotero 为同级高优先集成。
+实线表示前置依赖，虚线表示条件或依据。完整条件见[工作包索引](work-packages.md#执行状态与依赖唯一表)。
 
 ```mermaid
 flowchart TD

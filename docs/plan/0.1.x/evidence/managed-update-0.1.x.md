@@ -1,10 +1,10 @@
 # 受管工作台更新与 Windows 托盘验收（0.1.x）
 
-[设计范围](../desktop-lifecycle.md) · [运行说明](../host-control-guide.md#windows-独立托盘预览) · [构建与签名](../../../../tray/README.md#managed-application-updates) · [首次关窗实测](tray-lifecycle-0.1.x.md)
+[设计范围](../desktop-lifecycle.md) · [运行说明](../host-control-guide.md#windows-独立托盘预览) · [构建与签名](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/tray/README.md#managed-application-updates) · [首次关窗实测](tray-lifecycle-0.1.x.md)
 
 ## 可用范围
 
-以安装目录内的 `desktop-channel.json` 为信任起点。安装方提供 HTTPS 清单地址和 Ed25519 公钥。普通源码检出没有这个文件，不显示更新菜单，也不联网检查版本。[Windows 安装预览](../../../../installer/README.md)的公开密钥由编译时固定的配置提供，实际发布与密钥保管另行安排。本次没有发布版本。
+以安装目录内的 `desktop-channel.json` 为信任起点。安装方提供 HTTPS 清单地址和 Ed25519 公钥。普通源码检出没有这个文件，不显示更新菜单，也不联网检查版本。[Windows 安装预览](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproducing-the-format-1-preview)的公开密钥由编译时固定的配置提供，实际发布与密钥保管另行安排。本次没有发布版本。
 
 [更新器](../../../../src/shell-updates.mjs)处理三种独立交付的应用目录。core 包含内核、CLI、原生宿主模块和入口脚本，web 带 Web 工作台，desktop 同时带桌面外壳和 Web 资源。安装工作台会取得对应的完整匹配目录。日常更新只选当前组合。Slint 安装的稳定入口读取安装记录，直接选择对应的原生托盘。桥接、运行时和托盘随应用版本一起切换。维护工具使用独立的固定运行时。直接执行源码 CLI 或 `npm start` 仍使用所在检出。
 
@@ -32,7 +32,7 @@
 
 - **维护选择**。原来空列表会丢失组件选择，下一次刷新时按默认值选中仅托盘。现在按安装记录的修订和工作台类型保留选择。刷新介质不取消已选的 MCP 或 MinerU。当前组合缺包时仍显示原选择，禁止应用。补齐介质、主动改选或读到新安装记录后重新计算。
 - **旧版回退**。原来只核对 `package.json` 的版本号。现在在维护锁内，按目标版本的实际组合复用解包入口检查。旧布局没有逐文件摘要，本次覆盖必需文件缺失、为空或类型不符，无法据此识别全部非空内容损坏。新布局继续核对已记录的完整性摘要。
-- **复现**。按[安装预览说明](../../../../installer/README.md)构建含桌面的测试介质，运行其中的无头检查。另运行下列 Node 定向回归。
+- **复现**。按[安装预览说明](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproducing-the-format-1-preview)构建含桌面的测试介质，运行其中的无头检查。另运行下列 Node 定向回归。
 
 ```text
 node --import ./test/fixtures/host-test-env.mjs --test --test-concurrency=3 --test-timeout=180000 test/host-maintenance*.test.mjs test/shell-*.test.mjs test/host-tray-windows.test.mjs test/host-shell-*.test.mjs test/host-entry-race.test.mjs test/host-http-auth.test.mjs test/workbench-locale.test.mjs test/ui-style.test.mjs test/release-docs.test.mjs test/install-plan.test.mjs test/host-entry-binding.test.mjs
@@ -77,7 +77,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 ## #127 入口回归（基线 b3676420）
 
-本轮针对整栈验收的四个失败场景，在独立 Windows x64 目录重新构建安装器、原生托盘、菜单与启动探针、便携应用和临时签名介质。沿用同一桌面源码的发布构建。没有读写用户已有数据，也没有注销或修改登录项。复现步骤见[安装器说明](../../../../installer/README.md)，以下全部通过真实安装入口或原生进程执行。
+本轮针对整栈验收的四个失败场景，在独立 Windows x64 目录重新构建安装器、原生托盘、菜单与启动探针、便携应用和临时签名介质。沿用同一桌面源码的发布构建。没有读写用户已有数据，也没有注销或修改登录项。复现步骤见[安装器说明](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproducing-the-format-1-preview)，以下全部通过真实安装入口或原生进程执行。
 
 - [回退保护](../../../../src/install-slots.mjs)在签名介质解包后，以文件相对路径和内容生成发行目录的 SHA-256 摘要。检查运行时、原生模块、CLI、桥接和托盘，以及所选 Web、桌面和 MinerU 文件。回退先检查原摘要及选项，再探测运行时，最后持有维护锁提交。缺少摘要的旧预览需用签名介质重新安装目标版本。摘要用于发现本地文件缺失或损坏，不能替代发行验签，也不能对抗可同时改写本机收据的主体。
 - [更新提示](../../../../src/shell-updates.mjs)绑定活动安装修订。修改、回退和重装后丢弃过期排程并保留偏好。若本机更新缓存忙，收据仍反映已提交的版本，返回 `updateRefreshPending`。原生入口只接受当前修订的待装标志。旧命令行布局以视图标记恢复菜单，路径和更新权限仍由桥接层核对。
@@ -104,7 +104,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 ## Slint 与 Windows 安装入口复验（fcb3c4f）
 
-本轮在 Windows x64 开发机单独创建测试目录。用 Node 26.13.0、Rust 1.100.1、Slint 1.19.1 软件渲染及当前检出的发布构建，按[完整复现步骤](../../../../installer/README.md)运行。安装子进程只保留 System32 搜索路径，先断言找不到系统 Node。测试使用空的用户目录、注册表中的单独临时托盘偏好和临时签名密钥。系统本身已安装开发工具，本轮没有重装系统、注销登录或移除 WebView2。
+本轮在 Windows x64 开发机单独创建测试目录。用 Node 26.13.0、Rust 1.100.1、Slint 1.19.1 软件渲染及当前检出的发布构建，按[完整复现步骤](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/installer/README.md#reproducing-the-format-1-preview)运行。安装子进程只保留 System32 搜索路径，先断言找不到系统 Node。测试使用空的用户目录、注册表中的单独临时托盘偏好和临时签名密钥。系统本身已安装开发工具，本轮没有重装系统、注销登录或移除 WebView2。
 
 - [整包验收](../../../../test/native/setup-kit.mjs)以 `--ui-smoke` 实际打开并关闭 Slint 窗口，检查列表加载。后续操作通过同一可执行文件的 `--request` 调用共用控制器。未逐项点击图形控件。程序路径和数据路径含中文及空格。
 - 初次选择仅托盘，不安装 Web、桌面或 MinerU。用装好的运行时启动真实宿主，确认只有文本与 Markdown 适配器且 MCP 入口关闭。模拟可验签但不能启动的 Node，原活动版本保持不变。随后从已安装的维护入口切换测试运行时 26.13.0 → 26.12.1，加装 Web、MCP 和 MinerU。对照原包逐字节核对 10 个文件及实际注册结果。不同 Node 补丁是测试夹具，应用均为 0.1.0。
