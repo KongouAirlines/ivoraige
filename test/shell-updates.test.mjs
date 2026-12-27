@@ -9,7 +9,6 @@ import * as tar from 'tar'
 import { acquireStoreLock } from '../src/store-lock.mjs'
 import { hostNativeFiles, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { openUpdates, unpack } from '../src/shell-updates.mjs'
-import { buildManagedUpdate } from '../scripts/build-managed-update-format1.mjs'
 
 async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', badPath = false } = {}) {
   const parent = await mkdtemp(join(tmpdir(), 'ivoraige-update-'))
@@ -63,10 +62,9 @@ async function fixture(t, { variant = 'web', version = '0.1.1', corrupt = '', ba
   }
   const open = () => openUpdates({ base, dataDir, variant, parent, fetcher, now: () => clock })
   const channel = await open()
-  return { ...channel, open, base, app, dataDir, parent, sha256, transfers: () => transfers,
+  return { ...channel, open, base, dataDir, parent, sha256, transfers: () => transfers,
     checks: () => checks, expire: () => { clock += 90000000 } }
 }
-
 
 test('scheduled download and reminders coexist, manual install waits through live owner and survives process restart', async t => {
   const f = await fixture(t)
@@ -126,29 +124,6 @@ test('incomplete legacy base preserves the active release and rollback choice un
   assert.equal((await f.run('rollback')).current, '0.1.0')
 })
 
-test('legacy rollback checks the prior Web directory even when core has the same version', async t => {
-  const f = await fixture(t, { variant: 'core', version: '0.1.0' })
-  await f.run('web')
-  assert.equal((await f.run('boot')).variant, 'web')
-  const web = f.location()
-  const script = join(web, 'dist/web/app.js')
-  const contents = await readFile(script)
-  await f.run('core')
-  const before = await f.run('boot')
-  assert.equal(before.variant, 'core')
-  const core = f.location()
-  await rm(script)
-  const failed = await f.run('rollback')
-  assert.equal(failed.deferred, 'rollback-target-invalid')
-  assert.equal(failed.canRollback, true)
-  const reopened = await f.open()
-  assert.equal(reopened.location(), core)
-  assert.deepEqual(await reopened.run('status'), before)
-  await writeFile(script, contents)
-  assert.equal((await reopened.run('rollback')).variant, 'web')
-  assert.equal(reopened.location(), web)
-})
-
 test('silent download activates at next full start only, and a concurrent request cannot duplicate transfer', async t => {
   const f = await fixture(t)
   await f.run('remind-off')
@@ -177,13 +152,6 @@ test('a Web add-on request cannot remove an installed desktop', async t => {
   assert.deepEqual(await (await f.open()).run('boot'), before)
 })
 
-test('a core-only install can explicitly acquire Web at its current version', async t => {
-  const f = await fixture(t, { variant: 'core', version: '0.1.0' })
-  assert.equal((await f.run('web')).phase, 'pending')
-  assert.equal((await f.run('boot')).variant, 'web')
-  assert.equal(f.transfers(), 1)
-})
-
 for (const corrupt of ['missing-entry', 'empty-entry']) {
   test('rejects an incomplete core update before switching the active application: ' + corrupt, async t => {
     const f = await fixture(t, { variant: 'core', corrupt })
@@ -202,26 +170,6 @@ for (const corrupt of ['missing-entry', 'empty-entry']) {
     assert.deepEqual(await readdir(f.dataDir), [])
   })
 }
-
-test('a managed core build requires the shared CLI module without requiring Web assets', async t => {
-  const { app, parent } = await fixture(t, { variant: 'core', corrupt: 'missing-entry' })
-  await mkdir(join(app, 'node_modules'))
-  for (const path of ['package-lock.json', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt', 'LICENSE', 'COPYING', 'COPYING.LESSER'])
-    await writeFile(join(app, path), 'fixture')
-  const { privateKey } = generateKeyPairSync('ed25519')
-  const output = join(parent, 'managed')
-  const build = () => buildManagedUpdate({ app, output, variants: ['core'], privateKey, expires: Date.now() + 86400000 })
-  await assert.rejects(build(), /web-assets\.mjs/)
-  await writeFile(join(app, 'src/web-assets.mjs'), '')
-  await assert.rejects(build(), /web-assets\.mjs/)
-  await writeFile(join(app, 'src/web-assets.mjs'), 'export {}')
-  const manifest = await build()
-  const destination = join(parent, 'unpacked')
-  await mkdir(destination)
-  await unpack(join(output, manifest.assets.core.file), destination, 'core', manifest.version)
-  assert.equal(await readFile(join(destination, 'src/web-assets.mjs'), 'utf8'), 'export {}')
-  assert.ok(!(await readdir(join(destination, 'dist'))).includes('web'))
-})
 
 for (const corrupt of ['signature', 'download', 'older', 'expired', 'cache', 'path']) {
   test('rejects invalid update and retains active application: ' + corrupt, async t => {

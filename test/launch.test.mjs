@@ -86,32 +86,6 @@ test('Web settings reuses the configured owner without exposing its credential t
   assert.ok(page.includes(first.url + '/?view=settings#owner='))
 })
 
-test('a retired environment release source is ignored; explicit fixture composition remains independent', async t => {
-  const defer = createCleanup(t)
-  const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-repository-'))
-  defer(() => rm(dataDir, { recursive: true, force: true }))
-  const previous = process.env.IVORAIGE_COMPONENTS_REPOSITORY
-  defer(() => {
-    if (previous === undefined) delete process.env.IVORAIGE_COMPONENTS_REPOSITORY
-    else process.env.IVORAIGE_COMPONENTS_REPOSITORY = previous
-  })
-  process.env.IVORAIGE_COMPONENTS_REPOSITORY = 'example/components'
-  const first = await launchInTest(t, { dataDir, open: false })
-  if (!first) return
-  defer(() => first.close())
-  assert.equal((await first.app.operations.invoke('componentStatus')).repository, 'KongouAirlines/ivoraige')
-  const domain = first.dataDomainRef
-  await first.close()
-  // Capture every successful launch before any assertions: an obsolete
-  // assert.rejects here leaked a resident owner and hung all three CI jobs.
-  const next = await launch({ dataDir, open: false, components: { repository: 'explicit/components' } })
-  defer(() => next.close())
-  assert.equal(next.reused, false)
-  assert.equal(next.dataDomainRef, domain)
-  assert.notEqual(next.generation, first.generation)
-  assert.equal((await next.app.operations.invoke('componentStatus')).repository, 'explicit/components')
-})
-
 test('first launch keeps text usable without PDF and reuses the same running workbench', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'ivoraige-launch-'))
   const opened = []

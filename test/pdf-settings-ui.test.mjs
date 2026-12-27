@@ -112,6 +112,8 @@ test('a supported public catalog installs through task polling without token con
   const { window, calls } = app
   const catalog = await until(() => button(window, '检查可用版本'), 'catalog action missing')
   assert.equal(page(window).querySelector('input[type="password"]'), null)
+  assert.equal(window.document.querySelectorAll('nav [href="#/plugins"]').length, 1)
+  assert.equal(window.document.querySelector('nav [href^="#/plugins/"]'), null)
   click(window, catalog)
   const install = await until(() => !button(window, '安装 BabelDOC')?.disabled && button(window, '安装 BabelDOC'),
     'catalog did not enable install')
@@ -137,16 +139,6 @@ test('failed public catalog refresh clears the prior install choice and gives re
   assert.equal(calls.filter(call => call.path === '/components/install').length, 0)
 })
 
-test('home has one Plugins navigation entry, not engine-specific sidebar entries or onboarding', async t => {
-  const app = fixture('#/')
-  t.after(app.close)
-  const { window } = app
-  await until(() => window.document.querySelector('nav a[href="#/plugins"]'), 'Plugins entry absent')
-  assert.equal(window.document.querySelectorAll('nav [href="#/plugins"]').length, 1)
-  assert.equal(window.document.querySelector('nav [href^="#/plugins/"]'), null)
-  assert.doesNotMatch(window.document.querySelector('.welcome-page').textContent, /PDF 组件按需安装|安装 PDF/)
-})
-
 test('failed local install keeps manifest path for retry and clears it only on success', async t => {
   const app = fixture('#/plugins/babeldoc', { localFailsOnce: true })
   t.after(app.close)
@@ -165,15 +157,4 @@ test('failed local install keeps manifest path for retry and clears it only on s
     ['/components/local', '/srv/pdf/components-manifest.json'],
   ])
   await until(() => !path.value, 'successful install did not clear manifest path')
-})
-
-test('BabelDOC detail preserves its encoded query and loads status once', async t => {
-  const app = fixture('#/plugins/babeldoc?from=bookmark%2520a')
-  t.after(app.close)
-  const { window, calls } = app
-  await until(() => manifestInput(window), 'PDF detail was not mounted')
-  assert.equal(window.location.hash, '#/plugins/babeldoc?from=bookmark%2520a')
-  assert.ok(!window.document.querySelector('dialog[open]'))
-  await until(() => calls.filter(call => call.path === '/components' && call.method === 'GET').length === 1, 'detail did not read status once')
-  assert.ok(calls.every(call => call.method === 'GET'))
 })

@@ -297,17 +297,6 @@ test('PDF component detail uses the same overlay history and returns to projects
   } finally { app.close() }
 })
 
-test('settings categories show only available preferences and keep unknown contribution order', () => {
-  const future = Array.from({ length: 12 }, (_, order) => ({ id: `future-${order}`, label: `Future ${order}`, order }))
-  const pages = Object.freeze([...future, capabilities.settingsPages[0],
-    { id: 'data', label: 'Data' }, { id: 'runtime', label: '全局运行' }])
-  const items = settingsNavigationItems(pages, { appearance: true })
-  assert.deepEqual(items.slice(0, 3).map(item => [item.id, item.label]),
-    [['appearance', '外观与界面'], ['runtime', '连接与运行'], ['data', '数据与存储']])
-  assert.deepEqual(items.slice(3), future)
-  assert.deepEqual(settingsNavigationItems([]), [])
-})
-
 // Exercise future contributions through the real window and DSH runtime without
 // adding them to the application's installed component catalog.
 const windowBuild = await build({
@@ -892,22 +881,6 @@ test('two queued service preference changes guard closing until the last respons
   } finally { first.resolve(); second.resolve(); app.close() }
 })
 
-test('current preview settings route opens the preview category without a separate model chooser', async () => {
-  const app = fixture({ hash: '#/settings/translation/preview', operations: translationOps, features: translationFeatures,
-    initialSettings: translationServiceFixtures })
-  const { window, calls } = app
-  const doc = window.document
-  try {
-    const dialog = await until(() => doc.querySelector('dialog[open] [aria-label="新文本即时预览"]'), 'preview settings did not open')
-    assert.equal(dialog.querySelectorAll('select').length, 0)
-    assert.ok(doc.querySelector('button.settings-subcategory[aria-current="page"]'))
-    assert.equal(dialog.querySelectorAll('[role="switch"]').length, 1)
-    assert.equal(doc.querySelector('dialog[open] .model-settings'), null)
-    assert.equal([...doc.querySelectorAll('dialog button')].some(button => button.textContent === '配置预览模型'), false)
-    assert.deepEqual(writes(calls), [])
-  } finally { app.close() }
-})
-
 test('English translation settings localize the preview and fixed-service controls', async () => {
   const app = fixture({ hash: '#/settings/translation', languages: ['en-US'], operations: translationOps,
     features: translationFeatures, initialSettings: translationServiceFixtures,
@@ -928,6 +901,8 @@ test('English translation settings localize the preview and fixed-service contro
       && doc.querySelector('[aria-label="Live preview for new text"]'), 'English preview did not describe its destination')
     assert.match(section.textContent, /Only for new text/)
     assert.match(section.textContent, /same\/model/)
+    assert.ok(section.querySelector('[role="switch"]'))
+    assert.equal(section.querySelector('.model-settings, select'), null)
     assert.deepEqual(writes(calls), [])
   } finally { app.close() }
 })

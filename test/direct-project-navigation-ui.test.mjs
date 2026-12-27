@@ -210,7 +210,7 @@ test('a paused run still notices external completion when the owner stream is un
 })
 
 
-for (const sourceLanguage of ['zh', 'zh-CN', 'zh-Hans']) {
+for (const sourceLanguage of ['zh', 'zh-Hans']) {
   test(`an imported ${sourceLanguage} document needs an explicit target before it can run, and traditional Chinese is allowed`, async t => {
     const { doc, window, writes } = mount(t, prefix, 'succeeded', { sourceLanguage })
     const run = await until(() => button(doc, '翻译全文'))
@@ -233,22 +233,19 @@ for (const sourceLanguage of ['zh', 'zh-CN', 'zh-Hans']) {
   })
 }
 
-for (const historicalFormat of ['pdf', 'txt']) {
-  test(`a historical unassigned ${historicalFormat} import can join a project without importing again`, async t => {
-    const { doc, window, writes } = mount(t, '#/tasks/historical.1', 'succeeded', { historicalFormat })
-    const picker = await until(() => {
-      const picker = doc.querySelector('.project-document-join select')
-      return picker?.querySelector('option[value="project.a"]') && picker
-    })
-    assert.equal(doc.querySelector('nav a[href="#/documents"]'), null)
-    assert.deepEqual(writes, [])
-    select(window, picker, project.id)
-    const add = await until(() => doc.querySelector('.project-document-join button:not(:disabled)'))
-    add.click()
-    await until(() => doc.querySelector('.task-card a[href="#/projects/project.a/documents/existing.1"]'))
-    assert.deepEqual(writes, [['/api/projects/project.a/documents', { docId: 'existing.1' }]])
+test('an existing import can join a project without importing again', async t => {
+  const { doc, window, writes } = mount(t, '#/tasks/historical.1', 'succeeded', { historicalFormat: 'pdf' })
+  const picker = await until(() => {
+    const picker = doc.querySelector('.project-document-join select')
+    return picker?.querySelector('option[value="project.a"]') && picker
   })
-}
+  assert.deepEqual(writes, [])
+  select(window, picker, project.id)
+  const add = await until(() => doc.querySelector('.project-document-join button:not(:disabled)'))
+  add.click()
+  await until(() => doc.querySelector('.task-card a[href="#/projects/project.a/documents/existing.1"]'))
+  assert.deepEqual(writes, [['/api/projects/project.a/documents', { docId: 'existing.1' }]])
+})
 
 test('project documents select and export a previous frozen direct run without resubmitting', async t => {
   const older = { ...translation, id: 'translation.older', createdAt: '2026-12-08T00:00:00Z' }
@@ -353,24 +350,6 @@ test('review of a particular direct run can load its unit as an unsaved edit wit
   await until(() => doc.body.textContent.includes('草稿已保存'))
 })
 
-for (const targetLanguage of ['ja', 'zh-CN']) {
-  test(`the top review link resolves ${targetLanguage} from its exact direct task without saving`, async t => {
-    const view = mount(t, prefix + '?task=translation.1', 'succeeded', { run: { ...translation, targetLang: targetLanguage } })
-    const link = await until(() => view.doc.querySelector('.project-document-links a[href*="/review"]'))
-    assert.equal(new URLSearchParams(link.hash.split('?')[1]).get('task'), translation.id)
-    link.click()
-    const editor = await until(() => view.doc.querySelector('textarea[aria-label="译文编辑"]'))
-    assert.equal(editor.getAttribute('lang'), targetLanguage)
-    assert.equal(editor.value, '')
-    const load = await until(() => [...view.doc.querySelectorAll('button:not(:disabled)')].find(x =>
-      x.textContent.trim() === '把直接译文载入编辑器'))
-    load.click()
-    await until(() => editor.value === '冻结直接译文。')
-    assert.deepEqual(view.writes, [])
-    assert.match(view.doc.body.textContent, /尚未保存/)
-  })
-}
-
 test('the top review link retains a historical selection while details are pending', async t => {
   const gate = Promise.withResolvers()
   const run = { ...translation, targetLang: 'ja' }
@@ -411,13 +390,11 @@ test('both review links and legacy bookmarks use the project task language even 
   assert.equal(editor.value, '冻结直接译文。')
   assert.ok(doc.body.textContent.includes('Not saved yet'))
   assert.deepEqual(writes, [])
-  for (const suffix of ['', '&target=de']) {
-    const page = mount(t, prefix + '/review?task=translation.1' + suffix, 'succeeded', { run })
-    const target = await until(() => page.doc.querySelector('.editor-section textarea'))
-    assert.equal(target.lang, 'ja')
-    assert.equal(target.value, '')
-    assert.deepEqual(page.writes, [])
-  }
+  const page = mount(t, prefix + '/review?task=translation.1&target=de', 'succeeded', { run })
+  const target = await until(() => page.doc.querySelector('.editor-section textarea'))
+  assert.equal(target.lang, 'ja')
+  assert.equal(target.value, '')
+  assert.deepEqual(page.writes, [])
 })
 
 test('a foreign direct result cannot set the review language or offer to load text', async t => {

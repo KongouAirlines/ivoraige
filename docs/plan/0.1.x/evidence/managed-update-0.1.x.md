@@ -70,7 +70,7 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 | npm 实包与独立 MinerU | Windows 核心 tarball 有原生模块，不内置 MinerU。单独打包后用安装器写入独立 profile，10 个文件与解出的包逐字节一致，含 `pdf_recovery.py`。列举、禁用、移除和核心离线重装通过。未运行真实 PDF 引擎 |
 | 便携 ZIP | 样本 71,910,246 字节。解读 ZIP 目录确认同时有 `app/dist/host/win32-x64/ivoraige.node` 和 `app/plugins/mineru/pdf_recovery.py`，未内置托盘或桌面程序 |
 | [离线安装](../../../../test/native/managed-install.mjs) | 移走 Web 包并删除在线清单。缺包选择失败，不留下目标程序目录。仅托盘安装成功，包含运行时和原生模块，无 Web、桌面壳或 MinerU。用安装的 Node 启动托盘 smoke。恢复介质后依次加装 Web、切回 core、回退至 Web。中文路径及用户文件保留，没有创建业务库。应用归档 core 23,106,336 字节、Web 24,595,731 字节，均不计独立 Node 和托盘。离线介质与限时在线清单分别验签 |
-| [启动与回退](../../../../test/native/managed-update.mjs) | 用模拟 HTTPS 响应切换到签名 Web 构建，实际从新目录启动宿主，读取页面和前端脚本。运行期间拒绝回退，正常退出后恢复原指针。此测试从开发检出打包，体积不能与生产依赖样本直接比较 |
+| [启动与回退](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/test/native/managed-update.mjs) | 用模拟 HTTPS 响应切换到签名 Web 构建，实际从新目录启动宿主，读取页面和前端脚本。运行期间拒绝回退，正常退出后恢复原指针。此测试从开发检出打包，体积不能与生产依赖样本直接比较 |
 | 定向回归 | 71 项通过，无跳过。覆盖维护竞争、宿主代次、MCP、原生观察、配对、更新、语言与样式。公共目录并发误报单独跟踪，本轮未更改判定 |
 
 上述命令行布局仅替换应用目录，托盘与 Node 固定。以下说明新版安装入口的独立验收。
@@ -134,5 +134,5 @@ node --import ./test/fixtures/host-test-env.mjs --test --test-timeout=180000 tes
 
 - Windows 重新编译 Win32 托盘和[菜单驱动](../../../../test/native/tray-driver.cpp)。系统返回 144 DPI（150%），窗口 DPI 上下文为 Per-Monitor V2。只有 WebUI 时，实际弹出菜单的启动组为「打开 Web 工作台」「仅显示托盘」和独立的「登录时自动启动」。没有同时列出互相覆盖的工作台开关。未做多屏移动和视觉清晰度主观验收。
 - [受管更新测试](../../../../test/shell-updates.test.mjs)使用临时密钥、签名清单和模拟 HTTPS 响应，覆盖手动确认、自动安装、提醒与下载独立、重复请求、同版本补装 Web、占用推迟、坏签名、过期、损坏缓存、降级和越界路径。配对接口测试确认匿名请求、缺少 CSRF、任意来源及强制激活均被拒绝。更新、配对、启动器、托盘桥接共 31 项通过，共享 UI 38 项通过。
-- [实际应用包测试](../../../../test/native/managed-update.mjs)从当前构建生成并签名 Web 包，在隔离目录中模拟下载与冷启动，先以占用条件验证推迟，再确认切换。由新目录加载启动器、启动独立宿主，HTTP 首页可读且前端资源包含更新入口。运行命令为 `node test/native/managed-update.mjs`。传输层由测试响应替代，未接公开服务。
+- [实际应用包测试](https://github.com/KongouAirlines/ivoraige/blob/a69f9829f72b6e05c783e0bc4841c330d1a4fabe/test/native/managed-update.mjs)从当前构建生成并签名 Web 包，在隔离目录中模拟下载与冷启动，先以占用条件验证推迟，再确认切换。由新目录加载启动器、启动独立宿主，HTTP 首页可读且前端资源包含更新入口。运行命令为 `node test/native/managed-update.mjs`。传输层由测试响应替代，未接公开服务。
 - macOS/Linux 原生入口、真实签名发布源、Windows 系统通知送达、实际桌面更新包、系统登录项与跨屏缩放均未验收。Windows 的完整翻译关窗记录对应上一个提交。

@@ -192,6 +192,8 @@ test('gate atomically closes admission; timed out admission joins the same opera
   const control = host({ gate: () => { gates++ } })
   const release = control.beginAdmission()
   const accepted = control.drain({ expectedGeneration: generation, budgetMs: 5 })
+  assert.equal(accepted.accepted, true)
+  assert.equal(gates, 1, 'business admission must close before drain returns')
   assert.equal(control.state().state, 'draining')
   assert.equal(control.state().acceptingBusiness, false)
   assert.throws(() => control.beginAdmission(), { code: 'PRECONDITION_FAILED', details: { reason: 'host-draining' } })
@@ -329,14 +331,6 @@ test('expired deadline observes a later cleanup rejection without terminating No
     { cwd: process.cwd(), encoding: 'utf8', timeout: 5000 })
   assert.equal(child.status, 0, child.stderr)
   assert.equal(child.signal, null)
-})
-
-test('service gate closes before accept returns, including direct service admissions', () => {
-  let serviceAccepting = true
-  const control = host({ gate: () => { serviceAccepting = false } })
-  const accepted = control.drain({ expectedGeneration: generation, budgetMs: 100 })
-  assert.equal(accepted.accepted, true)
-  assert.equal(serviceAccepting, false)
 })
 
 test('an expired attempt cannot start the next phase after a synchronous stall', async () => {
