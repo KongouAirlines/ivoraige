@@ -109,7 +109,7 @@ test('signed component inputs share each payload once across all eight entry sel
   assert.ok(names.has('runtime/node.exe') && names.has('app/node_modules/example/empty.txt'))
   assert.ok(names.has('app/node_modules/example/large.bin'))
   const tool = local.assets.cli.files.filter(({ path }) => path.startsWith('app/node_modules/pnpm/'))
-  assert.equal(tool.length, 6)
+  assert.ok(tool.some(({ path }) => path === 'app/node_modules/pnpm/THIRD_PARTY_NOTICES.txt'))
   assert.ok(tool.some(({ path }) => path === 'app/node_modules/pnpm/bin/pnpm.mjs'))
   assert.ok(names.has('app/dist/web/app.js') && names.has('app/dist/tray/ivoraige-tray.exe'))
   assert.deepEqual(local.assets.tray.files.map(member => member.path), windowsComponentFiles().tray)

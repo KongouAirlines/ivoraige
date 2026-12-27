@@ -3,40 +3,11 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } f
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { checkArchivePlugins } from '../scripts/verify-release.mjs'
-import { readPortablePluginFiles, stagePortablePlugins } from '../scripts/portable-plugins.mjs'
-
-test('portable plugin staging copies the real manifest files and excludes local files and bytecode', async t => {
-  const temp = await mkdtemp(join(tmpdir(), 'ivoraige-portable-plugins-'))
-  t.after(() => rm(temp, { recursive: true, force: true }))
-  const repo = resolve(import.meta.dirname, '..')
-  const source = join(temp, 'source')
-  const staged = join(temp, 'stage')
-  for (const name of ['babeldoc', 'mineru']) {
-    const original = join(repo, 'plugins', name)
-    const copy = join(source, 'plugins', name)
-    const manifest = JSON.parse(await readFile(join(original, 'package.json'), 'utf8'))
-    await mkdir(join(copy, '__pycache__'), { recursive: true })
-    for (const file of ['package.json', ...manifest.files]) {
-      await writeFile(join(copy, file), await readFile(join(original, file)))
-    }
-    await writeFile(join(copy, '__pycache__', 'runner.cpython-313.pyc'), 'local Python cache')
-    await writeFile(join(copy, 'local-notes.txt'), 'unlisted file')
-  }
-  await stagePortablePlugins(source, staged)
-  assert.deepEqual((await readdir(join(staged, 'plugins'))).sort(), ['babeldoc', 'mineru'])
-  for (const name of ['babeldoc', 'mineru']) {
-    const original = join(repo, 'plugins', name)
-    const manifest = JSON.parse(await readFile(join(original, 'package.json'), 'utf8'))
-    assert.deepEqual((await readdir(join(staged, 'plugins', name))).sort(), ['package.json', ...manifest.files].sort())
-    for (const file of ['package.json', ...manifest.files]) {
-      assert.deepEqual(await readFile(join(staged, 'plugins', name, file)), await readFile(join(original, file)))
-    }
-  }
-})
+import { stagePluginTool } from '../scripts/portable-plugins.mjs'
 
 test('private pnpm installs and removes a local plugin without system tools or the checkout', async t => {
   const temp = await mkdtemp(join(tmpdir(), 'ivoraige-plugin-tool-'))
@@ -49,17 +20,21 @@ test('private pnpm installs and removes a local plugin without system tools or t
   const dir = await realpath(alias)
   const root = resolve(import.meta.dirname, '..')
   const app = join(dir, 'app')
-  await stagePortablePlugins(root, app)
+  await stagePluginTool(app)
   const tool = join(app, 'node_modules/pnpm')
   const require = createRequire(join(app, 'src/plugin-install.mjs'))
   assert.equal(require.resolve('pnpm'), join(tool, 'package.json'))
   const pkg = require('pnpm')
-  assert.equal(pkg.version, '11.25.0')
+  assert.equal(pkg.version, '11.29.1')
   const members = (await readdir(join(app, 'node_modules'), { recursive: true, withFileTypes: true }))
     .filter(entry => !entry.isDirectory()).map(entry => relative(tool, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
-  assert.deepEqual(members.sort(), ['LICENSE', 'bin/pnpm.mjs', 'dist/pnpm.mjs', 'dist/pnpmrc', 'dist/worker.js', 'package.json'])
-  for (const name of members)
-    assert.deepEqual(await readFile(join(tool, name)), await readFile(join(root, 'node_modules/pnpm', name)))
+  assert.deepEqual(members.sort(), ['LICENSE', 'THIRD_PARTY_NOTICES.txt', 'bin/pnpm.mjs', 'dist/pnpm.mjs', 'dist/pnpmrc', 'dist/worker.js', 'package.json'])
+  for (const name of members) {
+    const source = name === 'THIRD_PARTY_NOTICES.txt'
+      ? join(root, 'scripts/licenses/0.1.0', 'pnpm-' + pkg.version + '.txt')
+      : join(root, 'node_modules/pnpm', name)
+    assert.deepEqual(await readFile(join(tool, name)), await readFile(source))
+  }
 
   const cwd = join(dir, '插件 profile')
   const source = join(cwd, '.plugin-packages/local')
@@ -95,49 +70,28 @@ test('private pnpm installs and removes a local plugin without system tools or t
   await assert.rejects(readFile(manifest), { code: 'ENOENT' })
 })
 
-test('the portable ZIP carries one intact copy of the private pnpm tool', {
+test('the portable ZIP has the offline tool and its notices, without optional plugins', {
   skip: !['win32', 'darwin'].includes(process.platform) && 'ZIP release verification requires bsdtar',
 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-plugin-zip-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  const root = resolve(import.meta.dirname, '..')
   const stage = join(dir, 'stage'), app = join(stage, 'app'), archive = join(dir, 'portable.zip')
-  await stagePortablePlugins(root, app)
+  await stagePluginTool(app)
   const check = async () => {
     execFileSync(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-acf', archive, '-C', stage, '.'], { windowsHide: true })
-    await checkArchivePlugins(root, archive)
+    await checkArchivePlugins(archive)
   }
   await check()
-  const license = join(app, 'node_modules/pnpm/LICENSE')
+  for (const [directory, file] of [['plugins', 'mineru/runner.py'], ['sidecars', 'babeldoc/server.py']]) {
+    const unwanted = join(app, directory, file)
+    await mkdir(dirname(unwanted), { recursive: true })
+    await writeFile(unwanted, 'unwanted')
+    await assert.rejects(check(), /unexpected portable plugin member/)
+    await rm(join(app, directory), { recursive: true })
+  }
+  const license = join(app, 'node_modules/pnpm/THIRD_PARTY_NOTICES.txt')
   await writeFile(license, 'stale')
-  await assert.rejects(check(), /embeds stale node_modules\/pnpm\/LICENSE/)
+  await assert.rejects(check(), /embeds stale node_modules\/pnpm\/THIRD_PARTY_NOTICES\.txt/)
   await rm(license)
-  await assert.rejects(check(), /missing app\/node_modules\/pnpm\/LICENSE/)
-})
-
-test('portable plugin allowlists reject unsafe, duplicate and non-regular members', async t => {
-  const temp = await mkdtemp(join(tmpdir(), 'ivoraige-portable-plugin-members-'))
-  t.after(() => rm(temp, { recursive: true, force: true }))
-  for (const name of ['babeldoc', 'mineru']) {
-    const dir = join(temp, 'plugins', name)
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, 'package.json'), JSON.stringify({ files: [] }))
-  }
-  const plugin = join(temp, 'plugins', 'babeldoc')
-  const manifest = files => writeFile(join(plugin, 'package.json'), JSON.stringify({ files }))
-  for (const name of ['../escape', 'dir/member', 'dir\\member', '*.py', 'CON.txt', 'runner.pyc']) {
-    await manifest([name])
-    await assert.rejects(readPortablePluginFiles(temp), /Unsafe portable plugin member/)
-  }
-  await manifest(['package.json'])
-  await assert.rejects(readPortablePluginFiles(temp), /Duplicate portable plugin member/)
-  await writeFile(join(plugin, 'test.txt'), 'one member')
-  await manifest(['test.txt', 'TEST.TXT'])
-  await assert.rejects(readPortablePluginFiles(temp), /Duplicate portable plugin member/)
-  await mkdir(join(plugin, 'directory'))
-  await manifest(['directory'])
-  await assert.rejects(readPortablePluginFiles(temp), /must be a regular file/)
-  await symlink(join(plugin, 'directory'), join(plugin, 'linked'), 'junction')
-  await manifest(['linked'])
-  await assert.rejects(readPortablePluginFiles(temp), /must be a regular file/)
+  await assert.rejects(check(), /missing app\/node_modules\/pnpm\/THIRD_PARTY_NOTICES\.txt/)
 })

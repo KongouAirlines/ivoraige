@@ -25,7 +25,7 @@ The developer command `node src/plugin-install.mjs list PROFILE` inspects profil
 
 ## Local source package example
 
-Use a trusted self-contained directory. The installer does not fetch package dependencies or run install scripts. `npm ci` supplies pnpm for a source checkout. When using the standalone npm package, put pnpm 11.25.0 on PATH and use its local `ivoraige-plugins` command.
+Use a trusted self-contained directory. The installer does not fetch package dependencies or run install scripts. `npm ci` supplies pnpm for a source checkout. When using the standalone npm package, put pnpm 11.29.1 on PATH and use its local `ivoraige-plugins` command.
 
 This POSIX shell example assumes a prepared MinerU environment. The repository includes the bridge, which needs a separate engine, Python environment and model resources. Stop all hosts that share the profile. Substitute the real absolute paths for your settings, store, runtime data and interpreter.
 

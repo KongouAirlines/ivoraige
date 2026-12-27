@@ -9,7 +9,7 @@ import { guideFiles, guideHtml, licenseNames, portableLinks, releaseInfo, rootNa
 import { verifySetupKit } from './verify-setup-kit.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
 import { clearReleaseWeb } from './release-web-output.mjs'
-import { readPluginToolFiles, readPortablePluginFiles } from './portable-plugins.mjs'
+import { readPluginToolFiles } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
 import { applicationEntryFiles, hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
@@ -127,13 +127,13 @@ async function checkArchiveDocs(root, info, archive, names) {
   }
 }
 
-export async function checkArchivePlugins(root, archive, names = archiveMembers(archive)) {
-  const expected = new Map([...await readPortablePluginFiles(root), ...await readPluginToolFiles()])
-  const directories = new Set(['app/plugins', 'app/plugins/babeldoc', 'app/plugins/mineru',
+export async function checkArchivePlugins(archive, names = archiveMembers(archive)) {
+  const expected = await readPluginToolFiles()
+  const directories = new Set([
     'app/node_modules/pnpm', 'app/node_modules/pnpm/bin', 'app/node_modules/pnpm/dist'])
   const members = []
   for (const [name, original] of names) {
-    if (!/^(?:app\/)?plugins(?:\/|$)/i.test(name) && !/(?:^|\/)node_modules\/pnpm(?:\/|$)/i.test(name)) continue
+    if (!/^(?:app\/)?(?:plugins|sidecars)(?:\/|$)/i.test(name) && !/(?:^|\/)node_modules\/pnpm(?:\/|$)/i.test(name)) continue
     const directory = directories.has(name)
     if (!directory && (!name.startsWith('app/') || !expected.has(name.slice(4))))
       throw new Error('Release ZIP contains an unexpected portable plugin member: ' + name)
@@ -261,7 +261,7 @@ async function verifyArtifact(root, info, evidencePath, trustedKey) {
     const packaged = archived(archive, names, 'app/' + file)
     if (!packaged.equals(await readFile(join(root, file)))) throw new Error('Release ZIP embeds stale ' + file)
   }
-  await checkArchivePlugins(root, archive, names)
+  await checkArchivePlugins(archive, names)
   const rebuilt = await rebuildHost(root)
   if (rebuilt && createHash('sha256').update(rebuilt).digest('hex') !== nativeDigest)
     throw new Error('Release ZIP host binding differs from release source/build')

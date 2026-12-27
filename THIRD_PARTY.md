@@ -47,8 +47,7 @@ closure and a separately distributable installed package have not been audited
 or accepted for release. The optional DSH peer in the source package is a
 compatibility declaration, not a second bundled DSH runtime.
 
-All GitHub Releases and their assets were withdrawn on 2026-10-19; no release
-packages are currently available for download. The historical audit of the
+The earlier GitHub Releases and their assets were withdrawn on 2026-10-19. The historical audit of the
 `v0.1.0-dev.0` Windows/PDF release found gaps in
 applicable notices, embedded dependency provenance and corresponding-source
 materials. Included metadata and license files do not establish complete
@@ -73,25 +72,46 @@ and the license and notices for the statically linked WebView2 loader from
 The loader is part of the desktop build even when the installer leaves out the
 optional Evergreen Runtime installer. The latter has separate Microsoft terms.
 
-On Windows, the portable ZIP and the installer's CLI component carry a private
-copy of [pnpm 11.25.0](https://www.npmjs.com/package/pnpm/v/11.25.0) for offline
-addition and removal of local, self-contained plugin packages. The npm release of
-ivoraige excludes this tool. The Windows build copies six files unchanged from
-the npm package pinned in `package-lock.json` to `app/node_modules/pnpm/`. These are
-`package.json`, `LICENSE`, `bin/pnpm.mjs`, `dist/pnpm.mjs`, `dist/pnpmrc`
-and `dist/worker.js`. The build omits native copy helpers, build tools and
-system-wide command shims.
+Windows Setup includes `maintenance/SETUP-NOTICES.txt`. The tray settings
+helper includes `app/dist/tray/SETTINGS-NOTICES.txt`. For a desktop install
+with the Evergreen installer included, the terms are also available in
+`maintenance/WebView2-Terms.txt`. Microsoft Defender SmartScreen is enabled
+by default in WebView2 and collects and sends information to Microsoft.
+See [SmartScreen](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen)
+and the [Microsoft Privacy Statement](https://aka.ms/privacy).
 
-pnpm's MIT license and copyright notices are in its `LICENSE`. Both JavaScript
-bundles retain their upstream “Bundled license information” sections. These
-include separate notices for MIT and Apache-2.0 code and for
-[OpenPGP.js 6.3.1](https://github.com/openpgpjs/openpgpjs/tree/v6.3.1) under the
-LGPL. See `COPYING` and `COPYING.LESSER` in the application directory.
-The [pnpm source and build recipe](https://github.com/pnpm/pnpm/blob/v11.25.0/pnpm11/pnpm/bundle.ts)
-and [lockfile](https://github.com/pnpm/pnpm/blob/v11.25.0/pnpm-lock.yaml)
-identify the JavaScript build inputs for this pnpm version. Before public
-redistribution, verify coverage of the bundled dependencies, corresponding
-source and build materials for the precise versions in these files.
+The 0.1.0 Windows installer, portable ZIP and npm package exclude the
+separate BabelDOC and MinerU adapter packages, Python sidecars, engines,
+and models. The application retains its own plugin interfaces and the
+ability to use separately supplied local packages.
+
+The Windows portable ZIP and the installer's CLI component include
+[pnpm 11.29.1](https://www.npmjs.com/package/pnpm/v/11.29.1) for offline
+installation and removal of local plugins. The npm package of ivoraige
+excludes this tool. The Windows build copies six files unchanged from the
+package pinned in `package-lock.json` to `app/node_modules/pnpm/`:
+`package.json`, `LICENSE`, `bin/pnpm.mjs`, `dist/pnpm.mjs`, `dist/pnpmrc`
+and `dist/worker.js`. Both JavaScript bundles retain their upstream notices.
+
+[Additional notices](scripts/licenses/0.1.0/pnpm-11.29.1.txt) ship beside
+pnpm's MIT license as `THIRD_PARTY_NOTICES.txt`. They include links to the source
+and rebuild instructions for OpenPGP.js 6.3.3 (LGPL v3 or later), the
+source for next-path (MPL 2.0) and the native credits for Yarn's libzip.
+The application directory contains `COPYING` and `COPYING.LESSER`.
+
+When updating the tool, inventory the package names and versions in the
+source-path comments of both bundles against the upstream
+[lockfile](https://github.com/pnpm/pnpm/blob/ad7b6d05b7444c5ecc4044be0bd7c2c385911709/pnpm-lock.yaml).
+For 11.29.1 these identify 417 external package versions. The Node source
+map inside the OpenPGP.js package identifies eight more. Inspect Yarn's
+three Brotli-compressed scripts separately. The Plug'n'Play hook and ZIP
+worker account for another eight package versions, including an older tar
+inside the worker. These embedded versions do not appear in ivoraige's
+production lockfile audit. Match the npm
+archives to their lockfile integrity values, collect the license and
+notice files (including nested notices), and check the upstream projects
+and README files where text is missing. Check embedded native modules
+separately. Keep the supplemental file named for the exact pnpm version.
 
 The current records service mounts the same pinned DSH storage hub,
 storage-domain and storage-sqlite plugins. SQLite comes from Node's built-in

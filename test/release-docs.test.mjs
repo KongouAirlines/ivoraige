@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { buildWebGuides, copyUserDocs, guideDir, guideFiles, guideHtml, licenseNames, releaseInfo, rootNames, validateWebGuideLinks } from '../scripts/release-docs.mjs'
 import { verifyCandidate, verifyRelease } from '../scripts/verify-release.mjs'
 import { stageNpmPackage } from '../scripts/pack-npm.mjs'
-import { stagePortablePlugins } from '../scripts/portable-plugins.mjs'
+import { stagePluginTool } from '../scripts/portable-plugins.mjs'
 import { portableLauncher } from '../scripts/portable-launcher.mjs'
 import { shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { create as createTar } from 'tar'
@@ -47,12 +47,8 @@ async function fixture(root) {
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, '// fixture ' + name + '\n')
   }
-  for (const name of ['babeldoc', 'mineru']) {
-    const directory = join(root, 'plugins', name)
-    await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, 'package.json'), JSON.stringify({ files: ['index.mjs'] }))
-    await writeFile(join(directory, 'index.mjs'), '// plugin fixture\n')
-  }
+  await mkdir(join(root, 'plugins/mineru'), { recursive: true })
+  await writeFile(join(root, 'plugins/mineru/package.json'), '{}')
   await writeFile(join(root, 'scripts/build.mjs'), `import { mkdir, writeFile } from 'node:fs/promises'
 await mkdir('dist', { recursive: true })
 for (const name of ['dsh.mjs', 'DSH-LICENSE.txt', 'THIRD_PARTY_LICENSES.txt'])
@@ -116,7 +112,7 @@ async function archiveFixture(root) {
   }
   await writeFile(join(stage, 'ivoraige.cmd'), portableLauncher)
   await cp(join(root, 'src'), join(stage, 'app/src'), { recursive: true })
-  await stagePortablePlugins(root, join(stage, 'app'))
+  await stagePluginTool(join(stage, 'app'))
   for (const name of shellLauncherFiles()) {
     const file = join(stage, 'app', name)
     await mkdir(dirname(file), { recursive: true })

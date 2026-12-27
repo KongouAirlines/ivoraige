@@ -51,7 +51,7 @@ test('pnpm development dependency works without a global executable', async () =
     const { bin } = JSON.parse(await readFile(manifest, 'utf8'))
     assert.equal(resolved.prefix[0], fileURLToPath(new URL(bin.pnpm, manifest)))
     const { execFileSync } = await import('node:child_process')
-    assert.equal(execFileSync(resolved.command, [...resolved.prefix, '--version'], { encoding: 'utf8' }).trim(), '11.25.0')
+    assert.equal(execFileSync(resolved.command, [...resolved.prefix, '--version'], { encoding: 'utf8' }).trim(), '11.29.1')
   } finally { process.env.PATH = oldPath }
 })
 

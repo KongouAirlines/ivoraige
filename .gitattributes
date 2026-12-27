@@ -1,2 +1,4 @@
 # Keep git apply input and its recorded digest identical across Windows and Unix.
 sidecars/babeldoc/patches/**/*.patch text eol=lf
+# Keep the reviewed upstream notices byte-identical in all builds.
+scripts/licenses/0.1.0/pnpm-*.txt text eol=lf linguist-generated=true
