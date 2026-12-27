@@ -68,10 +68,12 @@ pub(super) fn plan(root: &Path, action: &str) -> Result {
     } else {
         "--remove-login"
     };
-    session::start(root, Some(mode))?;
+    // A conflicting shortcut belongs to its creator. Report it once and
+    // retire the intent so it cannot trap the next maintenance operation.
+    let applied = session::start(root, Some(mode));
     let code = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name.as_ptr()) };
     if code != ERROR_SUCCESS {
         return Err(Failure::Session);
     }
-    Ok(())
+    applied
 }

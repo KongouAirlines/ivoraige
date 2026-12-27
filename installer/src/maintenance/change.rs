@@ -90,13 +90,22 @@ pub(super) fn remove(install: &Installation) -> Result {
         // Release it under the dispatch gate before reserving the files.
         host.release()?;
     }
+    let mut removed_login = false;
     if install.state.active.entries.tray {
-        // Preflight before changing login settings, but let the helper run.
+        // The tray must run before its binaries can be reserved. Remember
+        // only a link we positively identified as ours.
         wait_free(&files)?;
-        session::start(&install.root, Some("--remove-login"))?;
+        if session::start(&install.root, Some("--check-login")).is_ok() {
+            session::start(&install.root, Some("--remove-login"))?;
+            removed_login = true;
+        }
     }
     // Remove the record last. Hold the gate until launchers are gone.
-    let held = wait_idle(|| files.reserve())?;
+    let held = wait_idle(|| files.reserve()).inspect_err(|_| {
+        if removed_login {
+            let _ = session::start(&install.root, Some("--setup-login"));
+        }
+    })?;
     files.remove_locked(Some(gate), held)
 }
 

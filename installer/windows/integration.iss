@@ -84,7 +84,7 @@ begin
   ApplyLink('{autodesktop}', OldLinks[2] = '1', Links[2] = '1');
   ApplyPath(OldPath, NewPath);
   if (Plan = 'login') and not UserLogin('login-apply') then
-    RaiseException(CustomMessage('LoginFailed'));
+    SuppressibleMsgBox(CustomMessage('LoginFailed'), mbInformation, MB_OK, IDOK);
   if not RegWriteStringValue(HKA, InstallKey, 'Shortcuts', Links) or
     not RegWriteStringValue(HKA, InstallKey, 'Revision', Next) or
     not RegDeleteValue(HKA, InstallKey, 'PendingIntegration') then
@@ -102,8 +102,11 @@ begin
   Login := 'keep';
   if HadLogin <> WantsLogin then begin
     if WantsLogin then Login := 'login-plan-add' else Login := 'login-plan-remove';
-    if not UserLogin(Login) then RaiseException(CustomMessage('LoginFailed'));
-    Login := 'login';
+    if UserLogin(Login) then Login := 'login'
+    else begin
+      Login := 'keep';
+      SuppressibleMsgBox(CustomMessage('LoginFailed'), mbInformation, MB_OK, IDOK);
+    end;
   end;
   Path := '';
   if WizardIsTaskSelected('addpath') then begin

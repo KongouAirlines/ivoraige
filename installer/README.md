@@ -15,6 +15,8 @@ Open one EXE. Choose **Current user** (`%LOCALAPPDATA%\Programs\ivoraige`) or **
 
 In **Settings → Apps → Installed apps**, find the matching ivoraige entry and choose **Modify**. The tray menu **修改或修复安装…** also opens the maintenance page for that copy. Both use the small installed online maintenance program. For offline maintenance, open the complete installer again and choose the original scope. Use a package that offers all currently installed components.
 
+Two installations sharing a data directory can have only one sign-in shortcut for that account. If the other copy owns it, setup keeps that shortcut and finishes with a notice. Disable sign-in in the first tray before switching it on in the other.
+
 - **Change** starts from the current selection and shortcuts. On a matching release, online setup downloads newly selected components and checks the local files it reuses against the incoming signed inventory. If a file fails that check it fetches a fresh set of selected archives.
 - **Repair** replaces the current program files and launchers. It keeps the installation identity, component choices, user plugins and projects.
 - **Uninstall** opens the registered uninstaller. Shortcuts and PATH entries belonging to this installation are removed. Other files in the selected folder stay there.

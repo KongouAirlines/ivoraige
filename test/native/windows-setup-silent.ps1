@@ -110,6 +110,36 @@ function Assert-Link($path, $target, $arguments) {
     Require-Condition ($link.TargetPath -eq $target -and $link.Arguments -eq $arguments) 'Incorrect shortcut'
 }
 
+# Both scopes default to one per-user data directory and login shortcut.
+# A second installation must not take it or leave itself stuck in repair.
+function Test-LoginConflict($link, $entry) {
+    $machine = Get-ScopeInfo 'machine'
+    $root = $machine.root
+    $arguments = '--login --data-dir "' + $data + '"'
+    Invoke-Silent 'login-other-install' $Setup '/LANG=en /ALLUSERS /COMPONENTS=base,tray /TASKS=""'
+    $first = (Get-ItemProperty -LiteralPath $machine.install).Revision
+    $log = Join-Path $env:TEMP ('login-conflict-' + [guid]::NewGuid().ToString('N') + '.log')
+    Invoke-Silent 'login-conflict' $Setup ('/LANG=en /ALLUSERS /ACTION=modify /TASKS=login /LOG="' + $log + '"')
+    $reg = Get-ItemProperty -LiteralPath $machine.install
+    $active = [IO.File]::ReadAllText("$root\maintenance\installation.json") | ConvertFrom-Json
+    $intent = 'LoginChange-' + $active.installId
+    $options = Get-ItemProperty -LiteralPath 'HKCU:\Software\ivoraige'
+    Require-Condition ($reg.Revision -ne $first -and $reg.Revision -eq $active.revision -and
+        !$reg.PendingIntegration -and !(Test-Path "$root\maintenance\change.json") -and !$options.$intent -and
+        [IO.File]::ReadAllText($log).Contains('Setup will finish without changing sign-in startup')) 'Conflict blocked installation or went unreported'
+    Assert-Link $link $entry $arguments
+    $null = & "$root\ivoraige-cli.exe" setup --help
+    Require-Condition ($LASTEXITCODE -eq 0) 'Other scope could not launch'
+    Invoke-Silent 'login-other-repair' $Setup '/LANG=en /ALLUSERS /ACTION=repair'
+    $remove = (Get-ItemProperty -LiteralPath $machine.arp).UninstallString.Trim('"')
+    Require-Condition ($remove -eq "$root\maintenance\unins000.exe") 'Wrong second uninstaller'
+    Invoke-Silent 'login-other-remove' $remove ''
+    Assert-Unregistered $machine
+    Assert-Link $link $entry $arguments
+    Require-Condition (@(Get-LoginLinks).Count -eq 1) 'Another scope changed login startup'
+    $report.loginConflict = $true
+}
+
 # Materialize two interruption points from the real files installed in this
 # guest. No production fault switch, forced shutdown or login is required.
 function Test-InterruptedChange($info, $pathBefore) {
@@ -257,6 +287,7 @@ function Test-Installation($scope, $choices) {
         Require-Condition ($links.Count -eq 1) 'Repair changed login startup'
         Assert-Link $links[0].FullName $entry ('--login --data-dir "' + $data + '"')
         $report.scopes[$scope].repair = $true
+        Test-LoginConflict $links[0].FullName $entry
         Test-InterruptedChange $info $before
         [void][IO.Directory]::CreateDirectory("$root\unrelated")
         [void][IO.Directory]::CreateDirectory($data)
