@@ -48,7 +48,10 @@ test('platforms and probes follow the affected runtime, including both sides of 
       'test/host-contract.test.mjs', 'test/runtime-settings.test.mjs', 'web/document-terms.jsx'], scoped([linux])],
     [['web/app.jsx', 'web/host-session.mjs'], scoped([linux, win], { desktop: true })],
     [['src/app.mjs'], scoped([linux], { smoke: true })],
-    [['src/host-permissions.mjs', 'src/host-process.mjs'], scoped([linux, win])],
+    [['src/host-permissions.mjs'], scoped(all.platforms)],
+    [['test/host-permissions.test.mjs'], scoped(all.platforms)],
+    [['test/host-observation.test.mjs'], scoped([linux, win])],
+    [['test/resource-retention.test.mjs'], scoped([linux, win])],
     [['installer/windows/setup.iss', 'src/windows-maintenance.mjs', 'README.md'], scoped([win], { installer: true })],
     [['tray/main.cpp', 'test/native/tray-pairing-windows.mjs'], scoped([win], { tray: true })],
     [['test/native/host-build-windows.mjs'], scoped([win], { tray: true })],
@@ -61,6 +64,8 @@ test('platforms and probes follow the affected runtime, including both sides of 
     [['scripts/setup-dsh.mjs', 'src/plugin-install.mjs'], scoped(all.platforms, { smoke: true })],
     [['sidecars/babeldoc/server.py'], scoped([linux, win], { python: true })],
     [['test/build_babeldoc_runtime_test.py'], scoped([linux, win], { python: true })],
+    [['scripts/pdf-runtime.mjs'], scoped([linux, win], { python: true })],
+    [['scripts/setup-pdf.mjs'], scoped([win], { python: true })],
   ]
   for (const [paths, expected] of cases)
     assert.deepEqual(classifyChanges([modified(plan), ...paths.map(modified)]), expected, paths.join(', '))

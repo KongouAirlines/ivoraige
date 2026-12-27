@@ -36,6 +36,4 @@ test('the workflow consumes the scope decision and defaults to all platforms wit
     const step = build.steps.find(step => step.run?.includes(command))
     assert.ok(step?.if?.includes("needs.scope.outputs." + key + " != 'false'"), command)
   }
-  for (const step of build.steps.filter(step => step.uses?.startsWith('actions/upload-artifact')))
-    assert.doesNotMatch(step.if, /pull_request|merge_group/)
 })

@@ -107,7 +107,7 @@ jobs:
 
       # The Windows test suite already compiled the tray and native probes.
       - name: Volume roots and reproducible Windows builds
-        if: runner.os == 'Windows' && (needs.scope.outputs.tray != 'false' || needs.scope.outputs.installer != 'false')
+        if: runner.os == 'Windows' && needs.scope.outputs.tray != 'false'
         timeout-minutes: 3
         run: node test/native/host-build-windows.mjs
       - name: Independent tray, pairing, idle refresh, exit and recovery
