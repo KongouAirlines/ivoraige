@@ -25,6 +25,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Staged {
     pub files: Vec<String>,
+    pub setup: Value,
+    pub envelope: Value,
     pub webview2: Option<Dependency>,
 }
 
@@ -115,7 +117,7 @@ fn directory(path: &Path) -> Checked<()> {
     Ok(())
 }
 
-fn manifest(source: &Path, offline: bool) -> Checked<Value> {
+fn configuration(source: &Path) -> Checked<Value> {
     directory(source)?;
     let setup = json(&source.join("setup.json"), 64 * 1024)?;
     exact(&setup, &["product", "format", "version", "channel"])?;
@@ -128,19 +130,60 @@ fn manifest(source: &Path, offline: bool) -> Checked<Value> {
     {
         return Err("Incorrect setup identity".into());
     }
-    let key = VerifyingKey::from_public_key_pem(text(&channel["publicKey"])?)?;
+    Ok(setup)
+}
+
+fn authenticate(setup: &Value, envelope: &Value) -> Checked<Value> {
+    let key = VerifyingKey::from_public_key_pem(text(&setup["channel"]["publicKey"])?)?;
+    exact(envelope, &["payload", "signature"])?;
+    let payload = BASE64_STANDARD.decode(text(&envelope["payload"])?)?;
+    let signature = Signature::from_slice(&BASE64_STANDARD.decode(text(&envelope["signature"])?)?)?;
+    key.verify_strict(&payload, &signature)
+        .map_err(|_| "Invalid component signature")?;
+    Ok(serde_json::from_slice(&payload)?)
+}
+
+fn manifest(source: &Path, offline: bool) -> Checked<(Value, Value, Value)> {
+    let setup = configuration(source)?;
     let name = if offline {
         "offline.json"
     } else {
         "current.json"
     };
     let envelope = json(&source.join(name), 16 * 1024 * 1024)?;
-    exact(&envelope, &["payload", "signature"])?;
-    let payload = BASE64_STANDARD.decode(text(&envelope["payload"])?)?;
-    let signature = Signature::from_slice(&BASE64_STANDARD.decode(text(&envelope["signature"])?)?)?;
-    key.verify_strict(&payload, &signature)
-        .map_err(|_| "Invalid component signature")?;
-    Ok(serde_json::from_slice(&payload)?)
+    let payload = authenticate(&setup, &envelope)?;
+    Ok((payload, setup, envelope))
+}
+
+// No network, no unverified local directory rollback. A pinned, previously
+// installed catalog can be used after the online check period. Authenticate
+// the exact saved version, then verify each selected file while copying.
+pub fn restore(
+    source: &Path,
+    previous: &Path,
+    version: &str,
+    selection: &Entries,
+    output: &Path,
+) -> Checked<Staged> {
+    directory(previous)?;
+    directory(output)?;
+    let mut setup = configuration(source)?;
+    let envelope = json(&previous.join("catalog.json"), 16 * 1024 * 1024)?;
+    let payload = authenticate(&setup, &envelope)?;
+    let offline = payload["offline"] == true;
+    let plan = plan::for_version(&payload, offline, selection, 0, version)?;
+    let mut files = Vec::new();
+    let output = fs::canonicalize(output)?;
+    for package in plan.packages {
+        archive::reuse(previous, package, &output, &mut files)?;
+    }
+    setup["version"] = version.into();
+    Ok(Staged {
+        files,
+        setup,
+        envelope,
+        webview2: None,
+    })
 }
 
 fn now(offline: bool) -> Checked<u128> {
@@ -155,7 +198,7 @@ fn now(offline: bool) -> Checked<u128> {
 // catalog. The already staged program archives are not opened again.
 pub fn webview2(source: &Path, offline: bool) -> Result<Dependency, String> {
     fn read(source: &Path, offline: bool) -> Checked<Dependency> {
-        let value = manifest(source, offline)?;
+        let (value, _, _) = manifest(source, offline)?;
         let desktop = Entries {
             web: false,
             tray: false,
@@ -198,7 +241,7 @@ pub fn stage_from(
     if fs::read_dir(output)?.next().is_some() {
         return Err("The staging directory must be empty".into());
     }
-    let manifest = manifest(source, offline)?;
+    let (manifest, setup, envelope) = manifest(source, offline)?;
     let plan = plan::validate(&manifest, offline, selection, now(offline)?)?;
     // Preserve the extended-length prefix for deep npm paths on Windows.
     let output = fs::canonicalize(output)?;
@@ -215,6 +258,8 @@ pub fn stage_from(
     }
     Ok(Staged {
         files,
+        setup,
+        envelope,
         webview2: plan.webview2,
     })
 }

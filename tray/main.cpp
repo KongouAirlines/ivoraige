@@ -10,6 +10,7 @@
 #include <windowsx.h>
 #include "icon.h"
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -77,7 +78,7 @@ struct Tray {
   bool desktopSelected = false, webSelected = false, acknowledge = false;
   HANDLE receiptChanged = nullptr;
   Menu initial = refresh, queuedOpen = refresh;
-  bool scheduled = false, activating = false;
+  bool scheduled = false, activating = false, checkDue = true;
   bool introPending = false;
   std::shared_ptr<Handle> basicProcess;
   ULONGLONG settingsDeadline = 0;
@@ -541,6 +542,19 @@ const wchar_t* mcpCommand(const Tray& tray, Menu action) {
   return nullptr;
 }
 
+void updateLabel(Tray& tray, const std::string& version) {
+  tray.version = version == "-" ? L"" : std::wstring(version.begin(), version.end());
+  if (tray.phase == "pending") tray.updateText = L"下次完整启动时安装 " + tray.version;
+  else if (tray.phase == "ready") tray.updateText = L"已下载 " + tray.version +
+    (tray.installId.empty() ? L" · 安排安装" : tray.machine ? L" · 以管理员身份更新…" : L" · 现在更新…");
+  else if (tray.phase == "available") tray.updateText = L"发现新版 " + tray.version + L" · 下载";
+  else if (tray.phase == "current") tray.updateText = L"已是最新版本";
+  else if (tray.phase == "opening") tray.updateText = L"正在打开更新程序…";
+  else if (tray.phase == "failed") tray.updateText = L"更新未完成，请检查来源或重试";
+  else if (tray.phase == "busy") tray.updateText = L"更新操作进行中";
+  else tray.updateText.clear();
+}
+
 // A hint can wake the signed updater but cannot select a release or
 // authorize a change. Never open SQLite or invoke the bridge to read it.
 void loadSchedule(Tray& tray) {
@@ -551,16 +565,35 @@ void loadSchedule(Tray& tray) {
   if (input.value == INVALID_HANDLE_VALUE) return;
   // Four preference bits, a receipt revision (legacy: active view), then
   // the scheduled bit. An old five-bit hint still supplies preferences.
-  char bits[42]{};
+  char bits[120]{};
   DWORD count{};
   if (!ReadFile(input.value, bits, sizeof(bits), &count, nullptr) ||
-      (count != 5 && count != 6 && count != 41) ||
+      (tray.installId.empty() ? (count != 5 && count != 6 && count != 41) : (count < 45 || count == sizeof(bits))) ||
       std::string_view(bits, 4).find_first_not_of("01") != std::string_view::npos) return;
   tray.download = bits[0] == '1';
   tray.next = bits[1] == '1';
   tray.reminders = bits[2] == '1';
   tray.notifications = bits[3] == '1';
   tray.scheduled = false;
+  if (!tray.installId.empty()) {
+    // The installed tray only displays status. The GUI launcher owns boot.
+    tray.phase.clear();
+    tray.updateText.clear();
+    tray.checkDue = true;
+    if (std::wstring(bits + 4, bits + 40) != tray.revision) return;
+    std::istringstream fields(std::string(bits + 41, count - 41));
+    std::string version;
+    long long due{}, expires{};
+    if (fields >> tray.phase >> version >> due >> expires && version.size() <= 26 &&
+        version.find_first_not_of("0123456789.-") == version.npos) {
+      const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::system_clock::now().time_since_epoch()).count();
+      if (expires && expires <= now) return;
+      tray.checkDue = due <= now;
+      updateLabel(tray, version);
+    }
+    return;
+  }
   if (!tray.launcher.empty()) {
     char revision[37]{};
     if (count == 41 && GetEnvironmentVariableA("IVORAIGE_INSTALL_REVISION", revision, 37) == 36 &&
@@ -579,12 +612,18 @@ void configureUpdates(Tray& tray) {
   namespace fs = std::filesystem;
   const auto app = fs::path(tray.bridge).parent_path().parent_path();
   const auto target = app.parent_path().parent_path();
-  if (GetFileAttributesW((target / L"installation.json").c_str()) != INVALID_FILE_ATTRIBUTES)
+  if (tray.installId.empty() && GetFileAttributesW((target / L"installation.json").c_str()) != INVALID_FILE_ATTRIBUTES)
     tray.launcher = (target / L"ivoraige-setup.exe").wstring();
   try {
     wchar_t profile[32768];
     const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", profile, ARRAYSIZE(profile));
     if (!length || length >= ARRAYSIZE(profile)) return;
+    if (!tray.installId.empty()) {
+      tray.schedule = (fs::path(profile) / L"ivoraige-updates" / tray.installId / L"tray.hint").wstring();
+      loadSchedule(tray);
+      tray.notified = tray.version;
+      return;
+    }
     auto value = (tray.launcher.empty() ? app : target).wstring() + L'\0' + tray.dataDir;
     std::wstring lower(value.size() * 2, L'\0');
     const int size = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, value.data(),
@@ -629,6 +668,18 @@ void updateRequest(HWND window, Tray& tray, Menu action) {
   } catch (...) { tray.updating = false; tray.updateText = L"无法检查更新"; }
 }
 
+void notifyUpdate(HWND window, Tray& tray) {
+  if (tray.notifications && tray.reminders && tray.notified != tray.version &&
+      (tray.phase == "ready" || tray.phase == "available")) {
+    auto icon = iconData(window, tray);
+    icon.uFlags = NIF_INFO;
+    icon.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    StringCchCopyW(icon.szInfoTitle, ARRAYSIZE(icon.szInfoTitle), L"ivoraige");
+    StringCchCopyW(icon.szInfo, ARRAYSIZE(icon.szInfo), tray.updateText.c_str());
+    if (Shell_NotifyIconW(NIM_MODIFY, &icon)) tray.notified = tray.version;
+  }
+}
+
 void updateResult(HWND window, Tray& tray, const Completion& result) {
   tray.updating = false;
   std::istringstream input(result.output);
@@ -638,25 +689,11 @@ void updateResult(HWND window, Tray& tray, const Completion& result) {
     tray.phase = "failed";
     version = "-";
   }
-  tray.version = version == "-" ? L"" : std::wstring(version.begin(), version.end());
-  if (tray.phase == "pending") tray.updateText = L"下次完整启动时安装 " + tray.version;
-  else if (tray.phase == "ready") tray.updateText = L"已下载 " + tray.version + L" · 安排安装";
-  else if (tray.phase == "available") tray.updateText = L"发现新版 " + tray.version + L" · 下载";
-  else if (tray.phase == "current") tray.updateText = L"已是最新版本";
-  else if (tray.phase == "failed") tray.updateText = L"更新未完成，请检查来源或重试";
-  else if (tray.phase == "busy") tray.updateText = L"更新操作进行中";
-  else tray.updateText.clear();
-  if (tray.notifications && tray.reminders && tray.notified != tray.updateText &&
-      (tray.phase == "ready" || tray.phase == "available")) {
-    auto icon = iconData(window, tray);
-    icon.uFlags = NIF_INFO;
-    icon.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
-    StringCchCopyW(icon.szInfoTitle, ARRAYSIZE(icon.szInfoTitle), L"ivoraige");
-    StringCchCopyW(icon.szInfo, ARRAYSIZE(icon.szInfo), tray.updateText.c_str());
-    if (Shell_NotifyIconW(NIM_MODIFY, &icon)) tray.notified = tray.updateText;
-  }
-  if (result.action == checkUpdates || result.action == installDesktop || result.action == installWeb ||
-      result.action == applyUpdate || result.action == fetchUpdate)
+  updateLabel(tray, version);
+  if (result.action == updateTick) notifyUpdate(window, tray);
+  else if (!tray.version.empty()) tray.notified = tray.version;
+  if (tray.phase != "opening" && (result.action == checkUpdates || result.action == installDesktop ||
+      result.action == installWeb || result.action == applyUpdate || result.action == fetchUpdate))
     MessageBoxW(window, tray.updateText.c_str(), L"ivoraige", MB_OK | MB_ICONINFORMATION);
 }
 
@@ -1070,6 +1107,7 @@ void openMaintenance(HWND window, Tray& tray) {
 void showMenu(HWND window, Tray& tray, WPARAM position) {
   if (tray.inMenu || !synchronize(window, tray)) return;
   if (!tray.installId.empty()) checkEntries(tray);
+  if (tray.managed && !tray.installId.empty() && !tray.updating) loadSchedule(tray);
   auto menu = CreatePopupMenu();
   if (!menu) return;
   tray.inMenu = true;
@@ -1138,7 +1176,7 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   if (!tray.installId.empty())
     AppendMenuW(menu, MF_STRING | (tray.openingSetup ? MF_GRAYED : MF_ENABLED), manageInstall, L"修改或修复安装…");
-  if (tray.managed && !tray.webInstalled) {
+  if (tray.managed && tray.installId.empty() && !tray.webInstalled) {
     AppendMenuW(menu, MF_STRING | (tray.updating ? MF_GRAYED : MF_ENABLED), installDesktop, L"安装桌面工作台…");
     AppendMenuW(menu, MF_STRING | (tray.updating ? MF_GRAYED : MF_ENABLED), installWeb, L"安装 Web 工作台…");
   }
@@ -1152,7 +1190,8 @@ void showMenu(HWND window, Tray& tray, WPARAM position) {
     AppendMenuW(updates, MF_STRING, checkUpdates, L"检查更新");
     AppendMenuW(updates, MF_SEPARATOR, 0, nullptr);
     option(updates, autoDownload, L"自动下载", tray.download);
-    option(updates, nextStart, L"下载后在下次完整启动时安装", tray.next);
+    if (tray.installId.empty() || (!tray.machine && (tray.desktopSelected || tray.webSelected)))
+      option(updates, nextStart, L"下载后在下次完整启动时安装", tray.next);
     option(updates, remind, L"有新版时提醒", tray.reminders);
     if (tray.reminders) option(updates, notifyWindows, L"同时显示 Windows 通知", tray.notifications);
     AppendMenuW(menu, MF_POPUP | (tray.updating ? MF_GRAYED : MF_ENABLED),
@@ -1281,7 +1320,8 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SetTimer(window, updateTimer, 3600000, nullptr);
         if (tray->managed && tray->icon && !tray->inMenu && !tray->updating) {
           loadSchedule(*tray);
-          if (tray->download || tray->reminders) updateRequest(window, *tray, updateTick);
+          if (tray->checkDue && (tray->download || tray->reminders)) updateRequest(window, *tray, updateTick);
+          else if (!tray->installId.empty()) notifyUpdate(window, *tray);
         }
         return 0;
       }
@@ -1427,7 +1467,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   const bool duplicate = options ? lock.value != nullptr : GetLastError() == ERROR_ALREADY_EXISTS;
   if (!lock.value && (!options || GetLastError() != ERROR_FILE_NOT_FOUND)) return 1;
   const auto channel = std::filesystem::path(tray.bridge).parent_path().parent_path() / L"desktop-channel.json";
-  tray.managed = tray.installId.empty() && (graphical || options) && GetFileAttributesW(channel.c_str()) != INVALID_FILE_ATTRIBUTES;
+  tray.managed = tray.installId.empty()
+    ? (graphical || options) && GetFileAttributesW(channel.c_str()) != INVALID_FILE_ATTRIBUTES
+    : GetFileAttributesW((std::filesystem::path(root) / L"maintenance" / L"channel.json").c_str()) != INVALID_FILE_ATTRIBUTES;
   tray.minimized = readPreference(tray, L"StartMinimized");
   tray.launchHost = readPreference(tray, L"AutoHost", tray.installId.empty());
   tray.closeToTray = readPreference(tray, L"Hide");
@@ -1557,8 +1599,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (tray.managed) {
       // Allow Explorer to paint first. A scheduled activation is the only
       // reason to defer a requested view/owner until a verified switch.
-      SetTimer(window, updateTimer, 3000, nullptr);
-      if (tray.scheduled) {
+      SetTimer(window, updateTimer, tray.installId.empty() ? 3000 : 30000, nullptr);
+      if (tray.installId.empty() && tray.scheduled) {
         SetLastError(ERROR_SUCCESS);
         Handle live(OpenEventW(SYNCHRONIZE, FALSE, eventName(tray, L"workbench").c_str()));
         if (!live.value && GetLastError() == ERROR_FILE_NOT_FOUND) {

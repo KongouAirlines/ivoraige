@@ -39,6 +39,50 @@ fn local_reuse_requires_signed_file_content_and_never_masks_bad_downloads() -> C
     Ok(())
 }
 
+#[test]
+fn rollback_accepts_only_the_retained_signed_version_and_verified_files() -> Checked<()> {
+    let source = tempfile::tempdir()?;
+    let saved = tempfile::tempdir()?;
+    let src = source.path();
+    let mut catalog = fixture(src, false)?;
+    for id in ["runtime", "cli"] {
+        for member in catalog["assets"][id]["files"].as_array_mut().unwrap() {
+            let bytes: &[u8] = if member["bytes"] == 0 { b"" } else { b"test" };
+            member["sha256"] = sha256(bytes).into();
+        }
+    }
+    sign(src, &catalog)?;
+    stage_from(src, false, &selection(0), saved.path(), None)?;
+    // A previously installed local version remains usable after its online
+    // offer has expired. An expired download is never staged as an update.
+    catalog["expires"] = 1.into();
+    sign(src, &catalog)?;
+    let receipt = saved.path().join("catalog.json");
+    fs::copy(src.join("current.json"), &receipt)?;
+    let attempt = |version, bits| -> Checked<Staged> {
+        restore(
+            src,
+            saved.path(),
+            version,
+            &selection(bits),
+            tempfile::tempdir()?.path(),
+        )
+    };
+    assert!(stage(src, false, &selection(0), tempfile::tempdir()?.path()).is_err());
+    assert_eq!(attempt(VERSION, 0)?.setup["version"], VERSION);
+    assert!(attempt("0.0.0", 0).is_err());
+    assert!(attempt(VERSION, 2).is_err());
+    let node = saved.path().join("runtime/node.exe");
+    fs::write(&node, b"edit")?;
+    assert!(attempt(VERSION, 0).is_err());
+    fs::write(&node, b"test")?;
+    let mut envelope: Value = serde_json::from_slice(&fs::read(&receipt)?)?;
+    envelope["signature"] = BASE64_STANDARD.encode([0; 64]).into();
+    fs::write(receipt, envelope.to_string())?;
+    assert!(attempt(VERSION, 0).is_err());
+    Ok(())
+}
+
 fn selection(bits: usize) -> Entries {
     Entries {
         web: bits & 1 != 0,

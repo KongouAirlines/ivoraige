@@ -79,6 +79,7 @@ export function wizardInput(manifest, channel, fixedBytes, catalogBytes = 0, ter
   }
   for (const file of [native[2], 'SETUP-NOTICES.txt'])
     files.push('Source: "' + file + '"; DestDir: "{app}\\maintenance"; Flags: ignoreversion')
+  steps.push('  if Restoring then Exit;')
   acquire(offline ? 'offline.json' : 'current.json')
   for (const [id, expression] of Object.entries(predicates)) {
     const item = assets[id]
@@ -129,8 +130,8 @@ async function inputsForBuild(inputs, version) {
   return { channel, ...result }
 }
 
-export async function buildInstallers({ inputs, output, compiler, bin, webview2 }) {
-  const { version } = await json(join(root, 'package.json'))
+export async function buildInstallers({ inputs, output, compiler, bin, webview2, version }) {
+  version ??= (await json(join(root, 'package.json'))).version
   if (process.platform !== 'win32' || (await digestFile(compiler)).sha256 !== compilerSha256)
     throw new Error('Use the reviewed Inno Setup 7.1.1 x64 compiler on Windows')
   const compile = (cwd, ...args) => execFileSync(compiler, ['--no-ide-signtools', ...args],

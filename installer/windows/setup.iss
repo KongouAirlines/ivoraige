@@ -75,8 +75,24 @@ en.Remove=Uninstall ivoraige
 zh.Remove=卸载 ivoraige
 en.FixedDir=This copy is already installed elsewhere. Reopen setup without a different folder.
 zh.FixedDir=此范围已有安装。请重新打开安装程序，沿用原安装位置。
-en.InvalidAction=For maintenance use /ACTION=modify or /ACTION=repair.
-zh.InvalidAction=维护操作可指定 /ACTION=modify 或 /ACTION=repair。
+en.Update=Update to %1 and keep installed options
+zh.Update=更新至 %1，保留现有选择
+en.UpgradeModify=Update to %1 and change options
+zh.UpgradeModify=更新至 %1 并修改安装选项
+en.Restore=Return to %1 with the current components
+zh.Restore=回退至 %1，沿用当前组件
+en.RevertNotice=This restores program files only. Back up your data before continuing. Older versions may not open newer data.
+zh.RevertNotice=仅回退程序文件。请先备份数据，旧版可能无法打开新版本写入的内容。
+en.Channel=This update uses a different release key. Use an installer from the same source.
+zh.Channel=此更新使用了不同的发行密钥。请使用与已安装副本相同来源的安装程序。
+en.RestoreFailed=The previous program is incomplete or incompatible. Your current program has been kept.
+zh.RestoreFailed=上一个版本的文件不完整或不兼容。已保留现有程序。
+en.Stale=Your installation changed after this update was downloaded. Check for updates again.
+zh.Stale=下载更新后安装内容已更改。请重新检查更新。
+en.FromCache=The downloaded files are missing or incomplete. Download this update again.
+zh.FromCache=已下载的更新文件缺失或不完整。请重新下载。
+en.InvalidAction=Choose change, repair, update or an available previous version.
+zh.InvalidAction=请选择修改、修复、更新或可用的上一版本。
 en.Incomplete=This installer lacks a component you have installed. Use the full installer.
 zh.Incomplete=该安装包缺少已选用的组件。请改用完整安装包。
 en.Newer=A newer version is installed. Use its installer or open Installed apps.
@@ -250,9 +266,39 @@ var
   Manage: TInputOptionWizardPage;
   PreviousId, PreviousRevision, PreviousEntries, PreviousOrigin, PriorTasks, PreviousLinks: String;
   SameVersion, DownloadAll: Boolean;
+  CachedUpdate, ResumeWorkbench: Boolean;
+  RestoreIndex: Integer;
+  RestoreVersion: String;
   Existing, Removing, TasksSet, PreserveTasks, PriorStart, PriorDesktop, HadPath, HadLogin: Boolean;
   Extracted, Downloaded: TStringList;
   Integrated, BinAdded, RepairRuntime, Fetching: Boolean;
+
+function HasFlag(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  for I := 1 to ParamCount do
+    if Uppercase(ParamStr(I)) = '/' + Name then Exit;
+  Result := False;
+end;
+
+function Restoring: Boolean;
+begin
+  Result := Existing and (RestoreIndex > 0) and (Manage.SelectedValueIndex = RestoreIndex);
+end;
+
+function KeepingOptions: Boolean;
+begin
+  Result := Existing and ((Manage.SelectedValueIndex = 1) or Restoring);
+end;
+
+function WorkerAction: String;
+begin
+  if Restoring then Result := 'restore'
+  else if Existing and not SameVersion and KeepingOptions then Result := 'update'
+  else Result := 'install';
+end;
 
 function GetCurrentProcessId: Cardinal;
   external 'GetCurrentProcessId@kernel32.dll stdcall';
@@ -558,12 +604,20 @@ end;
 
 function PendingDownload(FileName: String; Bytes: Int64): Int64;
 begin
-  if Available(Downloaded, FileName) then Result := 0 else Result := Bytes;
+  if CachedUpdate or Restoring or Available(Downloaded, FileName) then Result := 0 else Result := Bytes;
 end;
 
 procedure FetchSetupFile(Url, FileName: String);
 begin
   if Available(Downloaded, FileName) then Exit;
+  if CachedUpdate then begin
+    { Accept only generated names beside the signed updater. The worker
+      checks the catalog and component bytes in the private setup folder. }
+    if not CopyFile(ExpandConstant('{src}\') + FileName, ExpandConstant('{tmp}\') + FileName, False) then
+      RaiseException(CustomMessage('FromCache'));
+    Downloaded.Add(FileName);
+    Exit;
+  end;
   { Inno's DownloadTemporaryFile wrapper supplies progress and cancellation. }
   Fetching := True;
   Transfer.Clear;
@@ -592,6 +646,11 @@ var
 begin
   PayloadSize(WizardIsComponentSelected('web'), WizardIsComponentSelected('desktop'),
     WizardIsComponentSelected('tray'), Download, Installed);
+  if Restoring then begin
+    Result := FmtMessage(CustomMessage('Restore'), [RestoreVersion]) + NewLine + MemoDirInfo + NewLine +
+      MemoComponentsInfo + NewLine + NewLine + CustomMessage('RevertNotice') + NewLine + CustomMessage('CloseIdle');
+    Exit;
+  end;
   Result := FmtMessage(CustomMessage('Scope'), [ScopeName('')]) + NewLine +
     FmtMessage(CustomMessage('Size'), [SizeLabel(Download), SizeLabel(Installed)]) + NewLine;
   if WantsRuntime then begin
@@ -682,6 +741,8 @@ begin
     19: Result := CustomMessage('Newer');
     21: Result := CustomMessage('WindowBusy');
     22: Result := CustomMessage('HostBusy');
+    23: Result := CustomMessage('Channel');
+    24: Result := CustomMessage('RestoreFailed');
   else
     Result := CustomMessage('WriteFailed');
   end;
@@ -722,7 +783,7 @@ begin
   end;
   { Inno recreates the task list after components are resolved. Silent and
     repair paths can reach this point without displaying the tasks page. }
-  if PreserveTasks and (WizardSilent or (Manage.SelectedValueIndex = 1)) then
+  if PreserveTasks and (WizardSilent or KeepingOptions) then
     WizardSelectTasks(PriorTasks);
   if Existing then Log('Maintenance tasks: ' + PriorTasks + ' -> ' + WizardSelectedTasks(False));
   if not Existing then Target := ExpandConstant('{app}');
@@ -744,7 +805,7 @@ begin
       Progress('Extract');
       ExtractPayload(Web, Desktop, Tray, False);
       Progress('Apply');
-      Code := RunWorker('install', Choices);
+      Code := RunWorker(WorkerAction, Choices);
 #if Online
       if (Code = 20) and Existing and not DownloadAll then begin
         DownloadAll := True;
@@ -777,6 +838,7 @@ begin
     except
       if Fetching and Transfer.AbortedByUser then Result := CustomMessage('Stopped')
       else if Fetching then Result := CustomMessage('Transfer')
+      else if CachedUpdate then Result := CustomMessage('FromCache')
       else Result := CustomMessage('BadFiles');
     end;
   finally
@@ -870,9 +932,18 @@ begin
   end;
   if Extracted <> nil then Extracted.Free;
   if Downloaded <> nil then Downloaded.Free;
-  if Integrated then Exit;
-  if BinAdded and not Existing then RemoveBin;
-  if not Rollback then SuppressibleMsgBox(CustomMessage('RollbackFailed'), mbError, MB_OK, IDOK);
+  if not Integrated then begin
+    if BinAdded and not Existing then RemoveBin;
+    if not Rollback then begin
+      SuppressibleMsgBox(CustomMessage('RollbackFailed'), mbError, MB_OK, IDOK);
+      Exit;
+    end;
+  end;
+  { Only a full interactive launch handed off by the user updater may
+    reopen. Even a failed update must not swallow that launch. }
+  if ResumeWorkbench and not FileExists(AddBackslash(Target) + 'maintenance\change.json') then
+    ExecAsOriginalUser(AddBackslash(Target) + 'maintenance\ivoraige-maintenance.exe',
+      'launch ' + SetupPid(''), Target, SW_HIDE, ewNoWait, Code);
 end;
 
 function RunMaintenance(const Action: String): Boolean;

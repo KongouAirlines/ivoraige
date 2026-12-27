@@ -22,7 +22,7 @@ pub enum Scope {
     Machine,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entries {
     pub web: bool,
@@ -30,7 +30,7 @@ pub struct Entries {
     pub tray: bool,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Active {
     pub id: String,
     pub version: String,
@@ -78,15 +78,19 @@ fn uuid(s: &str) -> bool {
         })
 }
 
+pub fn valid_version(version: &str) -> bool {
+    version.split('.').count() == 3
+        && version.split('.').all(|n| {
+            (1..=8).contains(&n.len())
+                && (n == "0" || !n.starts_with('0'))
+                && n.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 impl Active {
-    fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         let version = &self.version;
-        version.split('.').count() == 3
-            && version.split('.').all(|n| {
-                (1..=8).contains(&n.len())
-                    && (n == "0" || !n.starts_with('0'))
-                    && n.bytes().all(|b| b.is_ascii_digit())
-            })
+        valid_version(version)
             && self
                 .id
                 .strip_prefix(version.as_str())

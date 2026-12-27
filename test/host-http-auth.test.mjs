@@ -57,7 +57,8 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
   let server
   try {
     const updateCalls = []
-    const updates = { run: async action => { updateCalls.push(action); return { available: true } } }
+    const updates = { commands: ['install', 'check', 'download-on'],
+      run: async action => { updateCalls.push(action); return { available: true } } }
     try { server = await serve(app, { port: 0, updates }) }
     catch (error) {
       if (!process.env.CI && ['EPERM', 'EACCES'].includes(error.code)) {
@@ -125,6 +126,9 @@ test('HTTP private routes require paired owner cookie and CSRF', async t => {
     assert.equal((await update({ action: 'boot' })).status, 400)
     assert.equal((await update({ action: 'rollback' })).status, 400)
     assert.equal((await update({ action: 'core' })).status, 400)
+    assert.equal((await update({ action: 'web' })).status, 400)
+    assert.equal((await update({ action: 'desktop' })).status, 400)
+    assert.equal((await update({ action: 'install', silent: true })).status, 400)
     assert.deepEqual(updateCalls, [])
     assert.equal((await update({ action: 'download-on' })).status, 200)
     assert.deepEqual(updateCalls, ['download-on'])

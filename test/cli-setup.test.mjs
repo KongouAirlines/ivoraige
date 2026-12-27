@@ -9,6 +9,18 @@ import { terminal } from './fixtures/setup-terminal.mjs'
 import { activeService, readSetup, saveSetup, setupSamples } from '../src/setup-service.mjs'
 import { translationLanguages } from '../src/translation-languages.mjs'
 
+test('update options never grant a managed channel to an unpacked CLI', async () => {
+  const help = await execute(['update', '--help'])
+  assert.equal(help.code, 0)
+  assert.match(help.stdout, /update install --silent/)
+  for (const argv of [['check', '--silent'], ['--store', 'other.sqlite'], ['install', 'elsewhere'], ['rollback']]) {
+    const result = await execute(['update', ...argv, '--json'])
+    assert.equal(JSON.parse(result.stdout).error.code, 'INVALID_ARGUMENT')
+  }
+  const unmanaged = await execute(['update', 'install', '--silent', '--json'])
+  assert.equal(JSON.parse(unmanaged.stdout).error.code, 'COMPONENT_MISSING')
+})
+
 test('short help and noninteractive setup never boot the host or wait for input', async t => {
   const f = await textFixture(t)
   const short = await f.cli([])

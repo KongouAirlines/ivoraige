@@ -307,7 +307,7 @@ fn finished(process: &Handle, wait: u32) -> Result<u32> {
     }
 }
 
-pub fn run_normal(exe: &Path, argument: Option<&'static str>) -> Result<u32> {
+pub fn run_normal(exe: &Path, argument: Option<&str>) -> Result<u32> {
     let process = spawn_normal(exe, argument, None)?;
     // The GUI launcher owns its readiness and interactive failure reports.
     if argument.is_none() {

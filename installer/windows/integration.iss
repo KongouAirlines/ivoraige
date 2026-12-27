@@ -85,7 +85,9 @@ begin
   ApplyPath(OldPath, NewPath);
   if (Plan = 'login') and not UserLogin('login-apply') then
     SuppressibleMsgBox(CustomMessage('LoginFailed'), mbInformation, MB_OK, IDOK);
-  if not RegWriteStringValue(HKA, InstallKey, 'Shortcuts', Links) or
+  if not RegWriteStringValue(HKA, ArpKey, 'DisplayVersion',
+      GetIniString('Install', 'Version', '{#ProductVersion}', ExpandConstant('{tmp}\result.ini'))) or
+    not RegWriteStringValue(HKA, InstallKey, 'Shortcuts', Links) or
     not RegWriteStringValue(HKA, InstallKey, 'Revision', Next) or
     not RegDeleteValue(HKA, InstallKey, 'PendingIntegration') then
     RaiseException(CustomMessage('Recovery'));

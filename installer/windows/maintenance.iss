@@ -31,11 +31,6 @@ begin
   if Selected then Result := Name else Result := '!' + Name;
 end;
 
-function Repairing: Boolean;
-begin
-  Result := Existing and (Manage.SelectedValueIndex = 1);
-end;
-
 procedure RestoreSelection;
 begin
   WizardSelectComponents('base,' + OptionName('web', PreviousEntries[1] = '1') + ',' +
@@ -84,15 +79,36 @@ begin
   Manage := CreateInputOptionPage(wpWelcome, CustomMessage('Manage'),
     FmtMessage(CustomMessage('ManagedVersion'), [GetIniString('Install', 'Version', '', State), ScopeName('')]),
     Target + #13#10#13#10 + CustomMessage('Preserve'), True, False);
-  Manage.Add(CustomMessage('Modify'));
-  Manage.Add(CustomMessage('Repair'));
+  if SameVersion then begin
+    Manage.Add(CustomMessage('Modify'));
+    Manage.Add(CustomMessage('Repair'));
+  end else begin
+    Manage.Add(FmtMessage(CustomMessage('UpgradeModify'), ['{#ProductVersion}']));
+    Manage.Add(FmtMessage(CustomMessage('Update'), ['{#ProductVersion}']));
+  end;
   Path := Uninstaller;
   if Path <> '' then Manage.Add(CustomMessage('Remove'));
-  Action := Lowercase(ExpandConstant('{param:ACTION|modify}'));
+  RestoreIndex := 0;
+  RestoreVersion := GetIniString('Install', 'Rollback', '', State);
+  if (RestoreVersion <> '') and SameVersion then begin
+    if Path <> '' then RestoreIndex := 3 else RestoreIndex := 2;
+    Manage.Add(FmtMessage(CustomMessage('Restore'), [RestoreVersion]));
+  end;
+  if HasSwitch('EXPECTED') and (ExpandConstant('{param:EXPECTED}') <> PreviousRevision) then
+    RaiseException(CustomMessage('Stale'));
+  Action := Lowercase(ExpandConstant('{param:ACTION|}'));
+  if Action = '' then begin
+    if SameVersion then Action := 'modify' else Action := 'update';
+  end;
+  if (Action = 'update') and SameVersion then RaiseException(CustomMessage('Stale'));
   if Action = 'modify' then Manage.SelectedValueIndex := 0
-  else if Action = 'repair' then Manage.SelectedValueIndex := 1
+  else if (Action = 'update') or ((Action = 'repair') and SameVersion) then Manage.SelectedValueIndex := 1
+  else if (Action = 'rollback') and (RestoreIndex > 0) then Manage.SelectedValueIndex := RestoreIndex
   else RaiseException(CustomMessage('InvalidAction'));
-  if Repairing or not HasSwitch('COMPONENTS') then RestoreSelection;
+  CachedUpdate := HasFlag('IVORAIGECACHE') and (Action = 'update') and HasSwitch('EXPECTED');
+  ResumeWorkbench := CachedUpdate and WizardSilent and not IsAdminInstallMode and HasFlag('IVORAIGEOPEN') and
+    ((PreviousEntries[1] = '1') or (PreviousEntries[2] = '1'));
+  if KeepingOptions or not HasSwitch('COMPONENTS') then RestoreSelection;
   if not RegQueryStringValue(HKA, InstallKey, 'Shortcuts', PreviousLinks) or
       (Length(PreviousLinks) <> 2) then PreviousLinks := '00';
   PriorStart := (PreviousLinks[1] = '1') and OwnedLink('{autoprograms}');
@@ -103,14 +119,14 @@ begin
   PriorTasks := OptionName('startmenu', PreviousLinks[1] = '1') +
     ',' + OptionName('desktopicon', PreviousLinks[2] = '1') +
     ',' + OptionName('addpath', HadPath) + ',' + OptionName('login', HadLogin) + ',webview2';
-  PreserveTasks := Repairing or not (HasSwitch('TASKS') or HasSwitch('MERGETASKS'));
+  PreserveTasks := KeepingOptions or not (HasSwitch('TASKS') or HasSwitch('MERGETASKS'));
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := ((PageID = wpSelectComponents) and (WizardForm.ComponentsList.Items.Count = 1)) or
     (Existing and (PageID = wpSelectDir)) or
-    (Repairing and ((PageID = wpSelectComponents) or (PageID = wpSelectTasks)));
+    (KeepingOptions and ((PageID = wpSelectComponents) or (PageID = wpSelectTasks)));
 end;
 
 procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
@@ -127,11 +143,11 @@ var
 begin
   Result := True;
   if Existing and (CurPageID = Manage.ID) then begin
-    if Manage.SelectedValueIndex = 2 then begin
+    if (Manage.SelectedValueIndex = 2) and not Restoring then begin
       Removing := True;
       Result := False;
       WizardForm.Close;
-    end else if Repairing then begin
+    end else if KeepingOptions then begin
       RestoreSelection;
       WizardSelectTasks(PriorTasks);
     end;

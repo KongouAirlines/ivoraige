@@ -157,13 +157,18 @@ fn dependency(value: &Value, offline: bool) -> Checked<Dependency> {
     Ok(asset)
 }
 
-fn package<'a>(value: &'a Value, id: &str, mandatory: &[&str]) -> Checked<Package<'a>> {
+fn package<'a>(
+    value: &'a Value,
+    id: &str,
+    mandatory: &[&str],
+    version: &str,
+) -> Checked<Package<'a>> {
     exact(value, &["file", "bytes", "sha256", "files"])?;
     let asset = asset(value)?;
     let members = value["files"]
         .as_array()
         .ok_or("Invalid component members")?;
-    if asset.file != format!("ivoraige-{VERSION}-win32-x64-{id}.tgz") || members.len() > 100_000 {
+    if asset.file != format!("ivoraige-{version}-win32-x64-{id}.tgz") || members.len() > 100_000 {
         return Err(format!("Invalid {id} archive").into());
     }
     let mut files = BTreeMap::new();
@@ -224,6 +229,16 @@ pub(super) fn validate<'a>(
     selection: &Entries,
     now: u128,
 ) -> Checked<Plan<'a>> {
+    for_version(value, offline, selection, now, VERSION)
+}
+
+pub(super) fn for_version<'a>(
+    value: &'a Value,
+    offline: bool,
+    selection: &Entries,
+    now: u128,
+    version: &str,
+) -> Checked<Plan<'a>> {
     let purpose = if offline { "offline" } else { "expires" };
     exact(
         value,
@@ -233,7 +248,7 @@ pub(super) fn validate<'a>(
     )?;
     if value["product"] != "ivoraige"
         || number(&value["format"])? != 2
-        || value["version"] != VERSION
+        || value["version"] != version
         || value["platform"] != "win32"
         || value["arch"] != "x64"
         || (offline && value["offline"] != true)
@@ -266,7 +281,7 @@ pub(super) fn validate<'a>(
     ] {
         if available {
             ids.push(id);
-            let package = package(&assets[id], id, required)?;
+            let package = package(&assets[id], id, required, version)?;
             if selected {
                 packages.push(package);
             }

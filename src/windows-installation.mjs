@@ -10,6 +10,11 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const version = /^(?:0|[1-9]\d{0,7})(?:\.(?:0|[1-9]\d{0,7})){2}$/
 const same = (a, b) => typeof a === 'string' && isAbsolute(a) && relative(a, b) === ''
 
+export function windowsUpdateRoot(installation, parent = process.env.LOCALAPPDATA) {
+  if (!parent || !isAbsolute(parent) || !uuid.test(installation.installId)) invalid()
+  return join(parent, 'ivoraige-updates', installation.installId)
+}
+
 function invalid(reason = 'installation-invalid') {
   throw new KernelError('COMPONENT_MISSING', 'Check or repair the active ivoraige installation.', { reason })
 }

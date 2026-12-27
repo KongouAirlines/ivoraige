@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       renewed_manifest:
-        description: Optional externally signed replacement current.json envelope (public data)
+        description: Optional signed JSON renewal for current.json and update.json (public data)
         required: false
         type: string
 
@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       manifest_sha256: ${{ steps.stage.outputs.manifest_sha256 }}
+      update_sha256: ${{ steps.stage.outputs.update_sha256 }}
     steps:
       - name: Validate selected release tag
         env:
@@ -51,24 +52,24 @@ jobs:
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
-          archive="ivoraige-${version}-setup-offline-win32-x64.zip"
+          archive="ivoraige-${version}-windows-x64-channel.tar"
+          online="ivoraige-${version}-windows-x64-online.exe"
           directory="$RUNNER_TEMP/release-input"
           mkdir "$directory"
           test -n "$IVORAIGE_RELEASE_PUBLIC_KEY_PEM"
           printf '%s\n' "$IVORAIGE_RELEASE_PUBLIC_KEY_PEM" > "$RUNNER_TEMP/trusted-release-public.pem"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$directory" \
-            --pattern "$archive" --pattern 'setup-archives-build-evidence.json' --pattern 'setup-archives-build-evidence.sig'
-          mv "$directory/setup-archives-build-evidence.json" "$directory/build-evidence.json"
-          mv "$directory/setup-archives-build-evidence.sig" "$directory/build-evidence.sig"
+            --pattern "$archive" --pattern "$online" --pattern 'build-evidence.json' --pattern 'build-evidence.sig'
           extra=()
           if [[ -n "$RENEWED_MANIFEST" ]]; then
-            printf '%s\n' "$RENEWED_MANIFEST" > "$RUNNER_TEMP/renewed-current.json"
-            extra=(--renewed "$RUNNER_TEMP/renewed-current.json")
+            printf '%s\n' "$RENEWED_MANIFEST" > "$RUNNER_TEMP/renewal.json"
+            extra=(--renewed "$RUNNER_TEMP/renewal.json")
           fi
           node scripts/stage-pages.mjs --archive "$directory/$archive" \
             --key "$RUNNER_TEMP/trusted-release-public.pem" --channel "$CHANNEL" \
             --output "$RUNNER_TEMP/pages-site" "${extra[@]}"
           printf 'manifest_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/pages-site/updates/windows-x64/current.json" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'update_sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/pages-site/updates/windows-x64/update.json" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/pages-site
@@ -107,11 +108,13 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           IVORAIGE_RELEASE_PUBLIC_KEY_PEM: ${{ vars.IVORAIGE_RELEASE_PUBLIC_KEY_PEM }}
           EXPECTED_SHA: ${{ needs.prepare.outputs.manifest_sha256 }}
+          UPDATE_SHA: ${{ needs.prepare.outputs.update_sha256 }}
           CHANNEL: https://kongouairlines.github.io/ivoraige/updates/windows-x64/current.json
         run: |
           set -euo pipefail
           test -n "$EXPECTED_SHA"
+          test -n "$UPDATE_SHA"
           printf '%s\n' "$IVORAIGE_RELEASE_PUBLIC_KEY_PEM" > "$RUNNER_TEMP/trusted-release-public.pem"
           node scripts/verify-pages-channel.mjs --channel "$CHANNEL" \
             --key "$RUNNER_TEMP/trusted-release-public.pem" --version "${RELEASE_TAG#v}" \
-            --manifest-sha256 "$EXPECTED_SHA"
+            --manifest-sha256 "$EXPECTED_SHA" --update-sha256 "$UPDATE_SHA"

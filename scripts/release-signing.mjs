@@ -3,20 +3,11 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, createHash, sig
 import { readFile, lstat, readdir, writeFile } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
-import { parseArgs } from 'node:util'
 
 export function parseSetupArgs(args) {
-  if (!args.includes('--production')) {
-    if (args.length > 2 || args.some(value => value.startsWith('--')))
-      throw new Error('Usage: build-setup-format1.mjs [DESKTOP_EXE [ALTERNATE_NODE_EXE]], or --production --channel URL [--desktop EXE]')
-    return { production: false, desktop: args[0], alternate: args[1], mineru: true }
-  }
-  const { values } = parseArgs({ args, options: {
-    production: { type: 'boolean' }, channel: { type: 'string' },
-    desktop: { type: 'string' },
-  } })
-  if (!values.channel) throw new Error('Production setup requires --channel HTTPS_URL')
-  return { production: true, channel: values.channel, desktop: values.desktop, mineru: false }
+  if (args.length > 2 || args.some(value => value.startsWith('--')))
+    throw new Error('Usage: build-setup-format1.mjs [DESKTOP_EXE [ALTERNATE_NODE_EXE]]. For releases use build-release.mjs.')
+  return { production: false, desktop: args[0], alternate: args[1], mineru: true }
 }
 
 export function productionChannel(value) {
@@ -31,15 +22,15 @@ export function productionChannel(value) {
   return url.href
 }
 
-export async function setupSigning(options, env = process.env) {
+export async function setupSigning(options, env = process.env, loadKey = readFile) {
   if (!options.production) {
     return { ...generateKeyPairSync('ed25519'), channel: 'https://fixture.invalid/current.json' }
   }
   const channel = productionChannel(options.channel)
   if (!env.IVORAIGE_RELEASE_KEY_FILE || !env.IVORAIGE_RELEASE_PUBLIC_KEY_FILE)
     throw new Error('Production requires IVORAIGE_RELEASE_KEY_FILE and IVORAIGE_RELEASE_PUBLIC_KEY_FILE')
-  const privateKey = createPrivateKey(await readFile(env.IVORAIGE_RELEASE_KEY_FILE))
-  const publicKey = createPublicKey(await readFile(env.IVORAIGE_RELEASE_PUBLIC_KEY_FILE))
+  const privateKey = createPrivateKey(await loadKey(env.IVORAIGE_RELEASE_KEY_FILE))
+  const publicKey = createPublicKey(await loadKey(env.IVORAIGE_RELEASE_PUBLIC_KEY_FILE))
   if (privateKey.asymmetricKeyType !== 'ed25519' || publicKey.asymmetricKeyType !== 'ed25519' ||
       !createPublicKey(privateKey).equals(publicKey))
     throw new Error('Production Ed25519 signing and public keys do not match')

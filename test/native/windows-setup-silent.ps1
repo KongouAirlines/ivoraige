@@ -170,7 +170,7 @@ function Test-InterruptedChange($info, $pathBefore) {
         [void][IO.Directory]::CreateDirectory("$stage\before\bin")
         [void][IO.Directory]::CreateDirectory("$stage\maintenance")
         foreach ($path in 'ivoraige.exe', 'ivoraige-cli.exe', 'bin\ivoraige.exe',
-                 'maintenance\installation.json', 'maintenance\owned.json') {
+                 'maintenance\installation.json', 'maintenance\owned.json', 'maintenance\channel.json') {
             [IO.File]::Copy("$root\$path", "$stage\before\$path")
         }
         $old.revision = $owned.revision = $next

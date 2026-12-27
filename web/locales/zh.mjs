@@ -1,6 +1,9 @@
 export const zh = {
   'Installs on next full start': '下次完整启动时安装',
   'Install on restart': '安排重启后安装',
+  'Update now…': '现在更新…',
+  'Update as administrator…': '以管理员身份更新…',
+  'This version was rolled back. You can install it manually.': '已回退此版本。如需重新安装，请手动更新。',
   'Download update': '下载更新',
   'Up to date': '已是最新版本',
   'Application updates': '应用更新',

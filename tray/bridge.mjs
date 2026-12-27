@@ -127,8 +127,19 @@ async function managedAction(action, dataDir, desktop, generation) {
   if (['stop', 'mcp-on', 'mcp-off'].includes(action)) return trayAction({ action, dataDir, desktop, generation })
   const view = await installedView(action, dataDir)
   if (view) return view
-  const configured = existsSync(join(bootstrap, 'desktop-channel.json'))
   const update = action.startsWith('update-')
+  if (process.env.IVORAIGE_INSTALL_ROOT) {
+    if (!update) return trayAction({ action, dataDir, desktop, generation })
+    const { installedWindowsApp } = await import('../src/windows-installation.mjs')
+    const installation = await installedWindowsApp(bootstrap, { fresh: true })
+    if (!installation?.entries.tray) return 'unavailable'
+    const { openWindowsUpdates } = await import('../src/shell-updates.mjs')
+    const channel = await openWindowsUpdates({ installation, dataDir })
+    const command = action.slice(7)
+    if (!['status', 'tick', ...channel.commands].includes(command)) return 'unavailable'
+    return updateReply(await channel.run(command))
+  }
+  const configured = existsSync(join(bootstrap, 'desktop-channel.json'))
   if (!configured && (update || action === 'boot')) return 'unavailable'
   if (configured) {
     const { openUpdates, updateCommands } = await import('../src/shell-updates.mjs')
@@ -144,9 +155,7 @@ async function managedAction(action, dataDir, desktop, generation) {
     if (update) {
       const command = action.slice(7)
       if (!['status', 'tick', ...updateCommands].includes(command)) return 'unavailable'
-      const status = await channel.run(command)
-      return [status.busy ? 'busy' : status.error ? 'failed' : status.phase,
-        status.version ?? '-', +status.download, +status.nextStart, +status.remind, +status.windows].join(' ')
+      return updateReply(await channel.run(command))
     }
     process.env.IVORAIGE_CHANNEL_ROOT = bootstrap
     process.env.IVORAIGE_CHANNEL_VARIANT = variant
@@ -158,6 +167,11 @@ async function managedAction(action, dataDir, desktop, generation) {
     }
   }
   return trayAction({ action, dataDir, desktop, generation })
+}
+
+export function updateReply(status) {
+  return [status.busy ? 'busy' : status.error ? 'failed' : status.handedOff ? 'opening' : status.phase,
+    status.version ?? '-', +status.download, +status.nextStart, +status.remind, +status.windows].join(' ')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

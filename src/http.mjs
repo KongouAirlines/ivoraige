@@ -291,7 +291,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
   }
   const activeEvents = new Set()
   const controllers = new Set()
-  let closing = false
+  let closing = false, stopUpdates
   const server = createServer((req, res) => {
     const controller = new AbortController()
     const abort = () => controller.abort()
@@ -384,15 +384,16 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
       }
       if (app.host && pathname === '/api/desktop-updates') {
         if (req.method === 'GET') {
+          stopUpdates ??= updates?.watch?.(() => activeEvents.size > 0)
           send(res, 200, updates ? await updates.run('status') : { available: false })
           return
         }
         if (req.method === 'POST' && updates) {
           const { updateCommands } = await import('./shell-updates.mjs')
           const body = await readBody(req)
-          if (!body || Object.keys(body).length !== 1 || !updateCommands.includes(body.action))
+          if (!body || Object.keys(body).length !== 1 || !(updates.commands ?? updateCommands).includes(body.action))
             throw new KernelError('INVALID_ARGUMENT', 'Invalid update command')
-          send(res, 200, await updates.run(body.action))
+          send(res, 200, await updates.run(body.action, { signal }))
           return
         }
         throw new KernelError('COMPONENT_MISSING', 'Managed updates unavailable')
@@ -548,6 +549,7 @@ async function listenHttp(app, { host = '127.0.0.1', port = 8787, staticDir, all
     close: () => {
       if (closePromise) return closePromise
       closing = true
+      stopUpdates?.()
       app.host?.signalTray?.()
       closePromise = (async () => {
       let failure
