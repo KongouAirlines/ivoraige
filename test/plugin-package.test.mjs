@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -60,14 +60,33 @@ test('MinerU ships the adapter and pinned recipe independently from third-party 
   assert.equal(mineru.files.some(path => /\.(exe|whl|zip|onnx|dll)$/i.test(path)), false)
 })
 
-test('a failed MinerU download cleans only its own staging directory', {
+test('MinerU checks VC runtime files before downloading and can retry without replacing existing data', {
   skip: process.platform !== 'win32' || process.arch !== 'x64',
 }, async t => {
   const root = await work(t)
   const directory = join(root, 'runtime')
-  const fetcher = async () => new Response('truncated')
+  const original = process.env.SystemRoot
+  const systemRoot = await work(t)
+  const system32 = join(systemRoot, 'System32')
+  await mkdir(system32)
+  process.env.SystemRoot = systemRoot
+  t.after(() => { process.env.SystemRoot = original })
+  let requests = 0
+  const fetcher = async () => {
+    requests++
+    return new Response('truncated')
+  }
   await writeFile(join(root, 'saved'), 'keep')
+  const libraries = ['MSVCP140.dll', 'MSVCP140_1.dll'].map(file => join(system32, file))
+  for (const file of libraries) await writeFile(file, 'fixture')
+  for (const file of libraries) {
+    await rm(file)
+    await assert.rejects(prepareRuntime({ directory, fetcher }), { code: 'WINDOWS_VC_RUNTIME_REQUIRED' })
+    assert.equal(requests, 0)
+    await writeFile(file, 'fixture')
+  }
   await assert.rejects(prepareRuntime({ directory, fetcher }), /integrity check/)
+  assert.ok(requests > 0)
   assert.deepEqual(await readdir(root), ['saved'])
   await assert.rejects(prepareRuntime({ directory: root, fetcher }), { code: 'EEXIST' })
   assert.equal(await readFile(join(root, 'saved'), 'utf8'), 'keep')

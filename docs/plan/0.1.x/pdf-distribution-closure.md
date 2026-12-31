@@ -2,7 +2,7 @@
 
 [P08](packages/pdf.md#p08) · [F-B/P2 历史门禁](../0.1.0/pdf-license-audit.md)
 
-## 0.1.0 首个独立插件的选择
+## 0.1.1 首个独立插件的选择
 
 2026-12-31，基线 [aeeb6cf](https://github.com/KongouAirlines/ivoraige/commit/aeeb6cff4d7444630311057c93c26f70808c30c5)。优先验证 Windows x64 本地 CPU 版 **MinerU**。拟由主程序提供安装入口，独立的 [MIT 适配器](../../../plugins/mineru/package.json)提供来源绑定和同引擎重建。用户选择安装、看到体积、网络目标和条款并确认后，在插件专用目录从上游取得固定版本的解释器、依赖与模型。主程序不携带这些载荷，项目暂不镜像第三方二进制或权重。下载完毕可离线处理文档是验收条件，尚待成品验证。
 

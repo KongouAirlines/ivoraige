@@ -17,6 +17,10 @@ hashes in [windows-x64.lock.json](windows-x64.lock.json).
   PyPI package metadata, and bundled [font notice](https://github.com/myhloli/DocVortex/blob/v0.6.21/src/docvortex/resources/fonts/NOTICE)
   should be read together; a top-level MIT label does not replace embedded
   font and dependency notices.
+- [ONNX Runtime for Windows](https://onnxruntime.ai/docs/install/) requires
+  the [Microsoft Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+  Microsoft provides its own installer and license. ivoraige neither bundles
+  nor runs that installer.
 - [Python 3.13.12](https://www.python.org/downloads/release/python-31312/)
   is supplied by the Python Software Foundation under the
   [Python license](https://docs.python.org/3.13/license.html).

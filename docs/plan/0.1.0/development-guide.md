@@ -1,10 +1,10 @@
-# 0.1.0 开发与源码运行
+# 0.1.1 开发与源码运行
 
 首次使用请从[安装指南](installation-guide.md)开始。本页供源码运行、架构调试和贡献代码使用；架构不变量与开发约束见 [AGENTS.md](../../../AGENTS.md) 与[插件组合决策](../../decisions/0002-plugin-composition-0.1.0.md)。
 
 ## 准备与启动
 
-本页适用于 `0.1.0` 的 Git 检出和不含 `.git` 的源码归档。准备 Git、Node.js **26.15.1** 和 npm。Git 用于取得固定的 DSH 源码。构建目标为 Node 26，运行时兼容范围见 [package.json](../../../package.json) 的 `engines`。TXT 和 Markdown 无需 Python。
+本页适用于 `0.1.1` 的 Git 检出和不含 `.git` 的源码归档。准备 Git、Node.js **26.15.1** 和 npm。Git 用于取得固定的 DSH 源码。构建目标为 Node 26，运行时兼容范围见 [package.json](../../../package.json) 的 `engines`。TXT 和 Markdown 无需 Python。
 
 Windows x64 另需 MSVC C++ x64 工具和 Windows SDK。[宿主构建脚本](../../../scripts/build-windows-host.mjs)通过 `vswhere.exe` 查找工具链，核对 Node 头文件和导入库后编译 `dist/host/win32-x64/ivoraige.node`。首次使用需要下载对应文件，缓存完整后可离线编译。
 

@@ -17,6 +17,12 @@ values, and prepares an isolated local runtime. Those third-party files total
 1,099,193,111 bytes. The main installer does not carry them. The lock is a
 byte-identification and source list, not permission to redistribute them.
 
+If prompted, install or repair the [Microsoft Visual C++ Redistributable
+(x64)](https://aka.ms/vc14/vc_redist.x64.exe) and retry the plugin installation.
+Windows may ask for administrator approval. The installer comes from Microsoft.
+ivoraige checks for the required libraries before downloading the runtime and
+models, then loads ONNX Runtime once during setup to confirm it works.
+
 The CLI equivalent is `ivoraige plugins install mineru --confirm`; use
 `--file PATH` to supply a trusted local adapter `.tar.gz`. A local adapter
 still needs the third-party runtime download. Use `ivoraige plugins list` to

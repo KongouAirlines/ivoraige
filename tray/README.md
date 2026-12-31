@@ -4,7 +4,7 @@ The notification icon runs independently of the desktop. Displaying it and refre
 
 ## Packaged launcher
 
-ivoraige 0.1.0 is preparing for its first release. No public installer, npm package or update service is available. Use matching local builds for these checks.
+ivoraige 0.1.1 is preparing for its first release. No public installer, npm package or update service is available. Use matching local builds for these checks.
 
 | Build | Entry |
 | --- | --- |

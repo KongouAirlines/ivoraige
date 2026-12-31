@@ -1,13 +1,13 @@
-# 0.1.0 PDF 使用指南
+# 0.1.1 PDF 使用指南
 
-**PDF 需要按需安装插件。** `0.1.0` 安装包不携带 PDF 引擎。Windows x64 可在「插件 → MinerU」主动确认下载并安装；没有插件时，可以先在[工作台](workbench-guide.md)导入 TXT 或 Markdown。BabelDOC 暂无官方下载，已有可信本地包仍可使用。
+**PDF 需要按需安装插件。** `0.1.1` 安装包不携带 PDF 引擎。Windows x64 可在「插件 → MinerU」主动确认下载并安装；没有插件时，可以先在[工作台](workbench-guide.md)导入 TXT 或 Markdown。BabelDOC 暂无官方下载，已有可信本地包仍可使用。
 
 扫描件、旋转页和图文混排可尝试 [MinerU](#mineru-pdf)；已有可信 BabelDOC 本地包也可处理原生文字 PDF。两个解析器均可用时，工作台优先选中 MinerU。译文 PDF 需要用导入时的引擎重建。
 
 ## 开始前
 
 1. **选择 MinerU。** Windows x64 用户在「插件」中搜索「扫描」或选择 PDF 分类，打开 MinerU。查看下载量、[MinerU 使用条款](https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md)和[模型说明](https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/README.md)，确认适用于自己的用途后主动同意。适配器从项目 GitHub Release 获取；Python.org、PyPI、Hugging Face 的固定第三方文件合计 1,099,193,111 字节。也可选可信的本地适配器 `.tar.gz`，但仍需下载运行时。安装器不内置这些文件。BabelDOC 仅保留可信本地包入口。
-2. **等待准备。** 传输时可点「取消」，检查和解压期间可点「取消任务」。若只是进度读取失败，点「重试」查询原任务。确认失败后再核对文件和可用磁盘空间，必要时点「重选文件」。
+2. **等待准备。** 如果提示缺少运行库，请从微软下载并安装或修复 [Visual C++ 运行库 (x64)](https://aka.ms/vc14/vc_redist.x64.exe)，再回到插件页重新安装 MinerU。Windows 可能要求管理员确认。传输时可点「取消」，检查和解压期间可点「取消任务」。若只是进度读取失败，点「重试」查询原任务。确认失败后再核对文件和可用磁盘空间，必要时点「重选文件」。
 3. **完整退出。** 出现「安装已准备好，重启后生效」时，先保存工作，等待任务完成。若多个后台共用设置，请先停掉其他后台。关闭工作台，在托盘选择「退出 ivoraige…」，或在启动后台的终端按 `Ctrl+C`。只关浏览器标签或选「退出托盘」会保留后台。没有托盘或启动终端时，按[后台指南](../0.1.x/host-control-guide.md#检查和安全停止)停止后台。
 4. **重新打开。** 后台正常停止时才写入修改。回到「插件」，确认 MinerU 显示「已就绪」。如有需要，可在详情的「技术信息」中查看启用状态和版本。若仍不可用，点「刷新」，检查网络、剩余空间、运行时和模型文件，按提示重试。暂时没有可用引擎时，仍可处理 TXT 和 Markdown。
 

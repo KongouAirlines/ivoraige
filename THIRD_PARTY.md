@@ -1,6 +1,6 @@
 # Third-party runtime sources
 
-The current `0.1.0` source tree uses the pinned source bridge, dependency lock
+The `0.1.1` source tree uses the pinned source bridge, dependency lock
 and build license handling described below. The CLI and WebUI share the current
 kernel. The retired MVP service remains on `codex/archive-mvp-0.0.0`
 (commit `27eec14`); `0.1.0-dev.0` identifies historical Windows/PDF artifacts,
@@ -34,18 +34,19 @@ AGPL license; that inventory is not a complete set of native dependency license
 texts. New binaries require a separate native-license and platform audit. The
 Linux development wheel uses glibc 2.34, not the official wheel's 2.28 baseline.
 
-The optional `plugins/mineru/` package contains only ivoraige's MIT-licensed
-JavaScript/Python protocol bridge. It does **not** bundle MinerU, DocVortex,
+The optional `plugins/mineru/` package contains ivoraige's MIT-licensed
+JavaScript and Python adapter, setup scripts, locked download list and notices.
+It does **not** bundle MinerU, DocVortex,
 Python wheels, model weights, fonts, native libraries or downloaded assets.
 The bridge requires the local MinerU **4.0.10** SDK and disables network access
 while parsing. [MinerU's 4.0.10 license](https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md)
 is Apache 2.0 with additional commercial-threshold and online-service
 attribution terms, published as `LicenseRef-MinerU-Open-Source-License` in its
 [package metadata](https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/pyproject.toml).
-This is not BabelDOC's license. The actual MinerU Python/native/model/font
-closure and a separately distributable installed package have not been audited
-or accepted for release. The optional DSH peer in the source package is a
-compatibility declaration, not a second bundled DSH runtime.
+After confirmation, the Windows x64 setup downloads runtime files directly
+from Python.org, PyPI and Hugging Face. Review the [adapter notices](https://github.com/KongouAirlines/ivoraige/blob/v0.1.1/plugins/mineru/NOTICES.md)
+and model terms for your use. This release does not redistribute those
+third-party files. The adapter uses the host's DSH runtime.
 
 The earlier GitHub Releases and their assets were withdrawn on 2026-10-19. The historical audit of the
 `v0.1.0-dev.0` Windows/PDF release found gaps in
@@ -80,10 +81,10 @@ by default in WebView2 and collects and sends information to Microsoft.
 See [SmartScreen](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen)
 and the [Microsoft Privacy Statement](https://aka.ms/privacy).
 
-The 0.1.0 Windows installer, portable ZIP and npm package exclude the
+The 0.1.1 Windows installers, portable ZIP and npm package exclude the
 separate BabelDOC and MinerU adapter packages, Python sidecars, engines,
-and models. The application retains its own plugin interfaces and the
-ability to use separately supplied local packages.
+and models. Users may install the separate MinerU adapter from the release
+or select a trusted local package.
 
 The Windows portable ZIP and the installer's CLI component include
 [pnpm 11.29.1](https://www.npmjs.com/package/pnpm/v/11.29.1) for offline

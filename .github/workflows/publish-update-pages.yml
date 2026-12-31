@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing approved release tag (for example v0.1.0)
+        description: Existing approved release tag (vMAJOR.MINOR.PATCH)
         required: true
         type: string
       renewed_manifest:

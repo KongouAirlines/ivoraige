@@ -1,6 +1,6 @@
-# 0.1.0 安装与首次启动
+# 0.1.1 安装与首次启动
 
-`0.1.0` 面向 Windows x64。请在 [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) 确认有哪些发行文件。若尚无 `0.1.0` 附件，可先[从源码启动](#从源码启动)。以下安装步骤也适用于自行构建的本地包。
+拟首发的 `0.1.1` 面向 Windows x64。请在 [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) 确认有哪些发行文件。若尚无 `0.1.1` 附件，可先[从源码启动](#从源码启动)。以下安装步骤也适用于自行构建的本地包。
 
 [Windows 安装与便携入口](#windows-安装与便携入口) · [从源码启动](#从源码启动) · [本地 npm 包](#自行构建本地-npm-包) · [备份与更新](#数据与更新)
 
@@ -63,7 +63,7 @@
 
 ## 可选 PDF
 
-安装版和便携版均可直接处理 TXT 和 Markdown。`0.1.0` 不内置 PDF 引擎；Windows x64 可主动安装 MinerU。BabelDOC 暂无官方插件下载。
+安装版和便携版均可直接处理 TXT 和 Markdown。`0.1.1` 不内置 PDF 引擎；Windows x64 可主动安装 MinerU。BabelDOC 暂无官方插件下载。
 
 在工作台打开「插件 → MinerU」，阅读下载量和第三方条款后主动确认。适配器来自项目 GitHub Release；固定版本的 Python、依赖和模型直接从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 1,099,193,111 字节。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍须下载运行时。已有可信 BabelDOC 本地包的入口保留。
 
@@ -127,7 +127,7 @@ npm start
 把本地包放入有 `package.json` 的项目目录。若在空目录试用，先运行 `npm init -y`，避免 npm 将包安装到上级项目。安装依赖需要受支持的 Node.js 和网络连接，无需再次准备 DSH。
 
 ```sh
-npm install ./ivoraige-0.1.0.tgz
+npm install ./ivoraige-0.1.1.tgz
 ./node_modules/.bin/ivoraige web
 ```
 

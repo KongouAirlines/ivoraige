@@ -1,6 +1,6 @@
 # Windows x64 installer
 
-ivoraige 0.1.0 is preparing for its first release. No public installers, npm package or update service are available. Use local builds and an isolated test channel. See the [installation guide](../docs/plan/0.1.0/installation-guide.md) for user instructions and [release verification](../docs/plan/0.1.0/installation-maintenance.md) for the complete candidate.
+ivoraige 0.1.1 is preparing for its first release. No public installers, npm package or update service are available. Use local builds and an isolated test channel. See the [installation guide](../docs/plan/0.1.0/installation-guide.md) for user instructions and [release verification](../docs/plan/0.1.0/installation-maintenance.md) for the complete candidate.
 
 ## Install and remove
 
@@ -42,7 +42,7 @@ For a synchronous upgrade, wait for a newer full installer with the original sco
 This PowerShell example installs the CLI and tray without starting a workbench or enabling sign-in.
 
 ~~~powershell
-$setup = '.\ivoraige-0.1.0-windows-x64-offline.exe'
+$setup = '.\ivoraige-0.1.1-windows-x64-offline.exe'
 $options = '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=en /COMPONENTS=base,tray /TASKS=startmenu,addpath'
 $p = Start-Process -FilePath $setup -ArgumentList $options -WindowStyle Hidden -PassThru -Wait
 if ($p.ExitCode -ne 0) { throw "Setup failed ($($p.ExitCode))" }
@@ -56,7 +56,7 @@ if ($p.ExitCode -ne 0) { throw "Setup failed ($($p.ExitCode))" }
 
 ## Windows x64 component inputs
 
-Use the official Node.js 26.15.1 x64 distribution with npm, Git, MSVC x64, Windows SDK and Rust with Cargo. Run `npm ci` in the repository root. Use private TEMP and TMP directories. Building recreates the stage under `evaluation/runs/distribution-0.1.0/windows-x64`. Preserve previous candidates separately.
+Use the official Node.js 26.15.1 x64 distribution with npm, Git, MSVC x64, Windows SDK and Rust with Cargo. Run `npm ci` in the repository root. Use private TEMP and TMP directories. Building recreates the stage under `evaluation/runs/distribution-0.1.1/windows-x64`. Preserve previous candidates separately.
 
 - Set `$iscc` to the reviewed Inno Setup 7.1.1 x64 `ISCC.exe` with its language files and `license.txt`. The [compiler driver](../scripts/build-windows-installer.mjs) checks the compiler hash and version and disables IDE sign tools.
 - Put Microsoft's original `MicrosoftEdgeWebview2Setup.exe` and `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` in `$webView2`. Check Microsoft signatures and versions at intake. The builder checks size and SHA-256 against the [lock](../scripts/windows-webview2.json). See [Microsoft distribution guidance](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) and [intake requirements](../docs/plan/0.1.x/evidence/windows-component-inputs.md#webview2).
@@ -66,9 +66,9 @@ For a complete candidate go directly to [the release command](#preparing-a-produ
 
 ~~~powershell
 $iscc = 'C:\BuildTools\Inno Setup 7\ISCC.exe'  # adjust to the reviewed distribution
-$webView2 = 'evaluation\runs\webview2-0.1.0'
-$inputs = 'evaluation\runs\windows-inputs-0.1.0'
-$output = 'evaluation\runs\windows-wizard-0.1.0'
+$webView2 = 'evaluation\runs\webview2-0.1.1'
+$inputs = 'evaluation\runs\windows-inputs-0.1.1'
+$output = 'evaluation\runs\windows-wizard-0.1.1'
 $bin = 'installer\target\release'
 
 npm run setup:dsh
@@ -103,7 +103,7 @@ Pass the switches below to [build-setup.mjs](../scripts/build-setup.mjs). Omit b
 
 ### Outputs and trust
 
-The compiler writes `ivoraige-0.1.0-windows-x64-online.exe` and `ivoraige-0.1.0-windows-x64-offline.exe`. Pair the online EXE with `$inputs\channel` from the same run. Each run generates a fresh test key. The component build uses a one-hour catalog and `--test-port 19876` selects `http://127.0.0.1:19876/current.json`. Building does not start a server.
+The compiler writes `ivoraige-0.1.1-windows-x64-online.exe` and `ivoraige-0.1.1-windows-x64-offline.exe`. Pair the online EXE with `$inputs\channel` from the same run. Each run generates a fresh test key. The component build uses a one-hour catalog and `--test-port 19876` selects `http://127.0.0.1:19876/current.json`. Building does not start a server.
 
 The online EXE embeds the Microsoft bootstrapper when enabled. The channel contains no Microsoft installer. The offline EXE has its own signed inventory and archives. The worker checks the selected inventory and components during staging. Ed25519 signatures provide no Windows Authenticode signature or SmartScreen reputation.
 
@@ -180,7 +180,7 @@ node scripts/verify-setup-kit.mjs $windowsOutput $testPublicPem --test
 
 The rehearsal catalog lasts one day. Set `$windowsOutput` to the new `windows` directory printed by each build before verifying it. Independent builds have different signing keys. Use the [two-version procedure](../docs/plan/0.1.x/evidence/windows-update-channel.md) for an update test. Reduced builds accept `--no-web`, `--no-tray`, `--no-desktop` or `--no-webview2`. Omit `--webview2` when excluding WebView2 or desktop.
 
-For a Windows build that offers a separate official plugin download, supply `--plugin-manifest FILE` with the [matching manifest and release assets](../docs/plan/0.1.x/plugin-delivery-development.md#optional-official-downloads). For 0.1.0 omit this option. No official BabelDOC or MinerU download is part of the first release. The installed app and portable ZIP share this choice.
+For 0.1.1, omit `--plugin-manifest`. The build writes the [MinerU adapter](../docs/plan/0.1.x/plugin-delivery-development.md#optional-official-downloads) to `attachments/`. Keep it beside the Windows release archives as a separate GitHub Release asset. Users who opt in download the engine and models from their original sources. The installers do not include these downloads.
 
 For a production candidate use a clean, reviewed commit and a direct HTTPS `$releaseChannel` ending in `/current.json` without credentials, query or fragment. The signing environment supplies `IVORAIGE_RELEASE_KEY_FILE` and `IVORAIGE_RELEASE_PUBLIC_KEY_FILE`. Keep private keys outside source, logs, archives, CI and deployment. Verify with an independently trusted public key. Add `--registry` only to prepare a publishable npm tarball. Building publishes nothing.
 

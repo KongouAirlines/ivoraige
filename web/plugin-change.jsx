@@ -68,22 +68,35 @@ function Progress({ task, cancel, stopping }) {
   </>
 }
 
-function DownloadInfo({ download, localAdapter, descriptionId }) {
-  const { t, lang } = useLocale()
+// The desktop webview blocks external windows. Keep the addresses usable there.
+function DownloadLinks({ links }) {
+  const { t } = useLocale()
   const [copied, setCopied] = useState(null)
   const desktop = new URLSearchParams(location.search).get('view') === 'desktop'
+  async function copy({ url, label }) {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied({ ok: true })
+    } catch { setCopied({ url, label, ok: false }) }
+  }
+  return <>
+    <div className="row">
+      {links.map(link => desktop
+        ? <Button key={link.url} variant="text-link" onClick={() => copy(link)}>{link.copyLabel}</Button>
+        : <a key={link.url} data-ui="text-link" href={link.url} target="_blank" rel="noreferrer">{link.label}</a>)}
+    </div>
+    {copied && <small role="status">{copied.ok ? t('Copied.') : t('Clipboard unavailable. Select and copy the text manually.')}</small>}
+    {copied && !copied.ok && <input data-ui="input" readOnly value={copied.url} onFocus={event => event.target.select()}
+      aria-label={copied.label} />}
+  </>
+}
+
+function DownloadInfo({ download, localAdapter, descriptionId }) {
+  const { t, lang } = useLocale()
   const { bytes, sources, termsUrl, modelsUrl } = download
   const size = new Intl.NumberFormat(lang, { style: 'unit', unit: bytes >= 1e9 ? 'gigabyte' : 'megabyte',
     maximumFractionDigits: 2 }).format(bytes / (bytes >= 1e9 ? 1e9 : 1e6))
   const details = { sources: new Intl.ListFormat(lang).format(sources), size }
-
-  // The desktop webview blocks external windows. Keep the addresses usable there.
-  async function copy(url) {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied({ url, ok: true })
-    } catch { setCopied({ url, ok: false }) }
-  }
 
   return <div className="plugin-download">
     <div id={descriptionId}>
@@ -93,18 +106,10 @@ function DownloadInfo({ download, localAdapter, descriptionId }) {
         {t('This plugin parses documents locally.')}</p>
       {localAdapter && <p>{t('Install only from a trusted source. Plugins run with your account permissions.')}</p>}
     </div>
-    <div className="row">
-      {desktop ? <>
-        <Button variant="text-link" onClick={() => copy(termsUrl)}>{t('Copy license link')}</Button>
-        <Button variant="text-link" onClick={() => copy(modelsUrl)}>{t('Copy model source link')}</Button>
-      </> : <>
-        <a data-ui="text-link" href={termsUrl} target="_blank" rel="noreferrer">{t('License terms')}</a>
-        <a data-ui="text-link" href={modelsUrl} target="_blank" rel="noreferrer">{t('Model sources')}</a>
-      </>}
-    </div>
-    {copied && <small role="status">{copied.ok ? t('Copied.') : t('Clipboard unavailable. Select and copy the text manually.')}</small>}
-    {copied && !copied.ok && <input data-ui="input" readOnly value={copied.url} onFocus={event => event.target.select()}
-      aria-label={copied.url === termsUrl ? t('License terms') : t('Model sources')} />}
+    <DownloadLinks links={[
+      { url: termsUrl, label: t('License terms'), copyLabel: t('Copy license link') },
+      { url: modelsUrl, label: t('Model sources'), copyLabel: t('Copy model source link') },
+    ]} />
   </div>
 }
 
@@ -206,6 +211,11 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   return <section className="plugin-change" aria-label={t('Manage plugin')}>
     {failure === 'read' ? <ErrorBox message={t('Could not read progress. Retry to check the same task.')}
       onRetry={() => { setError(null); setRetry(value => value + 1) }} />
+      : failure === 'WINDOWS_VC_RUNTIME_REQUIRED' ? <div className="plugin-download">
+        <ErrorBox message={t('Install or repair the Microsoft Visual C++ Redistributable (x64), then try again. Windows may ask for administrator approval.')} />
+        <DownloadLinks links={[{ url: 'https://aka.ms/vc14/vc_redist.x64.exe',
+          label: t('Download the x64 runtime from Microsoft'), copyLabel: t('Copy Microsoft x64 runtime download link') }]} />
+      </div>
       : failure && <ErrorBox message={t(failures.get(failure) ?? 'Change failed. Refresh the plugin status and try again.')} />}
     {polling ? <Progress task={current} cancel={cancel} stopping={busy || current.state === 'stopping'} />
       : busy ? <div className="row">

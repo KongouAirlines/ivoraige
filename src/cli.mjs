@@ -74,6 +74,8 @@ function pluginRecovery(code) {
   switch (code) {
     case 'CONFLICT': return 'Close other hosts using this profile and retry the plugin change.'
     case 'DISK_FULL': return 'Free up disk space and retry the plugin change.'
+    case 'WINDOWS_VC_RUNTIME_REQUIRED':
+      return 'Install or repair Microsoft Visual C++ Redistributable (x64) from https://aka.ms/vc14/vc_redist.x64.exe, then retry. Windows may ask for administrator approval.'
     case 'PRECONDITION_FAILED':
     case 'COMPONENT_MISSING': return 'Check plugins list and use a compatible plugin package with its matching runtime.'
     case 'NOT_FOUND':

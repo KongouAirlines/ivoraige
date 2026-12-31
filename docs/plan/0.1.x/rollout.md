@@ -39,7 +39,7 @@
 
 ## 首发还需完成的改造
 
-以 [aeeb6cf](https://github.com/KongouAirlines/ivoraige/commit/aeeb6cff4d7444630311057c93c26f70808c30c5) 的未发布 Windows 候选为升级基线。沿用原编号，17A → 17B → 18A → 18B 处理框架，19A 的分发核查与 17 并行。19B 只制作一个可独立安装的 PDF 插件，19C 接上真实安装入口。随后用一个 PR 统一整理界面，最后在 13B 验同一批成品。
+以 [aeeb6cf](https://github.com/KongouAirlines/ivoraige/commit/aeeb6cff4d7444630311057c93c26f70808c30c5) 的未发布 Windows 0.1.0 候选为升级基线，首发目标为 0.1.1。沿用原编号，17A → 17B → 18A → 18B 处理框架，19A 的分发核查与 17 并行。19B 只制作一个可独立安装的 PDF 插件，19C 接上真实安装入口。随后用一个 PR 统一整理界面，最后在 13B 验同一批成品。
 
 | 编号 | 交付与验收 |
 | --- | --- |

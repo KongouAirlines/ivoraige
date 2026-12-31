@@ -3,7 +3,7 @@
 // pins upstream inputs, never a user's Python, pip or model cache.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, statSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -14,6 +14,12 @@ const run = promisify(execFile)
 const inputs = [lock.python, ...lock.packages, ...lock.models]
 export const downloadBytes = inputs.reduce((sum, file) => sum + file.size, 0)
 const models = 'MinerU-4_models_onnx'
+
+function runtimeRequired(cause) {
+  const error = new Error('Install or repair the Microsoft Visual C++ Redistributable (x64), then retry installing MinerU.', { cause })
+  error.code = 'WINDOWS_VC_RUNTIME_REQUIRED'
+  return error
+}
 
 async function download(file, path, fetcher, signal, advance) {
   await mkdir(dirname(path), { recursive: true })
@@ -79,17 +85,29 @@ export async function prepareRuntime({ directory, signal, onProgress = () => {},
   const args = ['-I', '-B', '-X', 'utf8']
   await mkdir(root)
   try {
+    const system32 = join(process.env.SystemRoot, 'System32')
+    for (const file of ['MSVCP140.dll', 'MSVCP140_1.dll']) {
+      if (!statSync(join(system32, file), { throwIfNoEntry: false })?.isFile()) throw runtimeRequired()
+    }
     await retrieve(downloads, home, fetcher, signal, onProgress)
     signal?.throwIfAborted()
     onProgress({ phase: 'unpacking' })
     const env = { ...process.env, TEMP: downloads, TMP: downloads,
       IVORAIGE_PYTHON_ZIP: join(downloads, lock.python.filename), IVORAIGE_PYTHON_DIR: python }
     const options = { env, signal, windowsHide: true }
-    const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const powershell = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     await run(powershell, ['-NoProfile', '-NonInteractive', '-Command',
       "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
       '[IO.Compression.ZipFile]::ExtractToDirectory($env:IVORAIGE_PYTHON_ZIP,$env:IVORAIGE_PYTHON_DIR)'], options)
     await run(command, [...args, join(import.meta.dirname, 'unpack-runtime.py'), downloads, root], options)
+    signal?.throwIfAborted()
+    try {
+      await run(command, [...args, '-c', 'import onnxruntime'], options)
+    } catch (error) {
+      if (error.code === 1 && /^ImportError: DLL load failed while importing onnxruntime_pybind11_state:/m.test(error.stderr))
+        throw runtimeRequired(error)
+      throw error
+    }
     await rm(downloads, { recursive: true, maxRetries: 3 })
     signal?.throwIfAborted()
     await writeFile(join(root, 'component.json'), JSON.stringify({
