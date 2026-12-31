@@ -18,7 +18,7 @@ Bring in a study guide, a paper or a chapter of a novel. Write a translation you
 
 ## Get started
 
-Version `0.1.0` targets Windows x64. Check [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) for official files. If no `0.1.0` files are listed, you can [run the source](#quick-start-from-source). The old preview downloads were withdrawn.
+The first planned public application release is `0.1.1` for Windows x64. Check [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) for official files. If no `0.1.1` files are listed, you can [run the source](#quick-start-from-source). `0.1.0` was an unpublished upgrade baseline; the old preview downloads were withdrawn.
 
 | What you have | Where to start |
 | --- | --- |
@@ -57,9 +57,9 @@ Run these commands in the repository root. The last command opens a browser. For
 
 ### Optional PDF and source plugins
 
-**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The `0.1.0` installers and portable ZIP contain no PDF engine. Open **Plugins** and search by name or purpose, or filter by category and installation status. On Windows x64, select **MinerU**, review its terms and download size, then confirm installation. The adapter comes from the project's GitHub Release; pinned Python, dependencies and models download from Python.org, PyPI and Hugging Face. The third-party files total 1,099,193,111 bytes.
+**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The planned `0.1.1` installers and portable ZIP contain no PDF engine. Open **Plugins** and search by name or purpose, or filter by category and installation status. On Windows x64, select **MinerU**, review its terms and download size, then confirm installation. The adapter comes from the project's GitHub Release; pinned Python, dependencies and models download from Python.org, PyPI and Hugging Face. The third-party files total 1,099,193,111 bytes.
 
-Save your work, quit ivoraige completely and reopen it after installation. Check for **Ready** before importing a PDF. A trusted local MinerU adapter `.tar.gz` is also accepted, but still needs the third-party runtime download. BabelDOC has no official `0.1.0` download; existing trusted local packages remain an option. Keep the original PDF, data and matching plugin runtime for future exports.
+Save your work, quit ivoraige completely and reopen it after installation. Check for **Ready** before importing a PDF. A trusted local MinerU adapter `.tar.gz` is also accepted, but still needs the third-party runtime download. The separately versioned `ivoraige-mineru-adapter-0.1.0.tar.gz` is planned as a `v0.1.1` Release attachment. BabelDOC is not an official first-release download; existing trusted local packages remain an option. Keep the original PDF, data and matching plugin runtime for future exports.
 
 [PDF guide](docs/plan/0.1.0/pdf-guide.md) · [Independent source plugins](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 

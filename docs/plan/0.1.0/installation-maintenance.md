@@ -1,4 +1,4 @@
-# 0.1.0 发行构建与验收
+# 0.1.1 发行构建与验收
 
 本文供维护者使用。用户入口见[安装指南](installation-guide.md)。首发仍在准备，官方安装包、便携包和 npm 包尚未发布，在线安装、更新及插件下载服务尚未开通。2026-10-19 撤下的预览附件仅有[历史记录](installation.md)，不能作为本次发行的下载来源。
 
@@ -10,14 +10,14 @@
 | --- | --- | --- |
 | 整套候选或本地演练 | [Windows 构建说明](../../../installer/README.md#preparing-a-production-release-candidate) | 在线和离线 EXE、更新频道、签名证据、便携 ZIP 和 npm 包 |
 | 单独检查 Windows 向导 | [组件输入与编译](../../../installer/README.md#windows-x64-component-inputs) | 用临时测试密钥构建的两个 EXE 和对应的本地频道 |
-| 单独构建便携包 | `npm run setup:dsh` 后运行 `npm run build:distribution` | `evaluation/runs/distribution-0.1.0/` 下的 ZIP 和 `build-evidence.json` |
-| 单独构建 npm 包 | `npm run setup:dsh` 后运行 `npm run pack:npm -- evaluation/runs/npm-0.1.0` | 本地 `.tgz` 和同名 `.build-evidence.json` |
+| 单独构建便携包 | `npm run setup:dsh` 后运行 `npm run build:distribution` | `evaluation/runs/distribution-0.1.1/` 下的 ZIP 和 `build-evidence.json` |
+| 单独构建 npm 包 | `npm run setup:dsh` 后运行 `npm run pack:npm -- evaluation/runs/npm-0.1.1` | 本地 `.tgz` 和同名 `.build-evidence.json` |
 
 整套构建会重建便携程序目录。先保留上一轮候选和证据，无需再运行各个单项构建。含 Windows 支持的 npm 包须在 Windows x64 构建。macOS 和 Linux 构建的 npm 包仅面向这两个平台。
 
-### 独立 PDF 组件
+### 独立 PDF 组件（BabelDOC 维护路径）
 
-0.1.0 首发跳过本节。整套构建省略 `--plugin-manifest`，不上传插件清单或引擎附件。确认应用没有官方下载源，未安装 PDF 插件时仍可处理 TXT 和 Markdown。以下步骤仅用于独立开发和验证。
+`0.1.1` 首发不分发 BabelDOC。以下旧组件构建步骤仅用于独立开发和验证，不是首发的 PDF 安装方法。首发用户在插件页主动确认 MinerU，适配器作为独立版本 `ivoraige-mineru-adapter-0.1.0.tar.gz` 附在 `v0.1.1` Release；Python、依赖及模型由用户同意后从第三方来源直接下载。未安装插件时仍可处理 TXT 和 Markdown。
 
 主程序不含 PDF 引擎。按[派生运行时指南](../0.1.x/babeldoc-0.7.1.md)准备匹配的 wheel 和对应源码。另行准备有权使用的 `fonts`、`cmap`、`models`、`tiktoken` 四个资产子目录。构建按锁定的 BabelDOC 元数据选择并核对文件，不能用开发机的个人缓存替代。
 
@@ -50,29 +50,29 @@ C:\Input\node.exe C:\Input\run-sandbox-acceptance.mjs --core-only
 ## 发布前的文档核对
 
 - 对照源码、便携、npm 和安装版的实际入口核对双语 README。截图使用可公开样本。能力和限制以本次成品能做的事为准。
-- 构建会将`0.1.0` 的六份指南、能力表与 [host-control-guide.md](../0.1.x/host-control-guide.md) 生成八份本地 HTML。检查工作台内的帮助、跨页链接、标题定位和截图。没有选择工作台时，不应要求用户从工作台进入帮助。
+- 构建会将此目录的六份指南、能力表与 [host-control-guide.md](../0.1.x/host-control-guide.md) 生成八份本地 HTML。检查工作台内的帮助、跨页链接、标题定位和截图。没有选择工作台时，不应要求用户从工作台进入帮助。
 - npm 和便携包应保留双语 README、指南、能力表及许可说明。开发材料链接指向对应源码提交。完成构建后用 `npm run smoke:package` 检查隔离安装和本地帮助，另对候选实物执行下方核对。
 
 ## 版本、源码与随包指南绑定
 
 `dist/web/release-info.json` 记录软件版本、源码提交及工作树状态。正式候选要求干净工作树。含本地修改或缺少 Git 元数据的构建不能证明对应确切提交。请在同一 Windows x64 工作树核对真实文件、来源和随包文档。
 
-在 PowerShell 中将 `$candidate` 设为整套正式构建输出的 `evaluation/runs/release-0.1.0-…` 目录，`$commit` 设为已审定的 40 位提交号。`$approvedPublicKeyPath` 指向独立核实的发布公钥。测试密钥演练只用[测试包校验命令](../../../installer/README.md#preparing-a-production-release-candidate)。
+在 PowerShell 中将 `$candidate` 设为整套正式构建输出的 `evaluation/runs/release-0.1.1-…` 目录，`$commit` 设为已审定的 40 位提交号。`$approvedPublicKeyPath` 指向独立核实、与此前候选相同的发布公钥。测试密钥演练只用[测试包校验命令](../../../installer/README.md#preparing-a-production-release-candidate)。
 
 ```powershell
-$portableEvidence = 'evaluation\runs\distribution-0.1.0\build-evidence.json'
-$npmEvidence = Join-Path $candidate 'npm\ivoraige-0.1.0.build-evidence.json'
+$portableEvidence = 'evaluation\runs\distribution-0.1.1\build-evidence.json'
+$npmEvidence = Join-Path $candidate 'npm\ivoraige-0.1.1.build-evidence.json'
 $windowsEvidence = Join-Path $candidate 'windows\build-evidence.json'
 $env:IVORAIGE_RELEASE_PUBLIC_KEY_FILE = $approvedPublicKeyPath
 node scripts/verify-candidate.mjs $commit $portableEvidence $npmEvidence $windowsEvidence
 ```
 
-候选核对不会创建标签。正式发行确认并在同一提交创建 `v0.1.0` 后，用原文件再次核对标签和证据。文件校验不能代替运行验收。
+候选核对不会创建标签。正式发行确认并在同一提交创建 `v0.1.1` 后，用原文件再次核对标签和证据。文件校验不能代替运行验收。
 
 ```powershell
-npm run verify:release -- v0.1.0 $portableEvidence
-npm run verify:release -- v0.1.0 $npmEvidence
-npm run verify:release -- v0.1.0 $windowsEvidence $approvedPublicKeyPath
+npm run verify:release -- v0.1.1 $portableEvidence
+npm run verify:release -- v0.1.1 $npmEvidence
+npm run verify:release -- v0.1.1 $windowsEvidence $approvedPublicKeyPath
 ```
 
 [发行说明](release-template.md)应列明准确标签、提交、文件摘要和实际验收范围。GitHub Release、npm 和 [Pages 更新频道](../../../installer/README.md#github-release-and-pages-update-channel-operation)分别发布和验收。仅在公开下载和指定版本安装均验证后更新对外说明。
@@ -84,7 +84,7 @@ npm run verify:release -- v0.1.0 $windowsEvidence $approvedPublicKeyPath
 在同一 PowerShell 会话中对已核对的归档做试运行。
 
 ```powershell
-$tarball = Join-Path $candidate 'npm\ivoraige-0.1.0.tgz'
+$tarball = Join-Path $candidate 'npm\ivoraige-0.1.1.tgz'
 npm publish $tarball --registry=https://registry.npmjs.org --access=public --tag=latest --ignore-scripts --dry-run
 ```
 

@@ -1,6 +1,6 @@
 {
   "name": "ivoraige",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Composable translation and document-processing infrastructure for people and AI.",
   "repository": {

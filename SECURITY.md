@@ -1,6 +1,6 @@
 # Security policy
 
-ivoraige is in early development at version 0.1.0. Report the affected version
+ivoraige is in early development. Report the affected version
 or commit, including reports about the withdrawn release packages.
 
 ## Report a vulnerability

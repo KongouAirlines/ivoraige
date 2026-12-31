@@ -10,6 +10,10 @@ The [adapter boundary](../../../src/adapter-error.mjs) normalizes declared plugi
 
 ## Optional official downloads
 
+For `v0.1.1`, [build-release.mjs](../../../scripts/build-release.mjs) generates `attachments/ivoraige-mineru-adapter-0.1.0.tar.gz` from the [MinerU package](../../../plugins/mineru/package.json). The application catalog records that file's size and SHA-256. Ship the attachment under the application tag and leave `--plugin-manifest` unset. The plugin package has its own version. Users review the download size, terms and origins before the installer fetches the locked runtime and models from upstream. The [distribution assessment](pdf-distribution-closure.md) covers the license limits.
+
+### Releases with a complete component manifest
+
 Pass `--plugin-manifest FILE` to [build-release.mjs](../../../scripts/build-release.mjs) or [build-distribution.mjs](../../../scripts/build-distribution.mjs) to select one compatible Windows x64 plugin manifest. Use the exact `components-manifest.json` from [build-plugin-delivery.mjs](../../../scripts/build-plugin-delivery.mjs). The staged application records its SHA-256 and the application's release tag, for example `v0.1.0`. The source checkout and npm package keep their original metadata.
 
 Only use this option for a release that will provide the manifest and its adapter, engine and assets under the same tag in the official repository. The offline TAR remains a separate option. The installer does not preinstall a plugin. Listing plugins makes no network request. When the user requests a download, the host checks the manifest digest before retrieving the three archives. A different `--plugin-release` cannot override this source.

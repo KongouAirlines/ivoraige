@@ -1,6 +1,6 @@
-# 0.1.0 PDF 使用指南
+# 0.1.1 PDF 使用指南
 
-**PDF 需要按需安装插件。** `0.1.0` 安装包不携带 PDF 引擎。Windows x64 可在「插件 → MinerU」主动确认下载并安装；没有插件时，可以先在[工作台](workbench-guide.md)导入 TXT 或 Markdown。BabelDOC 暂无官方下载，已有可信本地包仍可使用。
+**PDF 需要按需安装插件。** `0.1.1` 安装包不携带 PDF 引擎。Windows x64 可在「插件 → MinerU」主动确认下载并安装；没有插件时，可以先在[工作台](workbench-guide.md)导入 TXT 或 Markdown。BabelDOC 暂无官方下载，已有可信本地包仍可使用。
 
 扫描件、旋转页和图文混排可尝试 [MinerU](#mineru-pdf)；已有可信 BabelDOC 本地包也可处理原生文字 PDF。两个解析器均可用时，工作台优先选中 MinerU。译文 PDF 需要用导入时的引擎重建。
 
