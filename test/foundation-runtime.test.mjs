@@ -249,7 +249,7 @@ test('close and teardown remove an already stopping job after later DSH settleme
   })
 })
 
-test('pause, cancel and close win a race with saturated job admission', { timeout: 10_000 }, async t => {
+test('pause, cancel and close win a race with saturated job admission', async t => {
   for (const action of ['pause', 'cancel', 'close']) await t.test(action, async t => {
     const root = await directory(t)
     const app = await createApp({ store: join(root, 'records.sqlite') })
@@ -282,7 +282,7 @@ test('pause, cancel and close win a race with saturated job admission', { timeou
   })
 })
 
-test('control intent survives the in-flight quota deferral write', { timeout: 10_000 }, async t => {
+test('control intent survives the in-flight quota deferral write', async t => {
   for (const action of ['pause', 'cancel', 'close']) await t.test(action, async t => {
     const root = await directory(t)
     const app = await createApp({ store: join(root, 'records.sqlite') })

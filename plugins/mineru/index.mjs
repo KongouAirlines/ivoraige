@@ -16,7 +16,11 @@ class KernelError extends Error {
   }
 }
 
-const ENGINE_VERSION = '4.0.10'
+const ENGINE_VERSION = '4.5.8'
+const MIDDLE_VERSION = '2.1'
+const PROJECTION_VERSION = 5
+const basic = { id: 'basic', label: 'Basic · Tables and formulas' }
+const flash = { id: 'flash', label: 'Flash · Quick parsing' }
 const BINDING_VERSION = 1
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const runner = fileURLToPath(new URL('./runner.py', import.meta.url))
@@ -38,9 +42,9 @@ function canonicalPath(value) {
 // Preserve the physical path's case: NTFS directories can opt into
 // case-sensitive names, where A.sqlite and a.sqlite are different stores.
 const ownerOf = storePath => sha256(canonicalPath(storePath))
-const bundleOf = (root, storePath, sourceDigest, parseOptions) =>
+const bundleOf = (root, storePath, sourceDigest, parseOptions, engineVersion = ENGINE_VERSION) =>
   join(root, 'sources', `${ownerOf(storePath)}-${sha256(JSON.stringify({ sourceDigest,
-    ...parseOptions, engineVersion: ENGINE_VERSION }))}`)
+    ...parseOptions, engineVersion }))}`)
 const fail = (code, message) => { throw new KernelError(code, message) }
 const months = 'January February March April May June July August September October November December'.toLowerCase().split(' ')
 // Accept only year-first numeric dates. In particular, never infer whether
@@ -106,6 +110,7 @@ function alignedRows(unit, text) {
   return { source, translated }
 }
 
+// Text views and edits can still read older saved units without a PDF renderer.
 const richProjection = version => [3, 4, 5].includes(version)
 const tableKey = loc => loc.pageIndex + '/' + loc.blockIndex
 const gridText = rows => rows.map(row => '| ' + row.join(' | ') + ' |').join('\n')
@@ -418,14 +423,12 @@ function readableText(binding, unit, text) {
   return text.replace(/<\/?[biuslf]\d+>/g, token => labels.get(token) ?? token)
 }
 
-const natural = new Set(['text', 'doc_title', 'paragraph_title', 'title', 'paragraph', 'caption',
-  'list_item', 'list-item', 'footnote'])
+const natural = new Set(['text', 'doc_title', 'paragraph_title', 'page_footnote'])
 function unitKind(type) {
-  if (type === 'title' || type === 'heading' || type === 'doc_title' || type === 'paragraph_title') return 'heading'
-  if (type === 'caption') return 'caption'
-  if (type === 'formula' || type === 'equation') return 'formula'
+  if (type === 'doc_title' || type === 'paragraph_title') return 'heading'
+  if (type === 'equation') return 'formula'
   if (type === 'code') return 'code'
-  if (type === 'reference') return 'reference'
+  if (type === 'ref_text') return 'reference'
   if (natural.has(type)) return 'body'
   return 'other'
 }
@@ -440,74 +443,66 @@ function unavailableMessage(error) {
   if (error.code !== 'COMPONENT_MISSING' || error.details?.sidecarCode !== -32002) return null
   const { component, reason } = error.details.sidecarData ?? {}
   if (component === 'mineru') {
-    if (reason === 'missing') return 'MinerU 4.0.10 is not installed'
-    if (reason === 'incompatible') return 'MinerU 4.0.10 is required'
+    if (reason === 'missing') return 'MinerU 4.5.8 is not installed'
+    if (reason === 'incompatible') return 'MinerU 4.5.8 is required'
   }
   if (component === 'docvortex') {
-    if (reason === 'missing') return 'DocVortex 0.6.21 is not installed'
-    if (reason === 'incompatible') return 'DocVortex 0.6.21 is required'
+    if (reason === 'missing') return 'DocVortex 0.11.5 is not installed'
+    if (reason === 'incompatible') return 'DocVortex 0.11.5 is required'
   }
   return null
 }
 
 // The middle JSON and assets remain opaque to the host. Structured content is
 // only a source projection; it is not a replacement for the saved MiddleJson.
-export function projectStructured(middle, structured, bundle, files, { projectionVersion = 2, projection } = {}) {
-  if (![1, 2, 3, 4, 5].includes(projectionVersion))
-    fail('PRECONDITION_FAILED', 'MinerU text projection version is unsupported')
-  if (middle?.schema !== 'docvortex.middle' || middle.schema_version !== '2.0' ||
+export function projectStructured(middle, structured, bundle, files, projection) {
+  if (middle?.schema !== 'docvortex.middle' || middle.schema_version !== MIDDLE_VERSION ||
       !Array.isArray(middle.pages) || !Array.isArray(structured?.pages))
     fail('UPSTREAM_FAILURE', 'MinerU returned an unsupported document structure')
-  if (richProjection(projectionVersion) && (projection?.version !== projectionVersion || !projection.items ||
-      typeof projection.items !== 'object' || Array.isArray(projection.items)))
-    fail('UPSTREAM_FAILURE', 'MinerU translation projection is missing')
-  if (projectionVersion === 3 && projection.tableJoins !== undefined)
-    fail('UPSTREAM_FAILURE', 'MinerU table continuation requires projection 4')
-  if (projectionVersion === 5 && (!projection.figureLabels || typeof projection.figureLabels !== 'object' ||
-      Array.isArray(projection.figureLabels) || !Array.isArray(projection.tableJoins) || !Array.isArray(projection.textJoins)))
+  if (projection?.version !== PROJECTION_VERSION || !projection.items ||
+      typeof projection.items !== 'object' || Array.isArray(projection.items) ||
+      !projection.figureLabels || typeof projection.figureLabels !== 'object' ||
+      Array.isArray(projection.figureLabels) || !Array.isArray(projection.tableJoins) || !Array.isArray(projection.textJoins))
     fail('UPSTREAM_FAILURE', 'MinerU layout projection is missing')
-  if (projectionVersion !== 5 && (projection?.figureLabels !== undefined || projection?.textJoins !== undefined))
-    fail('UPSTREAM_FAILURE', 'MinerU layout requires projection 5')
-  const labels = new Map(Object.entries(projection?.figureLabels ?? {}))
-  const slots = new Map(richProjection(projectionVersion) ? Object.entries(projection.items) : [])
+  const labels = new Map(Object.entries(projection.figureLabels))
+  const slots = new Map(Object.entries(projection.items))
   let units = []
   const add = unit => {
-    if (richProjection(projectionVersion)) {
-      const loc = unit.locator
-      const path = loc.itemPath ?? (loc.part ? [loc.childOrder] : [])
-      const key = [loc.pageIndex, loc.blockIndex, ...path].join('/')
-      const type = middle.pages[loc.pageIndex].blocks[loc.blockIndex].type
-      const table = !loc.part && type === 'table'
-      const slot = slots.get(key)
-      if (slot !== undefined) {
-        if (!slot || typeof slot.text !== 'string' || !slot.text.trim() || typeof slot.editable !== 'boolean' ||
-            (!loc.part && !table && !['text', 'doc_title', 'paragraph_title', 'page_footnote'].includes(type)) ||
-            (table ? slot.grid !== true || !slot.editable || slot.markers : slot.grid !== undefined) ||
-            (slot.editable && !slot.markers && tokens(slot.text).length) ||
-            (slot.affixes !== undefined && (type !== 'index' || !Array.isArray(slot.affixes) ||
-              slot.affixes.length !== 2 || slot.affixes.some(s => typeof s !== 'string') || slot.markers)) ||
-            (slot.markers !== undefined && (!Array.isArray(slot.markers) ||
-              slot.markers.some(pair => !Array.isArray(pair) || pair.length !== 2 ||
-                typeof pair[0] !== 'string' || typeof pair[1] !== 'string') ||
-              JSON.stringify(tokens(slot.text)) !== JSON.stringify(slot.markers.map(pair => pair[0])))))
-          fail('UPSTREAM_FAILURE', 'MinerU translation slot is invalid')
-        slots.delete(key)
-        unit.sourceText = slot.text
-        unit.translatable = slot.editable
-        if (slot.markers) loc.markers = slot.markers
-        if (slot.grid) loc.grid = true
-        if (slot.grid && projectionVersion === 5) attachGrid(unit, slot)
-        if (slot.affixes) loc.affixes = slot.affixes
-      } else if (unit.translatable) {
-        fail('UPSTREAM_FAILURE', 'MinerU translation slot is missing')
-      } else if (table && middle.pages[loc.pageIndex].blocks[loc.blockIndex].content?.some(
-        child => child.type === 'table_body' && child.image_path)) {
-        unit.sourceText = '[table]'
+    const loc = unit.locator
+    const path = loc.itemPath ?? (loc.part ? [loc.childOrder] : [])
+    const key = [loc.pageIndex, loc.blockIndex, ...path].join('/')
+    const type = middle.pages[loc.pageIndex].blocks[loc.blockIndex].type
+    const table = !loc.part && type === 'table'
+    const slot = slots.get(key)
+    if (slot !== undefined) {
+      if (!slot || typeof slot.text !== 'string' || !slot.text.trim() || typeof slot.editable !== 'boolean' ||
+          (!loc.part && !table && !natural.has(type)) ||
+          (table ? slot.grid !== true || !slot.editable || slot.markers : slot.grid !== undefined) ||
+          (slot.editable && !slot.markers && tokens(slot.text).length) ||
+          (slot.affixes !== undefined && (type !== 'index' || !Array.isArray(slot.affixes) ||
+            slot.affixes.length !== 2 || slot.affixes.some(s => typeof s !== 'string') || slot.markers)) ||
+          (slot.markers !== undefined && (!Array.isArray(slot.markers) ||
+            slot.markers.some(pair => !Array.isArray(pair) || pair.length !== 2 ||
+              typeof pair[0] !== 'string' || typeof pair[1] !== 'string') ||
+            JSON.stringify(tokens(slot.text)) !== JSON.stringify(slot.markers.map(pair => pair[0])))))
+        fail('UPSTREAM_FAILURE', 'MinerU translation slot is invalid')
+      slots.delete(key)
+      unit.sourceText = slot.text
+      unit.translatable = slot.editable
+      if (slot.markers) loc.markers = slot.markers
+      if (slot.grid) {
+        loc.grid = true
+        attachGrid(unit, slot)
       }
+      if (slot.affixes) loc.affixes = slot.affixes
+    } else if (unit.translatable) {
+      fail('UPSTREAM_FAILURE', 'MinerU translation slot is missing')
+    } else if (table && middle.pages[loc.pageIndex].blocks[loc.blockIndex].content?.some(
+      child => child.type === 'table_body' && child.image_path)) {
+      unit.sourceText = '[table]'
     }
     units.push({ ...unit, order: units.length })
   }
-  let nestedText = false
   const pages = new Map(structured.pages.map(page => [page.page_idx, page]))
   if (pages.size !== structured.pages.length || pages.size !== middle.pages.length)
     fail('UPSTREAM_FAILURE', 'MinerU page identities do not align')
@@ -518,7 +513,7 @@ export function projectStructured(middle, structured, bundle, files, { projectio
     // ParseResult.to_dict(skip_defaults=True) omits blocks on a blank leaf.
     // Only accept the omission if the independent structured view is empty.
     const blocks = page.blocks === undefined ? [] : page.blocks
-    if ((richProjection(projectionVersion) && pageIndex !== visited.size) ||
+    if (pageIndex !== visited.size ||
         !Number.isSafeInteger(pageIndex) || pageIndex < 0 || visited.has(pageIndex) || !Array.isArray(blocks) ||
         !view || !Array.isArray(view.blocks) || view.blocks.length !== blocks.length)
       fail('UPSTREAM_FAILURE', 'MinerU structured pages do not align with MiddleJson')
@@ -526,34 +521,37 @@ export function projectStructured(middle, structured, bundle, files, { projectio
     const order = [...blocks.keys()]
     // OCR can return a full-width bottom note before the page title.
     // Move only explicit notes. Keep source locators and column order intact.
-    if (richProjection(projectionVersion) && ['text', 'page_footnote'].includes(blocks[0]?.type) &&
+    if (['text', 'page_footnote'].includes(blocks[0]?.type) &&
         blocks[0].bbox?.[1] >= 0.8 && blocks[0].bbox[2] - blocks[0].bbox[0] >= 0.5 &&
         (blocks[0].type === 'page_footnote' || /^\s*(?:Notes?\b|注[\s：:0-9])/iu.test(blocks[0].content?.[0]?.content)) &&
         blocks.some(b => b?.type === 'text' && b.bbox?.[3] < blocks[0].bbox[1])) order.push(order.shift())
     for (const blockIndex of order) {
       const block = blocks[blockIndex]
       const rendered = view.blocks[blockIndex]
-      // MinerU 4.0.10 structured content deliberately omits MiddleJson's
-      // index (which may have gaps). Its stable alignment here is page,
-      // ordered position, type and bbox, not a fabricated structured index.
-      if (block?.type !== rendered?.type || !Array.isArray(block.bbox) ||
-          JSON.stringify(block.bbox) !== JSON.stringify(rendered.bbox))
+      // In Middle JSON 2.1 a visual block spans the body and annotations.
+      // Structured content exposes only the body rectangle. Keep the full
+      // block identity for replay and the body rectangle for source review.
+      const visual = ['image', 'table', 'chart', 'code'].includes(block?.type)
+      const body = visual && Array.isArray(block.content) &&
+        block.content.find(child => child?.type === block.type + '_body')
+      const bbox = visual ? body?.bbox : block?.bbox
+      if (!block || block.type !== rendered?.type || !Array.isArray(block.bbox) ||
+          (visual && !body) || !isDeepStrictEqual(bbox, rendered.bbox))
         fail('UPSTREAM_FAILURE', 'MinerU structured block identity differs from MiddleJson')
       const content = rendered.content
       const text = typeof content === 'string' ? content :
         typeof content?.text === 'string' ? content.text : ''
       const translatable = natural.has(block.type) && !!text.trim()
       const sourceText = text.trim() ? text : `[${block.type ?? 'block'}]`
-      const parentLocator = { pageIndex, blockIndex, index: block.index,
-        ...(Array.isArray(block.bbox) ? { bbox: block.bbox } : {}) }
+      const parentLocator = { pageIndex, blockIndex, index: block.index, bbox: block.bbox }
       const annotations = (part, field) => {
         const entries = rendered[field] ?? []
         if (!Array.isArray(entries) || (entries.length && !Array.isArray(block.content)))
           fail('UPSTREAM_FAILURE', 'MinerU annotation structure is invalid')
         const rawChildren = Array.isArray(block.content) ? block.content : []
-        // DocVortex 0.6.21 admits only the matching visual parent's typed
+        // DocVortex 0.11.5 admits only the matching visual parent's typed
         // annotation. Refuse unknown text-bearing annotations, never drop them.
-        const supportedType = ['image', 'table', 'chart', 'code'].includes(block.type)
+        const supportedType = visual
           ? `${block.type}_${part}` : null
         if (rawChildren.some(child => typeof child?.type === 'string' &&
             (child.type === part || child.type.endsWith(`_${part}`)) &&
@@ -581,7 +579,6 @@ export function projectStructured(middle, structured, bundle, files, { projectio
                 JSON.stringify(child.bbox) !== JSON.stringify(entry.bbox)))
             fail('UPSTREAM_FAILURE', 'MinerU annotation does not align with MiddleJson')
           if (!entry.content.trim()) return null
-          nestedText = true
           return { kind: part === 'caption' ? 'caption' : 'body',
             sourceText: entry.content, translatable: true,
             locator: { ...parentLocator, part, itemIndex, childOrder,
@@ -589,7 +586,7 @@ export function projectStructured(middle, structured, bundle, files, { projectio
               ...(Array.isArray(child.bbox) ? { childBbox: child.bbox } : {}) } }
         }).filter(Boolean)
       }
-      if (richProjection(projectionVersion) && (block.type === 'index' || block.type === 'list')) {
+      if (block.type === 'index' || block.type === 'list') {
         const before = units.length
         const children = (parent, prefix) => {
           if (!Array.isArray(parent.content) || prefix.length >= 32)
@@ -609,38 +606,38 @@ export function projectStructured(middle, structured, bundle, files, { projectio
         children(block, [])
         if (units.length > before) continue
       }
-      if (projectionVersion >= 2)
-        for (const annotation of annotations('caption', 'captions')) add(annotation)
-      add({ kind: unitKind(block.type), sourceText, translatable, locator: { ...parentLocator } })
+      for (const annotation of annotations('caption', 'captions')) add(annotation)
+      add({ kind: unitKind(block.type), sourceText, translatable,
+        locator: { ...parentLocator, ...(visual && { bodyBbox: bbox ?? null }) } })
       if (labels.size) addFigureLabels(units, block, parentLocator, labels)
-      if (projectionVersion >= 2)
-        for (const annotation of annotations('footnote', 'footnotes')) add(annotation)
+      for (const annotation of annotations('footnote', 'footnotes')) add(annotation)
     }
   }
   if (slots.size) fail('UPSTREAM_FAILURE', 'MinerU translation slot has no matching block')
   if (labels.size) fail('UPSTREAM_FAILURE', 'MinerU label has no image')
-  if (projectionVersion === 4 || (projectionVersion === 5 && projection.tableJoins.length))
-    units = joinTables(units, middle, projection.tableJoins)
-  if (projectionVersion === 5 && projection.textJoins.length)
-    units = joinPassages(units, middle, projection.textJoins)
+  if (projection.tableJoins.length) units = joinTables(units, middle, projection.tableJoins)
+  if (projection.textJoins.length) units = joinPassages(units, middle, projection.textJoins)
   if (!units.length) fail('PRECONDITION_FAILED', 'MinerU found no document blocks. Check for blank or unreadable pages.')
   const resources = files.filter(file => file.path.startsWith('images/')).map(file => ({
     id: file.path, mediaType: mediaType(file.path), contentDigest: file.sha256, version: 'mineru-assets@1',
   }))
   return { format: 'pdf', title: 'PDF document', units, chapters: [], resources,
     sourceBinding: { adapterId: 'mineru', bindingSchemaVersion: BINDING_VERSION,
-      engineVersion: ENGINE_VERSION, middleSchema: 'docvortex.middle', middleSchemaVersion: '2.0',
-      bundlePath: bundle, files, ...(nestedText || richProjection(projectionVersion) ? { projectionVersion } : {}) } }
+      engineVersion: ENGINE_VERSION, middleSchema: 'docvortex.middle', middleSchemaVersion: MIDDLE_VERSION,
+      bundlePath: bundle, files, projectionVersion: projection.version } }
 }
 
 export async function verifyMineruBundle(binding, { directory, storePath }) {
   if (binding?.adapterId !== 'mineru' || binding.bindingSchemaVersion !== BINDING_VERSION ||
-      binding.engineVersion !== ENGINE_VERSION || typeof directory !== 'string' ||
+      binding.middleSchema !== 'docvortex.middle' ||
+      !((binding.engineVersion === ENGINE_VERSION && binding.middleSchemaVersion === MIDDLE_VERSION) ||
+        (binding.engineVersion === '4.0.10' && binding.middleSchemaVersion === '2.0')) ||
+      typeof directory !== 'string' ||
       typeof storePath !== 'string' || typeof binding.bundlePath !== 'string' ||
       !/^[a-f0-9]{64}$/.test(binding.sourceDigest ?? '') ||
       !Array.isArray(binding.files)) fail('PRECONDITION_FAILED', 'MinerU source binding is incompatible')
   const root = canonicalPath(directory)
-  const expected = bundleOf(root, storePath, binding.sourceDigest, binding.parseOptions)
+  const expected = bundleOf(root, storePath, binding.sourceDigest, binding.parseOptions, binding.engineVersion)
   if (binding.bundlePath !== expected || binding.sourcePath !== join(expected, 'source.pdf'))
     fail('PRECONDITION_FAILED', 'MinerU source binding is outside its owning store')
   let files
@@ -684,7 +681,7 @@ function reviewSource(binding, units, coverage) {
   const position = loc => {
     const page = loc.pageIndex + 1
     pageCount = Math.max(pageCount, page)
-    const box = loc.childBbox ?? loc.bbox
+    const box = loc.childBbox ?? ('bodyBbox' in loc ? loc.bodyBbox : loc.bbox)
     // A deskewed capture is not an exact rectangle on the original scan.
     const exact = !deskewed.has(loc.pageIndex) && Array.isArray(box) && box.length === 4 &&
       box.every(n => Number.isFinite(n) && n >= 0 && n <= 1) &&
@@ -717,7 +714,7 @@ function reviewSource(binding, units, coverage) {
 
 export function MinerUSource(ctx, config = {}) {
   const { directory: configured, command = 'python', args = [], modelDirs = {}, deliveryId,
-    tier = 'flash', ocrTier, ocrMode = 'auto', timeoutMs = 600_000,
+    tier: defaultTier = 'basic', ocrTier, ocrMode = 'auto', timeoutMs = 600_000,
     runner: selectedRunner = runner } = config
   const storePath = ctx.get('ivoraige.storePath')
   if ((deliveryId === undefined && (typeof configured !== 'string' || !configured)) ||
@@ -729,7 +726,7 @@ export function MinerUSource(ctx, config = {}) {
       !Array.isArray(args) || args.some(arg => typeof arg !== 'string') ||
       !modelDirs || typeof modelDirs !== 'object' || Array.isArray(modelDirs) ||
       typeof selectedRunner !== 'string' || !selectedRunner ||
-      !['flash', 'standard'].includes(tier) || (ocrTier !== undefined && ocrTier !== 'basic') ||
+      !['basic', 'flash', 'standard'].includes(defaultTier) || (ocrTier !== undefined && ocrTier !== 'basic') ||
       !['auto', 'txt', 'ocr'].includes(ocrMode) ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
     fail('INVALID_ARGUMENT', 'MinerU requires directory, storePath, Python command and supported parse options')
@@ -754,12 +751,19 @@ export function MinerUSource(ctx, config = {}) {
       Object.assign(status, { state: 'unavailable', message: 'Check the MinerU runtime and local models or reinstall the plugin' })
     }
   }
+  // A verified original PDF is engine independent. Translated replay also
+  // needs the exact runtime that produced its frozen projection.
+  const requireRuntime = binding => {
+    if (binding?.engineVersion !== ENGINE_VERSION || binding.deliveryId !== deliveryId)
+      fail('PRECONDITION_FAILED', 'MinerU translated replay requires the original plugin and runtime package')
+    if (binding.projectionVersion !== PROJECTION_VERSION)
+      fail('PRECONDITION_FAILED', 'MinerU text projection version is unsupported')
+  }
   const rebuild = async (frozen, { signal } = {}) => {
     let work, temporary, retainTemporary = false
     try {
       const binding = frozen.sourceBinding
-      if (binding?.adapterId !== 'mineru' || binding.middleSchema !== 'docvortex.middle' ||
-          binding.middleSchemaVersion !== '2.0' || frozen.document?.sourceAdapterId !== 'mineru')
+      if (frozen.document?.sourceAdapterId !== 'mineru')
         fail('PRECONDITION_FAILED', 'MinerU frozen source binding is incompatible')
       await verifyMineruBundle(binding, { directory: root, storePath })
       const originalPdf = async () => {
@@ -768,24 +772,16 @@ export function MinerUSource(ctx, config = {}) {
           fail('PRECONDITION_FAILED', 'MinerU original PDF changed')
         return bytes
       }
-      const projectionVersion = Object.hasOwn(binding, 'projectionVersion') ? binding.projectionVersion : 1
-      if (![1, 2, 3, 4, 5].includes(projectionVersion))
-        fail('PRECONDITION_FAILED', 'MinerU text projection version is unsupported')
       if (frozen.snapshot.contentMode === 'source') return await originalPdf()
-      if (binding.deliveryId !== deliveryId)
-        fail('PRECONDITION_FAILED', 'MinerU translated replay requires the original plugin and runtime package')
+      requireRuntime(binding)
       if (!['accepted-translation', 'direct-translation', 'current-translation'].includes(frozen.snapshot.contentMode))
         fail('PRECONDITION_FAILED', 'MinerU snapshot mode is unsupported')
       const middle = JSON.parse(await readFile(join(binding.bundlePath, 'middle_json.json'), 'utf8'))
       const structured = JSON.parse(await readFile(join(binding.bundlePath, 'structured_content.json'), 'utf8'))
-      if (richProjection(projectionVersion) !== binding.files.some(file => file.path === 'projection.json'))
-        fail('PRECONDITION_FAILED', 'MinerU translation projection does not match source')
-      const projection = richProjection(projectionVersion)
-        ? JSON.parse(await readFile(join(binding.bundlePath, 'projection.json'), 'utf8')) : undefined
-      if (richProjection(projectionVersion) && (!binding.pagePlan || !isDeepStrictEqual(projection.pagePlan, binding.pagePlan)))
+      const projection = JSON.parse(await readFile(join(binding.bundlePath, 'projection.json'), 'utf8'))
+      if (!binding.pagePlan || !isDeepStrictEqual(projection.pagePlan, binding.pagePlan))
         fail('PRECONDITION_FAILED', 'MinerU saved page plan changed')
-      const projected = projectStructured(middle, structured, binding.bundlePath, binding.files,
-        { projectionVersion, projection })
+      const projected = projectStructured(middle, structured, binding.bundlePath, binding.files, projection)
       if (projected.units.length !== frozen.units.length)
         fail('PRECONDITION_FAILED', 'MinerU frozen units do not match the saved source')
       const replacements = []
@@ -817,7 +813,7 @@ export function MinerUSource(ctx, config = {}) {
       const outputPath = join(temporary, 'output.pdf')
       const result = await client.request('rebuild', { bundlePath: binding.bundlePath,
         files: binding.files, replacements, outputPath, layout: 'original',
-        ...(richProjection(projectionVersion) ? { projectionVersion, rotations: binding.pagePlan?.rotations ?? [] } : {}) }, { signal })
+        projectionVersion: binding.projectionVersion, rotations: binding.pagePlan.rotations }, { signal })
       const bytes = await readFile(outputPath)
       if (!bytes.subarray(0, 1024).includes(Buffer.from('%PDF-')) ||
           result?.sha256 !== sha256(bytes) || result.size !== bytes.length)
@@ -858,6 +854,7 @@ export function MinerUSource(ctx, config = {}) {
     }
   }
   const parse = async (file, persist, isReferenced) => {
+    const tier = file.parseMode ?? defaultTier
     const bytes = file.content ?? await readFile(file.path)
     if (!Buffer.isBuffer(bytes) || !bytes.subarray(0, 1024).includes(Buffer.from('%PDF-')))
       fail('INVALID_ARGUMENT', 'Input is not a PDF file')
@@ -878,10 +875,12 @@ export function MinerUSource(ctx, config = {}) {
         options: { outputDir: saved, tier, ocrMode, ...(ocrTier ? { ocrTier } : {}) } },
         { signal: file.signal })
       if (response?.doc?.engineVersion !== ENGINE_VERSION || response.doc.schema !== 'docvortex.middle' ||
-          response.doc.schemaVersion !== '2.0') fail('UPSTREAM_FAILURE', 'MinerU response version is incompatible')
+          response.doc.schemaVersion !== MIDDLE_VERSION || response.doc.projectionVersion !== PROJECTION_VERSION)
+        fail('UPSTREAM_FAILURE', 'MinerU response version is incompatible')
+      file.signal?.throwIfAborted()
       await writeFile(join(saved, 'source.pdf'), bytes)
       const files = await inventory(saved)
-      if (!['middle_json.json', 'structured_content.json', 'markdown.md', 'source.pdf']
+      if (!['middle_json.json', 'structured_content.json', 'projection.json', 'markdown.md', 'source.pdf']
         .every(path => files.some(file => file.path === path)))
         fail('UPSTREAM_FAILURE', 'MinerU saved result is incomplete')
       const middle = JSON.parse(await readFile(join(saved, 'middle_json.json'), 'utf8'))
@@ -889,101 +888,89 @@ export function MinerUSource(ctx, config = {}) {
       if (middle?.metadata?.producer?.version !== ENGINE_VERSION)
         fail('UPSTREAM_FAILURE', 'MinerU MiddleJson producer version is incompatible')
       const plan = response.doc.pagePlan
-      const version = response.doc.projectionVersion
-      const parseOptions = { tier, ocrMode, ...(ocrTier ? { ocrTier } : {}),
-        ...(plan ? { preparation: plan.tagged?.length || plan.overlap?.length ? 'pages-v3' : 'pages-v2' } : {}),
-        ...(plan?.unconfirmed?.length ? { unconfirmed: plan.unconfirmed } : {}),
-        ...(plan?.tagged?.length ? { tagged: plan.tagged } : {}),
-        ...(plan?.overlap?.length ? { overlap: plan.overlap } : {}) }
-      if (version === 4) parseOptions.tableProjection = 4
-      if (version === 5) parseOptions.layoutProjection = 5
-      // A recovered equation changes the source units. Keep earlier title
-      // captures and image-only fallbacks independently replayable.
-      if (plan?.nativeFormulas?.length)
-        parseOptions.nativeMath = files.find(file => file.path === 'middle_json.json').sha256
-      const bundlePath = bundleOf(root, storePath, sourceDigest, parseOptions)
-      if (version !== undefined && !richProjection(version) || richProjection(version) !== files.some(file => file.path === 'projection.json'))
-        fail('UPSTREAM_FAILURE', 'MinerU translation projection is incompatible')
-      const projection = richProjection(version) ? JSON.parse(await readFile(join(saved, 'projection.json'), 'utf8')) : undefined
-      if (richProjection(version) ? !plan || !isDeepStrictEqual(plan, projection.pagePlan) : plan !== undefined)
+      const projection = JSON.parse(await readFile(join(saved, 'projection.json'), 'utf8'))
+      if (!plan || !isDeepStrictEqual(plan, projection.pagePlan))
         fail('UPSTREAM_FAILURE', 'MinerU page plan does not match the saved projection')
-      const result = projectStructured(middle, structured, bundlePath, files, { projectionVersion: version, projection })
+      // The same PDF and mode can yield different OCR, figure or page plans.
+      // Use the existing inventory to keep each frozen result without reading files again.
+      const parseOptions = { tier, ocrMode, ...(ocrTier ? { ocrTier } : {}),
+        layoutProjection: PROJECTION_VERSION, resultDigest: sha256(JSON.stringify(files)) }
+      const bundlePath = bundleOf(root, storePath, sourceDigest, parseOptions)
+      const result = projectStructured(middle, structured, bundlePath, files, projection)
       result.title = file.title ?? (file.path ? basename(file.path) : file.name ?? 'PDF document')
       result.sourceBinding.sourceDigest = sourceDigest
       result.sourceBinding.sourcePath = join(bundlePath, 'source.pdf')
       result.sourceBinding.parseOptions = parseOptions
       if (deliveryId) result.sourceBinding.deliveryId = deliveryId
-      if (plan) {
-        const checkPages = list => validPages(list, middle.pages.length)
-        if (!checkPages(plan.ocr) || !checkPages(plan.uncertain ?? []) ||
-            !checkPages(plan.deskewed ?? []) || plan.deskewed?.some(i => !plan.ocr.includes(i)) ||
-            !checkPages(plan.unconfirmed ?? []) || plan.unconfirmed?.some(i => plan.ocr.includes(i)) ||
-            typeof plan.repaired !== 'boolean' || typeof plan.normalized !== 'boolean' ||
-            plan.repaired !== files.some(file => file.path === 'repaired.pdf') ||
-            !checkPages(plan.tagged ?? []) || plan.tagged?.some(i => plan.ocr.includes(i)) ||
-            !checkPages(plan.overlap ?? []) || plan.overlap?.some(i => plan.ocr.includes(i)) ||
-            (plan.nativeFormulas !== undefined && (version !== 5 || !Array.isArray(plan.nativeFormulas))) ||
-            !checkPages(plan.recoveredTables ?? []) || plan.recoveredTables?.some(i => !plan.ocr.includes(i)) ||
-            !checkPages(plan.readingOrder ?? []) || !checkPages(plan.layoutSkipped ?? []) ||
-            !checkPages(plan.scripts ?? []) || !Array.isArray(plan.rotations) ||
-            plan.rotations.some(pair => !Array.isArray(pair) || pair.length !== 2 || ![0, 90, 180, 270].includes(pair[1])) ||
-            !checkPages(plan.rotations.map(pair => pair[0])))
-          fail('UPSTREAM_FAILURE', 'MinerU returned an invalid page plan')
-        const warnings = []
-        const report = (label, indices) => {
-          if (indices.length) warnings.push(pageNotice(label, indices))
-        }
-        if (plan.repaired || plan.normalized) warnings.push('MinerU repaired PDF structure locally, check page count and order')
-        report('MinerU could not determine scan orientation', plan.uncertain ?? [])
-        report('MinerU adjusted page orientation', plan.rotations.map(pair => pair[0]))
-        report('MinerU straightened scanned text, check page edges', plan.deskewed ?? [])
-        report('MinerU OCR, check recognition', plan.ocr)
-        report('MinerU kept an image with possible text, check these pages', plan.unconfirmed ?? [])
-        report('MinerU adjusted tagged figures or columns', plan.tagged ?? [])
-        report('MinerU detected possible overlapping columns', plan.overlap ?? [])
-        report('MinerU restored script positions, check formulas', plan.scripts ?? [])
-        if (plan.nativeFormulas?.length) {
-          const views = new Map(structured.pages.map(page => [page.page_idx, page.blocks]))
-          const assets = new Set(files.map(file => file.path))
-          const positions = new Set(), recovered = new Set(), images = new Set()
-          for (const pair of plan.nativeFormulas) {
-            if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(i => Number.isSafeInteger(i) && i >= 0))
-              fail('UPSTREAM_FAILURE', 'MinerU native equation position is invalid')
-            const [page, pos] = pair
-            const key = pair.join('/')
-            const block = middle.pages[page]?.blocks?.[pos]
-            const view = views.get(page)?.[pos]
-            if (positions.has(key) || plan.ocr.includes(page) || block?.type !== 'equation' ||
-                typeof block.content !== 'string' || block.content !== view?.content ||
-                typeof block.image_path !== 'string' || !block.image_path.startsWith('images/') ||
-                !assets.has(block.image_path) || block.image_path !== view.image_source)
-              fail('UPSTREAM_FAILURE', 'MinerU native equation does not match its source crop')
-            positions.add(key)
-            if (block.content) recovered.add(page)
-            else images.add(page)
-          }
-          report('MinerU recovered equations, check exponents', [...recovered])
-          report('MinerU kept formula images without a reliable transcription', [...images])
-        }
-        report('MinerU recovered scanned columns, check values', plan.recoveredTables ?? [])
-        report('MinerU adjusted column order', plan.readingOrder ?? [])
-        report('Some visual regions could not be checked', plan.layoutSkipped ?? [])
-        report('MinerU recognized figure labels, check the original', [...new Set(result.units
-          .filter(u => u.locator.part === 'label').map(u => u.locator.pageIndex))])
-        const keptTables = new Set(result.units.filter(unit => !unit.locator.part && !unit.locator.grid &&
-          middle.pages[unit.locator.pageIndex].blocks[unit.locator.blockIndex].type === 'table').map(u => u.locator.pageIndex))
-        report('MinerU retained original tables, check these pages', [...keptTables])
-        const translatedPages = new Set(result.units.filter(unit => unit.translatable).map(unit => unit.locator.pageIndex))
-        for (const unit of result.units) {
-          if (unit.locator.nextPage) translatedPages.add(unit.locator.nextPage.pageIndex)
-          for (const page of unit.locator.continuations ?? []) translatedPages.add(page.pageIndex)
-        }
-        const pagesWithoutText = middle.pages.map(p => p.page_idx).filter(i => !translatedPages.has(i))
-        result.sourceCoverage = { pageCount: middle.pages.length, pagesWithoutText }
-        report('MinerU found no translatable text on pages', pagesWithoutText)
-        if (warnings.length) result.warnings = warnings
-        result.sourceBinding.pagePlan = plan
+      const checkPages = list => validPages(list, middle.pages.length)
+      if (!checkPages(plan.ocr) || !checkPages(plan.uncertain ?? []) ||
+          !checkPages(plan.deskewed ?? []) || plan.deskewed?.some(i => !plan.ocr.includes(i)) ||
+          !checkPages(plan.unconfirmed ?? []) || plan.unconfirmed?.some(i => plan.ocr.includes(i)) ||
+          typeof plan.repaired !== 'boolean' || typeof plan.normalized !== 'boolean' ||
+          plan.repaired !== files.some(file => file.path === 'repaired.pdf') ||
+          !checkPages(plan.tagged ?? []) || plan.tagged?.some(i => plan.ocr.includes(i)) ||
+          !checkPages(plan.overlap ?? []) || plan.overlap?.some(i => plan.ocr.includes(i)) ||
+          (plan.nativeFormulas !== undefined && !Array.isArray(plan.nativeFormulas)) ||
+          !checkPages(plan.recoveredTables ?? []) || plan.recoveredTables?.some(i => !plan.ocr.includes(i)) ||
+          !checkPages(plan.readingOrder ?? []) || !checkPages(plan.layoutSkipped ?? []) ||
+          !checkPages(plan.scripts ?? []) || !Array.isArray(plan.rotations) ||
+          plan.rotations.some(pair => !Array.isArray(pair) || pair.length !== 2 || ![0, 90, 180, 270].includes(pair[1])) ||
+          !checkPages(plan.rotations.map(pair => pair[0])))
+        fail('UPSTREAM_FAILURE', 'MinerU returned an invalid page plan')
+      const warnings = []
+      const report = (label, indices) => {
+        if (indices.length) warnings.push(pageNotice(label, indices))
       }
+      if (plan.repaired || plan.normalized) warnings.push('MinerU repaired PDF structure locally, check page count and order')
+      report('MinerU could not determine scan orientation', plan.uncertain ?? [])
+      report('MinerU adjusted page orientation', plan.rotations.map(pair => pair[0]))
+      report('MinerU straightened scanned text, check page edges', plan.deskewed ?? [])
+      report('MinerU OCR, check recognition', plan.ocr)
+      report('MinerU kept an image with possible text, check these pages', plan.unconfirmed ?? [])
+      report('MinerU adjusted tagged figures or columns', plan.tagged ?? [])
+      report('MinerU detected possible overlapping columns', plan.overlap ?? [])
+      report('MinerU restored script positions, check formulas', plan.scripts ?? [])
+      if (plan.nativeFormulas?.length) {
+        const views = new Map(structured.pages.map(page => [page.page_idx, page.blocks]))
+        const assets = new Set(files.map(file => file.path))
+        const positions = new Set(), recovered = new Set(), images = new Set()
+        for (const pair of plan.nativeFormulas) {
+          if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(i => Number.isSafeInteger(i) && i >= 0))
+            fail('UPSTREAM_FAILURE', 'MinerU native equation position is invalid')
+          const [page, pos] = pair
+          const key = pair.join('/')
+          const block = middle.pages[page]?.blocks?.[pos]
+          const view = views.get(page)?.[pos]
+          if (positions.has(key) || plan.ocr.includes(page) || block?.type !== 'equation' ||
+              typeof block.content !== 'string' || block.content !== view?.content ||
+              typeof block.image_path !== 'string' || !block.image_path.startsWith('images/') ||
+              !assets.has(block.image_path) || block.image_path !== view.image_source)
+            fail('UPSTREAM_FAILURE', 'MinerU native equation does not match its source crop')
+          positions.add(key)
+          if (block.content) recovered.add(page)
+          else images.add(page)
+        }
+        report('MinerU recovered equations, check exponents', [...recovered])
+        report('MinerU kept formula images without a reliable transcription', [...images])
+      }
+      report('MinerU recovered scanned columns, check values', plan.recoveredTables ?? [])
+      report('MinerU adjusted column order', plan.readingOrder ?? [])
+      report('Some visual regions could not be checked', plan.layoutSkipped ?? [])
+      report('MinerU recognized figure labels, check the original', [...new Set(result.units
+        .filter(u => u.locator.part === 'label').map(u => u.locator.pageIndex))])
+      const keptTables = new Set(result.units.filter(unit => !unit.locator.part && !unit.locator.grid &&
+        middle.pages[unit.locator.pageIndex].blocks[unit.locator.blockIndex].type === 'table').map(u => u.locator.pageIndex))
+      report('MinerU retained original tables, check these pages', [...keptTables])
+      const translatedPages = new Set(result.units.filter(unit => unit.translatable).map(unit => unit.locator.pageIndex))
+      for (const unit of result.units) {
+        if (unit.locator.nextPage) translatedPages.add(unit.locator.nextPage.pageIndex)
+        for (const page of unit.locator.continuations ?? []) translatedPages.add(page.pageIndex)
+      }
+      const pagesWithoutText = middle.pages.map(p => p.page_idx).filter(i => !translatedPages.has(i))
+      result.sourceCoverage = { pageCount: middle.pages.length, pagesWithoutText }
+      report('MinerU found no translatable text on pages', pagesWithoutText)
+      if (warnings.length) result.warnings = warnings
+      result.sourceBinding.pagePlan = plan
       file.signal?.throwIfAborted()
       await mkdir(dirname(bundlePath), { recursive: true })
       if (await realpath(dirname(bundlePath)) !== dirname(bundlePath))
@@ -993,17 +980,16 @@ export function MinerUSource(ctx, config = {}) {
       catch (error) {
         if (!['EEXIST', 'ENOTEMPTY', 'EACCES', 'EPERM'].includes(error.code) ||
             !(await lstat(bundlePath).then(stat => stat.isDirectory(), () => false))) throw error
-        try { await verifyMineruBundle({ ...result.sourceBinding, files }, { directory: root, storePath }) }
+        try { await verifyMineruBundle(result.sourceBinding, { directory: root, storePath }) }
         catch (verificationError) {
           throw new KernelError('PRECONDITION_FAILED', 'MinerU existing bundle cannot be reused', {},
             { cause: new AggregateError([error, verificationError], 'MinerU bundle reuse verification failed') })
         }
       }
       status.state = 'ready'; status.message = 'MinerU parse completed'
-      try {
-        await verifyMineruBundle(result.sourceBinding, { directory: root, storePath })
-        return await persist(result)
-      }
+      // A rename preserves the inventory just computed. An existing bundle
+      // was checked against that same inventory on the reuse path above.
+      try { return await persist(result) }
       catch (error) {
         if (created && !isReferenced(result.sourceBinding.sourcePath) &&
             await realpath(dirname(bundlePath)).catch(() => null) === dirname(bundlePath) &&
@@ -1050,6 +1036,7 @@ export function MinerUSource(ctx, config = {}) {
     id: 'mineru', version: '0.1.0', bindingSchemaVersion: BINDING_VERSION,
     formats: ['pdf'], inputKinds: ['bytes', 'managed-resource'], cancellable: true,
     importMode: 'queued', status: () => ({ ...status }),
+    ...(defaultTier !== 'standard' && { parseModes: defaultTier === 'flash' ? [flash, basic] : [basic, flash] }),
     ...(deliveryId && { probe }),
     match: file => file.format !== undefined ? (file.format.toLowerCase() === 'pdf' ? 1 : 0) :
       /\.pdf$/i.test(file.path ?? file.name ?? '') ? 0.9 : 0,
@@ -1086,8 +1073,7 @@ export function MinerUSource(ctx, config = {}) {
     status: () => ({ ...outputStatus }), canRunUnavailable: mode => mode === 'source',
     supports: binding => binding?.adapterId === 'mineru',
     validateExport: ({ contentMode, binding }) => {
-      if (contentMode !== 'source' && binding?.deliveryId !== deliveryId)
-        fail('PRECONDITION_FAILED', 'MinerU translated replay requires the original plugin and runtime package')
+      if (contentMode !== 'source') requireRuntime(binding)
     },
     rebuild,
   }))

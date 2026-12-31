@@ -53,6 +53,11 @@ test('CLI accepts explicit source and output adapter options', async t => {
   assert.equal(imported, 0, err)
   const docId = JSON.parse(out).document.id
   out = ''; err = ''
+  const invalid = await runCli(['--store', store, 'import', '--adapter', 'txt', '--parse-mode', 'fast',
+    '--source-lang', 'en', '--path', path], sink)
+  assert.notEqual(invalid, 0)
+  assert.match(err, /does not support this parse mode/)
+  out = ''; err = ''
   const exported = await runCli(['--store', store, 'export', docId, '--format', 'json',
     '--adapter', 'json', '--content-mode', 'source'], sink)
   assert.equal(exported, 0, err)

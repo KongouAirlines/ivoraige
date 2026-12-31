@@ -18,7 +18,7 @@ Windows x64 用户首次使用推荐完整离线安装包。桌面和托盘默�
 | `ivoraige-0.1.1.tgz` | npm 包，需受支持的 Node.js；从实际发布归档核对 Windows 原生宿主 | … | … |
 | `ivoraige-mineru-adapter-0.1.0.tar.gz` | 可选 MinerU 适配器；用户确认后仍需从第三方来源下载运行时和模型 | … | … |
 
-可导入 TXT、Markdown，人工编辑或配置翻译服务，保存译稿，导出 Markdown 和 JSON。在线模型可能收费，费用由服务提供商决定。Windows x64 可在「插件 → MinerU」阅读第三方条款并主动确认下载：适配器从本次 GitHub Release 获取，Python、依赖和模型从 Python.org、PyPI、Hugging Face 的固定来源下载，第三方文件合计 1,099,193,111 字节。主程序不内置这些文件；本地适配器包仍需下载运行时。安装后完整退出并重开，可用本地 ONNX CPU 导入 PDF、保存译稿，并用同一插件重建导出 PDF、Markdown 和 JSON。BabelDOC 暂无官方插件下载，已有可信本地包仍可使用。详见 [PDF 指南](pdf-guide.md)和[MinerU 第三方声明](../../../plugins/mineru/NOTICES.md)。
+可导入 TXT、Markdown，人工编辑或配置翻译服务，保存译稿，导出 Markdown 和 JSON。在线模型可能收费，费用由服务提供商决定。Windows x64 可在「插件 → MinerU」阅读第三方条款并主动确认下载。适配器从本次 GitHub Release 获取，Python、依赖和模型从 Python.org、PyPI、Hugging Face 的固定来源下载，第三方文件合计 615,244,764 字节。主程序不内置这些文件。使用本地适配器包仍需下载运行时。安装后完整退出并重开，可用 MinerU 4.5.8 在本机导入 PDF，默认用 Basic 识别表格和公式，也可选 Flash 快速解析。保存译稿后，用同一插件重建导出 PDF、Markdown 和 JSON。BabelDOC 暂无官方插件下载，已有可信本地包仍可使用。详见 [PDF 指南](pdf-guide.md)和[MinerU 第三方声明](../../../plugins/mineru/NOTICES.md)。
 
 [许可](../../../LICENSE) · [第三方声明与对应源码](../../../THIRD_PARTY.md)
 

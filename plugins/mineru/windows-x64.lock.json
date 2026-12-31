@@ -2,11 +2,12 @@
   "schemaVersion": 1,
   "platform": "win32-x64",
   "engine": {
-    "mineru": "4.0.10",
-    "docvortex": "0.6.21",
-    "onnxruntime": "1.31.1",
+    "mineru": "4.5.8",
+    "docvortex": "0.11.5",
+    "onnxruntime": "1.30.1.202610302006",
     "python": "3.13.12",
-    "modelRevision": "358310b4f64b95f9fefc372ad899356e4111f376"
+    "modelDirectory": "MinerU-4.5_models_onnx",
+    "modelRevision": "c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc"
   },
   "python": {
     "url": "https://www.python.org/ftp/python/3.13.12/python-3.13.12-embed-amd64.zip",
@@ -46,54 +47,41 @@
     },
     {
       "name": "annotated-doc",
-      "version": "0.0.5",
-      "filename": "annotated_doc-0.0.5-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/annotated_doc-0.0.5-py3-none-any.whl",
-      "size": 5302,
-      "sha256": "117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101",
+      "version": "0.0.7",
+      "filename": "annotated_doc-0.0.7-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl",
+      "size": 5286,
+      "sha256": "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "annotated-types",
-      "version": "0.8.0",
-      "filename": "annotated_types-0.8.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl",
-      "size": 13427,
-      "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+      "version": "0.9.0",
+      "filename": "annotated_types-0.9.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/55/0d/2169574afa94e34f477ceba1e739ae508ddc920b8a54c9e8fa6427054fda/annotated_types-0.9.0-py3-none-any.whl",
+      "size": 13501,
+      "sha256": "aaec44242fa1ca64010f6ee8b9f5c19108ad9d0ffed1bdf51a6676c639261ed0",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "anyio",
-      "version": "4.16.0",
-      "filename": "anyio-4.16.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl",
-      "size": 134521,
-      "sha256": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
+      "version": "4.17.0",
+      "filename": "anyio-4.17.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/7f/91/e3093099b1b5fc519da2d0a3c08068408f0e9693481ae7bce5ccfd444280/anyio-4.17.0-py3-none-any.whl",
+      "size": 134670,
+      "sha256": "211f4001d0faeb9c51acbb0555f063aa074a1b19f93ae577af258c1a4b6db765",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
-      ]
-    },
-    {
-      "name": "audioop-lts",
-      "version": "0.2.2",
-      "filename": "audioop_lts-0.2.2-cp313-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/34/a5/9d78fdb5b844a83da8a71226c7bdae7cc638861085fff7a1d707cb4823fa/audioop_lts-0.2.2-cp313-abi3-win_amd64.whl",
-      "size": 30503,
-      "sha256": "a2c2a947fae7d1062ef08c4e369e0ba2086049a5e598fda41122535557012e9e",
-      "format": "wheel",
-      "licenseMetadata": "PSF-2.0",
-      "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
@@ -111,27 +99,16 @@
       ]
     },
     {
-      "name": "brotli",
-      "version": "1.2.1",
-      "filename": "brotli-1.2.1-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/96/c2/0c7abb25013043d4bcf7dd768d343bf7dee6ce99ac8c172f7ee4aef1c772/brotli-1.2.1-cp313-cp313-win_amd64.whl",
-      "size": 371072,
-      "sha256": "e6c4fa55eab6b5684b33239597876a18a35ce1280b63ab960164032afbb8783f",
-      "format": "wheel",
-      "licenseMetadata": "MIT",
-      "licenseFiles": []
-    },
-    {
       "name": "certifi",
-      "version": "2026.10.23",
-      "filename": "certifi-2026.10.23-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl",
-      "size": 135082,
-      "sha256": "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
+      "version": "2026.11.20",
+      "filename": "certifi-2026.11.20-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+      "size": 127913,
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
       "format": "wheel",
       "licenseMetadata": "MPL-2.0",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
@@ -149,15 +126,15 @@
     },
     {
       "name": "charset-normalizer",
-      "version": "3.5.2",
-      "filename": "charset_normalizer-3.5.2-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/9c/76/b8ec57f4e9ee3253541abf95e4a462c0175fe8032dcd070f1f2421240942/charset_normalizer-3.5.2-cp313-cp313-win_amd64.whl",
-      "size": 206489,
-      "sha256": "78456a747de8dc58360ffa581f30a002baf5aa28cb262536545e91f113ed7639",
+      "version": "3.5.3",
+      "filename": "charset_normalizer-3.5.3-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/6c/53/c56cbbee8fc51fef0a8e775488c4ef5205047a190ad850c43ad4b2ae7b35/charset_normalizer-3.5.3-cp313-cp313-win_amd64.whl",
+      "size": 213792,
+      "sha256": "cb18428af7399e0a6f7e3b45f110d57a1a47cf07fd4b3ce50e2366d99a38959a",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
@@ -197,17 +174,17 @@
     },
     {
       "name": "cryptography",
-      "version": "50.0.2",
-      "filename": "cryptography-50.0.2-cp311-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/9a/4f/adfc442765721292fff86d314ce385d3249d22db42295c0dd057727b60f3/cryptography-50.0.2-cp311-abi3-win_amd64.whl",
-      "size": 3824692,
-      "sha256": "7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c",
+      "version": "51.0.1",
+      "filename": "cryptography-51.0.1-cp311-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/18/83/bf4889a36372945397435ab22b9129de03c8c3c6ae5f511fdb160e97797f/cryptography-51.0.1-cp311-abi3-win_amd64.whl",
+      "size": 3968981,
+      "sha256": "4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0 OR BSD-3-Clause",
       "licenseFiles": [
-        "LICENSE",
-        "LICENSE.APACHE",
-        "LICENSE.BSD"
+        "licenses/LICENSE",
+        "licenses/LICENSE.APACHE",
+        "licenses/LICENSE.BSD"
       ]
     },
     {
@@ -223,15 +200,15 @@
     },
     {
       "name": "docvortex",
-      "version": "0.6.21",
-      "filename": "docvortex-0.6.21-cp311-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/59/6d/8baeefa234db51630689a1d089ff6e0461c07bba9b6b91881092d43e8c17/docvortex-0.6.21-cp311-abi3-win_amd64.whl",
-      "size": 5383730,
-      "sha256": "b850696192bd32d696fee4e4a66572c9d64644564ec574c45a0862111901d401",
+      "version": "0.11.5",
+      "filename": "docvortex-0.11.5-cp311-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/ff/77/5c1ff8777dc90e5c798eb55354143a8459e2c318df7c0f5bbed59a09fdb1/docvortex-0.11.5-cp311-abi3-win_amd64.whl",
+      "size": 6132681,
+      "sha256": "5739155b51022346fcce8c12d7daec54359ac383449edb4546b9a53a01eb7c54",
       "format": "wheel",
       "licenseMetadata": "MIT AND Apache-2.0 AND BSD-3-Clause",
       "licenseFiles": [
-        "LICENSE.md"
+        "licenses/LICENSE.md"
       ]
     },
     {
@@ -247,53 +224,68 @@
     },
     {
       "name": "fastapi",
-      "version": "0.162.2",
-      "filename": "fastapi-0.162.2-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/d6/fb/0dc0f819163bc6b7f9e6802d7d0b1ac180fbbe4e75dbd10655c6a4d77796/fastapi-0.162.2-py3-none-any.whl",
-      "size": 151671,
-      "sha256": "d0584f9662317e01140df94c64f4bed1d8b059fe35496e30c9c92f70e6e5ff15",
+      "version": "0.170.8",
+      "filename": "fastapi-0.170.8-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/f5/ab/6e6a35ffe23776482ca377e2efa54540ba48803d3d2597b5cb063ca744b1/fastapi-0.170.8-py3-none-any.whl",
+      "size": 171123,
+      "sha256": "f0e181b83c1b1f6e340d74e1506ff6c344495273b5bf910f6f73af6a9961f8ce",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "fastapi_offline",
+      "version": "1.7.7",
+      "filename": "fastapi_offline-1.7.7-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/8d/de/808ff88dac73c97ad32c653f92f6751ea5a0a211ae1dffd471125e63a31e/fastapi_offline-1.7.7-py3-none-any.whl",
+      "size": 777007,
+      "sha256": "60c8399fd7d3e3b01510e14468709e3dea1a0e773ef920372d057392d736a1f9",
+      "format": "wheel",
+      "licenseMetadata": "MIT",
+      "licenseFiles": [
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "filelock",
-      "version": "4.2.9",
-      "filename": "filelock-4.2.9-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/00/05/76184fe08339723d643ab47887a8e4de8f2921ca4e008617ab7490af7857/filelock-4.2.9-py3-none-any.whl",
-      "size": 164734,
-      "sha256": "a379c50a729e5b68c8519a4d26489f755d9769960a236ecd838190e2a78db2e9",
+      "version": "4.7.0",
+      "filename": "filelock-4.7.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/98/67/9a25620cfe8714d1cbc824dfa137726f51c3f96907d03481d59dc4b9a826/filelock-4.7.0-py3-none-any.whl",
+      "size": 250968,
+      "sha256": "4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "flatbuffers",
-      "version": "25.12.19",
-      "filename": "flatbuffers-25.12.19-py2.py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/e8/2d/d2a548598be01649e2d46231d151a6c56d10b964d94043a335ae56ea2d92/flatbuffers-25.12.19-py2.py3-none-any.whl",
-      "size": 26661,
-      "sha256": "7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4",
+      "version": "26.12.11",
+      "filename": "flatbuffers-26.12.11-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/e6/7f/bcc7654037a71c703a330be75a85a76b0b548c8d0edbfe092a662d268724/flatbuffers-26.12.11-py3-none-any.whl",
+      "size": 30962,
+      "sha256": "d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3",
       "format": "wheel",
       "licenseMetadata": "Apache 2.0",
-      "licenseFiles": []
+      "licenseFiles": [
+        "licenses/LICENSE"
+      ]
     },
     {
       "name": "fonttools",
-      "version": "4.68.0",
-      "filename": "fonttools-4.68.0-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/61/2b/6c6f578176edeec83c5e02b7e745c1c8029f8cec4e32b4898d2c573bb881/fonttools-4.68.0-cp313-cp313-win_amd64.whl",
-      "size": 2531658,
-      "sha256": "6ed796b220654b4d37ad20af73419ec7969b669dd678cab88afb602c5683a331",
+      "version": "4.69.1",
+      "filename": "fonttools-4.69.1-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/4e/ea/c23aa74379403076715fe3ba0b30528b0eed177c8003ad92c98fd881cafe/fonttools-4.69.1-cp313-cp313-win_amd64.whl",
+      "size": 2966198,
+      "sha256": "a1dedfe496cf57d0ff5f3874aaa87f618a61062e39d9cb6a8b809b87a8fe2ee9",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE",
-        "LICENSE.external"
+        "licenses/LICENSE",
+        "licenses/LICENSE.external"
       ]
     },
     {
@@ -321,43 +313,6 @@
       "licenseFiles": []
     },
     {
-      "name": "gradio",
-      "version": "6.31.0",
-      "filename": "gradio-6.31.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/17/03/c1fdcfe84d1dce2a75921654e7b2075b251f7d48904d2b6006a2556a16b5/gradio-6.31.0-py3-none-any.whl",
-      "size": 31374795,
-      "sha256": "7b50b9b6a2d23cd02851ad4c8b1c8312c88d8b911d1f29c93f9761c98348a64a",
-      "format": "wheel",
-      "licenseMetadata": "Apache-2.0",
-      "licenseFiles": [
-        "LICENSE"
-      ]
-    },
-    {
-      "name": "gradio_client",
-      "version": "2.7.2",
-      "filename": "gradio_client-2.7.2-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/b5/56/ce1104ac287709af37628c4bd3b24f0e78c925facda3dc8915d10b787846/gradio_client-2.7.2-py3-none-any.whl",
-      "size": 64458,
-      "sha256": "12c9d2d940df28eb8dce58eef61f5e808265ad87bbbca53704d1330aa701e5e2",
-      "format": "wheel",
-      "licenseMetadata": "Apache-2.0",
-      "licenseFiles": []
-    },
-    {
-      "name": "groovy",
-      "version": "0.1.2",
-      "filename": "groovy-0.1.2-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/28/27/3d6dcadc8a3214d8522c1e7f6a19554e33659be44546d44a2f7572ac7d2a/groovy-0.1.2-py3-none-any.whl",
-      "size": 14090,
-      "sha256": "7f7975bab18c729a257a8b1ae9dcd70b7cafb1720481beae47719af57c35fa64",
-      "format": "wheel",
-      "licenseMetadata": null,
-      "licenseFiles": [
-        "LICENSE"
-      ]
-    },
-    {
       "name": "h11",
       "version": "0.16.0",
       "filename": "h11-0.16.0-py3-none-any.whl",
@@ -371,29 +326,16 @@
       ]
     },
     {
-      "name": "hf-gradio",
-      "version": "0.4.1",
-      "filename": "hf_gradio-0.4.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/30/2d/afff2ee87e75d8eb85c92bb8cf0e15b05c23c2ebd8fd8dec781d8601ed7f/hf_gradio-0.4.1-py3-none-any.whl",
-      "size": 4482,
-      "sha256": "76b8cb8be6abe62d74c1ad2d35b42f0629db89aa9e1a8d033cecfe7c856eeab3",
-      "format": "wheel",
-      "licenseMetadata": "MIT",
-      "licenseFiles": [
-        "LICENSE"
-      ]
-    },
-    {
       "name": "hf-xet",
-      "version": "1.8.0",
-      "filename": "hf_xet-1.8.0-cp38-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/97/4d/2c76a992b370ff77d0b5219275779f8c9a7dabb8ee649deb265dfed84d0f/hf_xet-1.8.0-cp38-abi3-win_amd64.whl",
-      "size": 3911559,
-      "sha256": "92188598dedc1e1f5609bd718d4db8687a6c89915553912571e2f587892eecec",
+      "version": "1.8.2",
+      "filename": "hf_xet-1.8.2-cp38-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/1c/6a/4339ce338aac94277456b0e9fd6dde4c5673fce39980c23c62847777b704/hf_xet-1.8.2-cp38-abi3-win_amd64.whl",
+      "size": 4147924,
+      "sha256": "314b8ad7f03acfa754cbe42f4e3776da9b5f5e53ee833a5de529ed098cceaaa2",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
@@ -411,27 +353,29 @@
     },
     {
       "name": "httpcore2",
-      "version": "2.16.0",
-      "filename": "httpcore2-2.16.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/af/c2/ce417c397afa5181f0e3c6ff01a4d01639414e1adef08730d97571297151/httpcore2-2.16.0-py3-none-any.whl",
-      "size": 85070,
-      "sha256": "5c4358319f2602d984ad93182c9fee5160f22e9da7babdda870a5e7c4e2dc34f",
+      "version": "2.18.4",
+      "filename": "httpcore2-2.18.4-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/86/b8/0cc4999437049af13d0e41c74d4ba1e5aa43bae7ae8f3cc0897b9bdd21fa/httpcore2-2.18.4-py3-none-any.whl",
+      "size": 88157,
+      "sha256": "e9f94085143ae194800c2bc0278a4be9e313cab3924ee456471f3fd05145cc4e",
       "format": "wheel",
       "licenseMetadata": "BSD-3-Clause",
       "licenseFiles": [
-        "LICENSE.md"
+        "licenses/LICENSE.md"
       ]
     },
     {
       "name": "httpx",
-      "version": "0.28.1",
-      "filename": "httpx-0.28.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl",
-      "size": 73517,
-      "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+      "version": "0.29.0",
+      "filename": "httpx-0.29.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/82/c6/dddba524648da23345e446e6413530474e19e44122dba752d34ae7c4ae57/httpx-0.29.0-py3-none-any.whl",
+      "size": 73532,
+      "sha256": "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1",
       "format": "wheel",
       "licenseMetadata": "BSD-3-Clause",
-      "licenseFiles": []
+      "licenseFiles": [
+        "licenses/LICENSE.md"
+      ]
     },
     {
       "name": "httpx-retries",
@@ -448,41 +392,41 @@
     },
     {
       "name": "httpx2",
-      "version": "2.16.0",
-      "filename": "httpx2-2.16.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/7b/3d/2e4bc4fd1ef9770871669adb348d612a6e4786b303a23f9935b81c48dd60/httpx2-2.16.0-py3-none-any.whl",
-      "size": 97880,
-      "sha256": "fd2c5d7909e8d86fe92d53020c310ca0e4e431b838c207c5754b9bbf0308d49a",
+      "version": "2.18.4",
+      "filename": "httpx2-2.18.4-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/10/41/186d361f3384ed64a0c7c915e0568ecfbe98e63d6494f62a912b4038f572/httpx2-2.18.4-py3-none-any.whl",
+      "size": 100778,
+      "sha256": "4927c24567c854a0dc8b36fdfad0c112145d201b6471da55e033bb12a1a7f689",
       "format": "wheel",
-      "licenseMetadata": "BSD-3-Clause",
+      "licenseMetadata": "BSD-3-Clause AND MIT",
       "licenseFiles": [
-        "LICENSE.md"
+        "licenses/LICENSE.md"
       ]
     },
     {
       "name": "huggingface_hub",
-      "version": "2.4.0",
-      "filename": "huggingface_hub-2.4.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/d4/55/ff47f1b082ecf5f43f4bc1e3b932d68eead171dabbbd1a92666c686301d7/huggingface_hub-2.4.0-py3-none-any.whl",
-      "size": 857021,
-      "sha256": "42ecfd93ede47bdd333daebbf66a32d7bfe2e18752754fe4d2d4f98a0179d801",
+      "version": "2.9.0",
+      "filename": "huggingface_hub-2.9.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/71/52/67a74cc89ddb5019e76c161f50a813f3d5fc77dbe173c933bc87902d8e83/huggingface_hub-2.9.0-py3-none-any.whl",
+      "size": 880825,
+      "sha256": "ef7a99c29ce9320f07957d608362496454dfaf1700d3e924d6a663ca762b3a35",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "idna",
-      "version": "3.20",
-      "filename": "idna-3.20-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
-      "size": 69583,
-      "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+      "version": "3.22",
+      "filename": "idna-3.22-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl",
+      "size": 70668,
+      "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
       "format": "wheel",
       "licenseMetadata": "BSD-3-Clause",
       "licenseFiles": [
-        "LICENSE.md"
+        "licenses/LICENSE.md"
       ]
     },
     {
@@ -497,40 +441,29 @@
       "licenseFiles": []
     },
     {
-      "name": "Jinja2",
-      "version": "3.1.6",
-      "filename": "jinja2-3.1.6-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
-      "size": 134899,
-      "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
-      "format": "wheel",
-      "licenseMetadata": null,
-      "licenseFiles": []
-    },
-    {
       "name": "jiter",
-      "version": "0.19.0",
-      "filename": "jiter-0.19.0-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/2d/ce/c11a38ccc9d4fdb0c092cf583919ecff62724d39ad3556b5324173dad1ee/jiter-0.19.0-cp313-cp313-win_amd64.whl",
-      "size": 223145,
-      "sha256": "050dd505e407c028aa76b9b4a379a06f79f484c3b256d99a7fea118d863c9a79",
+      "version": "0.21.0",
+      "filename": "jiter-0.21.0-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/46/70/045e162dcd5f93cabe5fc0741fe2cf9ab2678b87c388d7be6b09e7163601/jiter-0.21.0-cp313-cp313-win_amd64.whl",
+      "size": 353110,
+      "sha256": "87b010587983de7933713f1d092a477436167b5b19ad5e2ac4de7160ab873920",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "json_repair",
-      "version": "0.64.6",
-      "filename": "json_repair-0.64.6-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/b1/31/3b4625befbf749c627659319f203c96ce5a2937f874abc802e4e36dcc936/json_repair-0.64.6-py3-none-any.whl",
-      "size": 53293,
-      "sha256": "4affdb56208ec2b34d668a4384583b8b080d4e2ff48cc2f8c07a5cf46d559e2f",
+      "version": "0.64.11",
+      "filename": "json_repair-0.64.11-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/34/5d/830e339fde8424954c79a5aaa9963b4f07096bfc5869c028967a05befd54/json_repair-0.64.11-py3-none-any.whl",
+      "size": 57455,
+      "sha256": "54072db1ce8b6fbeba2035dec2b359870a5f14992ad372f43af44f21c4c40b56",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
@@ -546,64 +479,56 @@
     },
     {
       "name": "loguru",
-      "version": "0.7.3",
-      "filename": "loguru-0.7.3-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/0c/29/0348de65b8cc732daa3e33e67806420b2ae89bdce2b04af740289c5c6c8c/loguru-0.7.3-py3-none-any.whl",
-      "size": 61595,
-      "sha256": "31a33c10c8e1e10422bfd431aeb5d351c7cf7fa671e3c4df004162264b28220c",
+      "version": "0.8.0",
+      "filename": "loguru-0.8.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/c8/00/9ee7c8da7342b1a5524bca9d036f89e7d1d1e5a6345c9623763eeeac941f/loguru-0.8.0-py3-none-any.whl",
+      "size": 69409,
+      "sha256": "e0fba09d6f76ba2d2f4bd1757122942f5a670c702e988b5efaeab99dacba0069",
       "format": "wheel",
       "licenseMetadata": null,
-      "licenseFiles": []
+      "licenseFiles": [
+        "licenses/LICENSE"
+      ]
     },
     {
       "name": "lxml",
-      "version": "6.1.3",
-      "filename": "lxml-6.1.3-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/c0/28/e46a7702bd95e9043291f7c3539b6184cba66f96cea9936f20939b284eeb/lxml-6.1.3-cp313-cp313-win_amd64.whl",
-      "size": 4004091,
-      "sha256": "e477aca0bc0d19f3b4ae9e4f2a1cfd687c31bf772d78734910658186b40b2477",
+      "version": "6.2.1",
+      "filename": "lxml-6.2.1-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/44/6b/c168017b37756c556810023f65fb3cb19ee7ec2fdf06dd40801d1e7c899a/lxml-6.2.1-cp313-cp313-win_amd64.whl",
+      "size": 4063214,
+      "sha256": "312dcab1b25318de631490c7ba849bf4fcaa93715a3f79ac1ef05c4f2835a368",
       "format": "wheel",
       "licenseMetadata": "BSD-3-Clause",
       "licenseFiles": [
-        "LICENSE.txt",
-        "LICENSES.txt"
+        "licenses/LICENSE.txt",
+        "licenses/LICENSES.txt"
       ]
     },
     {
       "name": "mammoth",
-      "version": "1.13.0",
-      "filename": "mammoth-1.13.0-py2.py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/af/2a/47d72b27689f3c7cd1d270dd1d4699df2fe3b78b2f293b6b08f565548a45/mammoth-1.13.0-py2.py3-none-any.whl",
-      "size": 55228,
-      "sha256": "dd7629fa9d0a5e82207b3f481a9dcb8308fb43f6206258e062f11121efba9991",
+      "version": "1.13.1",
+      "filename": "mammoth-1.13.1-py2.py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/0c/05/f387510bca370a9f1063ba63f63ac86e14b16234193b87674e1c2066e371/mammoth-1.13.1-py2.py3-none-any.whl",
+      "size": 55305,
+      "sha256": "adfcdd5c9a47117f00738ad1bedeba4f6500c0088b02b06d41380a5c8c8b4a91",
       "format": "wheel",
       "licenseMetadata": "BSD-2-Clause",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "markdown-it-py",
-      "version": "4.2.0",
-      "filename": "markdown_it_py-4.2.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/b3/81/4da04ced5a082363ecfa159c010d200ecbd959ae410c10c0264a38cac0f5/markdown_it_py-4.2.0-py3-none-any.whl",
-      "size": 91687,
-      "sha256": "9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a",
+      "version": "4.4.0",
+      "filename": "markdown_it_py-4.4.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/18/9e/fe8e0e95757f448e97099819bdfcd0efeea28b85abb4944c13fa9165fe16/markdown_it_py-4.4.0-py3-none-any.whl",
+      "size": 100181,
+      "sha256": "54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad",
       "format": "wheel",
       "licenseMetadata": null,
-      "licenseFiles": []
-    },
-    {
-      "name": "MarkupSafe",
-      "version": "3.0.4",
-      "filename": "markupsafe-3.0.4-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/6f/36/163da64de88a13db79214ef75fa041be7fa13bdb42261cf5b7484de14bfb/markupsafe-3.0.4-cp313-cp313-win_amd64.whl",
-      "size": 14313,
-      "sha256": "1f1f9477e174582b0a1b583d60b66e1f2cf5d3fe12cee985e4aedf44766600e5",
-      "format": "wheel",
-      "licenseMetadata": "BSD-3-Clause",
       "licenseFiles": [
-        "LICENSE.txt"
+        "licenses/LICENSE",
+        "licenses/LICENSE.markdown-it"
       ]
     },
     {
@@ -643,27 +568,29 @@
     },
     {
       "name": "mineru",
-      "version": "4.0.10",
-      "filename": "mineru-4.0.10-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/4a/77/47f2e123082a96b5126c3a200b1552ccd245b26c9677cd76bfd47f8dbb91/mineru-4.0.10-py3-none-any.whl",
-      "size": 3656786,
-      "sha256": "9731eb8afb9756bb2e3a8e3e6a69252786434602eeb4ff36f7e7a5f2aa8ac107",
+      "version": "4.5.8",
+      "filename": "mineru-4.5.8-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/1d/2b/957aaf6f3118b1f48b0ea601dcacebcb27804d77fc345b7e57210cfdabcd/mineru-4.5.8-py3-none-any.whl",
+      "size": 1222751,
+      "sha256": "60f3c1d2ab4ce013dfe5537fd0edea8667c03da7f65338f9b9d62186e8a9a56f",
       "format": "wheel",
       "licenseMetadata": "LicenseRef-MinerU-Open-Source-License",
       "licenseFiles": [
-        "LICENSE.md"
+        "licenses/LICENSE.md"
       ]
     },
     {
       "name": "mineru-llama-cpp",
-      "version": "0.2.0",
-      "filename": "mineru_llama_cpp-0.2.0-cp311-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/d0/cb/049e30298485a69f4d0c170a9069000026384f869539276c45c3483a4377/mineru_llama_cpp-0.2.0-cp311-abi3-win_amd64.whl",
-      "size": 19472610,
-      "sha256": "668b7e8284031897b82f4699dc9ae0b15571eab22efd47ff1db7abd803021d84",
+      "version": "0.2.4",
+      "filename": "mineru_llama_cpp-0.2.4-cp311-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/04/11/0b001804bed45d649385be4f2dce4e0f6b40d9500d7be40788b9ca430d03/mineru_llama_cpp-0.2.4-cp311-abi3-win_amd64.whl",
+      "size": 19547619,
+      "sha256": "8a3db638bb3df918ae44400ba92c6a383ce7feda4d02403748e447a14f324f4e",
       "format": "wheel",
       "licenseMetadata": null,
-      "licenseFiles": []
+      "licenseFiles": [
+        "licenses/LICENSE"
+      ]
     },
     {
       "name": "mineru-magika",
@@ -680,92 +607,95 @@
     },
     {
       "name": "mineru_vl_utils",
-      "version": "2.0.8",
-      "filename": "mineru_vl_utils-2.0.8-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/c1/b8/ad7f3908743e42c2e975c97e7cea0ddf529e55c357e3cb5d8b142e438609/mineru_vl_utils-2.0.8-py3-none-any.whl",
-      "size": 113706,
-      "sha256": "e418c28bfc04a92296569c33a6819f4ca1a00fda8159521b5b9af6f7337c228f",
+      "version": "2.1.2",
+      "filename": "mineru_vl_utils-2.1.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/11/9d/635fa924250a644b36ffade2b815f8c36c71e30dff73d558b7b34cf666d9/mineru_vl_utils-2.1.2-py3-none-any.whl",
+      "size": 128440,
+      "sha256": "4a470248bea85f5b387694a007d7cec8849490214014363e79e58cd5789c57ff",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0",
       "licenseFiles": [
-        "LICENSE.md"
+        "licenses/LICENSE.md"
+      ]
+    },
+    {
+      "name": "ml_dtypes",
+      "version": "0.7.0",
+      "filename": "ml_dtypes-0.7.0-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/05/57/f26eb770c89dd56fe29d6f4458c1c8e496afde034fe74fda403183f11dbc/ml_dtypes-0.7.0-cp313-cp313-win_amd64.whl",
+      "size": 463435,
+      "sha256": "8251e1bd8f68ebf9be6b0cad5ff6acee0e1768f2f45d55addda1a727e81503bf",
+      "format": "wheel",
+      "licenseMetadata": "Apache-2.0",
+      "licenseFiles": [
+        "licenses/LICENSE",
+        "licenses/LICENSE.eigen"
       ]
     },
     {
       "name": "modelscope",
-      "version": "1.40.2",
-      "filename": "modelscope-1.40.2-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/b9/8a/e85b79ee1c541f7bbf208fd7a6185c9b11e50c192b1071b0750db26b09e9/modelscope-1.40.2-py3-none-any.whl",
-      "size": 6062299,
-      "sha256": "ea03e0ec4a73398a488d3d240cda4f0c5b62390377a134756d4074a3036cb909",
+      "version": "1.40.3",
+      "filename": "modelscope-1.40.3-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/bc/89/13e64797471146fa4060c0ece96a80eb0aedf81359a9b3eca18382f6046d/modelscope-1.40.3-py3-none-any.whl",
+      "size": 6062711,
+      "sha256": "a2d9e239e58de7c1162da4a54472defb98f4c076900dd7ebfed3370c694e2cb8",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "modelscope-hub",
-      "version": "0.6.1",
-      "filename": "modelscope_hub-0.6.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/f2/66/1ac2e7be583b2df1aff38f5ba896446eeff5e5ae66142e3c61263c077f54/modelscope_hub-0.6.1-py3-none-any.whl",
-      "size": 289627,
-      "sha256": "b1dfed21d24ae2ec7f9ada2ca12a463ab8a8fadf17b2101fdd14d61b1466788f",
+      "version": "0.7.3",
+      "filename": "modelscope_hub-0.7.3-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/f1/c2/588a4368241f1fbcd8ae3fc16f02b8602de22a76ca00953e651ff1250f95/modelscope_hub-0.7.3-py3-none-any.whl",
+      "size": 315366,
+      "sha256": "00f806768829b6b95062d562d467fca811f6f322c48fac948999e52f6aaf33ea",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
-      "name": "mpmath",
-      "version": "1.3.0",
-      "filename": "mpmath-1.3.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl",
-      "size": 536198,
-      "sha256": "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c",
-      "format": "wheel",
-      "licenseMetadata": "BSD",
-      "licenseFiles": []
-    },
-    {
       "name": "nh3",
-      "version": "0.3.7",
-      "filename": "nh3-0.3.7-cp38-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/b4/b9/34433ccb1f0fe6968dabbb7d4bf5721c6221878ef07832748c06655a6a80/nh3-0.3.7-cp38-abi3-win_amd64.whl",
-      "size": 644462,
-      "sha256": "618e3059caf41ccdf5dcccb3fa9df4cf6e4efe23d1382a8bbfca272a8a4f8bfc",
+      "version": "0.3.8",
+      "filename": "nh3-0.3.8-cp39-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/e7/9c/157a8a08787ff95f9b9b775466c4da5b853132357d76b3acf46cf9d59327/nh3-0.3.8-cp39-abi3-win_amd64.whl",
+      "size": 652686,
+      "sha256": "835514cc418afe7815af9855b7461bd050a0eaa5a40487fc369b69d63b60dbff",
       "format": "wheel",
       "licenseMetadata": "MIT",
-      "licenseFiles": []
+      "licenseFiles": [
+        "licenses/LICENSE"
+      ]
     },
     {
       "name": "numpy",
-      "version": "2.5.4",
-      "filename": "numpy-2.5.4-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/90/8c/140a40398a66b4471211be1affdb6ed24c486d581bd28d07b7f2fcb69540/numpy-2.5.4-cp313-cp313-win_amd64.whl",
-      "size": 12566113,
-      "sha256": "8b4d2fd2d34e5f8c9235ee787de5631a37a28402b15cb80814df973d2be54129",
+      "version": "2.6.0",
+      "filename": "numpy-2.6.0-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/dd/8e/9fadd0a3e0d1b55537c201c2e7381366b1588a4e48f54dd99ae50d856232/numpy-2.6.0-cp313-cp313-win_amd64.whl",
+      "size": 14041948,
+      "sha256": "7fb5108428ca11eee17d8323ffaa75a9e3b27dcf5a24d59195eaecbbc7a7a6a3",
       "format": "wheel",
-      "licenseMetadata": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "licenseMetadata": "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0",
       "licenseFiles": [
-        "LICENSE.txt",
-        "numpy/_core/include/numpy/libdivide/LICENSE.txt",
-        "numpy/_core/src/common/pythoncapi-compat/COPYING",
-        "numpy/_core/src/highway/LICENSE",
-        "numpy/_core/src/multiarray/dragon4_LICENSE.txt",
-        "numpy/_core/src/npysort/x86-simd-sort/LICENSE.md",
-        "numpy/_core/src/umath/svml/LICENSE",
-        "numpy/fft/pocketfft/LICENSE.md",
-        "numpy/linalg/lapack_lite/LICENSE.txt",
-        "numpy/ma/LICENSE",
-        "numpy/random/LICENSE.md",
-        "numpy/random/src/distributions/LICENSE.md",
-        "numpy/random/src/mt19937/LICENSE.md",
-        "numpy/random/src/pcg64/LICENSE.md",
-        "numpy/random/src/philox/LICENSE.md",
-        "numpy/random/src/sfc64/LICENSE.md",
-        "numpy/random/src/splitmix64/LICENSE.md"
+        "licenses/LICENSE.txt",
+        "licenses/numpy/ma/LICENSE",
+        "licenses/numpy/random/LICENSE.md",
+        "licenses/numpy/_core/src/highway/LICENSE",
+        "licenses/numpy/_core/src/umath/svml/LICENSE",
+        "licenses/numpy/_core/src/npysort/x86-simd-sort/LICENSE.md",
+        "licenses/numpy/_core/src/common/pythoncapi-compat/COPYING",
+        "licenses/numpy/random/src/distributions/LICENSE.md",
+        "licenses/numpy/random/src/mt19937/LICENSE.md",
+        "licenses/numpy/random/src/pcg64/LICENSE.md",
+        "licenses/numpy/random/src/philox/LICENSE.md",
+        "licenses/numpy/random/src/sfc64/LICENSE.md",
+        "licenses/numpy/random/src/splitmix64/LICENSE.md",
+        "licenses/numpy/linalg/lapack_lite/LICENSE.txt",
+        "licenses/numpy/fft/pocketfft/LICENSE.md"
       ]
     },
     {
@@ -780,12 +710,39 @@
       "licenseFiles": []
     },
     {
-      "name": "onnxruntime",
-      "version": "1.31.1",
-      "filename": "onnxruntime-1.31.1-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/59/bf/a1d282b4c753ba3e9b31f4c11abd2bc2390513dc5e3792ca3b78e42401c3/onnxruntime-1.31.1-cp313-cp313-win_amd64.whl",
-      "size": 14888304,
-      "sha256": "0558f29d5f6ac09957390c9c5495931485ee8ae7f0ce781ccee86a0ae5c2348b",
+      "name": "onnx",
+      "version": "1.24.0",
+      "filename": "onnx-1.24.0-cp312-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/42/77/2f0039edf0a058ae0c7fc4fdb6e1702c816e513fdab689750584c66bbedd/onnx-1.24.0-cp312-abi3-win_amd64.whl",
+      "size": 3145398,
+      "sha256": "98c0b35d11f6d458467e133c577e8787333035b21ca43f3d8d39324e57ea4802",
+      "format": "wheel",
+      "licenseMetadata": "Apache-2.0",
+      "licenseFiles": [
+        "licenses/LICENSE",
+        "licenses/NOTICE"
+      ]
+    },
+    {
+      "name": "onnxruntime-ep-webgpu",
+      "version": "0.6.0",
+      "filename": "onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/0e/12/25312b2220bdf969a6cdc937e0faad9d6456cadbd602e88bced36f1011af/onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl",
+      "size": 18122790,
+      "sha256": "00853e242f74f4b9072e1620bce9222547c2f988265eb674b5749680c8d62fb9",
+      "format": "wheel",
+      "licenseMetadata": "MIT",
+      "licenseFiles": [
+        "licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "onnxruntime-windowsml",
+      "version": "1.30.1.202610302006",
+      "filename": "onnxruntime_windowsml-1.30.1.202610302006-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/ac/d7/ac2d34e1349bf4f55017012185693859c9d7b24df8d3019a9e80eb7e35f8/onnxruntime_windowsml-1.30.1.202610302006-cp313-cp313-win_amd64.whl",
+      "size": 26724029,
+      "sha256": "585919c06eb31592c30887a7c6dd7b8b5ea6b18ef36da7fe0f62a03ac7a5bc94",
       "format": "wheel",
       "licenseMetadata": "MIT License",
       "licenseFiles": []
@@ -802,17 +759,6 @@
       "licenseFiles": []
     },
     {
-      "name": "opencv-python",
-      "version": "5.0.0.93",
-      "filename": "opencv_python-5.0.0.93-cp37-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/21/f0/9fa6e85cb10c8eb36a0222d27e50fe381b86ce49a55446bf39f491727564/opencv_python-5.0.0.93-cp37-abi3-win_amd64.whl",
-      "size": 44000345,
-      "sha256": "f90ba04b8f73bc5c3814037699739f0156f597338a98f05956c684e7c3ca10d2",
-      "format": "wheel",
-      "licenseMetadata": "Apache 2.0",
-      "licenseFiles": []
-    },
-    {
       "name": "openpyxl",
       "version": "3.1.5",
       "filename": "openpyxl-3.1.5-py2.py3-none-any.whl",
@@ -825,101 +771,70 @@
     },
     {
       "name": "opentelemetry-api",
-      "version": "1.45.2",
-      "filename": "opentelemetry_api-1.45.2-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/a9/2d/610db864d7513158cebb8f36cc88e67e73bd6c7aa1905ef18d89e1281c81/opentelemetry_api-1.45.2-py3-none-any.whl",
-      "size": 60335,
-      "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34",
+      "version": "1.46.2",
+      "filename": "opentelemetry_api-1.46.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/df/7a/5fb1f2575720f2eede57a24fa0b30a44b12e38d3ca1ca1268a4df2b6475b/opentelemetry_api-1.46.2-py3-none-any.whl",
+      "size": 66146,
+      "sha256": "fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0",
       "licenseFiles": [
-        "LICENSE"
-      ]
-    },
-    {
-      "name": "orjson",
-      "version": "3.13.0",
-      "filename": "orjson-3.13.0-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/fb/f8/bcfc50b4ab851c4f9c0ee62f52bf3b28f0bcd0d9fe08e0ad98d4585148db/orjson-3.13.0-cp313-cp313-win_amd64.whl",
-      "size": 121371,
-      "sha256": "4ee06e53b998c71ce3eb93b86222912fdd9dcced685ac64d4525d36fac338ea4",
-      "format": "wheel",
-      "licenseMetadata": "MPL-2.0 AND (Apache-2.0 OR MIT)",
-      "licenseFiles": [
-        "LICENSE-APACHE",
-        "LICENSE-MIT",
-        "LICENSE-MPL-2.0"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "packaging",
-      "version": "26.3",
-      "filename": "packaging-26.3-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl",
-      "size": 129956,
-      "sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
+      "version": "26.4",
+      "filename": "packaging-26.4-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+      "size": 140049,
+      "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0 OR BSD-2-Clause",
       "licenseFiles": [
-        "LICENSE",
-        "LICENSE.APACHE",
-        "LICENSE.BSD"
-      ]
-    },
-    {
-      "name": "pandas",
-      "version": "3.1.1",
-      "filename": "pandas-3.1.1-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/38/ef/15b6a24451e75f2d48931062f73a5ebbd00d86394d750699dbd8d6b159b6/pandas-3.1.1-cp313-cp313-win_amd64.whl",
-      "size": 10732758,
-      "sha256": "6d84760cc1bd799440a66b4df2ceb7a508870f3b8b4d8dda21befd62779cd3b4",
-      "format": "wheel",
-      "licenseMetadata": "BSD-3-Clause",
-      "licenseFiles": [
-        "LICENSE",
-        "LICENSES/BOTTLENECK_LICENCE",
-        "LICENSES/DATEUTIL_LICENSE",
-        "LICENSES/HAVEN_LICENSE",
-        "LICENSES/HAVEN_MIT",
-        "LICENSES/KLIB_LICENSE",
-        "LICENSES/MUSL_LICENSE",
-        "LICENSES/NUMPY_LICENSE",
-        "LICENSES/PACKAGING_LICENSE",
-        "LICENSES/PSF_LICENSE",
-        "LICENSES/PYPERCLIP_LICENSE",
-        "LICENSES/PYUPGRADE_LICENSE",
-        "LICENSES/SAS7BDAT_LICENSE",
-        "LICENSES/STATSBASE_JL_LICENSE",
-        "LICENSES/ULTRAJSON_LICENSE",
-        "LICENSES/XSIMD_LICENSE",
-        "subprojects/fast_float-8.2.10/LICENSE-APACHE",
-        "subprojects/fast_float-8.2.10/LICENSE-BOOST",
-        "subprojects/fast_float-8.2.10/LICENSE-MIT"
+        "licenses/LICENSE",
+        "licenses/LICENSE.APACHE",
+        "licenses/LICENSE.BSD"
       ]
     },
     {
       "name": "pillow",
-      "version": "12.3.0",
-      "filename": "pillow-12.3.0-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/a6/9b/7a58e61d62be561da3a356fe2384d4059a6345fc130e23ef1c36a5b81d24/pillow-12.3.0-cp313-cp313-win_amd64.whl",
-      "size": 7239691,
-      "sha256": "1cca606cd25738df4ed873d5ad46bbdb3d83b5cbca291f6b4ff13a4df6b0bbe8",
+      "version": "13.0.0",
+      "filename": "pillow-13.0.0-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/d7/ed/1b16fb66a37e1b9e41370b93b2c614c7da761a5b2a41dc333f7af4639962/pillow-13.0.0-cp313-cp313-win_amd64.whl",
+      "size": 7284777,
+      "sha256": "9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42",
       "format": "wheel",
       "licenseMetadata": "MIT-CMU",
+      "licenseFiles": [
+        "licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "protobuf",
+      "version": "7.37.1",
+      "filename": "protobuf-7.37.1-cp310-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/42/58/ad17a11e101083565f338e9d21aa31bff4a10a81cbfec25f3dc6153bee11/protobuf-7.37.1-cp310-abi3-win_amd64.whl",
+      "size": 473735,
+      "sha256": "95e9203bdda228df098d4edee78602d00d31939189cddebd488e2c3990834cc8",
+      "format": "wheel",
+      "licenseMetadata": "BSD-3-Clause",
       "licenseFiles": [
         "LICENSE"
       ]
     },
     {
-      "name": "protobuf",
-      "version": "7.36.2",
-      "filename": "protobuf-7.36.2-cp310-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/8a/55/b77bda4e5e5f5971fb51b07663694690e9afdb9402136c16a522bd621cad/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
-      "size": 456514,
-      "sha256": "a300819d441e078a5608c0d3c709796bb548136058fda017ae51d425b44fd353",
+      "name": "psutil",
+      "version": "7.2.2",
+      "filename": "psutil-7.2.2-cp37-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl",
+      "size": 137737,
+      "sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
       "format": "wheel",
-      "licenseMetadata": "3-Clause BSD License",
-      "licenseFiles": []
+      "licenseMetadata": "BSD-3-Clause",
+      "licenseFiles": [
+        "LICENSE"
+      ]
     },
     {
       "name": "pyclipper",
@@ -949,66 +864,54 @@
     },
     {
       "name": "pydantic",
-      "version": "2.14.3",
-      "filename": "pydantic-2.14.3-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/72/b8/b864503789ef5c58597d2a7b4adbee62c26440ab1e682581fc6838df8947/pydantic-2.14.3-py3-none-any.whl",
-      "size": 494071,
-      "sha256": "3f7b347782ab7e4cf4c798496ae3a82787d9f21ec12676a9c564355eeef8daa8",
+      "version": "2.14.4",
+      "filename": "pydantic-2.14.4-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl",
+      "size": 494865,
+      "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "pydantic_core",
-      "version": "2.50.4",
-      "filename": "pydantic_core-2.50.4-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/e7/e0/95b651213e79ffe0cbee855590bf5cfdf8e3a0d90a7fc73a080e63f7cc38/pydantic_core-2.50.4-cp313-cp313-win_amd64.whl",
-      "size": 2262887,
-      "sha256": "4c29b8f2d6417069bb1f257e6b9113f5d64dc2f554cc200ea90b4fe2c5cdb733",
+      "version": "2.50.5",
+      "filename": "pydantic_core-2.50.5-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/7b/08/2759efbffc5643787a5a0a6e19b98805d102346a8e52ad2a181a92bd55ea/pydantic_core-2.50.5-cp313-cp313-win_amd64.whl",
+      "size": 2268229,
+      "sha256": "d34c0d4dd4a318f2be788a60a972c3a1ed5da0155a7c06d6dd810dc5d60ad704",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
-      "name": "pydub",
-      "version": "0.25.1",
-      "filename": "pydub-0.25.1-py2.py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/a6/53/d78dc063216e62fc55f6b2eebb447f6a4b0a59f55c8406376f76bf959b08/pydub-0.25.1-py2.py3-none-any.whl",
-      "size": 32327,
-      "sha256": "65617e33033874b59d87db603aa1ed450633288aefead953b30bded59cb599a6",
-      "format": "wheel",
-      "licenseMetadata": "MIT",
-      "licenseFiles": []
-    },
-    {
       "name": "Pygments",
-      "version": "2.21.0",
-      "filename": "pygments-2.21.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl",
-      "size": 1250147,
-      "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+      "version": "2.21.1",
+      "filename": "pygments-2.21.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/1e/69/7571ad1e4f4bc84a53d917d18e4cf0b75c2c71b2ee5baeb44637a91c47f6/pygments-2.21.1-py3-none-any.whl",
+      "size": 1256096,
+      "sha256": "25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6",
       "format": "wheel",
       "licenseMetadata": "BSD-2-Clause",
       "licenseFiles": [
-        "AUTHORS",
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "pylatexenc",
-      "version": "2.11",
-      "filename": "pylatexenc-2.11-py2.py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/e7/06/3d67bd912ef337aa4856b466121d03f304aa1bb4d804f9298b6227cd227e/pylatexenc-2.11-py2.py3-none-any.whl",
-      "size": 137533,
-      "sha256": "e78e7391d6c104f1ed150e21cfaa58016cdb50aa54406a2eecb793649ffdfdd0",
+      "version": "2.12",
+      "filename": "pylatexenc-2.12-py2.py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/67/ce/d13b74a6c7750fa162914d8ffe779ea8895c08a1af321cb40feb7ecf016c/pylatexenc-2.12-py2.py3-none-any.whl",
+      "size": 140393,
+      "sha256": "d2d02ea0104795d2db76fa73188f53bcb9bbdb637e7ab6f76653727e9467104b",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE.txt"
+        "licenses/LICENSE.txt"
       ]
     },
     {
@@ -1026,52 +929,14 @@
     },
     {
       "name": "pypdfium2",
-      "version": "5.15.2",
-      "filename": "pypdfium2-5.15.2-py3-none-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl",
-      "size": 4187589,
-      "sha256": "74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd",
+      "version": "5.16.1",
+      "filename": "pypdfium2-5.16.1-py3-none-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/27/50/73023b28115d518e2e6a5b8f55e597bc6f64302bedc0fb80abb90fbe2e1c/pypdfium2-5.16.1-py3-none-win_amd64.whl",
+      "size": 4294249,
+      "sha256": "90e3484ee3eec10daddf2d1509e7d7bd06e845437b76941e870720633df13391",
       "format": "wheel",
       "licenseMetadata": "BSD-3-Clause, Apache-2.0, dependency licenses",
-      "licenseFiles": [
-        "LICENSES/Apache-2.0.txt",
-        "LICENSES/BSD-3-Clause.txt",
-        "LICENSES/CC-BY-4.0.txt",
-        "BUILD_LICENSES/SHARED/Apache-2.0.txt",
-        "BUILD_LICENSES/abseil.txt",
-        "BUILD_LICENSES/agg23.txt",
-        "BUILD_LICENSES/all_except_musl/llvm-libc.txt",
-        "BUILD_LICENSES/android/catapult.txt",
-        "BUILD_LICENSES/android/cpu_features.txt",
-        "BUILD_LICENSES/android/libunwind.txt",
-        "BUILD_LICENSES/cibw_musl/libgcc_and_libstdc++.txt",
-        "BUILD_LICENSES/dragonbox-Apache2-LLVM.txt",
-        "BUILD_LICENSES/dragonbox-Boost.txt",
-        "BUILD_LICENSES/fast_float.txt",
-        "BUILD_LICENSES/freetype.txt",
-        "BUILD_LICENSES/harfbuzz.txt",
-        "BUILD_LICENSES/highway.txt",
-        "BUILD_LICENSES/icu.txt",
-        "BUILD_LICENSES/lcms.txt",
-        "BUILD_LICENSES/libjpeg_turbo.ijg",
-        "BUILD_LICENSES/libjpeg_turbo.md",
-        "BUILD_LICENSES/libopenjpeg.txt",
-        "BUILD_LICENSES/libpng.txt",
-        "BUILD_LICENSES/libtiff.txt",
-        "BUILD_LICENSES/pbin_and_sbuild/brotli.txt",
-        "BUILD_LICENSES/pbin_and_sbuild/libyuv.txt",
-        "BUILD_LICENSES/pbin_musl/musl.txt",
-        "BUILD_LICENSES/pdfium-binaries.txt",
-        "BUILD_LICENSES/pdfium.txt",
-        "BUILD_LICENSES/simdutf.txt",
-        "BUILD_LICENSES/v8_xfa/bigint.txt",
-        "BUILD_LICENSES/v8_xfa/fdlibm.txt",
-        "BUILD_LICENSES/v8_xfa/fp16.txt",
-        "BUILD_LICENSES/v8_xfa/inspector_protocol.txt",
-        "BUILD_LICENSES/v8_xfa/strongtalk.txt",
-        "BUILD_LICENSES/v8_xfa/v8.txt",
-        "BUILD_LICENSES/zlib.txt"
-      ]
+      "licenseFiles": []
     },
     {
       "name": "pypptx-with-oxml",
@@ -1083,20 +948,6 @@
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
-      ]
-    },
-    {
-      "name": "python-dateutil",
-      "version": "4.0.0",
-      "filename": "python_dateutil-4.0.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/2f/a9/52b89563d154433d79b51ed1eb4842bf7334cb2696891a7fe135618853d7/python_dateutil-4.0.0-py3-none-any.whl",
-      "size": 92853,
-      "sha256": "a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c",
-      "format": "wheel",
-      "licenseMetadata": "BSD-3-Clause",
-      "licenseFiles": [
-        "AUTHORS.md",
         "LICENSE"
       ]
     },
@@ -1115,52 +966,41 @@
     },
     {
       "name": "python-multipart",
-      "version": "0.0.33",
-      "filename": "python_multipart-0.0.33-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/dd/1b/6b1b4164ec734cac911460ab599bfbe46afedd42c5c9627fe4235942c314/python_multipart-0.0.33-py3-none-any.whl",
-      "size": 32253,
-      "sha256": "8f16c07b36add9da6b2ee87d3efcaf0a45a6de9c3d0a5dd94e9ccf7675a7bc45",
+      "version": "0.0.37",
+      "filename": "python_multipart-0.0.37-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/ba/0c/7cac656d268ae5b1c7626759d5481e1235656c6dfd21db32d0c8cdd9f066/python_multipart-0.0.37-py3-none-any.whl",
+      "size": 33830,
+      "sha256": "d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd",
       "format": "wheel",
       "licenseMetadata": "Apache-2.0",
       "licenseFiles": [
-        "LICENSE.txt"
+        "licenses/LICENSE.txt"
       ]
     },
     {
-      "name": "pytz",
-      "version": "2026.6",
-      "filename": "pytz-2026.6-py2.py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/b6/25/564f3fc5b70c1398d706c51f2b1470d0ea0b1b2f96fee67877b6f5bdf3b6/pytz-2026.6-py2.py3-none-any.whl",
-      "size": 506321,
-      "sha256": "7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3",
-      "format": "wheel",
-      "licenseMetadata": "MIT",
-      "licenseFiles": []
-    },
-    {
       "name": "PyYAML",
-      "version": "6.0.3",
-      "filename": "pyyaml-6.0.3-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/97/c9/39d5b874e8b28845e4ec2202b5da735d0199dbe5b8fb85f91398814a9a46/pyyaml-6.0.3-cp313-cp313-win_amd64.whl",
-      "size": 154090,
-      "sha256": "79005a0d97d5ddabfeeea4cf676af11e647e41d81c9a7722a193022accdb6b7c",
+      "version": "6.0.5",
+      "filename": "pyyaml-6.0.5-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/03/5e/5d53fea63184b75c8feac06df4c6ac13b63df5210fbcd1dbc73a99e4e726/pyyaml-6.0.5-cp313-cp313-win_amd64.whl",
+      "size": 154876,
+      "sha256": "3070a496f8da53a60a49c809704bb9114f12ddada9eac7c5adabf7b41dd62230",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
       "name": "reportlab",
-      "version": "5.1.0",
-      "filename": "reportlab-5.1.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/4a/3c/bf68d44f160b44685fc714f746a954c71d0091b3dc4fd3c8670154b44841/reportlab-5.1.0-py3-none-any.whl",
-      "size": 2018647,
-      "sha256": "59fdbaec5efe437095ad1d7292ec9a271c8ca2d3ec75e889c6e61400929b90df",
+      "version": "5.2.0",
+      "filename": "reportlab-5.2.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/41/aa/4816e6962bf88ec5c73185a5bd2b5185cfe76c1768c26ab2977e46950064/reportlab-5.2.0-py3-none-any.whl",
+      "size": 2018195,
+      "sha256": "f4a845887546f3df3fe67b5efc48742daa3bf5540a756921e1e3253f0cd70629",
       "format": "wheel",
       "licenseMetadata": "BSD license (see license.txt for details), Copyright (c) 2000-2025, ReportLab Inc.",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
@@ -1205,38 +1045,16 @@
     },
     {
       "name": "rl_accel",
-      "version": "0.9.1",
-      "filename": "rl_accel-0.9.1-cp37-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/a2/83/b58faa0664ac708426a92f41692c46d0e686be4b4bb84127a53bc12d28c3/rl_accel-0.9.1-cp37-abi3-win_amd64.whl",
-      "size": 18220,
-      "sha256": "11def803626614869fd0c45b8b1b902dd183d20fd3e365ea4935ce0d8ad44e10",
+      "version": "0.9.3",
+      "filename": "rl_accel-0.9.3-cp37-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/d3/23/6db377df5e6d7f8c7587a1726027fafa3ac6531c2899d783b3506810726c/rl_accel-0.9.3-cp37-abi3-win_amd64.whl",
+      "size": 18111,
+      "sha256": "3becb672bf2450414fd6d6741851fec33202661093226c9b8ab577af3989f29b",
       "format": "wheel",
       "licenseMetadata": "BSD license (see LICENSE.txt for details), Copyright (c) 2000-2022, ReportLab Inc.",
-      "licenseFiles": []
-    },
-    {
-      "name": "safehttpx",
-      "version": "0.1.7",
-      "filename": "safehttpx-0.1.7-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/2e/a3/0f0b7d78e2f1eb9e8e1afbff1d2bff8d60144aee17aca51c065b516743dd/safehttpx-0.1.7-py3-none-any.whl",
-      "size": 8959,
-      "sha256": "c4f4a162db6993464d7ca3d7cc4af0ffc6515a606dfd220b9f82c6945d869cde",
-      "format": "wheel",
-      "licenseMetadata": null,
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE.txt"
       ]
-    },
-    {
-      "name": "semantic-version",
-      "version": "2.10.0",
-      "filename": "semantic_version-2.10.0-py2.py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/6a/23/8146aad7d88f4fcb3a6218f41a60f6c2d4e3a72de72da1825dc7c8f7877c/semantic_version-2.10.0-py2.py3-none-any.whl",
-      "size": 15552,
-      "sha256": "de78a3b8e0feda74cabc54aab2da702113e33ac9d9eb9d2389bcf1f58b7d9177",
-      "format": "wheel",
-      "licenseMetadata": "BSD",
-      "licenseFiles": []
     },
     {
       "name": "setuptools",
@@ -1289,55 +1107,28 @@
     },
     {
       "name": "soupsieve",
-      "version": "4.0.1",
-      "filename": "soupsieve-4.0.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/2c/5c/4f68370847b561a389dd9a2d7eb3d19fd8cbb8acbae543a0c6b8d0d9700b/soupsieve-4.0.1-py3-none-any.whl",
-      "size": 50688,
-      "sha256": "2e68cf7dd5a0f29d81f9d485275ccf294e6475f615e211895d91cb81f8614f04",
+      "version": "4.1.6",
+      "filename": "soupsieve-4.1.6-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/68/61/738a07f9d9db838bb0b81d3c99f3e0c812cbff141863174fcd6d5dea5517/soupsieve-4.1.6-py3-none-any.whl",
+      "size": 66010,
+      "sha256": "85558f511c7d71e6695637939f3ff5997d54100abeca44df0d02903fe9368808",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE.md"
+        "licenses/LICENSE.md"
       ]
     },
     {
       "name": "starlette",
-      "version": "1.10.0",
-      "filename": "starlette-1.10.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl",
-      "size": 80571,
-      "sha256": "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4",
+      "version": "1.11.2",
+      "filename": "starlette-1.11.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/4f/c5/fe416a5a1e7666ad242bfe3fc875a3e0bc41636d0dbe55392ea6cabdda36/starlette-1.11.2-py3-none-any.whl",
+      "size": 81601,
+      "sha256": "90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1",
       "format": "wheel",
       "licenseMetadata": "BSD-3-Clause",
       "licenseFiles": [
-        "LICENSE.md"
-      ]
-    },
-    {
-      "name": "sympy",
-      "version": "1.14.0",
-      "filename": "sympy-1.14.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl",
-      "size": 6299353,
-      "sha256": "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5",
-      "format": "wheel",
-      "licenseMetadata": "BSD",
-      "licenseFiles": [
-        "LICENSE",
-        "AUTHORS"
-      ]
-    },
-    {
-      "name": "tinycss2",
-      "version": "1.5.1",
-      "filename": "tinycss2-1.5.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/60/45/c7b5c3168458db837e8ceab06dc77824e18202679d0463f0e8f002143a97/tinycss2-1.5.1-py3-none-any.whl",
-      "size": 28404,
-      "sha256": "3415ba0f5839c062696996998176c4a3751d18b7edaaeeb658c9ce21ec150661",
-      "format": "wheel",
-      "licenseMetadata": null,
-      "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE.md"
       ]
     },
     {
@@ -1352,27 +1143,16 @@
       "licenseFiles": []
     },
     {
-      "name": "tomlkit",
-      "version": "0.14.0",
-      "filename": "tomlkit-0.14.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/b5/11/87d6d29fb5d237229d67973a6c9e06e048f01cf4994dee194ab0ea841814/tomlkit-0.14.0-py3-none-any.whl",
-      "size": 39310,
-      "sha256": "592064ed85b40fa213469f81ac584f67a4f2992509a7c3ea2d632208623a3680",
-      "format": "wheel",
-      "licenseMetadata": "MIT",
-      "licenseFiles": []
-    },
-    {
       "name": "tqdm",
-      "version": "4.70.1",
-      "filename": "tqdm-4.70.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl",
-      "size": 80199,
-      "sha256": "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73",
+      "version": "4.70.2",
+      "filename": "tqdm-4.70.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/62/3b/1be88874b4a3ba59026e1eb28bf3a1e9b56641162e86cbfd38baeb3282d9/tqdm-4.70.2-py3-none-any.whl",
+      "size": 80326,
+      "sha256": "5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e",
       "format": "wheel",
       "licenseMetadata": "MPL-2.0 AND MIT",
       "licenseFiles": [
-        "LICENCE"
+        "licenses/LICENCE"
       ]
     },
     {
@@ -1390,15 +1170,15 @@
     },
     {
       "name": "typer",
-      "version": "0.28.0",
-      "filename": "typer-0.28.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/19/98/8ef60c7cd773dbab9d276a4c7bff505913a25b61acd8a9ef01ceeb70f554/typer-0.28.0-py3-none-any.whl",
-      "size": 123253,
-      "sha256": "afd18929180b706c5e9a239f53c3c8136903553c0c2d460598bbaa924191d4ab",
+      "version": "0.35.0",
+      "filename": "typer-0.35.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/44/b5/7049c6c34a47875a6d5860ed395a4750f1ca8bbacb9b95b9eb1cc184e236/typer-0.35.0-py3-none-any.whl",
+      "size": 127352,
+      "sha256": "4c7dfb45d9c21c77873d92bbe2f43d0f13d32a5ecfe4c4ba9fa54c287ecd640e",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
@@ -1428,43 +1208,29 @@
       ]
     },
     {
-      "name": "tzdata",
-      "version": "2026.6",
-      "filename": "tzdata-2026.6-py2.py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl",
-      "size": 348210,
-      "sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
-      "format": "wheel",
-      "licenseMetadata": "Apache-2.0",
-      "licenseFiles": [
-        "LICENSE",
-        "licenses/LICENSE_APACHE"
-      ]
-    },
-    {
       "name": "urllib3",
-      "version": "2.8.0",
-      "filename": "urllib3-2.8.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
-      "size": 135717,
-      "sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
+      "version": "2.8.1",
+      "filename": "urllib3-2.8.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl",
+      "size": 137362,
+      "sha256": "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435",
       "format": "wheel",
       "licenseMetadata": "MIT",
       "licenseFiles": [
-        "LICENSE.txt"
+        "licenses/LICENSE.txt"
       ]
     },
     {
       "name": "uvicorn",
-      "version": "0.54.0",
-      "filename": "uvicorn-0.54.0-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/38/0c/b54a4fdd7f90a3af8b02ebc9ce6712c2c208b7926a2f7bad95c33ebbe943/uvicorn-0.54.0-py3-none-any.whl",
-      "size": 87427,
-      "sha256": "505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf",
+      "version": "0.58.0",
+      "filename": "uvicorn-0.58.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl",
+      "size": 89603,
+      "sha256": "438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e",
       "format": "wheel",
       "licenseMetadata": "BSD-3-Clause",
       "licenseFiles": [
-        "LICENSE.md"
+        "licenses/LICENSE.md"
       ]
     },
     {
@@ -1482,28 +1248,15 @@
     },
     {
       "name": "wcwidth",
-      "version": "0.9.4",
-      "filename": "wcwidth-0.9.4-cp310-abi3-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/d6/f1/c123f902bc2ff9e9c2ab66241b8872204df87cbb18ecdf035e120860fedc/wcwidth-0.9.4-cp310-abi3-win_amd64.whl",
-      "size": 597780,
-      "sha256": "f28d77153303450ee13ebbe888297e75cf532c754555b6cabafc9bdda16c421c",
+      "version": "0.9.7",
+      "filename": "wcwidth-0.9.7-cp310-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/39/39/df8e82131e299ba24121090fbe23d6f26ddcf47f0b81be2ddb843211c80d/wcwidth-0.9.7-cp310-abi3-win_amd64.whl",
+      "size": 625568,
+      "sha256": "e0d324a5fd743080c5c4e6790949573f40062641c51b59373b247000d1907555",
       "format": "wheel",
       "licenseMetadata": null,
       "licenseFiles": [
-        "LICENSE"
-      ]
-    },
-    {
-      "name": "webencodings",
-      "version": "0.6.1",
-      "filename": "webencodings-0.6.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/77/c6/040cbc72480d789a5f40d63fb484d3106554c4dfa2d2b70ad5022057750f/webencodings-0.6.1-py3-none-any.whl",
-      "size": 8745,
-      "sha256": "7fab6269c8bf237c657876b52058ccb182e861518d1c695c1a9aaa8c1c105d5b",
-      "format": "wheel",
-      "licenseMetadata": null,
-      "licenseFiles": [
-        "LICENSE"
+        "licenses/LICENSE"
       ]
     },
     {
@@ -1521,15 +1274,15 @@
     },
     {
       "name": "xlsxwriter",
-      "version": "3.3.1",
-      "filename": "xlsxwriter-3.3.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/88/eb/1e6af9959a567901a7e7c7cef2e75883e487df223ed67f9a8977ff863bd8/xlsxwriter-3.3.1-py3-none-any.whl",
-      "size": 180583,
-      "sha256": "8e2c89e59d733fe59e112317218c64fbbc276d90a8c144ebd6f7fa15e7ab184a",
+      "version": "3.3.7",
+      "filename": "xlsxwriter-3.3.7-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/ec/ae/fff452ce6310e87e8b94ea9b941123320b0b1567367466afab7c9ef8d60c/xlsxwriter-3.3.7-py3-none-any.whl",
+      "size": 194569,
+      "sha256": "84de3a3305e003b4d5a8dfaa48af9b62dc0f3c8a216bda967d032e9e6ec738ae",
       "format": "wheel",
       "licenseMetadata": "BSD-2-Clause",
       "licenseFiles": [
-        "LICENSE.txt"
+        "licenses/LICENSE.txt"
       ]
     },
     {
@@ -1561,107 +1314,100 @@
   ],
   "models": [
     {
-      "path": ".gitattributes",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/.gitattributes",
-      "size": 1519,
-      "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361"
+      "path": "Layout/PP-DocLayoutV4/inference.onnx",
+      "size": 136832715,
+      "sha256": "47e158c877ba082674a00463e01a52aa84917f3ba5a2c77731688c85eb4b6e75",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/Layout/PP-DocLayoutV4/inference.onnx"
     },
     {
-      "path": "Layout/PP-DocLayoutV2/inference.onnx",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/Layout/PP-DocLayoutV2/inference.onnx",
-      "size": 213963712,
-      "sha256": "cd540dc296ff3115fe78efa65b68501e6a8dc74b198acc9834a725ffaa095aac"
-    },
-    {
-      "path": "Layout/PP-DocLayoutV2/inference.yml",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/Layout/PP-DocLayoutV2/inference.yml",
+      "path": "Layout/PP-DocLayoutV4/inference.yml",
       "size": 1482,
-      "sha256": "93100e0fb2cd76b9d246a853deea85e191d8333b2cfca7be76e82e4c4ebfa819"
+      "sha256": "12073ce49d0f7c96fc5ad5ebda2098267913b6b4a21fe453a9085765034ee408",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/Layout/PP-DocLayoutV4/inference.yml"
     },
     {
-      "path": "MFR/pp_formulanet_plus_m/PP-FormulaNet_plus-M.onnx",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/MFR/pp_formulanet_plus_m/PP-FormulaNet_plus-M.onnx",
-      "size": 591263297,
-      "sha256": "20a32595c2b30282dcd069e6295e9fad96115697beb66acb9b681b814006d193"
+      "path": "MFR/pp_formulanet_plus_m_lite/graphs.zip",
+      "size": 20678475,
+      "sha256": "531ad1c92aaa1fa84f7f0f30f5344bed5b085e021354a3fd73241b350162857d",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/MFR/pp_formulanet_plus_m_lite/graphs.zip"
     },
     {
-      "path": "MFR/pp_formulanet_plus_m/PP-FormulaNet_plus-M_inference.yml",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/MFR/pp_formulanet_plus_m/PP-FormulaNet_plus-M_inference.yml",
-      "size": 2244564,
-      "sha256": "87b5f3d7f2b2fe553627d77b37f496608ca150ebd0ef62d362591edca47b5538"
+      "path": "MFR/pp_formulanet_plus_m_lite/weights.data",
+      "size": 181646464,
+      "sha256": "1a06e1d27c810ffece90908b51af070c5ee066280cc970939d62a7c00a3893dd",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/MFR/pp_formulanet_plus_m_lite/weights.data"
+    },
+    {
+      "path": "OCR/paddleocr/ch_PP-OCRv6_small_det_infer.onnx",
+      "size": 9880512,
+      "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/OCR/paddleocr/ch_PP-OCRv6_small_det_infer.onnx"
+    },
+    {
+      "path": "OCR/paddleocr/ch_PP-OCRv6_small_det_inference.yml",
+      "size": 1070,
+      "sha256": "ec3a7a04155cfe4393d1cdac866da47cbfafc7f2ee202d684d04d281f80427c6",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/OCR/paddleocr/ch_PP-OCRv6_small_det_inference.yml"
     },
     {
       "path": "OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx",
       "size": 21159378,
-      "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+      "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/OCR/paddleocr/ch_PP-OCRv6_small_rec_infer.onnx"
     },
     {
       "path": "OCR/paddleocr/ch_PP-OCRv6_small_rec_inference.yml",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/OCR/paddleocr/ch_PP-OCRv6_small_rec_inference.yml",
       "size": 150752,
-      "sha256": "c0541b06832948d7d3052e9ac6b572c6063d79ecd800493f4ec14d1b901c16d7"
+      "sha256": "c0541b06832948d7d3052e9ac6b572c6063d79ecd800493f4ec14d1b901c16d7",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/OCR/paddleocr/ch_PP-OCRv6_small_rec_inference.yml"
     },
     {
       "path": "OCR/paddleocr/ch_PP-OCRv6_tiny_det_infer.onnx",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/OCR/paddleocr/ch_PP-OCRv6_tiny_det_infer.onnx",
       "size": 1780590,
-      "sha256": "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
+      "sha256": "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/OCR/paddleocr/ch_PP-OCRv6_tiny_det_infer.onnx"
     },
     {
       "path": "OCR/paddleocr/ch_PP-OCRv6_tiny_det_inference.yml",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/OCR/paddleocr/ch_PP-OCRv6_tiny_det_inference.yml",
       "size": 1068,
-      "sha256": "a1fa68ab31e29252936328e728633180908f997023d9eacb81f175e326676554"
+      "sha256": "a1fa68ab31e29252936328e728633180908f997023d9eacb81f175e326676554",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/OCR/paddleocr/ch_PP-OCRv6_tiny_det_inference.yml"
     },
     {
       "path": "OCR/paddleocr/seal_PP-OCRv4_det_infer.onnx",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/OCR/paddleocr/seal_PP-OCRv4_det_infer.onnx",
       "size": 4769171,
-      "sha256": "3e190df84542c2756975febe8f73603b587a23c7f7badfdd3fc8a986540d5bc0"
+      "sha256": "3e190df84542c2756975febe8f73603b587a23c7f7badfdd3fc8a986540d5bc0",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/OCR/paddleocr/seal_PP-OCRv4_det_infer.onnx"
     },
     {
       "path": "OCR/paddleocr/seal_PP-OCRv4_det_inference.yml",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/OCR/paddleocr/seal_PP-OCRv4_det_inference.yml",
       "size": 711,
-      "sha256": "e5b8dd5a727602bdd526d9db152cc767bc761198c453460df7c8f7ae59d2ea3c"
+      "sha256": "e5b8dd5a727602bdd526d9db152cc767bc761198c453460df7c8f7ae59d2ea3c",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/OCR/paddleocr/seal_PP-OCRv4_det_inference.yml"
     },
     {
-      "path": "README.md",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/README.md",
-      "size": 1298,
-      "sha256": "bb03afa9a76c3ccec9ecf0c92e99129eca3e0049f0c9269e8ec63446768e2449"
+      "path": "Table/LynxTSR/eyes_splitter.onnx",
+      "size": 43789130,
+      "sha256": "49fce9ac7aed286352c6590e5e3fd954039b309ada764f92d6a0c49566402198",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/Table/LynxTSR/eyes_splitter.onnx"
     },
     {
-      "path": "Table/PP-LCNet_x1_0_table_cls.onnx",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/Table/PP-LCNet_x1_0_table_cls.onnx",
-      "size": 6776877,
-      "sha256": "c84bf1d79c1c74d534b5b12adb14dd12151c42f7ae3e4be4f1042b830f80b949"
-    },
-    {
-      "path": "Table/slanet-plus.onnx",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/Table/slanet-plus.onnx",
-      "size": 7758305,
-      "sha256": "d57a942af6a2f57d6a4a0372573c696a2379bf5857c45e2ac69993f3b334514b"
+      "path": "Table/LynxTSR/head.onnx",
+      "size": 4194299,
+      "sha256": "f1e88cd6255c7083ce0a49fbd0210949686a0be921984e21e5507d9b114103bb",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/Table/LynxTSR/head.onnx"
     },
     {
       "path": "Table/unet.onnx",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/Table/unet.onnx",
       "size": 8335007,
-      "sha256": "0ea48d3a17e35ef5c2e498a5e799566073234d39b1079ca21d9f4fafe73c6d20"
-    },
-    {
-      "path": "manifest.json",
-      "url": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/resolve/358310b4f64b95f9fefc372ad899356e4111f376/manifest.json",
-      "size": 12920,
-      "sha256": "d1610c0de099706ad09a41121e3e495cb0c5acb220609963d53905b4e40623d0"
+      "sha256": "0ea48d3a17e35ef5c2e498a5e799566073234d39b1079ca21d9f4fafe73c6d20",
+      "url": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/resolve/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/Table/unet.onnx"
     }
   ],
   "rights": {
-    "termsUrl": "https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md",
-    "modelsUrl": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/README.md",
-    "modelManifest": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/manifest.json",
-    "noticePolicy": "Retain all archive .dist-info licenses/notices and package data. Model source licenses and attribution remain applicable; this lock is not legal clearance.",
-    "windowsDependencyException": "DocVortex 0.6.21 declares onnxruntime-directml on win_amd64; ordinary onnxruntime and DirectML wheels overlap 316 paths. CPU probe omits DirectML pending an upstream or tested distribution contract."
+    "termsUrl": "https://github.com/opendatalab/MinerU/blob/mineru-4.5.8-released/LICENSE.md",
+    "modelsUrl": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/blob/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/README.md",
+    "modelManifest": "https://huggingface.co/opendatalab/MinerU-4.5_models_onnx/blob/c1c1ce8617bb98df6bf67a2b3ee09bed8bfa16dc/manifest.json",
+    "noticePolicy": "Retain all archive .dist-info licenses/notices and package data. Model source licenses and attribution remain applicable; this lock is not legal clearance."
   }
 }

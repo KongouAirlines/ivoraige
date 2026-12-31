@@ -13,7 +13,7 @@ import lock from './windows-x64.lock.json' with { type: 'json' }
 const run = promisify(execFile)
 const inputs = [lock.python, ...lock.packages, ...lock.models]
 export const downloadBytes = inputs.reduce((sum, file) => sum + file.size, 0)
-const models = 'MinerU-4_models_onnx'
+const models = lock.engine.modelDirectory
 
 function runtimeRequired(cause) {
   const error = new Error('Install or repair the Microsoft Visual C++ Redistributable (x64), then retry installing MinerU.', { cause })

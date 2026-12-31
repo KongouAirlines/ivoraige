@@ -65,7 +65,7 @@
 
 安装版和便携版均可直接处理 TXT 和 Markdown。`0.1.1` 不内置 PDF 引擎；Windows x64 可主动安装 MinerU。BabelDOC 暂无官方插件下载。
 
-在工作台打开「插件 → MinerU」，阅读下载量和第三方条款后主动确认。适配器来自项目 GitHub Release；固定版本的 Python、依赖和模型直接从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 1,099,193,111 字节。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍须下载运行时。已有可信 BabelDOC 本地包的入口保留。
+在工作台打开「插件 → MinerU」，阅读下载量和第三方条款后主动确认。适配器来自项目 GitHub Release；固定版本的 Python、依赖和模型直接从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 615,244,764 字节。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍须下载运行时。已有可信 BabelDOC 本地包的入口保留。
 
 看到「安装已准备好，重启后生效」时，保存工作并等待任务结束。通过托盘「退出 ivoraige…」或在启动后台的终端按 `Ctrl+C`，再重新打开程序。在插件详情确认「已就绪」。更多操作见 [PDF 使用指南](pdf-guide.md)。
 

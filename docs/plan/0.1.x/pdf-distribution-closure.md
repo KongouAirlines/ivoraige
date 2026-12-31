@@ -4,11 +4,13 @@
 
 ## 0.1.1 首个独立插件的选择
 
+后续[4.5.8 实物核对](evidence/mineru-4.5.8-0.1.x.md)将首发准备版本更新为 MinerU 4.5.8 和 DocVortex 0.11.5。以下保留 19A 的选型依据和当时的版本。
+
 2026-12-31，基线 [aeeb6cf](https://github.com/KongouAirlines/ivoraige/commit/aeeb6cff4d7444630311057c93c26f70808c30c5)。优先验证 Windows x64 本地 CPU 版 **MinerU**。拟由主程序提供安装入口，独立的 [MIT 适配器](../../../plugins/mineru/package.json)提供来源绑定和同引擎重建。用户选择安装、看到体积、网络目标和条款并确认后，在插件专用目录从上游取得固定版本的解释器、依赖与模型。主程序不携带这些载荷，项目暂不镜像第三方二进制或权重。下载完毕可离线处理文档是验收条件，尚待成品验证。
 
 ### 两条路线的差别
 
-- [MinerU 4.0.10](https://pypi.org/pypi/mineru/4.0.10/json) 与 [DocVortex 0.6.21](https://pypi.org/pypi/docvortex/0.6.21/json) 是[桥接程序](../../../plugins/mineru/runner.py)要求的上游版本。核对 [Linux 样本](evidence/mineru-live-requirements.txt) 的 112 项固定依赖时，111 项提供匹配 CPython 3.12 Windows x64 的 wheel。[jieba 0.42.1](https://pypi.org/pypi/jieba/0.42.1/json) 只有源码包，纯 wheel 解析在此中断。19B 拟采用独立 Python 3.13，校验上游源码包后仅提取 jieba 的纯 Python 文件。需要验证 Windows 条件依赖、ONNX 运行时选择与完整锁。不能照搬 Linux 版本表。
+- [MinerU 4.0.10](https://pypi.org/pypi/mineru/4.0.10/json) 与 [DocVortex 0.6.21](https://pypi.org/pypi/docvortex/0.6.21/json) 是 19A 当时使用的上游版本。核对 [Linux 样本](evidence/mineru-live-requirements.txt) 的 112 项固定依赖时，111 项提供匹配 CPython 3.12 Windows x64 的 wheel。[jieba 0.42.1](https://pypi.org/pypi/jieba/0.42.1/json) 只有源码包，纯 wheel 解析在此中断。19B 拟采用独立 Python 3.13，校验上游源码包后仅提取 jieba 的纯 Python 文件。需要验证 Windows 条件依赖、ONNX 运行时选择与完整锁。不能照搬 Linux 版本表。
 - [BabelDOC 本地插件](evidence/windows-plugin-delivery.md)已通过 Windows 断网安装与回放。其 [MIT 适配器](../../../plugins/babeldoc/package.json)依赖 [AGPL Python 侧车](../../../sidecars/babeldoc/README.md)与 [0.7.1+ivoraige.3 派生引擎](../../../sidecars/babeldoc/patches/0.7.1/README.md)。[上游原版](https://github.com/funstory-ai/BabelDOC/tree/v0.7.1)缺少定位段落的回调。用户直接安装原版无法回放，要求用户自备 Rust 和 C++ 工具链构建也不满足首发入口。公开提供派生二进制前仍需按 [AGPLv3](https://github.com/funstory-ai/BabelDOC/blob/v0.7.1/LICENSE) 核对修改声明、对应源码和远程交互义务，以及 [PyMuPDF](https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright)、原生库、字体与模型的权利。拆仓或分进程本身不能解决这些问题。
 
 ### MinerU 的来源和使用条件

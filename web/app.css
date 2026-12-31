@@ -281,8 +281,9 @@ p {
   padding-left: 13px;
 }
 
-.upload-language {
+.upload-options > label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   color: var(--muted);
@@ -985,20 +986,6 @@ code, pre, kbd, samp { font-family: var(--mono); }
 
 .pdf-coverage p {
   margin: 6px 0 0;
-}
-
-.pdf-component-status {
-  margin: 7px 0 18px;
-  font-size: 12px;
-  color: var(--fg-secondary);
-}
-
-.pdf-component-status.ready {
-  color: var(--ok);
-}
-
-.pdf-component-status.unavailable {
-  color: var(--err);
 }
 
 .settings-card {

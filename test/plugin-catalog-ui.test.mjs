@@ -32,7 +32,7 @@ const babeldoc = { id: 'babeldoc', label: 'BabelDOC', category: 'pdf',
 const mineru = { id: 'mineru', label: 'MinerU', category: 'pdf',
   installed: false, enabled: false, readiness: 'unavailable', unavailableCode: 'external' }
 const downloadable = { ...mineru, unavailableCode: null, actions: ['install'], installMethods: ['local', 'catalog'],
-  download: { bytes: 1_099_193_111, sources: ['Python.org', 'PyPI', 'Hugging Face'],
+  download: { bytes: 615_244_764, sources: ['Python.org', 'PyPI', 'Hugging Face'],
     termsUrl: 'https://example.org/license', modelsUrl: 'https://example.org/models' } }
 const directory = catalog.map(({ id, label, description, category, bundled }) => ({
   id, label, description, category, bundled,
@@ -202,7 +202,7 @@ test('upstream download discloses sources and terms before one explicit install'
       : { task: { taskId: 'install', pluginId: 'mineru', action: 'install', state: 'completed' } } })
   const agree = button('同意并下载')
   const description = element.ownerDocument.getElementById(agree.getAttribute('aria-describedby'))
-  assert.match(description.textContent, /Python.org.*PyPI.*Hugging Face.*1\.1 GB.*本机解析/)
+  assert.match(description.textContent, /Python.org.*PyPI.*Hugging Face.*615\.24 MB.*本机解析/)
   assert.doesNotMatch(element.textContent, /此插件需要配套的本地运行环境|未提供此插件的在线下载/)
   assert.equal(element.querySelector('a[href="https://example.org/license"]').textContent, '许可条款')
   assert.equal(element.querySelector('a[href="https://example.org/models"]').textContent, '模型来源')
@@ -231,7 +231,7 @@ test('a local adapter still needs consent and sends it in the binary upload meta
   Object.defineProperty(input, 'files', { value: [file] })
   input.dispatchEvent(new window.Event('change', { bubbles: true }))
   await until(() => element.textContent.includes(file.name))
-  assert.match(element.textContent, /still need internet access.*Python.org.*PyPI.*Hugging Face.*1\.1 GB.*parses documents locally/)
+  assert.match(element.textContent, /still need internet access.*Python.org.*PyPI.*Hugging Face.*615\.24 MB.*parses documents locally/)
   assert.ok(element.querySelector('a[href="https://example.org/license"]'))
   assert.ok(element.querySelector('a[href="https://example.org/models"]'))
   assert.equal(button('Install from file'), undefined)

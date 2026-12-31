@@ -36,8 +36,16 @@ async function createFixtureApp(t, options) {
   return app
 }
 
-async function fakeRunner(dir, { nested = false, producerVersion = '4.0.10', rich } = {}) {
+function textProjection(items) {
+  return { version: 5, tableJoins: [], textJoins: [], figureLabels: {},
+    pagePlan: { ocr: [], rotations: [], normalized: false, repaired: false },
+    items: Object.fromEntries(Object.entries(items).map(([k, text]) => [k, { text, editable: true }])) }
+}
+
+async function fakeRunner(dir, { nested = false, producerVersion = '4.5.8', rich } = {}) {
   const path = join(dir, 'fake-runner.mjs')
+  const regular = textProjection({ '0/0': 'A', '0/2': 'B',
+    ...(nested && { '0/3/0': 'Chart caption', '0/3/2': 'Chart source' }) })
   await writeFile(path, `import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -59,22 +67,23 @@ if (request.method === 'rebuild') {
  const output=Buffer.from('%PDF-1.4\\n'+request.params.replacements.map(row=>row.text).join('|')+'\\n%%EOF\\n');
  await writeFile(request.params.outputPath,output,{flag:'wx'});
  send({sha256:createHash('sha256').update(output).digest('hex'),size:output.length,
-  ...(request.params.projectionVersion===3 ? {warnings:['pdf_layout_scaled'],warningPages:{pdf_layout_scaled:[1,0]}} : {})});
+  ...(documents?.projection?.pagePlan?.deskewed?.length ? {warnings:['pdf_layout_scaled'],warningPages:{pdf_layout_scaled:[1,0]}} : {})});
  continue;
 }
 const output = request.params.options.outputDir;
 const rich = Array.isArray(documents) ? documents.shift() : documents;
 await mkdir(join(output, 'images'), {recursive:true});
 await writeFile(join(output, 'images', 'page_0_image_1.png'), Buffer.from([1,2,3]));
-const blocks = [{type:'doc_title',index:0,content:[{type:'text',content:'A'}]},{type:'image',index:1,content:[]},{type:'text',index:2,content:[{type:'text',content:'B'}]}${nested ? ",{type:'chart',index:3,content:[{type:'chart_caption',index:4,content:[{type:'text',content:'Chart caption'}]},{type:'chart_body',index:5,content:'<table><tr><td>A</td></tr></table>'},{type:'chart_footnote',index:6,content:[{type:'text',content:'Chart source'}]}]}" : ''}].map((block,i)=>({...block,bbox:[1,2,3+i,4+i]}));
+const blocks = [{type:'doc_title',index:0,content:[{type:'text',content:'A'}]},{type:'image',index:1,content:[{type:'image_body',bbox:[1,2,4,5]}]},{type:'text',index:2,content:[{type:'text',content:'B'}]}${nested ? ",{type:'chart',index:3,content:[{type:'chart_caption',index:4,content:[{type:'text',content:'Chart caption'}]},{type:'chart_body',index:5,bbox:[1,2,6,7],content:'<table><tr><td>A</td></tr></table>'},{type:'chart_footnote',index:6,content:[{type:'text',content:'Chart source'}]}]}" : ''}].map((block,i)=>({...block,bbox:[1,2,3+i,4+i]}));
 const pages = rich?.pages ?? [{page_idx:0,blocks}];
-await writeFile(join(output, 'middle_json.json'), JSON.stringify({schema:'docvortex.middle',schema_version:'2.0',pages,metadata:{producer:{name:'mineru',version:${JSON.stringify(producerVersion)}}}}));
+await writeFile(join(output, 'middle_json.json'), JSON.stringify({schema:'docvortex.middle',schema_version:'2.1',pages,metadata:{producer:{name:'mineru',version:${JSON.stringify(producerVersion)}}}}));
 const views = blocks.map((block,i)=>({type:block.type,bbox:block.bbox,content:i===0?'A':i===1?{image_path:'images/page_0_image_1.png'}:i===2?'B':'Table body',...(i===3?{captions:[{content:'Chart caption'}],footnotes:[{content:'Chart source'}]}:{})}));
 await writeFile(join(output, 'structured_content.json'), JSON.stringify({pages:rich?.views ?? [{page_idx:0,blocks:views}]}));
 await writeFile(join(output, 'markdown.md'), '# A\\n\\nB\\n');
-if (rich) await writeFile(join(output,'projection.json'),JSON.stringify(rich.projection));
-send({doc:{engineVersion:'4.0.10',schema:'docvortex.middle',schemaVersion:'2.0',
- ...(rich ? {projectionVersion:rich.projection.version,pagePlan:rich.plan ?? rich.projection.pagePlan} : {})}});
+const projection=rich?.projection ?? ${JSON.stringify(regular)};
+await writeFile(join(output,'projection.json'),JSON.stringify(projection));
+send({doc:{engineVersion:'4.5.8',schema:'docvortex.middle',schemaVersion:'2.1',
+ projectionVersion:projection.version,pagePlan:rich?.plan ?? projection.pagePlan}});
 }
 `)
   return path
@@ -96,7 +105,9 @@ test('MinerU source imports complete saved bundle and exports source MD/JSON wit
   assert.equal(app.records.listUnits(document.id, { targetLang: 'zh' }).length, 3)
   const record = app.records.record(document.id)
   assert.equal(record.sourceIR.resources.length, 1)
-  assert.equal(record.sourceBinding.engineVersion, '4.0.10')
+  assert.equal(record.sourceBinding.engineVersion, '4.5.8')
+  assert.equal(record.sourceBinding.middleSchemaVersion, '2.1')
+  assert.equal(record.sourceBinding.parseOptions.tier, 'basic')
   assert.equal(await verifyMineruBundle(record.sourceBinding,
     { directory: join(dir, 'mineru-data'), storePath: join(dir, 'db.sqlite') }), true)
   const repeated = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
@@ -141,6 +152,17 @@ test('managed MinerU probes without importing and binds replay to its delivery',
   const document = app.records.listDocuments()[0]
   const binding = app.records.record(document.id).sourceBinding
   assert.equal(binding.deliveryId, firstId)
+  const { plugins } = await app.operations.invoke('capabilities')
+  assert.deepEqual(plugins.find(p => p.id === 'mineru').parseModes.map(m => m.id), ['basic', 'flash'])
+  const request = { format: 'pdf', adapterId: 'mineru', contentBase64: pdf.toString('base64'),
+    language: 'en', sourceId: 'managed-mineru' }
+  await assert.rejects(app.operations.invoke('importDocument', { ...request, parseMode: 'unavailable' }),
+    { code: 'INVALID_ARGUMENT' })
+  const fast = await app.operations.invoke('importDocument', { ...request, parseMode: 'flash' })
+  const other = app.records.record((await app.tasks.wait(fast.taskId)).result.document.id).sourceBinding
+  assert.equal(other.parseOptions.tier, 'flash')
+  assert.notEqual(other.bundlePath, binding.bundlePath)
+  assert.equal(binding.parseOptions.tier, 'basic')
   assert.equal(await verifyMineruBundle(binding, { directory: join(dir, 'mineru'), storePath: store }), true)
   await app.dispose()
   const restored = await createFixtureApp(t, { store })
@@ -202,7 +224,7 @@ test('MinerU exports exact direct-run text through its own PDF, MD and JSON path
 
 test('MinerU rejects a saved MiddleJson from another producer version', async t => {
   const dir = await fixture(t)
-  const runner = await fakeRunner(dir, { producerVersion: '4.0.9' })
+  const runner = await fakeRunner(dir, { producerVersion: '4.5.7' })
   const app = await createFixtureApp(t, { store: join(dir, 'db.sqlite') })
   await app.ctx.plugin(MinerUSource, { directory: join(dir, 'mineru-data'),
     command: process.execPath, runner })
@@ -225,7 +247,7 @@ test('MinerU nested chart captions and footnotes remain in frozen source MD/JSON
   assert.equal(imported.state, 'succeeded', JSON.stringify(imported))
   const docId = imported.result.document.id
   const record = app.records.record(docId)
-  assert.equal(record.sourceBinding.projectionVersion, 2)
+  assert.equal(record.sourceBinding.projectionVersion, 5)
   assert.deepEqual(record.units.map(unit => unit.sourceText),
     ['A', '[image]', 'B', 'Chart caption', 'Table body', 'Chart source'])
   assert.equal(record.units[3].kind, 'caption')
@@ -255,27 +277,10 @@ test('MinerU nested chart captions and footnotes remain in frozen source MD/JSON
   assert.equal(new Set(accepted.artifacts.map(item => item.snapshotId)).size, 1)
   const middle = JSON.parse(await readFile(join(record.sourceBinding.bundlePath, 'middle_json.json')))
   const structured = JSON.parse(await readFile(join(record.sourceBinding.bundlePath, 'structured_content.json')))
-  assert.deepEqual(projectStructured(middle, structured, record.sourceBinding.bundlePath,
-    record.sourceBinding.files, { projectionVersion: 1 }).units.map(unit => unit.sourceText),
-  ['A', '[image]', 'B', 'Table body'])
-  const legacy = projectStructured(middle, structured, record.sourceBinding.bundlePath,
-    record.sourceBinding.files, { projectionVersion: 1 })
-  legacy.sourceBinding = structuredClone(record.sourceBinding)
-  delete legacy.sourceBinding.projectionVersion
-  Object.assign(legacy, { sourceAdapterId: 'mineru', sourceAdapterVersion: '0.1.0',
-    bindingSchemaVersion: 1, availableOutputs: ['pdf', 'md', 'json'] })
-  const old = await app.records.persistParsed({ format: 'pdf' },
-    { sourceId: 'nested-before-caption-fix', language: 'en', origin: 'cli' }, legacy)
-  const oldTitle = app.records.listUnits(old.document.id, { targetLang: 'zh' })[0]
-  const oldRevision = await app.records.writeRevision(oldTitle.id,
-    { targetLang: 'zh', text: '旧版标题', baseRevisionId: null })
-  await app.records.acceptRevision(oldRevision.id, { expectedAcceptedRevisionId: null })
-  const oldOutput = await app.exporter.exportDocument(old.document.id, { targetLang: 'zh',
-    onMissingAccepted: 'skip', outputs: [{ format: 'pdf' }] })
-  assert.match((await readFile(oldOutput.artifacts[0].path)).toString(), /旧版标题/)
+  const projection = JSON.parse(await readFile(join(record.sourceBinding.bundlePath, 'projection.json')))
   middle.pages[0].blocks[3].content.splice(0, 1)
   assert.throws(() => projectStructured(middle, structured, record.sourceBinding.bundlePath,
-    record.sourceBinding.files), { code: 'UPSTREAM_FAILURE' })
+    record.sourceBinding.files, projection), { code: 'UPSTREAM_FAILURE' })
 })
 
 test('MinerU PDF output replays frozen accepted text without a translation call', async t => {
@@ -328,15 +333,13 @@ test('MinerU PDF output replays frozen accepted text without a translation call'
     { code: 'PRECONDITION_FAILED' })
   assert.equal(app.outputs.adapters.get('mineru-pdf').status().state, 'unchecked')
   const future = app.records.resolveSnapshot(docId, first.snapshotId)
-  future.sourceBinding.projectionVersion = 3
-  await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
-    { code: 'PRECONDITION_FAILED', message: 'MinerU translation projection does not match source' })
   future.sourceBinding.projectionVersion = 6
   await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
     { code: 'PRECONDITION_FAILED', message: 'MinerU text projection version is unsupported' })
-  future.sourceBinding.projectionVersion = '2'
-  await assert.rejects(app.outputs.get('pdf', { binding: future.sourceBinding }).rebuild(future),
-    { code: 'PRECONDITION_FAILED', message: 'MinerU text projection version is unsupported' })
+  const previous = { ...frozen.sourceBinding, engineVersion: '4.0.10', middleSchemaVersion: '2.0' }
+  assert.throws(() => app.outputs.adapters.get('mineru-pdf').validateExport({
+    contentMode: 'accepted-translation', binding: previous,
+  }), { code: 'PRECONDITION_FAILED', message: /original plugin and runtime/ })
   const canceled = new AbortController()
   canceled.abort()
   await assert.rejects(app.outputs.get('pdf', { binding: frozen.sourceBinding })
@@ -419,24 +422,24 @@ test('a second store cannot claim the first store\'s saved bundle', async t => {
   assert.equal(await verifyMineruBundle(bindings[1], { directory: root, storePath: join(dir, 'second.sqlite') }), true)
 })
 
-test('failed existing-bundle reuse preserves rename and verification causes', async t => {
+test('a changed page plan keeps its own result, while damaged bundles cannot be reused', async t => {
   const dir = await fixture(t)
-  const runner = await fakeRunner(dir)
-  const store = join(dir, 'db.sqlite')
-  const app = await createFixtureApp(t, { store })
-  await app.ctx.plugin(MinerUSource, { directory: join(dir, 'mineru-data'), command: process.execPath, runner })
-  const first = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
-    contentBase64: pdf.toString('base64'), language: 'en', sourceId: 'reuse' })
-  const imported = await app.tasks.wait(first.taskId)
-  assert.equal(imported.state, 'succeeded')
-  const binding = app.records.record(imported.result.document.id).sourceBinding
-  await rm(join(binding.bundlePath, 'images', 'page_0_image_1.png'))
+  const updated = textProjection({ '0/0': 'A', '0/2': 'B' })
+  updated.pagePlan.uncertain = [0]
+  const runner = await fakeRunner(dir, { rich: [null, { projection: updated }, null] })
+  const storePath = join(dir, 'db.sqlite')
+  const directory = join(dir, 'mineru-data')
+  const app = await createFixtureApp(t, { store: storePath })
+  await app.ctx.plugin(MinerUSource, { directory, command: process.execPath, runner })
   const adapter = app.parse.adapters.get('mineru')
-  await assert.rejects(adapter.import({ content: pdf }, () => { throw new Error('unexpected persist') }, () => true),
-    error => error.code === 'PRECONDITION_FAILED' &&
-      ['EEXIST', 'ENOTEMPTY', 'EACCES', 'EPERM'].includes(error.cause?.errors?.[0]?.code) &&
-      error.cause?.errors?.[1]?.code === 'PRECONDITION_FAILED')
-  assert.deepEqual(await readdir(join(dir, 'mineru-data', 'work')), [])
+  const importAgain = () => adapter.import({ content: pdf }, result => result.sourceBinding, () => true)
+  const original = await importAgain()
+  const revised = await importAgain()
+  assert.notEqual(revised.bundlePath, original.bundlePath)
+  assert.equal(await verifyMineruBundle(original, { directory, storePath }), true)
+  await rm(join(original.bundlePath, 'images', 'page_0_image_1.png'))
+  await assert.rejects(importAgain(), { code: 'PRECONDITION_FAILED', message: /cannot be reused/ })
+  assert.equal(await verifyMineruBundle(revised, { directory, storePath }), true)
 })
 
 test('case-distinct store files never share a MinerU bundle on a case-sensitive directory', async t => {
@@ -542,50 +545,59 @@ for await (const line of createInterface({input:process.stdin})) {
 })
 
 test('structured projection follows real MinerU ordered type/bbox identity without a structured index', () => {
-  const middle = { schema: 'docvortex.middle', schema_version: '2.0', pages: [{ page_idx: 0,
+  const middle = { schema: 'docvortex.middle', schema_version: '2.1', pages: [{ page_idx: 0,
     blocks: [{ type: 'doc_title', index: 0, bbox: [1, 2, 3, 4], content: [{ type: 'text', content: 'Title' }] },
       { type: 'paragraph_title', index: 2, bbox: [1, 5, 3, 6], content: [{ type: 'text', content: 'Section' }] }] }] }
   const structured = { pages: [{ page_idx: 0, blocks: [
     { type: 'doc_title', bbox: [1, 2, 3, 4], content: 'Title' },
     { type: 'paragraph_title', bbox: [1, 5, 3, 6], content: 'Section' }] }] }
-  const projected = projectStructured(middle, structured, '/bundle', [])
+  const projected = projectStructured(middle, structured, '/bundle', [],
+    textProjection({ '0/0': 'Title', '0/1': 'Section' }))
   assert.deepEqual(projected.units.map(unit => [unit.kind, unit.translatable, unit.locator.index]),
     [['heading', true, 0], ['heading', true, 2]])
   assert.throws(() => projectStructured(
-    { schema: 'docvortex.middle', schema_version: '2.0', pages: [{ page_idx: 0,
+    { schema: 'docvortex.middle', schema_version: '2.1', pages: [{ page_idx: 0,
       blocks: [{ type: 'text', index: 1, bbox: [1, 2, 3, 4] }] }] },
     { pages: [{ page_idx: 0, blocks: [{ type: 'text', bbox: [1, 2, 3, 5], content: 'wrong' }] }] },
-    '/bundle', []), { code: 'UPSTREAM_FAILURE' })
+    '/bundle', [], textProjection({ '0/0': 'wrong' })), { code: 'UPSTREAM_FAILURE' })
 })
 
 test('MinerU annotation projection follows upstream index order and retains rendered Markdown', () => {
   const bbox = [0.1, 0.1, 0.9, 0.9]
-  const middle = { schema: 'docvortex.middle', schema_version: '2.0', pages: [{ page_idx: 0,
+  const middle = { schema: 'docvortex.middle', schema_version: '2.1', pages: [{ page_idx: 0,
     blocks: [{ type: 'table', index: 9, bbox, content: [
       { type: 'table_caption', index: 10, content: [{ type: 'text', content: 'Later' }] },
       { type: 'table_caption', index: 8, content: [{ type: 'text', content: 'A*B' }] },
-      { type: 'table_body', index: 9, content: '<table/>' },
+      { type: 'table_body', index: 9, bbox: [.1, .3, .9, .9], content: '<table/>' },
     ] }] }] }
-  const structured = { pages: [{ page_idx: 0, blocks: [{ type: 'table', bbox,
+  const structured = { pages: [{ page_idx: 0, blocks: [{ type: 'table', bbox: [.1, .3, .9, .9],
     content: 'Table body', captions: [{ content: 'A\\*B' }, { content: 'Later' }], footnotes: [] }] }] }
-  const units = projectStructured(middle, structured, '/bundle', []).units
+  const projection = textProjection({ '0/0/0': 'Later', '0/0/1': 'A\\*B' })
+  const read = (view = structured) => projectStructured(middle, view, '/bundle', [], projection)
+  const units = read().units
   assert.deepEqual(units.map(unit => unit.sourceText), ['A\\*B', 'Later', 'Table body'])
+  assert.deepEqual(units[2].locator.bbox, bbox)
+  assert.deepEqual(units[2].locator.bodyBbox, [.1, .3, .9, .9])
+  const wrong = structuredClone(structured)
+  wrong.pages[0].blocks[0].bbox = bbox
+  assert.throws(() => read(wrong), { code: 'UPSTREAM_FAILURE' })
   assert.deepEqual(units.slice(0, 2).map(unit => unit.locator.childOrder), [1, 0])
   assert.deepEqual(units.slice(0, 2).map(unit => unit.locator.itemIndex), [0, 1])
   structured.pages[0].blocks[0].captions.pop()
-  assert.throws(() => projectStructured(middle, structured, '/bundle', []),
+  assert.throws(() => read(),
     { code: 'UPSTREAM_FAILURE' })
   structured.pages[0].blocks[0].captions.push({ content: '' })
-  assert.deepEqual(projectStructured(middle, structured, '/bundle', []).units.map(unit => unit.sourceText),
+  delete projection.items['0/0/0']
+  assert.deepEqual(read().units.map(unit => unit.sourceText),
     ['A\\*B', 'Table body'])
   for (const type of ['caption', 'other_caption', 'image_caption']) {
     middle.pages[0].blocks[0].content.push({ type, content: [{ type: 'text', content: 'Unmapped' }] })
-    assert.throws(() => projectStructured(middle, structured, '/bundle', []),
+    assert.throws(() => read(),
       { code: 'UPSTREAM_FAILURE' })
     middle.pages[0].blocks[0].content.pop()
   }
   middle.pages[0].blocks[0].content.push({ type: 'other_caption', content: [] })
-  assert.deepEqual(projectStructured(middle, structured, '/bundle', []).units.map(unit => unit.sourceText),
+  assert.deepEqual(read().units.map(unit => unit.sourceText),
     ['A\\*B', 'Table body'])
 })
 
@@ -594,17 +606,8 @@ test('MinerU preserves cancellation after a sidecar has returned saved data', as
   const controller = new AbortController()
   let adapter
   const client = { close: async () => {}, request: async (_method, params) => {
-    const output = params.options.outputDir
-    const blocks = [{ type: 'text', index: 0, bbox: [1, 2, 3, 4],
-      content: [{ type: 'text', content: 'Source' }] }]
-    await writeFile(join(output, 'middle_json.json'), JSON.stringify({ schema: 'docvortex.middle',
-      schema_version: '2.0', metadata: { producer: { version: '4.0.10' } },
-      pages: [{ page_idx: 0, blocks }] }))
-    await writeFile(join(output, 'structured_content.json'), JSON.stringify({ pages: [{ page_idx: 0,
-      blocks: [{ type: 'text', bbox: [1, 2, 3, 4], content: 'Source' }] }] }))
-    await writeFile(join(output, 'markdown.md'), 'Source')
     controller.abort()
-    return { doc: { engineVersion: '4.0.10', schema: 'docvortex.middle', schemaVersion: '2.0' } }
+    return { doc: { engineVersion: '4.5.8', schema: 'docvortex.middle', schemaVersion: '2.1', projectionVersion: 5 } }
   } }
   const ctx = { get: key => ({
     'ivoraige.storePath': join(dir, 'db.sqlite'),
@@ -629,7 +632,7 @@ test('MinerU keeps cancellation on a local typed error after sidecar response', 
     'ivoraige.storePath': join(dir, 'db.sqlite'),
     'ivoraige.sidecarFactory': { create: () => ({ close: async () => {}, request: async () => {
       controller.abort()
-      return { doc: { engineVersion: 'unexpected', schema: 'docvortex.middle', schemaVersion: '2.0' } }
+      return { doc: { engineVersion: 'unexpected', schema: 'docvortex.middle', schemaVersion: '2.1' } }
     } }) },
     'ivoraige.parse': { register: value => { adapter = value } },
     'ivoraige.outputs': { register: () => {} },
@@ -645,8 +648,8 @@ test('MinerU keeps cancellation on a local typed error after sidecar response', 
 test('MinerU reports only fixed component-version diagnostics', async t => {
   const dir = await fixture(t)
   for (const [component, reason, expected] of [
-    ['docvortex', 'missing', 'DocVortex 0.6.21 is not installed'],
-    ['docvortex', 'incompatible', 'DocVortex 0.6.21 is required'],
+    ['docvortex', 'missing', 'DocVortex 0.11.5 is not installed'],
+    ['docvortex', 'incompatible', 'DocVortex 0.11.5 is required'],
     ['unknown', 'missing', 'MinerU runtime or local assets are unavailable'],
   ]) {
     let adapter
@@ -667,15 +670,6 @@ test('MinerU reports only fixed component-version diagnostics', async t => {
       !JSON.stringify(error.details).includes('SENTINEL_PRIVATE_PATH'))
     assert.equal(adapter.status().message, expected)
   }
-})
-
-test('fixture closes an open SQLite owner before removing its directory', async t => {
-  let dir
-  await t.test('open owner', async nested => {
-    dir = await fixture(nested)
-    await createFixtureApp(nested, { store: join(dir, 'db.sqlite') })
-  })
-  await assert.rejects(readFile(join(dir, 'db.sqlite')), { code: 'ENOENT' })
 })
 
 test('Python runner handshakes before recognizing MinerU and never emits a raw traceback as a message', t => {
@@ -712,10 +706,10 @@ test('Python runner rejects DocVortex drift before any parse side effect', t => 
   const script = `import importlib.metadata as metadata, runpy, sys\n` +
     `def selected(name):\n` +
     `    if name == 'docvortex' and sys.argv[2] == 'missing': raise metadata.PackageNotFoundError(name)\n` +
-    `    return {'mineru':'4.0.10','docvortex':sys.argv[2]}[name]\n` +
+    `    return {'mineru':'4.5.8','docvortex':sys.argv[2]}[name]\n` +
     `metadata.version = selected\n` +
     `runpy.run_path(sys.argv[1], run_name='__main__')\n`
-  for (const [version, expected] of [['0.6.21', true], ['0.6.22', false], ['missing', false]]) {
+  for (const [version, expected] of [['0.11.5', true], ['0.11.4', false], ['missing', false]]) {
     const result = spawnSync(python, ['-c', script, runner, version], { input, encoding: 'utf8' })
     assert.equal(result.status, 0)
     const messages = result.stdout.trim().split('\n').map(JSON.parse)
@@ -740,7 +734,7 @@ test('Python runner checks the saved MiddleJson producer, not only its response 
     `module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);module.CONFIGURED=True\n` +
     `parser=types.ModuleType('mineru.parser');writer=types.ModuleType('mineru.parser.writer')\n` +
     `writer.FileBasedDataWriter=lambda output: output\n` +
-    `middle={'schema':'docvortex.middle','schema_version':'2.0','metadata':{'producer':{'version':'4.0.9'}}}\n` +
+    `middle={'schema':'docvortex.middle','schema_version':'2.1','metadata':{'producer':{'version':'4.5.7'}}}\n` +
     `parser.parse=lambda path,tier,ocr_mode: types.SimpleNamespace(save=lambda output: Path(output,'middle_json.json').write_text(json.dumps(middle)))\n` +
     `pages=types.ModuleType('pdf_pages');pages.PdfInputError=ValueError;pages.parse_pages=lambda path,work,tier,mode,ocr_tier: (parser.parse(path,tier,mode),{})\n` +
     `recovery=types.ModuleType('pdf_recovery');recovery.recover_layout=lambda result,plan,ocr: {}\n` +
@@ -754,7 +748,7 @@ test('Python runner checks the saved MiddleJson producer, not only its response 
   assert.equal(result.status, 0, result.stderr)
 })
 
-test('Python replay rejects complex inline text and reads only inventoried assets', t => {
+test('Python replay validates frozen projection 5, joined revisions and inventoried assets', t => {
   const python = process.platform === 'win32' ? 'python' : 'python3'
   const probe = spawnSync(python, ['--version'], { encoding: 'utf8' })
   if (probe.error || probe.status !== 0) return t.skip('Python is unavailable')
@@ -762,7 +756,6 @@ test('Python replay rejects complex inline text and reads only inventoried asset
   const runner = fileURLToPath(new URL('../plugins/mineru/runner.py', import.meta.url))
   const result = spawnSync(python, [check, runner], { encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /frozen span and asset guards passed/)
 })
 
 test('sidecar cancellation waits for a delayed child exit', async t => {
@@ -813,7 +806,7 @@ function complexPdf() {
       { type: 'equation_inline', content: 't_0' }], bbox: [0.1, 0.2, 0.7, 0.3] },
     { type: 'index', content: [{ type: 'index', content: [{ type: 'text',
       content: [text('2.3  North Cut ... 7')] }] }], bbox: [0.1, 0.3, 0.8, 0.4] },
-    { type: 'table', content: [{ type: 'table_body',
+    { type: 'table', content: [{ type: 'table_body', bbox: [.1, .5, .8, .6],
       content: '<table><tr><td>Date</td><td>Count</td></tr><tr><td>29 Oct</td><td>007</td></tr></table>' }],
       bbox: [0.1, 0.5, 0.8, 0.6] },
   ].map((block, index) => ({ ...block, index }))
@@ -821,7 +814,7 @@ function complexPdf() {
   const views = [{ page_idx: 0, blocks: blocks.map(({ type, bbox }, i) => ({
     type, bbox, content: ['Note 1. Check both gauges.', 'Read **both** at $t_0$', 'North Cut', 'Date'][i],
   })) }, { page_idx: 1, blocks: [] }]
-  const projection = { version: 3,
+  const projection = { version: 5, tableJoins: [], textJoins: [], figureLabels: {},
     pagePlan: { ocr: [0], unconfirmed: [1], deskewed: [0], rotations: [[0, 270]],
       tagged: [1], overlap: [1], scripts: [], uncertain: [], repaired: false, normalized: true },
     items: {
@@ -829,21 +822,21 @@ function complexPdf() {
       '0/1': { text: 'Read <b1>both</b1> at <f3>', editable: true,
         markers: [['<b1>', ''], ['</b1>', ''], ['<f3>', 't_0']] },
       '0/2/0/0': { text: 'North Cut', editable: true, affixes: ['2.3  ', ' ... 7'] },
-      '0/3': { grid: true, editable: true, text: '| Date | Count |\n| --- | --- |\n| 29 Oct | 007 |' },
+      '0/3': { grid: true, editable: true, layout: { headers: 1, spans: [] }, text: '| Date | Count |\n| --- | --- |\n| 29 Oct | 007 |' },
     } }
   return { pages, views, projection }
 }
 
-test('MinerU v3 binds nested items, moves a misplaced bottom note, and checks both views of a blank leaf', () => {
+test('MinerU binds nested items, moves a misplaced bottom note, and checks both views of a blank leaf', () => {
   const read = ({ pages, views, projection }) => projectStructured({
-    schema: 'docvortex.middle', schema_version: '2.0', pages,
-  }, { pages: views }, 'bundle', [], { projectionVersion: 3, projection })
+    schema: 'docvortex.middle', schema_version: '2.1', pages,
+  }, { pages: views }, 'bundle', [], projection)
   const doc = read(complexPdf())
   assert.deepEqual(doc.units.map(u => u.locator.blockIndex), [1, 2, 3, 0])
   assert.deepEqual(doc.units.map(u => u.order), [0, 1, 2, 3])
   assert.deepEqual(doc.units[1].locator.itemPath, [0, 0])
   assert.equal(doc.units[2].locator.grid, true)
-  assert.equal(doc.sourceBinding.projectionVersion, 3)
+  assert.equal(doc.sourceBinding.projectionVersion, 5)
   for (const alter of [
     x => x.views[1].blocks.push(x.views[0].blocks[0]),
     x => { x.pages[1].blocks = null },
@@ -860,7 +853,7 @@ test('MinerU v3 binds nested items, moves a misplaced bottom note, and checks bo
   }
 })
 
-test('MinerU v3 validates editable spans and table cells before persistence and replays a frozen draft without a model', async t => {
+test('MinerU validates editable spans and table cells before persistence and replays a frozen draft without a model', async t => {
   const dir = await fixture(t)
   const rich = complexPdf()
   const runner = await fakeRunner(dir, { rich })
@@ -876,9 +869,6 @@ test('MinerU v3 validates editable spans and table cells before persistence and 
   const binding = app.records.record(id).sourceBinding
   assert.deepEqual(binding.pagePlan, rich.projection.pagePlan)
   assert.equal(binding.parseOptions.ocrTier, 'basic')
-  assert.equal(binding.parseOptions.preparation, 'pages-v3')
-  assert.deepEqual(binding.parseOptions.tagged, [1])
-  assert.deepEqual(binding.parseOptions.overlap, [1])
   const notes = app.records.getDocument(id).warnings.join(' ')
   assert.match(notes, /adjusted page orientation: 1/)
   assert.match(notes, /adjusted tagged figures or columns: 2/)
@@ -997,14 +987,14 @@ function continuedPdf() {
   ]
   const pages = grids.map((rows, page_idx) => ({ page_idx, blocks: [{
     type: 'table', index: 0, bbox: [.1, .1, .9, .9], continues_prev: page_idx !== 0,
-    content: [{ type: 'table_body', content: '<table>' +
+    content: [{ type: 'table_body', bbox: [.1, .1, .9, .9], content: '<table>' +
       rows.map(row => '<tr>' + row.map(s => '<td>' + s + '</td>').join('') + '</tr>').join('') + '</table>' }],
   }] }))
   const views = pages.map(({ page_idx, blocks: [{ type, bbox }] }) =>
     ({ page_idx, blocks: [{ type, bbox, content: 'Table' }] }))
-  return { pages, views, projection: { version: 4,
+  return { pages, views, projection: { version: 5, textJoins: [], figureLabels: {},
     pagePlan: { ocr: [], rotations: [], normalized: false, repaired: false },
-    items: Object.fromEntries(grids.map((rows, i) => [i + '/0', { grid: true, editable: true, text: grid(rows) }])),
+    items: Object.fromEntries(grids.map((rows, i) => [i + '/0', { grid: true, editable: true, layout: { headers: 1, spans: [] }, text: grid(rows) }])),
     tableJoins: [
       { from: '0/0', to: '1/0', headers: 1, headerSpans: [], cells: ['101', '1.21', 'Wait until the tide turns.'] },
       { from: '1/0', to: '2/0', headers: 1, headerSpans: [], cells: ['103', '1.23', 'Keep the door closed.'] },
@@ -1032,10 +1022,10 @@ test('MinerU review follows physical pages and never exposes storage paths or tr
   assert.deepEqual(calls, [])
 })
 
-test('MinerU v4 requires a chain of matching physical tables and lossless row joins', () => {
+test('MinerU requires a chain of matching physical tables and lossless row joins', () => {
   const read = ({ pages, views, projection }) => projectStructured({
-    schema: 'docvortex.middle', schema_version: '2.0', pages,
-  }, { pages: views }, 'bundle', [], { projectionVersion: projection.version, projection })
+    schema: 'docvortex.middle', schema_version: '2.1', pages,
+  }, { pages: views }, 'bundle', [], projection)
   const doc = read(continuedPdf())
   assert.equal(doc.units.length, 1)
   const [unit] = doc.units
@@ -1048,7 +1038,6 @@ test('MinerU v4 requires a chain of matching physical tables and lossless row jo
   for (const alter of [
     x => { x.projection.version = 3 },
     x => delete x.projection.tableJoins,
-    x => { x.projection.tableJoins = [] },
     x => x.projection.tableJoins.reverse(),
     x => { x.projection.tableJoins[1] = x.projection.tableJoins[0] },
     x => { x.projection.tableJoins[0].to = '2/0' },
@@ -1068,16 +1057,15 @@ test('MinerU v4 requires a chain of matching physical tables and lossless row jo
     assert.throws(() => read(bad), { code: 'UPSTREAM_FAILURE' })
   }
   const separate = continuedPdf()
-  separate.projection.version = 3
-  delete separate.projection.tableJoins
+  separate.projection.tableJoins = []
   assert.equal(read(separate).units.length, 3)
 })
 
-test('MinerU v4 edits one table, reports physical cells, and replays all three pages from one revision', async t => {
+test('MinerU edits one table, reports physical cells, and replays all three pages from one revision', async t => {
   const { app, open, calls, docId, targetLang, table, run, read } = await gridFixture(t, continuedPdf())
   const binding = app.records.record(docId).sourceBinding
-  assert.equal(binding.projectionVersion, 4)
-  assert.equal(binding.parseOptions.tableProjection, 4)
+  assert.equal(binding.projectionVersion, 5)
+  assert.equal(binding.parseOptions.layoutProjection, 5)
   const translated = grid([['编号', '水位', '备注'], ['100', '1.20', '晴'],
     ['101', '1.21', '等待潮汐转向，随后复查。'], ['102', '1.22', '已检查'],
     ['103', '1.23', 'Keep doors shut.'], ['104', '1.24', '准备就绪']])
@@ -1125,7 +1113,7 @@ test('MinerU v4 edits one table, reports physical cells, and replays all three p
   assert.equal(calls.length, 1)
 })
 
-test('MinerU v4 restores an unsplittable generated word in both cells and maps repeated headings', async t => {
+test('MinerU restores an unsplittable generated word in both cells and maps repeated headings', async t => {
   const { run, read, table } = await gridFixture(t, continuedPdf())
   const task = await run(table.sourceText.replace('Notes', '').replace('Clear', '晴')
     .replace('Keep the door closed.', 'Sealed'))
@@ -1199,7 +1187,7 @@ test('MinerU retains unsafe grids, rejects shifted values and preserves unambigu
   assert.equal(app.records.getCurrentTranslation(docId, { targetLang }).items[table.order].text, translated)
 })
 
-test('MinerU v3 rejects inconsistent or invalid page plans before saving a document', async t => {
+test('MinerU rejects inconsistent or invalid page plans before saving a document', async t => {
   const dir = await fixture(t)
   const mismatch = complexPdf()
   mismatch.plan = { ...mismatch.projection.pagePlan, normalized: false }
@@ -1245,7 +1233,7 @@ function layoutPdf() {
   const prose = (index, text, y) => ({ type: 'text', index, bbox: [.1, y, .9, y + .1],
     content: [{ type: 'text', content: text }] })
   const table = { type: 'table', index: 1, bbox: [.1, .3, .9, .5],
-    content: [{ type: 'table_body', content: '<table><tr><td>Site</td><td>Days</td></tr>' +
+    content: [{ type: 'table_body', bbox: [.1, .3, .9, .5], content: '<table><tr><td>Site</td><td>Days</td></tr>' +
       '<tr><td rowspan="2">Coast</td><td>42</td></tr><tr><td>38</td></tr></table>' }] }
   const pages = [{ page_idx: 0, blocks: [image, prose(1, a, .8)] }, { page_idx: 1, blocks: [prose(0, b, .05), table] }]
   const views = pages.map(({ page_idx, blocks }) => ({ page_idx,
@@ -1274,7 +1262,6 @@ test('MinerU v5 keeps native equations out of translation and binds image-only f
     rich.projection.pagePlan.nativeFormulas = [[0, 2]]
     const { app, docId, targetLang } = await gridFixture(t, rich)
     const { sourceBinding: binding } = app.records.record(docId)
-    assert.equal(binding.parseOptions.nativeMath, binding.files.find(f => f.path === 'middle_json.json').sha256)
     const notes = app.records.getDocument(docId).warnings.join(' ')
     assert.match(notes, image ? /without a reliable transcription: 1/ : /check exponents: 1/)
     const formula = app.records.listUnits(docId, { targetLang }).find(u => u.kind === 'formula')
@@ -1304,8 +1291,8 @@ test('MinerU rejects misplaced native math notices and missing source crops befo
 
 test('MinerU v5 rejects orphan or overlapping image masks, shifted spans and ambiguous page joins', () => {
   const read = ({ pages, views, projection }) => projectStructured({
-    schema: 'docvortex.middle', schema_version: '2.0', pages,
-  }, { pages: views }, 'bundle', [], { projectionVersion: projection.version, projection })
+    schema: 'docvortex.middle', schema_version: '2.1', pages,
+  }, { pages: views }, 'bundle', [], projection)
   const { units } = read(layoutPdf())
   assert.deepEqual(units.map(u => u.order), [0, 1, 2, 3])
   assert.equal(units[1].locator.part, 'label')

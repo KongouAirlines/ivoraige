@@ -19,7 +19,8 @@ function invoke(script, args, cwd) {
 
 async function isolatedRoot(t) {
   const root = await mkdtemp(join(tmpdir(), 'ivoraige release tooling '))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  // Windows can briefly keep the extracted node.exe locked after the smoke process exits.
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
   return root
 }
 

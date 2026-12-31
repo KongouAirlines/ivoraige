@@ -944,7 +944,6 @@ function App({ dataDomainRef, ownerGeneration }) {
                 canImport={capabilities.value?.operations?.find(op => op.id === 'importDocument')?.available ?? hasTasks}
                 canUseTasks={hasTasks}
                 inputFormats={capabilities.value?.inputFormats}
-                pdfStatus={capabilities.value?.components?.babeldoc} mineruStatus={capabilities.value?.components?.mineru}
                 TaskCard={TaskCard} DocumentCard={DocumentCard} />
             ) : path.split('?')[0] === '/projects' && features.includes('projects') ? (
               <Projects epoch={epoch} captureRouteVisit={captureRouteVisit}

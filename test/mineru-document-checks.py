@@ -7,6 +7,7 @@ import sys
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase, main
 from unittest.mock import patch
 
@@ -21,9 +22,9 @@ from reportlab.pdfgen.canvas import Canvas
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "mineru"))
 import runner
-from pdf_content import project
+from pdf_content import project, table_join
 from pdf_pages import equation_crop, recover_scripts
-from pdf_render import layout_warnings
+from pdf_render import layout_warnings, restore_line_art
 
 
 def sample():
@@ -87,6 +88,53 @@ class PageChecks(TestCase):
         self.assertEqual(found, {"pdf_layout_text_overlap": {1}, "pdf_layout_outside_page": {2},
                                  "pdf_layout_small_text": {3}, "pdf_layout_image_text": {4}})
 
+    def test_table_continuation_uses_body_boxes_not_caption_groups(self):
+        def table(body, group, html, caption):
+            return {"type": "table", "bbox": group, "continues_prev": True,
+                    "content": [{"type": "table_caption", "bbox": caption, "content": []},
+                                {"type": "table_body", "bbox": body, "content": html}]}
+
+        first = table([0, .8, 1, 1], [0, .6, 1, 1],
+                      '<table><tr><th>ID</th><th>Note</th></tr><tr><td>008</td><td>Start</td></tr>'
+                      '<tr><td>009</td><td>Left</td></tr></table>', [0, .6, 1, .7])
+        second = table([0, 0, 1, .2], [0, 0, 1, .4],
+                       '<table><tr><th>ID</th><th>Note</th></tr><tr><td></td><td> right</td></tr>'
+                       '<tr><td>010</td><td>End</td></tr></table>', [0, .3, 1, .4])
+        second["cell_merge"] = [1, 1]
+        self.assertEqual(table_join(first, second)["cells"], ["009", "Left right"])
+        second["content"][1]["bbox"] = [0, .3, 1, .4]
+        self.assertIsNone(table_join(first, second))
+
+    def test_replay_artwork_scales_with_rounded_page_geometry(self):
+        import pypdfium2 as pdfium
+
+        source = BytesIO()
+        canvas = Canvas(source, pagesize=(200.2756, 100.1102), invariant=True)
+        canvas.setStrokeColorRGB(0, 0, 0)
+        canvas.setLineWidth(2)
+        canvas.line(20.02756, 10.01102, 20.02756, 90.09918)
+        canvas.showPage()
+        canvas.save()
+        rendered = BytesIO()
+        canvas = Canvas(rendered, pagesize=(200, 100), invariant=True)
+        canvas.showPage()
+        canvas.save()
+        middle = SimpleNamespace(pages=[SimpleNamespace(page_idx=0, blocks=[])])
+        result = restore_line_art(rendered.getvalue(), source.getvalue(), middle, {}, {}, set())
+        size = PdfReader(BytesIO(result)).pages[0].mediabox
+        self.assertEqual((float(size.width), float(size.height)), (200, 100))
+        with pdfium.PdfDocument(result) as pdf:
+            image = pdf[0].render(scale=2).to_pil().convert("L")
+        # The source line is at 10% of its width; the output stays there.
+        self.assertLess(image.getpixel((40, 100)), 100)
+        self.assertGreater(image.getpixel((60, 100)), 240)
+        wrong = BytesIO()
+        canvas = Canvas(wrong, pagesize=(205, 100), invariant=True)
+        canvas.showPage()
+        canvas.save()
+        with self.assertRaisesRegex(ValueError, "changed the page size"):
+            restore_line_art(wrong.getvalue(), source.getvalue(), middle, {}, {}, set())
+
     def test_native_equation_pixels_survive_title_replacement_with_and_without_a_transcript(self):
         def title(i, box, text):
             return {"type": "paragraph_title", "index": i, "bbox": box, "level": 2,
@@ -108,8 +156,8 @@ class PageChecks(TestCase):
                 path = root / "source.pdf"
                 path.write_bytes(source)
                 result = ParseResult.from_dict({
-                    "schema": "docvortex.middle", "schema_version": "2.0", "is_full_document": True,
-                    "metadata": {"file_suffix": "pdf", "producer": {"name": "mineru", "version": "4.0.10"}},
+                    "schema": "docvortex.middle", "schema_version": "2.1", "is_full_document": True,
+                    "metadata": {"file_suffix": "pdf", "producer": {"name": "mineru", "version": "4.5.8"}},
                     "extensions": {"mineru": {"tier": "flash", "parse_mode": "txt"}, "docvortex_layout": {
                         "version": 1, "pages": [{"page_idx": 0, "width_pt": 200, "height_pt": 100}]}},
                     "pages": [{"page_idx": 0, "blocks": [heading, math]}]})
@@ -122,7 +170,7 @@ class PageChecks(TestCase):
                 middle = json.loads((root / "middle_json.json").read_bytes())
                 equation = middle["pages"][0]["blocks"][1]
                 self.assertEqual(equation["content"], "P^{7}=r^{3}" if recognize else "")
-                projection = dict(project(middle, layout=True), pagePlan=plan, figureLabels={})
+                projection = dict(project(middle), pagePlan=plan, figureLabels={})
                 self.assertEqual(list(projection["items"]), ["0/0"])
                 (root / "projection.json").write_text(json.dumps(projection), encoding="utf8")
                 files = []
@@ -158,13 +206,12 @@ class PageChecks(TestCase):
                    "level": 2, "content": [{"type": "text", "content": "Title"}]}
         formula = {"type": "paragraph_title", "index": 1, "bbox": [.29, .42, .51, .65],
                    "level": 2, "content": [{"type": "text", "content": "𝑃! = 𝑟3"}]}
-        for layout in (False, True):
-            with self.subTest(layout=layout), TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()
                 (root / "source.pdf").write_bytes(source)
                 result = ParseResult.from_dict({
-                    "schema": "docvortex.middle", "schema_version": "2.0", "is_full_document": True,
-                    "metadata": {"file_suffix": "pdf", "producer": {"name": "mineru", "version": "4.0.10"}},
+                    "schema": "docvortex.middle", "schema_version": "2.1", "is_full_document": True,
+                    "metadata": {"file_suffix": "pdf", "producer": {"name": "mineru", "version": "4.5.8"}},
                     "extensions": {"mineru": {"tier": "flash", "parse_mode": "txt"}, "docvortex_layout": {
                         "version": 1, "pages": [{"page_idx": i, "width_pt": 200, "height_pt": 100}
                                                 for i in range(2)]}},
@@ -172,7 +219,7 @@ class PageChecks(TestCase):
                 result.save(FileBasedDataWriter(str(root)))
                 middle = json.loads((root / "middle_json.json").read_bytes())
                 plan = {"ocr": [], "rotations": [], "repaired": False, "normalized": False}
-                projection = dict(project(middle, layout=layout), pagePlan=plan, figureLabels={})
+                projection = dict(project(middle), pagePlan=plan, figureLabels={})
                 (root / "projection.json").write_text(json.dumps(projection), encoding="utf8")
                 frozen = {item.relative_to(root).as_posix(): item.read_bytes()
                           for item in root.rglob("*") if item.is_file()}

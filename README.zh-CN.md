@@ -57,7 +57,9 @@ npm start
 
 ### 可选 PDF 与独立来源插件
 
-**首次使用可直接导入 TXT 或 Markdown。** 导入和导出 PDF 需要兼容插件。拟发布的 `0.1.1` 安装包和便携 ZIP 不内置 PDF 引擎。在「插件」中可按名称或用途搜索，也可按分类和安装状态筛选。Windows x64 用户选择 MinerU，阅读条款和下载量后再确认安装。适配器来自项目 GitHub Release，固定版本的 Python、依赖和模型分别从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 1,099,193,111 字节。
+**首次使用可直接导入 TXT 或 Markdown。** 导入和导出 PDF 需要兼容插件。拟发布的 `0.1.1` 安装包和便携 ZIP 不内置 PDF 引擎。在「插件」中可按名称或用途搜索，也可按分类和安装状态筛选。Windows x64 用户选择 MinerU，阅读条款和下载量后再确认安装。适配器来自项目 GitHub Release，固定版本的 Python、依赖和模型分别从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 615,244,764 字节。
+
+用 MinerU 4.5.8 导入 PDF 时，含表格、公式或扫描页的文档建议用默认的 **Basic**。只想快速查看正文时，可选 **Flash**。两种方式共用一套本地模型，切换后已有文档和修订保持原样。
 
 如果提示缺少运行库，请安装或修复微软的 [Visual C++ 运行库 (x64)](https://aka.ms/vc14/vc_redist.x64.exe)，再回到插件页重试。Windows 可能要求管理员确认。
 

@@ -17,10 +17,16 @@ def conflicts(block, blocks):
     x0, y0, x1, y1 = block.bbox
     # A logical paragraph flowing from the bottom of one column to the top
     # of another can have a single box enclosing unrelated text and figures.
+    def physical_box(other):
+        if other.type in {"table", "image"}:
+            body = next((child for child in other.content if child.type == other.type + "_body"), None)
+            return body.bbox if body else None
+        return other.bbox
+
     return (x1 - x0 > 0.5 and y1 - y0 > 0.2 and
             any(other is not block and other.type in {"text", "table", "image"}
-                and other.bbox and other.bbox[3] - other.bbox[1] > 0.04
-                and covers(block.bbox, other.bbox) for other in blocks))
+                and (box := physical_box(other)) and box[3] - box[1] > 0.04
+                and covers(block.bbox, box) for other in blocks))
 
 
 def printed_text(block):

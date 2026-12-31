@@ -10,7 +10,7 @@ The [adapter boundary](../../../src/adapter-error.mjs) normalizes declared plugi
 
 ## Optional official downloads
 
-For `v0.1.1`, [build-release.mjs](../../../scripts/build-release.mjs) generates `attachments/ivoraige-mineru-adapter-0.1.0.tar.gz` from the [MinerU package](../../../plugins/mineru/package.json). The application catalog records that file's size and SHA-256. Ship the attachment under the application tag and leave `--plugin-manifest` unset. The plugin package has its own version. Users review the download size, terms and origins before the installer fetches the locked runtime and models from upstream. The [distribution assessment](pdf-distribution-closure.md) covers the license limits.
+For `v0.1.1`, [build-release.mjs](../../../scripts/build-release.mjs) generates `attachments/ivoraige-mineru-adapter-0.1.0.tar.gz` from the [MinerU package](../../../plugins/mineru/package.json). The application catalog records that file's size and SHA-256. Ship the attachment under the application tag and leave `--plugin-manifest` unset. The plugin package has its own version. Its 4.5.8 engine uses DocVortex 0.11.5, the Windows ML build of ONNX Runtime on CPU, and a single [model lock](../../../plugins/mineru/windows-x64.lock.json) for Basic and Flash. Regenerate the catalog and ship the matching adapter together when the bridge or lock changes. Users review the download size, terms and origins before the installer fetches the locked runtime and models from upstream. The [distribution assessment](pdf-distribution-closure.md) covers the license limits.
 
 ### Releases with a complete component manifest
 

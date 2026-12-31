@@ -57,7 +57,9 @@ Run these commands in the repository root. The last command opens a browser. For
 
 ### Optional PDF and source plugins
 
-**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The planned `0.1.1` installers and portable ZIP contain no PDF engine. Open **Plugins** and search by name or purpose, or filter by category and installation status. On Windows x64, select **MinerU**, review its terms and download size, then confirm installation. The adapter comes from the project's GitHub Release; pinned Python, dependencies and models download from Python.org, PyPI and Hugging Face. The third-party files total 1,099,193,111 bytes.
+**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The planned `0.1.1` installers and portable ZIP contain no PDF engine. Open **Plugins** and search by name or purpose, or filter by category and installation status. On Windows x64, select **MinerU**, review its terms and download size, then confirm installation. The adapter comes from the project's GitHub Release; pinned Python, dependencies and models download from Python.org, PyPI and Hugging Face. The third-party files total 615,244,764 bytes.
+
+With MinerU 4.5.8, use **Basic** (the default) for tables, formulas and scans. For a quick text preview, choose **Flash** when importing the PDF. Both modes run locally and use the same download. Switching modes leaves existing documents and revisions intact.
 
 If prompted, install or repair the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe) and retry the plugin installation. Windows may ask for administrator approval.
 

@@ -114,7 +114,8 @@ test('the local-runtime adapter requires consent and matches the same pin online
     assert.equal(plugin.installable, false)
     return
   }
-  assert.ok(plugin.download.bytes > 1e9)
+  const { downloadBytes } = await import('../plugins/mineru/prepare-runtime.mjs')
+  assert.equal(plugin.download.bytes, downloadBytes)
   assert.deepEqual(plugin.installMethods, ['local', 'catalog'])
   const input = { id: plugin.id, action: 'install' }
   await assert.rejects(app.operations.invoke('pluginChange', input), { code: 'PRECONDITION_FAILED' })
