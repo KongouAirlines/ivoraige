@@ -1658,8 +1658,8 @@
     }
   ],
   "rights": {
-    "mineruLicense": "https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md",
-    "modelReadme": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/README.md",
+    "termsUrl": "https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md",
+    "modelsUrl": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/README.md",
     "modelManifest": "https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/manifest.json",
     "noticePolicy": "Retain all archive .dist-info licenses/notices and package data. Model source licenses and attribution remain applicable; this lock is not legal clearance.",
     "windowsDependencyException": "DocVortex 0.6.21 declares onnxruntime-directml on win_amd64; ordinary onnxruntime and DirectML wheels overlap 316 paths. CPU probe omits DirectML pending an upstream or tested distribution contract."

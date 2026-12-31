@@ -57,9 +57,9 @@ Run these commands in the repository root. The last command opens a browser. For
 
 ### Optional PDF and source plugins
 
-**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The `0.1.0` installers and portable ZIP include neither BabelDOC nor MinerU, and there is no official plugin download for this release.
+**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The `0.1.0` installers and portable ZIP contain no PDF engine. On Windows x64, choose **Plugins → MinerU**, review its terms and download size, then confirm installation. The adapter comes from the project's GitHub Release; pinned Python, dependencies and models download from Python.org, PyPI and Hugging Face. The third-party files total 1,099,193,111 bytes.
 
-If you already have a trusted BabelDOC TAR, open **Plugins → BabelDOC → Choose TAR file → Install from file**. Save your work, quit ivoraige completely and reopen it. Check for **Ready** before importing a PDF. Keep the original and the matching plugin package for future exports. Experimental MinerU support requires a separately configured runtime and models.
+Save your work, quit ivoraige completely and reopen it after installation. Check for **Ready** before importing a PDF. A trusted local MinerU adapter `.tar.gz` is also accepted, but still needs the third-party runtime download. BabelDOC has no official `0.1.0` download; existing trusted local packages remain an option. Keep the original PDF, data and matching plugin runtime for future exports.
 
 [PDF guide](docs/plan/0.1.0/pdf-guide.md) · [Independent source plugins](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 
@@ -73,7 +73,7 @@ See [capabilities and limitations](docs/plan/0.1.0/capabilities.md) for details.
 
 ## Where we are heading
 
-The first release focuses on installing, using and maintaining the Windows application. Work on distributing BabelDOC and MinerU will continue in parallel after launch. The [0.1.x roadmap](docs/plan/0.1.x/rollout.md) covers Cordis and DSH integration, independently selectable entries, additional formats and integrations with other tools.
+The first release focuses on installing, using and maintaining the Windows application, including optional MinerU on Windows x64. Work on BabelDOC distribution and other platforms will continue after launch. The [0.1.x roadmap](docs/plan/0.1.x/rollout.md) covers Cordis and DSH integration, independently selectable entries, additional formats and integrations with other tools.
 
 ## Explore and contribute
 

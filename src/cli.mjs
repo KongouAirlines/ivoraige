@@ -49,7 +49,8 @@ Optional Windows x64 entries: desktop|tray [--data-dir DIR] (supply --binary FIL
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
 Host: host observe|summary|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
-Plugins: plugins list | plugins install ID [--file TAR_OR_MANIFEST] | plugins disable|enable|remove ID
+Plugins: plugins list | plugins install ID [--file ARCHIVE] [--confirm] | plugins disable|enable|remove ID
+Use --confirm for a plugin that downloads its local runtime. Check its sources and terms in plugins list.
 Use trusted packages only. For downloads, use this build's official source if available.
 Otherwise supply the same --plugin-release TAG on the host and attaching CLI.
 Plugin changes apply when the host fully exits. Use components task ID or components cancel ID.
@@ -170,7 +171,7 @@ function route(command, args, o) {
       if (!['install', 'disable', 'enable', 'remove'].includes(action))
         throw new KernelError('INVALID_ARGUMENT', 'Unknown plugins command')
       return ['pluginChange', { id: required(id?.trim(), 'plugin ID'), action,
-        path: o.file ? resolve(o.file) : undefined }, 'POST', '/api/plugins/change']
+        path: o.file ? resolve(o.file) : undefined, confirm: o.confirm }, 'POST', '/api/plugins/change']
     }
     case 'components': {
       switch (args[0] ?? 'status') {

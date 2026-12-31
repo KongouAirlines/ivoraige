@@ -9,6 +9,7 @@ import { smokePublicShellLaunchers, startServer, stopLiveServers } from './smoke
 import assert from 'node:assert/strict'
 import { guideFiles, validatePackagedLinks } from './release-docs.mjs'
 import { stageNpmPackage } from './pack-npm.mjs'
+import { packPluginAdapter } from './build-plugin-delivery.mjs'
 import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 
@@ -160,14 +161,10 @@ try {
     }
   }
 
-  const pluginResult = JSON.parse(run(process.execPath, [npmCli, 'pack', '--json', '--ignore-scripts',
-    '--pack-destination', work], join(root, 'plugins/mineru')))
-  const [pluginPack] = Object.values(pluginResult)
-  assert.deepEqual(pluginPack.files.map(file => file.path).sort(),
-    ['LICENSE', 'cordis.patch.yml', 'index.mjs', 'package.json', 'pdf_content.py', 'pdf_pages.py', 'pdf_recovery.py', 'pdf_render.py', 'pdf_tagged.py', 'runner.py'])
+  const adapter = await packPluginAdapter({ id: 'mineru', output: work })
   const pluginSource = join(work, 'independent-plugin')
   await mkdir(pluginSource)
-  await extractTar({ file: join(work, pluginPack.filename), cwd: pluginSource, strip: 1 })
+  await extractTar({ file: join(work, adapter.name), cwd: pluginSource, strict: true })
   const tarball = join(work, packed[0].filename)
   await writeFile(join(work, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
   run(process.execPath, [npmCli, 'install', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=http', tarball], work)
@@ -222,12 +219,12 @@ try {
   assert.equal(JSON.parse(run(process.execPath, [pluginCli, 'install', pluginProfile, pluginSource, pluginOptions], work)).application,
     'restart-required')
   assert.equal(JSON.parse(run(process.execPath, [pluginCli, 'list', pluginProfile], work)).plugins[0].enabled, true)
-  // A good tar listing alone does not prove the profile installer kept the Python helpers.
-  for (const { path } of pluginPack.files) {
+  // Verify the installed profile retained the actual Release attachment.
+  for (const path of await readdir(pluginSource)) {
     const installed = join(pluginProfile, 'node_modules', '@ivoraige/mineru-source', path)
     assert.deepEqual(await readFile(installed), await readFile(join(pluginSource, path)), path)
   }
-  console.log('Independent MinerU installation verified:', pluginPack.files.length, 'files including pdf_recovery.py')
+  console.log('Independent MinerU installation verified:', adapter.name)
   run(process.execPath, [pluginCli, 'disable', pluginProfile, '@ivoraige/mineru-source'], work)
   run(process.execPath, [pluginCli, 'remove', pluginProfile, '@ivoraige/mineru-source'], work)
   assert.match(run(process.execPath, [cli, 'help'], work), /Commands: import, documents/)

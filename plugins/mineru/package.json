@@ -21,6 +21,16 @@
   },
   "ivoraige": {
     "hostApi": 1,
+    "component": {
+      "id": "mineru",
+      "version": "4.0.10",
+      "protocolVersion": 1,
+      "modelDirs": ["mineru"]
+    },
+    "preparation": {
+      "lock": "windows-x64.lock.json",
+      "sources": ["Python.org", "PyPI", "Hugging Face"]
+    },
     "catalog": {
       "id": "mineru",
       "label": "MinerU",

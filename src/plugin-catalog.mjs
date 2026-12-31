@@ -27,9 +27,10 @@ export async function pluginCatalog(components, installer, parser) {
   const directory = owner?.dir ?? installer?.settingsDir
   if (directory && !selections.has(owner)) selections.set(owner, readPluginManifest(directory))
   const profile = (await selections.get(owner)) ?? {}
-  return entries.map(({ component, name, adapterVersion, ...descriptor }) => {
+  return entries.map(({ component, recipe, name, adapterVersion, ...descriptor }) => {
     if (descriptor.bundled) return bundledPlugin(descriptor, parser)
-    const localInstaller = Boolean(component)
+    const supported = !recipe || recipe.platform === process.platform + '-' + process.arch
+    const localInstaller = Boolean(component && supported)
     const { id } = descriptor
     const status = components[id]
     const active = parser ? parser.adapters.has(id) : Boolean(status)
@@ -42,14 +43,17 @@ export async function pluginCatalog(components, installer, parser) {
     const explicit = active && !selected && localInstaller && installer?.explicitSource
     const external = selected && !managed
     const installMethods = localInstaller && installer && !external && !explicit
-      ? ['local', ...(installer.pluginRelease || installer.releaseTag ? ['catalog'] : [])] : []
+      ? ['local', ...(recipe || installer.pluginRelease || installer.releaseTag ? ['catalog'] : [])] : []
     const pending = installer?.pendingPlugin
     const taskId = installer?.pluginTaskId
     const lastError = installer?.pluginError
     const actions = []
     if (!pending && !taskId) {
       if (installMethods.length) actions.push('install')
-      if (managed && localInstaller && installer) actions.push(enabled ? 'disable' : 'enable', 'remove')
+      if (managed && installer) {
+        if (enabled || supported) actions.push(enabled ? 'disable' : 'enable')
+        actions.push('remove')
+      }
     }
     const unavailableCode = enabled && !active ? 'activation'
       : status?.state === 'unavailable' ? 'runtime'
@@ -62,6 +66,7 @@ export async function pluginCatalog(components, installer, parser) {
       ...(active && { activeSource: selected ? 'profile' : explicit ? 'explicit' : 'legacy',
         ...(status?.engineVersion && { activeVersion: status.engineVersion }) }),
       installable: installMethods.length > 0, installMethods, actions,
+      ...(recipe && installMethods.length > 0 && { download: recipe.download }),
       pendingRestart: pending?.id === id,
       ...(pending?.id === id && { pending: { action: pending.action, taskId: pending.taskId } }),
       ...(taskId && installer.tasks.get(taskId)?.pluginId === id && { taskId }),

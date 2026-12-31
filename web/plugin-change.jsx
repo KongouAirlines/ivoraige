@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useLocale } from './interface-locale.jsx'
 import { Button, ErrorBox } from './ui.jsx'
 
@@ -64,12 +64,54 @@ function Progress({ task, cancel, stopping }) {
   </>
 }
 
+function DownloadInfo({ download, localAdapter, descriptionId }) {
+  const { t, lang } = useLocale()
+  const [copied, setCopied] = useState(null)
+  const desktop = new URLSearchParams(location.search).get('view') === 'desktop'
+  const { bytes, sources, termsUrl, modelsUrl } = download
+  const size = new Intl.NumberFormat(lang, { style: 'unit', unit: bytes >= 1e9 ? 'gigabyte' : 'megabyte',
+    maximumFractionDigits: 2 }).format(bytes / (bytes >= 1e9 ? 1e9 : 1e6))
+  const details = { sources: new Intl.ListFormat(lang).format(sources), size }
+
+  // The desktop webview blocks external windows. Keep the addresses usable there.
+  async function copy(url) {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied({ url, ok: true })
+    } catch { setCopied({ url, ok: false }) }
+  }
+
+  return <div className="plugin-download">
+    <div id={descriptionId}>
+      <p>{localAdapter
+        ? t('With a local adapter, you still need internet access to download the runtime and models from {sources} (about {size}).', details)
+        : t('Download the runtime and models directly from {sources} (about {size}).', details)}{' '}
+        {t('This plugin parses documents locally.')}</p>
+      {localAdapter && <p>{t('Install only from a trusted source. Plugins run with your account permissions.')}</p>}
+    </div>
+    <div className="row">
+      {desktop ? <>
+        <Button variant="text-link" onClick={() => copy(termsUrl)}>{t('Copy license link')}</Button>
+        <Button variant="text-link" onClick={() => copy(modelsUrl)}>{t('Copy model source link')}</Button>
+      </> : <>
+        <a data-ui="text-link" href={termsUrl} target="_blank" rel="noreferrer">{t('License terms')}</a>
+        <a data-ui="text-link" href={modelsUrl} target="_blank" rel="noreferrer">{t('Model sources')}</a>
+      </>}
+    </div>
+    {copied && <small role="status">{copied.ok ? t('Copied.') : t('Clipboard unavailable. Select and copy the text manually.')}</small>}
+    {copied && !copied.ok && <input data-ui="input" readOnly value={copied.url} onFocus={event => event.target.select()}
+      aria-label={copied.url === termsUrl ? t('License terms') : t('Model sources')} />}
+  </div>
+}
+
 export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const { t, number } = useLocale()
-  const { id, actions = [], installMethods = [] } = plugin
+  const { id, actions = [], installMethods = [], download } = plugin
+  const descriptionId = useId()
   const input = useRef(null)
   const upload = useRef(null)
   const [file, setFile] = useState(null)
+  const [reinstall, setReinstall] = useState(false)
   const [remove, setRemove] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -81,7 +123,7 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const pending = plugin.pendingRestart || current?.state === 'completed'
   const polling = !pending && taskId && !terminal.has(current?.state)
   const dirty = !!file && !pending && !polling
-  useEffect(() => { if (pending) setFile(null) }, [pending])
+  useEffect(() => { if (pending) { setFile(null); setReinstall(false) } }, [pending])
   useLayoutEffect(() => { onGuardChange?.({ dirty, busy }) }, [dirty, busy, onGuardChange])
   useLayoutEffect(() => () => onGuardChange?.({ dirty: false, busy: false }), [onGuardChange])
 
@@ -117,7 +159,7 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
     setRemove(false)
     try {
       const result = await api('/plugins/change', {
-        method: 'POST', body: { id, action },
+        method: 'POST', body: { id, action, ...(action === 'install' && download && { confirm: true }) },
         ...(archive && { file: archive, timeout: 600000, signal: controller.signal }),
       })
       if (!result.taskId) throw new Error()
@@ -149,6 +191,8 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const install = actions.includes('install')
   const local = install && installMethods.includes('local')
   const online = install && installMethods.includes('catalog')
+  const canReinstall = download && plugin.installed && (local || online)
+  const showInstall = (local || online) && (!canReinstall || reinstall)
   const failure = error || (!busy && !polling && (current
     ? current.state === 'failed' && (current.errorCode || 'unknown')
     : !file && plugin.lastError?.code))
@@ -172,9 +216,9 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
         </div>
       </> : <>
         {current?.state === 'killed' && <p role="status">{t('Canceled')}</p>}
-        {(local || online) && <p>{t('Install only from a trusted source. Plugins run with your account permissions.')}</p>}
-        {local && <>
-          <input type="file" accept=".tar" hidden ref={input} onChange={event => {
+        {showInstall && !download && <p>{t('Install only from a trusted source. Plugins run with your account permissions.')}</p>}
+        {showInstall && local && <>
+          <input type="file" accept={download ? '.tar.gz' : '.tar'} hidden ref={input} onChange={event => {
             const selected = event.target.files[0]
             if (!selected) return
             event.target.value = ''
@@ -184,18 +228,27 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
           }} />
           {file && <p role="status"><bdi>{file.name}</bdi> · {t('{size} bytes', { size: number(file.size) })}</p>}
         </>}
+        {showInstall && download && <DownloadInfo download={download} localAdapter={file} descriptionId={descriptionId} />}
         <div className="row">
-          {local && file && <Button onClick={() => change('install', file)}>{t('Install from file')}</Button>}
-          {local && <Button variant={file || actions.includes('enable') ? 'secondary' : 'primary'} onClick={() => input.current.click()}>
-            {file ? t('Choose another file') : t('Choose TAR file')}
-          </Button>}
-          {local && file && <Button variant="quiet" onClick={() => { setFile(null); setError(null) }}>{t('Clear selected file')}</Button>}
-          {online && !file && <Button variant={local ? 'secondary' : 'primary'} onClick={() => change('install')}>
-            {t('Download and install')}
-          </Button>}
-          {!file && actions.includes('enable') && <Button onClick={() => change('enable')}>{t('Enable plugin')}</Button>}
-          {!file && actions.includes('disable') && <Button variant="secondary" onClick={() => change('disable')}>{t('Disable plugin')}</Button>}
-          {!file && actions.includes('remove') && <Button variant="quiet" onClick={() => setRemove(true)}>{t('Remove plugin')}</Button>}
+          {showInstall && <>
+            {download && (online || file) && <Button aria-describedby={descriptionId}
+              onClick={() => change('install', file)}>{t('Agree and download')}</Button>}
+            {!download && local && file && <Button onClick={() => change('install', file)}>{t('Install from file')}</Button>}
+            {local && <Button variant={download || file || actions.includes('enable') ? 'secondary' : 'primary'} onClick={() => input.current.click()}>
+              {file ? t('Choose another file') : download ? t('Use a local adapter') : t('Choose TAR file')}
+            </Button>}
+            {local && file && <Button variant="quiet" onClick={() => { setFile(null); setError(null) }}>{t('Clear selected file')}</Button>}
+            {!download && online && !file && <Button variant={local ? 'secondary' : 'primary'} onClick={() => change('install')}>
+              {t('Download and install')}
+            </Button>}
+            {canReinstall && <Button variant="quiet" onClick={() => { setReinstall(false); setFile(null) }}>{t('Cancel')}</Button>}
+          </>}
+          {!file && !(canReinstall && reinstall) && <>
+            {actions.includes('enable') && <Button onClick={() => change('enable')}>{t('Enable plugin')}</Button>}
+            {actions.includes('disable') && <Button variant="secondary" onClick={() => change('disable')}>{t('Disable plugin')}</Button>}
+            {canReinstall && <Button variant="quiet" onClick={() => setReinstall(true)}>{t('Reinstall plugin')}</Button>}
+            {actions.includes('remove') && <Button variant="quiet" onClick={() => setRemove(true)}>{t('Remove plugin')}</Button>}
+          </>}
         </div>
       </>}
   </section>

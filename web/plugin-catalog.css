@@ -62,6 +62,10 @@
 .plugin-change code { overflow-wrap: anywhere; }
 .plugin-change .track { margin-top: .5rem; }
 .plugin-change [role="status"] { font-variant-numeric: tabular-nums; }
+.plugin-download { display: grid; gap: .5rem; }
+.plugin-download p + p { margin-top: .5rem; }
+.plugin-download .row { row-gap: 0; }
+.plugin-download input { width: 100%; min-width: 0; }
 .plugin-catalog iframe {
   display: block;
   width: 100%;

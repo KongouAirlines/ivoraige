@@ -250,11 +250,11 @@ export async function inspectComponent(root, expected) {
   for (const field of ['id', 'version', 'platform', 'arch', 'protocolVersion']) {
     if (config[field] !== expected[field]) throw invalid(`Installed component ${field} differs from release manifest`)
   }
-  if (config.id !== 'babeldoc' || config.protocolVersion !== 1 ||
+  if (config.protocolVersion !== 1 ||
       typeof config.command !== 'string' || !Array.isArray(config.args) ||
       config.args.some(arg => typeof arg !== 'string') ||
       !config.modelDirs || typeof config.modelDirs !== 'object') {
-    throw invalid('Invalid BabelDOC component.json')
+    throw invalid('Invalid component.json')
   }
   const command = inside(root, config.command)
   if (!(await lstat(command)).isFile()) throw invalid('Component command is not a file')

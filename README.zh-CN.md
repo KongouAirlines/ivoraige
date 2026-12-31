@@ -57,9 +57,9 @@ npm start
 
 ### 可选 PDF 与独立来源插件
 
-**首次使用可直接导入 TXT 或 Markdown。** 导入和导出 PDF 需要兼容插件。`0.1.0` 的安装包和便携 ZIP 均不含 BabelDOC 或 MinerU，本版也不提供这两个插件的官方下载。
+**首次使用可直接导入 TXT 或 Markdown。** 导入和导出 PDF 需要兼容插件。`0.1.0` 的安装包和便携 ZIP 不内置 PDF 引擎。Windows x64 用户可在「插件 → MinerU」阅读条款和下载量后主动确认安装：适配器来自项目 GitHub Release，固定版本的 Python、依赖和模型分别从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 1,099,193,111 字节。
 
-已有可信的 BabelDOC TAR 包时，打开「插件 → BabelDOC → 选择 TAR 插件包 → 从本地包安装」。保存工作，完整退出 ivoraige 后重新打开，看到「已就绪」再导入 PDF。请保留原件和对应的插件包，以便日后重新导出。实验性 MinerU 插件需要另行配置运行环境和模型。
+安装准备完成后保存工作，完整退出 ivoraige 并重新打开；看到「已就绪」再导入 PDF。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍需下载第三方运行时。BabelDOC 暂无 `0.1.0` 官方下载；已有可信本地包的入口仍保留。请保留原件、数据和匹配的插件运行时，以便日后重新导出。
 
 [PDF 使用指南](docs/plan/0.1.0/pdf-guide.md) · [独立来源插件](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 
@@ -73,7 +73,7 @@ npm start
 
 ## 未来方向
 
-首发集中在 Windows 主程序的安装、使用和维护。首发后将并行推进 BabelDOC 和 MinerU 的独立分发。在 0.1.x 内逐步整理 Cordis 与 DSH 的模块边界，保留可独立选择的命令行、Web、桌面和托盘。后续格式与软件协作见[实施规划](docs/plan/0.1.x/rollout.md)。
+首发集中在 Windows 主程序的安装、使用和维护，Windows x64 可按需安装 MinerU。BabelDOC 分发和其他平台后续推进。在 0.1.x 内逐步整理 Cordis 与 DSH 的模块边界，保留可独立选择的命令行、Web、桌面和托盘。后续格式与软件协作见[实施规划](docs/plan/0.1.x/rollout.md)。
 
 ## 了解更多与参与
 

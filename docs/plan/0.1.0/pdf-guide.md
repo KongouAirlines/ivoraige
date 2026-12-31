@@ -1,15 +1,15 @@
 # 0.1.0 PDF 使用指南
 
-**使用前请自备兼容插件。** `0.1.0` 不附带 BabelDOC 或 MinerU，也不提供这两个插件的官方下载。没有插件时，可以先在[工作台](workbench-guide.md)导入 TXT 或 Markdown。
+**PDF 需要按需安装插件。** `0.1.0` 安装包不携带 PDF 引擎。Windows x64 可在「插件 → MinerU」主动确认下载并安装；没有插件时，可以先在[工作台](workbench-guide.md)导入 TXT 或 Markdown。BabelDOC 暂无官方下载，已有可信本地包仍可使用。
 
-原生文字 PDF 可用 BabelDOC。扫描件、旋转页和图文混排可尝试另行配置的 [MinerU](#mineru-pdf)。两个解析器均可用时，工作台优先选中 MinerU。译文 PDF 需要用导入时的引擎重建。
+扫描件、旋转页和图文混排可尝试 [MinerU](#mineru-pdf)；已有可信 BabelDOC 本地包也可处理原生文字 PDF。两个解析器均可用时，工作台优先选中 MinerU。译文 PDF 需要用导入时的引擎重建。
 
 ## 开始前
 
-1. **安装本地 BabelDOC 包。** 插件以你的账户权限运行。确认来源可信、版本与平台匹配后，在「插件 → BabelDOC → 选择 TAR 插件包」选中 `.tar` 文件，核对文件名和大小，再点「从本地包安装」。无需解压。Windows 完整离线 EXE 和旧组件清单都不能在这里安装。
+1. **选择 MinerU。** Windows x64 在「插件 → MinerU」查看下载量、[MinerU 使用条款](https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md)和[模型说明](https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/README.md)，确认适用于自己的用途后主动同意。适配器从项目 GitHub Release 获取；Python.org、PyPI、Hugging Face 的固定第三方文件合计 1,099,193,111 字节。也可选可信的本地适配器 `.tar.gz`，但仍需下载运行时。安装器不内置这些文件。BabelDOC 仅保留可信本地包入口。
 2. **等待准备。** 传输时可点「取消」，检查和解压期间可点「取消任务」。若只是进度读取失败，点「重试」查询原任务。确认失败后再核对文件和可用磁盘空间，必要时点「重选文件」。
 3. **完整退出。** 出现「安装已准备好，重启后生效」时，先保存工作，等待任务完成。若多个后台共用设置，请先停掉其他后台。关闭工作台，在托盘选择「退出 ivoraige…」，或在启动后台的终端按 `Ctrl+C`。只关浏览器标签或选「退出托盘」会保留后台。没有托盘或启动终端时，按[后台指南](../0.1.x/host-control-guide.md#检查和安全停止)停止后台。
-4. **重新打开。** 后台正常停止时才写入修改。回到「插件 → BabelDOC」，确认「已启用」和「已就绪」。若仍不可用，点「刷新」，按提示检查版本和配套文件。暂时没有可用引擎时，仍可处理 TXT 和 Markdown。
+4. **重新打开。** 后台正常停止时才写入修改。回到「插件 → MinerU」，确认「已启用」和「已就绪」。若仍不可用，点「刷新」，检查网络、剩余空间、运行时和模型文件，按提示重试。暂时没有可用引擎时，仍可处理 TXT 和 Markdown。
 
 插件详情提供「停用插件」和「启用插件」。移除时选择「移除插件 → 确认移除」。这些修改同样需要正常退出并重开。停用或移除会影响共用这份设置的其他数据库，请先保留原插件包。
 
@@ -33,9 +33,9 @@
 
 <a id="mineru-pdf"></a>
 
-## MinerU 实验插件
+## MinerU 本地 PDF 插件
 
-已有独立来源插件、本机 MinerU 4.0.10、DocVortex 0.6.21 和本地模型的环境可以使用。插件不会代为安装运行环境或下载权重。插件代码的许可不涵盖第三方引擎、模型和字体，使用和分发前请核对相应条款。
+Windows x64 可在用户确认后准备本地 ONNX CPU 运行时：MinerU 4.0.10、DocVortex 0.6.21、Python 3.13.12 和固定模型。安装步骤从各原始来源直接下载并核对文件；不会把第三方运行时或模型打进主程序。插件代码的 MIT 许可不涵盖第三方引擎、模型和字体。MinerU 条款含商业许可门槛和在线服务条件；部分模型的原始来源许可与署名仍需核对，详见[插件声明](../../../plugins/mineru/NOTICES.md)。这些下载只供用户按条款在本地使用，项目不镜像第三方文件。
 
 自动模式按页选择原生文字解析或 OCR。遇到结构修复提示，请核对页数、方向和顺序。尤其注意跨页表格、数字、上下标、公式和图片标签。不能可靠还原的内容可能保留原样。编辑 `<l2>链接文字</l2>` 等内容时只改文字，保留两端标记。
 
@@ -51,12 +51,12 @@ Word 导出的 PDF 有时看得见上标，复制文字却得到标点。新版 
 
 ## 用命令行处理同一份文档
 
-本地安装命令和路径示例见[安装指南](installation-guide.md#offline-independent-source-plugins)。用 `ivoraige plugins list` 查看当前状态。已有任务号时，`ivoraige components task ID` 查进度，`ivoraige components cancel ID` 取消准备。需要停用、启用或移除时，分别运行 `ivoraige plugins disable babeldoc`、`ivoraige plugins enable babeldoc` 或 `ivoraige plugins remove babeldoc`。
+本地安装命令和路径示例见[安装指南](installation-guide.md#offline-independent-source-plugins)。用 `ivoraige plugins list` 查看当前状态。已有任务号时，按插件页提示查看或取消任务。需要停用、启用或移除 MinerU 时，分别运行 `ivoraige plugins disable mineru`、`ivoraige plugins enable mineru` 或 `ivoraige plugins remove mineru`，修改后完整退出并重开。
 
-下例已启用 BabelDOC。使用 MinerU 时，将 `babeldoc` 换为 `mineru`。选择数据库见[后台指南](../0.1.x/host-control-guide.md)。
+下例已启用 MinerU。选择数据库见[后台指南](../0.1.x/host-control-guide.md)。
 
 ```sh
-ivoraige import "paper.pdf" --format pdf --adapter babeldoc --source-lang en
+ivoraige import "paper.pdf" --format pdf --adapter mineru --source-lang en
 ivoraige export DOCUMENT_ID --format pdf --content-mode source
 ivoraige export DOCUMENT_ID --format pdf,md,json --target-lang zh-CN --content-mode current-translation
 ```
@@ -67,5 +67,5 @@ ivoraige export DOCUMENT_ID --format pdf,md,json --target-lang zh-CN --content-m
 
 - 停用或移除插件后，已保存的记录不会被删除。需要重新生成 PDF 时，先恢复与该文档匹配的插件和运行资源。已有导出文件可从历史记录查看。
 - 引擎版本、解析结果或受管插件包不匹配时，旧译文快照可能无法重建。即使引擎版本号相同，换了交付内容也可能不兼容。先保留原件、译文和旧文件，再重新导入并逐段核对。无法重建译文时，仍可尝试使用原来源插件导出原件。
-- 备份前先保存修改，停止使用同一数据目录或共享设置的后台。保留完整数据目录、独立设置目录和外置插件资源。BabelDOC 的受管 `pdf/` 跟随各自的数据库，多个数据库可以共用设置。MinerU 还需保留配置的资源目录。不要单独移动数据库或替换受管原件。
+- 备份前先保存修改，停止使用同一数据目录或共享设置的后台。保留完整数据目录、独立设置目录和插件资源。受管 MinerU 的 `mineru/` 跟随各自的数据库；BabelDOC 的受管 `pdf/` 也需与对应数据库一起保留。不要单独移动数据库或替换受管原件。
 - 如果 BabelDOC 报原件丢失或损坏，先找回完全相同的原始 PDF，再用原来的解析器和语言重新导入。不要用近似版本替换原件。

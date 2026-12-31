@@ -1,6 +1,6 @@
 # 0.1.0 能力与限制
 
-`0.1.0` 面向 Windows x64。主程序可直接导入 TXT 和 Markdown，保存译稿并导出 Markdown 和 JSON。**本版不附带 BabelDOC 或 MinerU，也不提供这两个插件的官方下载。** 导入 PDF 或重建译文 PDF 需要自行准备兼容的插件和运行环境。
+`0.1.0` 面向 Windows x64。主程序可直接导入 TXT 和 Markdown，保存译稿并导出 Markdown 和 JSON。主程序不内置 PDF 引擎；用户可在插件页主动同意下载并安装官方 MinerU 适配器及本地运行时。BabelDOC 暂无官方下载，可信本地包仍可安装。PDF 重建需要保留导入时匹配的插件和运行资源。
 
 ## 选择入口
 
@@ -10,7 +10,7 @@
 | 连接模型，设置默认语言或试译 | [服务与设置](settings-guide.md)。使用命令行时可运行 `ivoraige setup` |
 | 在后台处理任务 | [托盘或命令行](../0.1.x/host-control-guide.md)。只装托盘也能打开基础设置，纯命令行无需图形窗口 |
 | 让本机 AI 客户端读取文档、提交译文和获取产物 | [连接 MCP](mcp-guide.md)。标准输入输出桥接需要已有后台，HTTP MCP 默认关闭 |
-| 已有兼容插件，需要处理 PDF | 自备 BabelDOC TAR 后，从[工作台](pdf-guide.md)或[命令行](installation-guide.md#offline-independent-source-plugins)安装。完整退出并重新打开程序 |
+| 需要处理 PDF | Windows x64 在[工作台插件页](pdf-guide.md)选择 MinerU 并确认第三方条款和下载，或用[命令行](installation-guide.md#offline-independent-source-plugins)安装；完整退出并重新打开程序 |
 | 为逐段翻译定制提示词 | [提示词库](prompt-library-guide.md)提供命令行操作 |
 
 Windows x64 安装版管理程序入口、快捷方式、修改、修复和卸载。便携 ZIP 自带 Node，程序目录与用户数据分开。源码和本地 npm 包也可运行命令行与 Web 工作台。macOS 桌面仅有源码预览，macOS 和 Linux 没有独立安装包。各入口的准备方式见[安装指南](installation-guide.md)。
@@ -19,7 +19,7 @@ Windows x64 安装版管理程序入口、快捷方式、修改、修复和卸�
 
 - **文本和 Markdown**支持逐段编辑、保存草稿、接受修订、全文翻译和导出 Markdown 或 JSON。Markdown 文件开头有效的 YAML 映射会原样保留。表格、内嵌 HTML 等超出当前导入范围。
 - **项目**可归集文档、译稿和任务，按适用范围使用术语库。已有合适译文时可以复用。原文、语境或术语变化后，请核对受影响的段落。
-- **PDF** 取决于本机已配置的插件。BabelDOC 适用于原生文字，实验性 MinerU 插件能处理部分扫描件和混排页面。重建译文 PDF 时需要导入所用的引擎。请人工核对公式、表格、漏字和最终排版。
+- **PDF** 取决于本机已安装的插件。MinerU 使用本地 ONNX CPU，可处理部分扫描件和混排页面；已有可信 BabelDOC 本地包适用于原生文字。可导入 PDF、保存译稿、重开后用同一引擎重建导出 PDF、Markdown 和 JSON。请人工核对公式、表格、漏字和最终排版。
 - **导出**使用任务开始时保存的快照。同一任务的多种格式共用这份内容，导出和重放均不调用翻译模型。已保存的修改要通过新导出才能反映到文件里。
 
 ## 费用和数据
