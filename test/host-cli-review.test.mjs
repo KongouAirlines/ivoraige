@@ -42,6 +42,9 @@ test('CLI resolves owner-side filesystem arguments from caller cwd', async () =>
       { app, stdout: stream, stderr: stream }), 0)
     assert.deepEqual(calls.at(-1), { operation: 'pluginChange',
       input: { action: 'install', id: 'babeldoc', path: resolve(cwd, 'local plugin.tar') } })
+    assert.equal(await runCli(['plugins', 'install', 'mineru', '--confirm', '--no-wait'],
+      { app, stdout: stream, stderr: stream }), 0)
+    assert.deepEqual(calls.at(-1).input, { action: 'install', id: 'mineru', confirm: true })
   } finally {
     process.chdir(originalCwd)
     await rm(cwd, { recursive: true, force: true })

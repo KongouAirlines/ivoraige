@@ -5,14 +5,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { KernelError } from './errors.mjs'
-import { extractVerifiedArchive, findComponent, inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath, validateManifest } from './component-package.mjs'
-import { loadComponentRelease, stageComponent } from './component-stage.mjs'
+import { downloadAsset, extractVerifiedArchive, fetchRelease, findAsset, findComponent, inspectComponent,
+  loadManifest, MANIFEST_NAME, repositoryPath, validateManifest } from './component-package.mjs'
+import { loadComponentRelease, stageComponent, stageLocal } from './component-stage.mjs'
 import { pluginSelection, readPluginManifest } from './plugin-ownership.mjs'
 import entries from './bundles/catalog.generated.json' with { type: 'json' }
 
 const sources = new Map(entries.filter(entry => entry.component)
-  .map(({ id, name, adapterVersion, component }) => [id, { name, adapterVersion, version: component.version }]))
+  .map(({ id, name, adapterVersion, component, recipe }) =>
+    [id, { name, adapterVersion, version: component.version, recipe }]))
 
 const fail = (code, message) => { throw new KernelError(code, message) }
 function sourceFor(id) {
@@ -22,6 +25,7 @@ function sourceFor(id) {
 }
 
 function pluginComponent(manifest, id, source, platform, arch) {
+  if (source.recipe) fail('INVALID_ARGUMENT', 'This plugin uses a separately verified adapter')
   const component = findComponent(manifest, { id, version: source.version, platform, arch })
   if (!component.adapter || !component.assets)
     fail('COMPONENT_MISSING', 'The adapter, engine and matching resources are all required')
@@ -88,6 +92,49 @@ export async function pluginDeliveryStatus({ id, directory }) {
   }
 }
 
+// Only the application catalog supplies this adapter pin, including when the
+// user picks a local archive. The adapter contains its own upstream lock.
+async function stageDownload({ stage, manifestPath, fetcher, signal, progress }, recipe) {
+  if (recipe.platform !== process.platform + '-' + process.arch)
+    fail('COMPONENT_MISSING', 'No matching plugin runtime for this platform')
+  const archive = join(stage, 'adapter.tar.gz')
+  const adapter = join(stage, 'adapter')
+  progress?.('Checking the plugin package', { phase: 'checking' })
+  if (manifestPath) await stageLocal(manifestPath, archive, recipe.adapter, signal)
+  else {
+    const repository = repositoryPath()
+    const release = await fetchRelease(fetcher, repository, recipe.tag, signal)
+    await downloadAsset(fetcher, repository, findAsset(release, recipe.adapter), archive, signal, recipe.adapter)
+  }
+  await extractVerifiedArchive(archive, adapter, signal)
+  signal?.throwIfAborted()
+  const { prepareRuntime } = await import(pathToFileURL(join(adapter, 'prepare-runtime.mjs')).href)
+  const root = join(stage, 'root')
+  await prepareRuntime({ directory: root, signal, fetcher, onProgress({ phase, bytes, total }) {
+    progress?.(phase === 'downloading' ? 'Downloading runtime and models' : 'Unpacking runtime',
+      { phase, ...(bytes !== undefined && { bytes, totalBytes: total }) })
+  } })
+  return { root, deliveryId: recipe.adapter.sha256 }
+}
+
+async function stageArchives({ stage, manifestPath, fetcher, signal, progress }, id, source,
+  { repository, pluginRelease, releaseTag }) {
+  const bundled = /\.tar$/i.test(manifestPath ?? '')
+  if (bundled) {
+    const input = join(stage, 'bundle')
+    await extractVerifiedArchive(manifestPath, input, signal, { bundle: true })
+    manifestPath = join(input, MANIFEST_NAME)
+  }
+  repository = repositoryPath(pluginRelease ? undefined : repository)
+  const { manifest, release } = manifestPath ? { manifest: await loadManifest(manifestPath) } :
+    await loadComponentRelease({ directory: stage, releaseTag: releaseTag ?? pluginRelease?.tag,
+      pluginRelease, repository, fetcher }, signal)
+  const component = pluginComponent(manifest, id, source)
+  const root = await stageComponent({ stage, component, manifestPath, release,
+    repository, fetcher, signal, progress, includeAdapter: true, bundled })
+  return { root, component }
+}
+
 // Preparation can run while the workbench owns a shared profile lease.
 // A stopped host calls apply(). Call dispose() after cancellation or completion.
 export async function preparePluginDelivery({ id, action, directory, storePath, manifestPath,
@@ -121,27 +168,18 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
       const resources = await runtimeRoot(directory)
       stage = await mkdtemp(join(resources, '.prepare-'))
       await onStage?.(stage)
-      const bundled = /\.tar$/i.test(manifestPath ?? '')
-      if (bundled) {
-        const input = join(stage, 'bundle')
-        await extractVerifiedArchive(manifestPath, input, signal, { bundle: true })
-        manifestPath = join(input, MANIFEST_NAME)
-      }
-      repository = repositoryPath(pluginRelease ? undefined : repository)
-      const { manifest, release } = manifestPath ? { manifest: await loadManifest(manifestPath) } :
-        await loadComponentRelease({ directory: stage, releaseTag: releaseTag ?? pluginRelease?.tag,
-          pluginRelease, repository, fetcher }, signal)
-      const component = pluginComponent(manifest, id, source)
-      extracted = await stageComponent({ stage, component, manifestPath, release,
-        repository, fetcher, signal, progress, includeAdapter: true, bundled })
+      const input = { stage, manifestPath, fetcher, signal, progress }
+      const prepared = source.recipe ? await stageDownload(input, source.recipe)
+        : await stageArchives(input, id, source, { repository, pluginRelease, releaseTag })
+      extracted = prepared.root
       packageDirectory = join(stage, 'adapter')
       const { pkg, component: contract } = await adapterContract(id, source, packageDirectory)
-      if (component.protocolVersion !== contract.protocolVersion)
+      if (prepared.component && prepared.component.protocolVersion !== contract.protocolVersion)
         fail('PRECONDITION_FAILED', 'The plugin and runtime protocols do not match')
       const runtime = await inspectRuntime(extracted, contract)
-      const deliveryId = identity(pkg, component)
+      const deliveryId = prepared.deliveryId ?? identity(pkg, prepared.component)
       const slot = randomUUID()
-      delivery = { id, adapterVersion: pkg.version, version: component.version, slot, deliveryId }
+      delivery = { id, adapterVersion: pkg.version, version: contract.version, slot, deliveryId }
       destination = join(resources, slot)
       const relocate = path => join(destination, relative(extracted, path))
       config = {

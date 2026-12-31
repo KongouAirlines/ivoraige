@@ -12,6 +12,7 @@ import { clearReleaseWeb } from './release-web-output.mjs'
 import { writeSetupRelease } from './setup-archives.mjs'
 import { verifySetupKit } from './verify-setup-kit.mjs'
 import { releaseIdentity } from './windows-release-channel.mjs'
+import { packPluginAdapter } from './build-plugin-delivery.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
@@ -57,6 +58,18 @@ export async function buildWindowsRelease({ stage, output, source, signing, prod
   } finally {
     await rm(work, { recursive: true, force: true, maxRetries: 3 })
   }
+}
+
+// This is a GitHub Release attachment, never a Windows installer/channel member.
+export async function buildAdapterAttachment(root, output) {
+  const catalog = JSON.parse(await readFile(join(root, 'src/bundles/catalog.generated.json'), 'utf8'))
+  const adapter = catalog.find(item => item.id === 'mineru')?.recipe?.adapter
+  if (!adapter) return null
+  await mkdir(output)
+  const actual = await packPluginAdapter({ id: 'mineru', output })
+  if (actual.name !== adapter.name || actual.size !== adapter.size || actual.sha256 !== adapter.sha256)
+    throw new Error('MinerU Release attachment differs from the application catalog')
+  return actual
 }
 
 export function releaseArguments(args) {
@@ -138,10 +151,12 @@ async function main() {
   await buildWindowsRelease({ stage: join(distribution, 'windows-x64'), output, source, signing, production,
     web: !values['no-web'], bin, desktop, tray, compiler: resolve(values.compiler),
     webview2: !values['no-webview2'] && resolve(values.webview2 ?? join(runs, 'webview2-' + source.version)) })
+  const attachment = await buildAdapterAttachment(root, join(build, 'attachments'))
   console.log('Candidate source:', source.sourceCommit)
   console.log('Npm candidate:', npmOutput)
   console.log('Portable candidate:', distribution)
   console.log(production ? 'Windows candidate:' : 'Windows rehearsal (test key):', output)
+  if (attachment) console.log('Independent MinerU Release attachment:', join(build, 'attachments', attachment.name))
 }
 
 if (import.meta.main) await main()

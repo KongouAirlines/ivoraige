@@ -12,9 +12,24 @@ import { clearReleaseWeb } from './release-web-output.mjs'
 import { readPluginToolFiles } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
 import { applicationEntryFiles, hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
+import { packPluginAdapter } from './build-plugin-delivery.mjs'
 
 // Verification follows the archive target even on macOS.
 const [nativeHost] = hostNativeFiles({ platform: 'win32', arch: 'x64' })
+export async function verifyAdapterAttachment(root, directory) {
+  const catalog = JSON.parse(await readFile(join(root, 'src/bundles/catalog.generated.json'), 'utf8'))
+  const expected = catalog.find(item => item.id === 'mineru')?.recipe?.adapter
+  if (!expected) return null
+  const generated = await packPluginAdapter({ id: 'mineru' })
+  if (generated.name !== expected.name || generated.size !== expected.size || generated.sha256 !== expected.sha256)
+    throw new Error('MinerU catalog adapter differs from release source')
+  const path = join(directory, expected.name)
+  const file = await stat(path)
+  if (!file.isFile() || file.size !== expected.size ||
+      createHash('sha256').update(await readFile(path)).digest('hex') !== expected.sha256)
+    throw new Error('MinerU Release attachment differs from the application catalog')
+  return { file: path, ...expected }
+}
 async function rebuildHost(root) {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   if (!manifest.files.includes(nativeHost)) return
@@ -211,7 +226,9 @@ async function verifyArtifact(root, info, evidencePath, trustedKey) {
     const keyPath = trustedKey ?? process.env.IVORAIGE_RELEASE_PUBLIC_KEY_FILE
     if (!keyPath || resolve(evidencePath) !== join(directory, 'build-evidence.json'))
       throw new Error('Windows release verification requires build-evidence.json and an independent public key')
-    return verifySetupKit(directory, createPublicKey(await readFile(keyPath)), info)
+    const setup = await verifySetupKit(directory, createPublicKey(await readFile(keyPath)), info)
+    const attachment = await verifyAdapterAttachment(root, join(dirname(directory), 'attachments'))
+    return { ...setup, ...(attachment && { adapterAttachment: attachment }) }
   }
   const metadata = JSON.parse(await readFile(join(root, 'dist/web/release-info.json'), 'utf8'))
   if (JSON.stringify(metadata) !== JSON.stringify(info)) throw new Error('Bundled guide metadata differs from release source; rebuild on the selected clean commit')

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { releaseArguments } from '../scripts/build-release.mjs'
+import { buildAdapterAttachment, releaseArguments } from '../scripts/build-release.mjs'
+import { verifyAdapterAttachment } from '../scripts/verify-release.mjs'
+import { packPluginAdapter } from '../scripts/build-plugin-delivery.mjs'
 import { productionChannel, setupSigning, writeSignedEvidence, readSignedEvidence } from '../scripts/release-signing.mjs'
 
 const channel = 'https://downloads.ivoraige.dev/releases/current.json'
@@ -13,6 +15,20 @@ async function work(t) {
   t.after(() => rm(dir, { recursive: true, force: true }))
   return dir
 }
+test('independent MinerU attachment matches the program catalog without changing the Windows kit', async t => {
+  const dir = await work(t)
+  const root = join(dir, 'app')
+  await mkdir(join(root, 'src/bundles'), { recursive: true })
+  const expected = await packPluginAdapter({ id: 'mineru' })
+  await writeFile(join(root, 'src/bundles/catalog.generated.json'), JSON.stringify([
+    { id: 'mineru', recipe: { adapter: expected } },
+  ]))
+  const output = join(dir, 'attachments')
+  assert.deepEqual(await buildAdapterAttachment(root, output), expected)
+  assert.equal((await verifyAdapterAttachment(root, output)).sha256, expected.sha256)
+  await writeFile(join(output, expected.name), 'changed')
+  await assert.rejects(verifyAdapterAttachment(root, output), /attachment differs/)
+})
 test('fixture mode stays explicit, ephemeral and separate from production', async () => {
   const first = await setupSigning({ production: false }, {
     IVORAIGE_RELEASE_KEY_FILE: 'not-used', IVORAIGE_RELEASE_PUBLIC_KEY_FILE: 'not-used',

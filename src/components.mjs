@@ -103,7 +103,7 @@ export class Components extends Service {
     return this.start({ id, version, platform, arch, source: 'local', manifestPath: resolve(manifestPath) })
   }
 
-  async changePlugin({ id, action, path }, { dispose } = {}) {
+  async changePlugin({ id, action, path, confirm }, { dispose } = {}) {
     if (!this.receipt) throw new KernelError('COMPONENT_MISSING', 'Plugin management requires a settings profile')
     if (path !== undefined && (action !== 'install' || typeof path !== 'string' || !path.trim()))
       throw new KernelError('INVALID_ARGUMENT', 'Only installation accepts a local package')
@@ -116,6 +116,12 @@ export class Components extends Service {
       throw new KernelError('COMPONENT_MISSING', 'No compatible plugin package is available for this source')
     if (!plugin.actions.includes(action))
       throw new KernelError('PRECONDITION_FAILED', 'The plugin cannot be changed in its current state')
+    if (action === 'install' && plugin.download && !confirm) {
+      const { bytes, sources, termsUrl, modelsUrl } = plugin.download
+      throw new KernelError('PRECONDITION_FAILED',
+        'This plugin downloads ' + (bytes / 1e9).toFixed(2) + ' GB from ' + sources.join(', ') +
+        '. Review ' + termsUrl + ' and ' + modelsUrl + ' before installing with --confirm.')
+    }
     return this.start({ id, action, source: 'plugin', manifestPath: path && resolve(path), dispose })
   }
 

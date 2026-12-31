@@ -94,6 +94,49 @@ test('HTTP cleans rejected and admitted plugin uploads and exposes component tas
   assert.equal(Object.hasOwn((await app.components.status()), 'credentialConfigured'), false)
 })
 
+test('the local-runtime adapter requires consent and matches the same pin online and from disk', async t => {
+  const root = await directory('pinned')
+  const received = []
+  let asset
+  const fetcher = async url => {
+    received.push(url)
+    if (url.includes('/releases/tags/')) return Response.json({ assets: [{ ...asset, id: 17 }] })
+    if (url.endsWith('/releases/assets/17')) return new Response(Buffer.alloc(asset.size))
+    throw new Error('Unverified adapter ran before its digest matched')
+  }
+  const app = await createApp({ store: join(root, 'records.sqlite'), settingsDir: join(root, 'settings'),
+    components: { directory: join(root, 'components'), fetcher } })
+  const server = await serve(app, { port: 0 })
+  t.after(async () => { await server.close(); await app.dispose(); await rm(root, { recursive: true, force: true }) })
+  const list = async () => (await app.operations.invoke('pluginList')).plugins.find(row => row.id === 'mineru')
+  const plugin = await list()
+  if (process.platform !== 'win32' || process.arch !== 'x64') {
+    assert.equal(plugin.installable, false)
+    return
+  }
+  assert.ok(plugin.download.bytes > 1e9)
+  assert.deepEqual(plugin.installMethods, ['local', 'catalog'])
+  const input = { id: plugin.id, action: 'install' }
+  await assert.rejects(app.operations.invoke('pluginChange', input), { code: 'PRECONDITION_FAILED' })
+  assert.equal(received.length, 0)
+  const { packPluginAdapter } = await import('../scripts/build-plugin-delivery.mjs')
+  asset = await packPluginAdapter({ id: plugin.id })
+  const rejected = async ({ taskId }) => {
+    await app.components.jobs.wait(taskId, 30_000)
+    assert.equal(app.components.getTask(taskId).state, 'failed')
+    assert.equal((await list()).installed, false)
+  }
+  await rejected(await app.operations.invoke('pluginChange', { ...input, confirm: true }))
+  assert.equal(received.length, 2)
+  const response = await fetch(server.url + '/api/plugins/change', { method: 'POST',
+    headers: { 'content-type': 'application/octet-stream',
+      'X-Ivoraige-Import': encodeURIComponent(JSON.stringify({ ...input, confirm: true })) },
+    body: Buffer.alloc(asset.size) })
+  assert.ok(response.ok)
+  await rejected(await response.json())
+  assert.equal(received.length, 2)
+})
+
 test('HTTP lists plugins without an installer and never accepts local paths or external sources', async t => {
   const app = await createApp()
   const server = await serve(app, { port: 0 })

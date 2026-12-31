@@ -9,16 +9,21 @@ To build the adapter alone, run `node scripts/build-plugin-delivery.mjs
 --adapter mineru --output <existing-directory>` from the ivoraige checkout.
 The command prints the archive name, byte count and SHA-256.
 
-The Windows x64 preparation module exports
-`prepareRuntime({ directory, signal, onProgress })`. After the user chooses
-MinerU and agrees to the third-party terms and download, the caller may invoke
-it to prepare an isolated temporary directory. It downloads the pinned Python
-3.13.12 embedded runtime, 117 package archives, and 16 model files directly
-from the sources listed in `windows-x64.lock.json`, verifies their recorded
-SHA-256 values, and returns `{ command, args, modelDirs }` for installation.
-The main application has not yet connected this preparation step to its plugin
-install flow. The lock is a byte-identification and source list, not permission
-to redistribute the downloaded files.
+On Windows x64, open **Plugins → MinerU**, review the terms and download, and
+confirm. The adapter comes from the project's GitHub Release. The preparation
+module downloads pinned Python 3.13.12, 117 package archives and 16 model files
+directly from Python.org, PyPI and Hugging Face, verifies their recorded SHA-256
+values, and prepares an isolated local runtime. Those third-party files total
+1,099,193,111 bytes. The main installer does not carry them. The lock is a
+byte-identification and source list, not permission to redistribute them.
+
+The CLI equivalent is `ivoraige plugins install mineru --confirm`; use
+`--file PATH` to supply a trusted local adapter `.tar.gz`. A local adapter
+still needs the third-party runtime download. Use `ivoraige plugins list` to
+check status, or `ivoraige plugins disable mineru`, `enable mineru`, and
+`remove mineru` to change selection. Save work, stop the host and reopen it
+after a change; confirm **Ready** before importing a PDF. A failed download or
+verification can be retried after checking network access and free space.
 
 For development, an existing local runtime may be supplied through the
 plugin's `directory`, `command`, `args`, and `modelDirs` configuration. The

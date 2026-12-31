@@ -128,8 +128,9 @@ async function changePlugin(operations, req, url, signal) {
   }
   const metadata = importHeader(req)
   if (metadata?.action !== 'install' || typeof metadata.id !== 'string' || !metadata.id.trim() ||
-      Object.keys(metadata).length !== 2)
-    throw new KernelError('INVALID_ARGUMENT', 'Plugin upload requires only id and action install')
+      Object.keys(metadata).some(key => !['id', 'action', 'confirm'].includes(key)) ||
+      metadata.confirm !== undefined && metadata.confirm !== true)
+    throw new KernelError('INVALID_ARGUMENT', 'Expected plugin id, install action and optional download confirmation')
   const length = Number(req.headers['content-length'])
   if (!Number.isSafeInteger(length) || length < 1 || length > 2 ** 31)
     throw new KernelError('INVALID_ARGUMENT', 'Plugin TAR requires a length from 1 byte to 2 GiB')

@@ -63,26 +63,29 @@
 
 ## 可选 PDF
 
-安装版和便携版均可直接处理 TXT 和 Markdown。`0.1.0` 不附带 BabelDOC 或 MinerU，也不提供这两个插件的官方下载。
+安装版和便携版均可直接处理 TXT 和 Markdown。`0.1.0` 不内置 PDF 引擎；Windows x64 可主动安装 MinerU。BabelDOC 暂无官方插件下载。
 
-如果已有可信且适用于本机的 BabelDOC `.tar` 包，在工作台打开「插件 → BabelDOC → 选择 TAR 插件包 → 从本地包安装」。
+在工作台打开「插件 → MinerU」，阅读下载量和第三方条款后主动确认。适配器来自项目 GitHub Release；固定版本的 Python、依赖和模型直接从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 1,099,193,111 字节。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍须下载运行时。已有可信 BabelDOC 本地包的入口保留。
 
 看到「安装已准备好，重启后生效」时，保存工作并等待任务结束。通过托盘「退出 ivoraige…」或在启动后台的终端按 `Ctrl+C`，再重新打开程序。在插件详情确认「已就绪」。更多操作见 [PDF 使用指南](pdf-guide.md)。
 
 <a id="offline-independent-source-plugins"></a>
 
-## 离线独立来源插件
+## 独立来源插件
 
-插件以你的账户权限运行。Windows 安装版和便携版自带插件包工具。已有兼容的 BabelDOC 插件包时，可以用以下命令本地安装，无需解压。示例使用 PATH 中的 `ivoraige`。未添加 PATH 时，在安装目录用 `.\ivoraige-cli.exe`，或在便携目录用 `.\ivoraige.cmd`。
+插件以你的账户权限运行。Windows 安装版和便携版自带插件包工具。下例使用 PATH 中的 `ivoraige`；未添加 PATH 时，在安装目录用 `.\ivoraige-cli.exe`，或在便携目录用 `.\ivoraige.cmd`。`--confirm` 表示已阅读并同意 MinerU 和模型的条款及所需下载；请先核对[插件说明](../../../plugins/mineru/README.md)。
 
 ```sh
-ivoraige plugins install babeldoc --file "D:/Downloads/ivoraige-babeldoc.tar"
+ivoraige plugins install mineru --confirm
 ivoraige plugins list
+ivoraige plugins disable mineru
+ivoraige plugins enable mineru
+ivoraige plugins remove mineru
 ```
 
-把示例路径换成实际文件。命令自行启动后台时，会在退出后报告是否已应用。连接常驻后台时，只等到准备完成。请先完整退出再运行 `plugins list`。使用单独的数据库或设置目录时，请沿用相同的 `--store` 和 `--settings-dir`。
+已有可信的本地适配器时，用 `ivoraige plugins install mineru --confirm --file "D:/Downloads/ivoraige-mineru.tar.gz"`；这只替换适配器获取方式，运行时仍要下载。命令自行启动后台时，会在退出后报告是否已应用。连接常驻后台时，只等到准备完成。安装、停用、启用、移除后请保存工作、完整退出并重新打开，再用 `plugins list` 核对状态。使用单独的数据库或设置目录时，请沿用相同的 `--store` 和 `--settings-dir`。
 
-已有完整插件清单和同目录的适配器、引擎、资源归档时，`--file` 也可指向 `components-manifest.json`。只有引擎和资源的旧组件包不能替代独立插件。以上安装命令仅适用于 BabelDOC。MinerU 需要另行配置插件、运行环境和模型，见 [MinerU 实验插件](pdf-guide.md#mineru-pdf)。
+MinerU 运行时使用本地 ONNX CPU。下载或验证失败时先看插件页错误，检查网络、可用空间和文件来源，再重试；无需删除数据库。官方 BabelDOC 暂不发行，已有可信本地包可按原入口安装。PDF 导入与重建见 [PDF 使用指南](pdf-guide.md#mineru-pdf)。
 
 ## 插件导致程序无法启动时
 

@@ -28,8 +28,9 @@ export const parameters = {
   capabilities: shape({}),
   pluginList: shape({}),
   pluginChange: shape({ id: z.string().trim().min(1), action: z.enum(['install', 'disable', 'enable', 'remove']),
-    path: z.string().regex(/\S/).optional() }).refine(p => p.path === undefined || p.action === 'install',
-    { message: 'Only installation accepts a local package' }),
+    path: z.string().regex(/\S/).optional(), confirm: z.literal(true).optional() })
+    .refine(p => p.action === 'install' || p.path === undefined && p.confirm === undefined,
+      { message: 'Only installation accepts a local package or download confirmation' }),
   componentStatus: shape({}), componentCatalog: shape({}),
   componentInstall: shape({ id: z.literal('babeldoc') }),
   componentLocal: shape({ path: id }),

@@ -45,6 +45,7 @@ function Availability({ plugin }) {
   if (plugin.readiness === 'configured' || plugin.readiness === 'unchecked')
     return <p>{t('The first use checks the runtime and its resources.')}</p>
   if (plugin.unavailableCode === 'missing-template') return <p>{t('Repair ivoraige to restore this plugin.')}</p>
+  if (!plugin.installed && plugin.download && plugin.installMethods?.length) return null
   if (!plugin.installed && !plugin.installable && plugin.category?.toLowerCase() === 'pdf')
     return <p>{t('This source needs a compatible local runtime and models. See the PDF guide.')}</p>
   if (plugin.unavailableCode === 'runtime' || plugin.unavailableCode === 'external')

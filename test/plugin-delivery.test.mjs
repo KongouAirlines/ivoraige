@@ -68,7 +68,7 @@ test('exact engine build, companion resources and verified bytes are required be
     await serialize(candidate)
     await assert.rejects(preparePluginDelivery(options), { code })
   }
-  await assert.rejects(preparePluginDelivery({ ...options, id: 'mineru' }), { code: 'COMPONENT_MISSING' })
+  await assert.rejects(preparePluginDelivery({ ...options, id: 'unknown' }), { code: 'COMPONENT_MISSING' })
   assert.deepEqual(await readdir(slots), [])
   assert.deepEqual(await readPluginManifest(directory), {})
 })
