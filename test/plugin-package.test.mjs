@@ -10,6 +10,8 @@ import { promisify } from 'node:util'
 import * as tar from 'tar'
 import { packPluginAdapter } from '../scripts/build-plugin-delivery.mjs'
 import pkg from '../plugins/babeldoc/package.json' with { type: 'json' }
+import mineru from '../plugins/mineru/package.json' with { type: 'json' }
+import { prepareRuntime } from '../plugins/mineru/prepare-runtime.mjs'
 import { MANIFEST_NAME } from '../src/component-package.mjs'
 import { pluginRelease } from '../src/plugin-delivery.mjs'
 
@@ -45,7 +47,30 @@ test('adapter is reproducible, flat, allowlisted and never replaces an existing 
   await checkMembers(file, join(import.meta.dirname, '../plugins/babeldoc'), ['package.json', ...pkg.files])
   assert.deepEqual(await packPluginAdapter({ id: 'babeldoc', output: await work(t) }), asset)
   await assert.rejects(packPluginAdapter({ id: 'babeldoc', output }), { code: 'EEXIST' })
-  await assert.rejects(packPluginAdapter({ id: 'mineru', output }), /Unknown plugin/)
+  await assert.rejects(packPluginAdapter({ id: 'unknown', output }), /Unknown plugin/)
+})
+
+test('MinerU ships the adapter and pinned recipe independently from third-party binaries', async t => {
+  const output = await work(t)
+  const { stdout } = await promisify(execFile)(process.execPath,
+    [script, '--adapter', 'mineru', '--output', output], { windowsHide: true })
+  const asset = JSON.parse(stdout)
+  assert.deepEqual(asset, await packPluginAdapter({ id: 'mineru' }))
+  await checkMembers(join(output, asset.name), join(import.meta.dirname, '../plugins/mineru'), ['package.json', ...mineru.files])
+  assert.equal(mineru.files.some(path => /\.(exe|whl|zip|onnx|dll)$/i.test(path)), false)
+})
+
+test('a failed MinerU download cleans only its own staging directory', {
+  skip: process.platform !== 'win32' || process.arch !== 'x64',
+}, async t => {
+  const root = await work(t)
+  const directory = join(root, 'runtime')
+  const fetcher = async () => new Response('truncated')
+  await writeFile(join(root, 'saved'), 'keep')
+  await assert.rejects(prepareRuntime({ directory, fetcher }), /integrity check/)
+  assert.deepEqual(await readdir(root), ['saved'])
+  await assert.rejects(prepareRuntime({ directory: root, fetcher }), { code: 'EEXIST' })
+  assert.equal(await readFile(join(root, 'saved'), 'utf8'), 'keep')
 })
 
 test('plugin CLI stages the exact Windows pair and leaves inputs and existing output untouched', async t => {

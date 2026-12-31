@@ -12,17 +12,20 @@ import { pipeline } from 'node:stream/promises'
 import { parseArgs } from 'node:util'
 import * as tar from 'tar'
 import pkg from '../plugins/babeldoc/package.json' with { type: 'json' }
+import mineru from '../plugins/mineru/package.json' with { type: 'json' }
 import { findComponent, loadManifest, MANIFEST_NAME } from '../src/component-package.mjs'
 import { stageLocal } from '../src/component-stage.mjs'
 
-const source = join(import.meta.dirname, '..', 'plugins', 'babeldoc')
+const adapters = new Map([['babeldoc', pkg], ['mineru', mineru]])
 const contract = pkg.ivoraige.component
 const archiveOptions = { portable: true, noMtime: true, strict: true }
 
 export async function packPluginAdapter({ id, output }) {
-  if (id !== 'babeldoc' || id !== contract.id || pkg.name !== '@ivoraige/babeldoc-source' ||
+  const pkg = adapters.get(id)
+  if (!pkg || pkg.name !== '@ivoraige/' + id + '-source' ||
       !/^\d+\.\d+\.\d+$/.test(pkg.version))
     throw new Error('Unknown plugin adapter')
+  const source = join(import.meta.dirname, '..', 'plugins', id)
   const members = ['package.json', ...pkg.files]
   const seen = new Set()
   for (const file of members) {
@@ -34,14 +37,21 @@ export async function packPluginAdapter({ id, output }) {
   // Only the small, allowlisted JavaScript package is buffered.
   const bytes = await buffer(tar.c({ ...archiveOptions, cwd: source, gzip: true }, members))
   const name = 'ivoraige-' + id + '-adapter-' + pkg.version + '.tar.gz'
-  await writeFile(join(output, name), bytes, { flag: 'wx' })
+  if (output) await writeFile(join(output, name), bytes, { flag: 'wx' })
   return { name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { manifest: { type: 'string' }, output: { type: 'string' } } })
-  if (!values.manifest || !values.output)
-    throw new Error('Usage: node scripts/build-plugin-delivery.mjs --manifest <components-manifest.json> --output <new directory>')
+  const { values } = parseArgs({ options: {
+    manifest: { type: 'string' }, output: { type: 'string' }, adapter: { type: 'string' },
+  } })
+  if (values.adapter && !values.manifest && values.output) {
+    const asset = await packPluginAdapter({ id: values.adapter, output: resolve(values.output) })
+    console.log(JSON.stringify(asset))
+    return
+  }
+  if (values.adapter || !values.manifest || !values.output)
+    throw new Error('Usage: node scripts/build-plugin-delivery.mjs --manifest <components-manifest.json> --output <new directory> or --adapter <id> --output <directory>')
   const manifest = await loadManifest(values.manifest)
   const component = findComponent(manifest, { id: contract.id, version: contract.version, platform: 'win32', arch: 'x64' })
   if (manifest.components.length !== 1 || component.adapter || !component.assets ||
