@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, access, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, access, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
+import { bootProfile, ensureProfile } from '../src/model-settings.mjs'
+import { AppBoot } from '../dist/dsh.mjs'
 import { createApp } from '../src/app.mjs'
 import { managePlugins, parsePluginOptions, resolvePnpm } from '../src/plugin-install.mjs'
 import { acquireProfile } from '../src/plugin-profile.mjs'
@@ -12,10 +14,20 @@ import { acquireProfile } from '../src/plugin-profile.mjs'
 test('different stores share prepared settings; package writer remains excluded', async t => {
   const root = await mkdtemp(join(tmpdir(), 'profile-sharing-'))
   const settingsDir = join(root, 'settings')
+  // The unissued 0.1.0 Windows candidate only had the managed settings bundle.
+  AppBoot.initProfile(settingsDir, ['ivoraige-model-settings'])
   const apps = []
   t.after(async () => { for (const app of apps) await app.dispose(); await rm(root, { recursive: true, force: true }) })
   apps.push(await createApp({ store: join(root, 'a.sqlite'), settingsDir }))
   apps.push(await createApp({ store: join(root, 'b.sqlite'), settingsDir }))
+  for (const app of apps) {
+    assert.ok(app.parse.listFormats().includes('md'))
+    assert.equal((await app.parse.parse({ format: 'md', content: '# Profile Markdown\n' })).format, 'md')
+    assert.equal((await app.parse.parse({ format: 'txt', content: 'Core text.' })).format, 'txt')
+  }
+  const profile = AppBoot.readProfileManifest('dsh', settingsDir)
+  assert.deepEqual(profile.dependencies, {})
+  await assert.rejects(access(join(settingsDir, 'node_modules', 'ivoraige-builtin-sources')), { code: 'ENOENT' })
   await assert.rejects(acquireProfile(settingsDir), error => error.code === 'CONFLICT' && /Settings profile/.test(error.message))
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `import { acquireProfile } from ${JSON.stringify(new URL('../src/plugin-profile.mjs', import.meta.url).href)}; try { const lease = await acquireProfile(${JSON.stringify(settingsDir)}); lease.release(); process.exitCode = 2 } catch (error) { console.log(error.code) }`], { encoding: 'utf8', timeout: 5000 })
   assert.equal(child.status, 0)
@@ -26,6 +38,34 @@ test('different stores share prepared settings; package writer remains excluded'
   await apps.pop().dispose()
   const lease = await acquireProfile(settingsDir)
   lease.release()
+  const reopened = await createApp({ store: join(root, 'a.sqlite'), settingsDir })
+  apps.push(reopened)
+  assert.equal((await reopened.parse.parse({ format: 'md', content: '# Restarted\n' })).format, 'md')
+  assert.equal((await reopened.parse.parse({ format: 'txt', content: 'Still here.' })).format, 'txt')
+  assert.deepEqual(AppBoot.readProfileManifest('dsh', settingsDir), profile)
+  // A disabled Loader row must not be resurrected by a second registration.
+  await apps.pop().dispose()
+  const patch = join(settingsDir, 'cordis.patch.yml')
+  await writeFile(patch, JSON.stringify([{ id: 'ivoraige-markdown-source', disabled: true }]))
+  const disabled = await createApp({ settingsDir })
+  apps.push(disabled)
+  assert.deepEqual(disabled.parse.listFormats(), ['txt'])
+  await assert.rejects(disabled.parse.parse({ adapterId: 'markdown', content: '# Hidden' }), { code: 'COMPONENT_MISSING' })
+})
+
+test('a prepared profile without the source template reports repair and keeps TXT', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ivoraige-partial-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await ensureProfile(directory)
+  const manifest = AppBoot.readProfileManifest('dsh', directory)
+  AppBoot.writeProfileBundles(directory, manifest, ['ivoraige-model-settings'])
+  const warnings = []
+  t.mock.method(process.stderr, 'write', value => { warnings.push(String(value)); return true })
+  const app = await bootProfile({ directory, prepared: true })
+  try {
+    assert.match(warnings.join(''), /Repair .*Markdown/)
+    assert.deepEqual(app.ctx.get('ivoraige.parse').listFormats(), ['txt'])
+  } finally { await app.dispose() }
 })
 
 test('list never creates a missing profile, and CLI cannot override operation fields', async t => {

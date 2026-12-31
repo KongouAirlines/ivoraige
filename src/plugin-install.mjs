@@ -11,7 +11,7 @@ import semver from 'semver'
 import { AppBoot, IVORAIGE_DSH_COMMIT, runProfilePnpm, writeFileAtomic } from '../dist/dsh.mjs'
 import { KernelError } from './errors.mjs'
 import { ensureProfile } from './model-settings.mjs'
-import { programAnchor } from './plugin-location.mjs'
+import { isProgramBundle, programAnchor } from './plugin-location.mjs'
 import { readPluginManifest, recordDelivery } from './plugin-ownership.mjs'
 import { acquireProfile, recoverProfile, snapshotProfile, commitProfile, rollbackProfile } from './plugin-profile.mjs'
 
@@ -23,7 +23,10 @@ async function manifestAt(directory) { return JSON.parse(await readFile(join(dir
 function check(manifest) {
   if (!/^(@[a-z0-9-]+\/)?[a-z0-9-]+$/.test(manifest.name ?? '') || !semver.valid(manifest.version))
     fail('INVALID_ARGUMENT', 'Plugin requires a valid package name and version')
-  if (manifest.name === 'ivoraige-model-settings') fail('PRECONDITION_FAILED', 'The host-owned settings bundle cannot be replaced')
+  // New installs and re-enables cannot claim the program package name.
+  // A pre-existing user dependency with that name can still be disabled or removed.
+  if (isProgramBundle(manifest.name) || manifest.name === 'ivoraige-builtin-sources')
+    fail('PRECONDITION_FAILED', 'A program bundle cannot be replaced')
   if (!manifest.dsh?.bundle?.patch) fail('INVALID_ARGUMENT', 'Plugin must declare a DSH bundle patch')
   if (manifest.ivoraige?.hostApi !== pluginRuntime.hostApi || manifest.ivoraige?.dshCommit !== pluginRuntime.dshCommit)
     fail('PRECONDITION_FAILED', 'Plugin host API or pinned DSH runtime does not match')
@@ -179,7 +182,7 @@ export async function managePlugins({ directory, action, packageDirectory, name,
         fail('CONFLICT', 'Remove the managed plugin before replacing it with an independent package.')
       bundleRows(source, manifest)
     } else {
-      if (name === 'ivoraige-model-settings') fail('PRECONDITION_FAILED', 'The host-owned settings bundle cannot be changed')
+      if (isProgramBundle(name)) fail('PRECONDITION_FAILED', 'A program bundle cannot be changed')
       const installed = AppBoot.readProfilePlugins(location).dependencies.find(row => row.name === name)
       if (!installed) fail('COMPONENT_MISSING', `Plugin is not installed: ${name}`)
       if (action === 'enable') check(await manifestAt(join(directory, 'node_modules', name)))

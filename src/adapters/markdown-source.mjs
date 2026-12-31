@@ -215,7 +215,7 @@ export const markdownSource = {
   },
 }
 
-export function MarkdownSource(ctx) {
+export default function MarkdownSource(ctx) {
   ctx.effect(() => ctx.get('ivoraige.parse').register(markdownSource))
 }
 MarkdownSource.inject = ['ivoraige.parse']

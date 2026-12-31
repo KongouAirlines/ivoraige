@@ -24,7 +24,6 @@ import { ProjectTermsOperations } from './project-terms-operations.mjs'
 import { ProjectPdfOperations } from './project-pdf-operations.mjs'
 import { ProjectPdfTools } from './project-pdf-tools.mjs'
 import { Operations } from './operations.mjs'
-import { MarkdownSource } from './adapters/markdown-source.mjs'
 import { bootModelSettings } from './model-settings.mjs'
 import { legacyPdfSource, ownsPluginSource } from './plugin-ownership.mjs'
 import { createOwnedApp } from './host-bootstrap.mjs'
@@ -119,8 +118,11 @@ async function composeKernel({ store, exportDir, translation, settingsDir, pdf, 
     if (!ctx.get('ivoraige.outputs')) await ctx.plugin(Outputs)
     if (!ctx.get('ivoraige.parse')) await ctx.plugin(Parse)
     if (!ctx.get('ivoraige.sidecarFactory')) await ctx.plugin(SidecarFactory)
-    await ctx.plugin(TxtSource)
-    await ctx.plugin(MarkdownSource)
+    if (settingsDir === undefined) {
+      // Embedded hosts have no DSH profile or filesystem configuration.
+      await ctx.plugin(TxtSource)
+      await ctx.plugin((await import('./adapters/markdown-source.mjs')).default)
+    }
     if (store !== undefined) {
       await ctx.plugin(JobsLocal, { maxConcurrentJobsPerOwner: 1 })
       if (components !== undefined) {

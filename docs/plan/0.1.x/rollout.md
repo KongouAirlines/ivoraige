@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | 00 规划 | 统一候选范围、产品默认值、实施顺序和验收；登记旧资产去向 | 能区分历史试验、当前可用范围与目标，保留既有编号和证据 |
 | 01 D05、D04 复现 | 用隔离的交互式 Windows 桌面给现有候选建立最短复现。复用 `test/native`、`scripts/run-sandbox-acceptance.mjs` 对应入口及窗口探针。记录安装路径、所选组合、宿主代次、窗口结果和退出原因，脱敏 | 能区分未选、缺件、WebView2 缺失、旧实例、配对失败和窗口未出现。即使未能复现原故障，也能通过故障注入证明测试会报错 |
-| 02 P08、Q04 发包可行性 | [PDF 闭包清单](pdf-distribution-closure.md)和 Windows 本地样包保留为后续依据。首发核对安装版、便携 ZIP、npm 包及在线频道实际包含的文件 | 基础包不含独立 PDF 插件、引擎或模型，也不内置官方下载清单。开发样包的结果不代表可以分发 |
+| 02 P08、Q04 发包可行性 | [PDF 闭包清单](pdf-distribution-closure.md)和 Windows 本地样包保留为后续依据。首发核对安装版、便携 ZIP、npm 包及在线频道实际包含的文件 | 基础包不含独立 PDF 插件、引擎或模型。按需目录和独立下载另按 19 验收。开发样包的结果不代表可以分发 |
 | 03 D05 安装技术选择 | [同一组样例](installation.md#implementation-choice)比较 Inno Setup、NSIS、WiX/Burn 和现有原型。保留最小可复现证据、选型依据与一个实现方向 | 真实安装两种范围、修改、失败恢复、普通用户启动、卸载，能解释系统登记及文件修改权。取舍不依赖 UI 截图 |
 | 04 D05、P05 发行输入 | 将 `build-managed-update.mjs`、`build-setup.mjs`、`host-artifacts.mjs` 和 `install-plan.mjs` 改用共同的版本化文件清单。运行时、CLI、共享页面、桌面壳、托盘、WebView2 安装程序按需组合，移除专用 MinerU 选项。同步替换整包和选装断言，保留现有便携和 npm 入口测试 | 八种组合计算正确。在线引导无需 Node，默认离线包含 WebView2 安装程序，每份共享载荷只计一次。缺文件、错误版本和损坏下载不会提交 |
 | 05 D05、D01 安装身份与入口 | 区分 Windows 登记、安装选择和实际运行状态。稳定图形入口及控制台入口复用 `installer/src/active.rs` 与 `ivoraige-cli.rs` 可用部分。CLI、Web、MCP 和桌面不经安装器或强制托盘中转 | 自定义路径可发现，路径空格和中文、管道、退出码、MCP 客户端配置跨版本有效。移除托盘仍可独立打开桌面或 Web，关闭的入口不会由共享文件重新启用 |
@@ -37,18 +37,27 @@
 | 11 U02、P05 插件使用 | 插件页和 CLI 可导入兼容的本地 BabelDOC TAR，显示准备、重启生效、失败重试和移除状态。保留受支持的本地来源插件路径 | 未配下载源时不承诺官方下载。未安装插件时文本工作流可用。用独立测试包检查重启后生效、CLI 状态及停用恢复，保留中英文提示 |
 | 12 Q04、D05、U02 成品联验 | 统一双语指南、发行清单、维护文档和[验收矩阵](validation/desktop.md#windows-product)。复核 04、08、09 迁移的断言能检出原故障，确认旧入口的替代路径后再移除旧实现 | 同一提交、同一批最终文件的安装、使用、更新、数据恢复、卸载和许可材料都有结果。仅记录可放行范围，公网发布与部署单独执行 |
 
-首发用本地测试包验证插件管理。BabelDOC 与 MinerU 的分发单独排期，不占用首发下载入口。当前支持流程中的数据丢失、泄密或无法恢复问题随该流程验收。
+## 首发还需完成的改造
+
+以 [aeeb6cf](https://github.com/KongouAirlines/ivoraige/commit/aeeb6cff4d7444630311057c93c26f70808c30c5) 的未发布 Windows 候选为升级基线。沿用原编号，17A → 17B → 18A → 18B 处理框架，19A 的分发核查与 17 并行。19B 只制作一个可独立安装的 PDF 插件，19C 接上真实安装入口，最后在 13B 验同一批成品。
+
+| 编号 | 交付与验收 |
+| --- | --- |
+| 17A、17B | Markdown 先经程序随附的 DSH Bundle 注册，TXT 保留为基础入口。随后将设置组合迁出用户包目录，保留已保存的配置、凭据和外部插件状态。 |
+| 18A、18B | 从声明生成随附和按需目录。能看出安装、启用、激活、就绪的区别，能在启动故障包之前停用或恢复。 |
+| 19A、19B、19C | 比较 MinerU 和 BabelDOC 的 Windows 依赖、许可及重建能力。选定一条路径，明确用户下载内容、来源与使用条件。插件不依赖主仓源码和开发机环境。 |
+| 13B | 新装及升级后，通过普通用户入口按需安装、导入 PDF、保存译稿、重启并以同一引擎重建 PDF、导出 Markdown 和 JSON。导出不再翻译。禁用或移除插件后保留成果，TXT 和 Markdown 可用。 |
 
 ## 首发后的更新顺序
 
-首发前用隔离候选演练 13。正式更新时用已发行的上一版本复验升级和恢复，演练不代替真实版本记录。优先修复影响使用的缺陷；下表按结构依赖顺序逐个交付。一次升级可以包含多个已验收的 PR，序号不绑定补丁版本。
+下表保留原工作包边界。13、17–19 的首发切片见上表，正式更新时再用上一已发行版本复验升级与恢复。20–26 在首发后分步交付，分仓须先验证独立消费。
 
 | 编号与工作包 | 切入点与边界 | 回归或撤回条件 |
 | --- | --- | --- |
 | 13 D04、Q04 [升级样本](evidence/windows-upgrade-baseline.md) | 冻结首发程序与脱敏数据夹具的版本、支持矩阵及测量方法，分别记录 CLI、仅图标、后台、Web 和桌面进程树 | 用上一版生成数据，当前版升级、修改并导出，失败时验证旧版能否打开。记录首次与再次启动、CPU、内存、唤醒和磁盘峰值 |
 | 17 P01、P04、P05 程序组合 | 按[运行时边界](#composition)先以一个内置适配器验证由程序维护的 Bundle，再逐个迁移。保留 AppBoot、既有配置、可用的最小恢复入口 | 干净 Profile、首发升级、外部包同名、禁用与缺件下基础功能可用，只有一套兼容的 DSH/Cordis |
 | 18 P05、U02 插件清单 | 从包声明生成可离线浏览的随附、按需目录。把安装、启用、实际激活、引擎就绪分开。复用设置描述和任务进度 | V04、V04a。故障包可在加载它之前禁用并备份配置，重启和回退可验证。首发支持的插件无需重装 |
-| 19 P06、P07、P08、P09 独立 PDF 插件 | 首发后即可并行。BabelDOC 核对派生源码、AGPL 条件和资产授权。MinerU 核对 SDK、模型、字体、离线运行和自身重建质量。两条线分别准备成品和许可材料，无需等待 17、18 完成 | 各自通过真实安装、导入、保存译稿、重启及同引擎重建后再提供下载。MinerU 保留无翻译纯解析 V05。第二实现按 V06 验共存和选择。跨引擎绑定由 P10 独立实验 |
+| 19 P06、P07、P08、P09 独立 PDF 插件 | 首发选择其中一个，第二个后续交付。BabelDOC 核对派生源码、AGPL 条件和资产授权。MinerU 核对 SDK、模型、字体、离线运行和自身重建质量。两条线可独立核对分发条件 | 各自通过真实安装、导入、保存译稿、重启及同引擎重建后再提供下载。MinerU 保留无翻译纯解析 V05。第二实现按 V06 验共存和选择。跨引擎绑定由 P10 独立实验 |
 | 20 P02、P03、Q01、Q02 记录 | 从 `records.mjs` 抽离来源与修订适用性、项目归属、快照和引用的局部逻辑。保留单库单写者与同一提交点 | 先回放旧记录、术语范围、冲突、撤回和重复导出。`commitTaskUnit` 的修订与检查点仍原子提交，旧数据不能靠重导入修复 |
 | 21 D01、P04 任务与运行环境 | 将 `tasks.mjs` 的队列控制和导入、翻译、导出执行区分；沿用 DSH Jobs、模型、凭据、配置和存储。对已有原生工作进程与侧车明确释放责任 | 取消、崩溃、超时、恢复不会重复已提交单元或自动重发不确定的模型调用。先停任务再关库，导出只收冻结数据，不能获得模型 |
 | 22 P04、U02、I01.shared 入口 | 收敛 `operation-catalog.mjs`、`core-operations.mjs`、CLI、HTTP/SSE、MCP 的能力发现与映射。宿主授权、调用方、错误语义、取消和流式传输仍按协议分别处理 | 同一操作一次注册，缺席时不误报，重连后收敛，取消后释放。API 2.0、HostControl@1 及原生通信有各自兼容夹具 |
@@ -67,7 +76,7 @@
 | 对照 | ivoraige 的落点 |
 | --- | --- |
 | [Profile 与组合包](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/docs/architecture.zh.md)按顺序加载组合，桌面和独立 CLI 各有包状态 | `src/dsh-bridge.ts` 继续提供唯一运行时。`app.mjs` 与 `model-settings.mjs` 先明确共同服务、内置包、用户包、入口增量。一个工作环境由同一宿主打开，已安装的 CLI、Web、桌面共用选择、任务和数据库；不同版本的独立 npm 与便携环境不交叉写包目录 |
-| [包解析](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/packages/boot/app-boot/src/profile.ts#L630-L642)优先查安装位置，[插件移除规则](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/packages/boot/plugin-manager/src/index.ts#L281-L302)保护随附包 | 现在 `model-settings.mjs` 和 `plugin-install.mjs` 用用户的 `package.json` 兼作 `installAnchor`。直接套完整管理器可能让用户插件也不可移除。先明确只读程序锚点与可写 Profile 的解析、更新和移除边界，用真实包验证，不能仅移动文件 |
+| [包解析](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/packages/boot/app-boot/src/profile.ts#L630-L642)优先查安装位置，[插件移除规则](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/packages/boot/plugin-manager/src/index.ts#L281-L302)保护随附包 | 宿主和插件管理使用应用的 `package.json` 作 `installAnchor`。17A 把 `./src/bundles/sources` 作为 DSH 模板引用写入 Profile，程序提供包清单、补丁和 Markdown 实现。Profile 的依赖只列用户包。未指定 Profile 的嵌入调用仍直接装配。 |
 | [官方目录](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/util/official-bundles/src/index.ts)可随程序带平台和展示信息；[组合包状态](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/boot/plugin-manager/src/types.ts#L74-L110)区分包状态 | 首发从现有插件页和受控包做起。程序安装、用户选择、Cordis 激活、引擎就绪分别查询。P05 保留停机写租约、独立进程验证及恢复。`plugin-validate.mjs` 验证条目激活，另测真实引擎和资产 |
 | [客户端模块](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/docs/subsystems/client-modules.zh.md)只由 Web 侧消费 | 沿用 `settings-pages.mjs`、`capability-catalog.mjs` 的注册与释放。[设置运行时](../../../web/settings-runtime.mjs)已有 DSH SlotCore 和 `settings.section`，从 `web/app.jsx` 静态列表逐项迁入；测试重复 ID 与撤销。先由已有页面按声明显示支持的操作，暂不加载任意前端脚本。CLI 不应为列举插件启动浏览器或扫描引擎 |
 | [桌面 Host](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/apps/desktop-host/src/index.ts)单独传递就绪、失败和退出结果；[托盘](https://github.com/deepseek-ai/deepseek-harness/blob/639ed015397290b3745d163aafe02ffee4aa3f84/apps/desktop/src/tray.ts)由 Electron 持有 | 复用宿主已有状态和退出协议，增加窗口结果。独立 Win32 图标不加载 Tauri 或 Node。桌面隐藏与实际释放分别测量。多个窗口共享宿主，关一个窗口不代表可以结束任务 |

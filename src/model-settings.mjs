@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { AppBoot, builtinProviders, ConfigEditor, Context, DshSchema as z, getBuiltinModels, LlmPiAi, LlmRuntime,
+import { AppBoot, writeFileAtomic, builtinProviders, ConfigEditor, Context, DshSchema as z, getBuiltinModels, LlmPiAi, LlmRuntime,
   PiAiCatalogError, resolvePiAiProfiles,
   LocalCredentialProvider, Service, SettingsForms } from '../dist/dsh.mjs'
 import { isPublicErrorCode, KernelError } from './errors.mjs'
@@ -18,7 +18,8 @@ import { Outputs } from './outputs.mjs'
 import { Parse } from './parse.mjs'
 import { SidecarFactory } from './sidecar-factory.mjs'
 import { acquireHostProfile, ownsProfile, recoverProfile } from './plugin-profile.mjs'
-import { programAnchor } from './plugin-location.mjs'
+import { TxtSource } from './adapters/txt-source.mjs'
+import { programAnchor, sourceBundle, sourceBundleDir } from './plugin-location.mjs'
 
 const MODEL_NS = 'ivoraige-model'
 const ROUTES_NS = 'llm-pi-ai'
@@ -630,7 +631,17 @@ export async function ensureProfile(directory) {
   const profileDir = resolve(directory)
   const bundleDir = join(profileDir, 'node_modules', PROFILE_BUNDLE)
   const manifestPath = join(profileDir, 'package.json')
-  if (!existsSync(manifestPath)) AppBoot.initProfile(profileDir, [PROFILE_BUNDLE])
+  if (!existsSync(manifestPath)) AppBoot.initProfile(profileDir, [sourceBundle, PROFILE_BUNDLE])
+  else {
+    // Upgrade the template under the profile writer lease. Keep the order,
+    // activation choices and delivery metadata of all user packages.
+    const manifest = AppBoot.readProfileManifest('dsh', profileDir)
+    const bundles = manifest.dsh?.profile?.bundles
+    if (bundles && !bundles.includes(sourceBundle)) {
+      bundles.unshift(sourceBundle)
+      await writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 })
+    }
+  }
   await mkdir(bundleDir, { recursive: true })
   const bundleManifest = join(bundleDir, 'package.json')
   if (!existsSync(bundleManifest)) await writeFile(bundleManifest, JSON.stringify({
@@ -705,6 +716,15 @@ export async function bootProfile({ directory, storePath, prepared = false } = {
   directory = nonempty(directory, 'directory')
   const { profileDir, configPath, patchPath } = prepared ? { profileDir: directory, configPath: join(directory, 'cordis.yml'), patchPath: join(directory, 'cordis.patch.yml') } : await ensureProfile(directory)
   const initial = AppBoot.loadProfileDirectory('dsh', profileDir, programAnchor)
+  // A damaged installation must never activate a profile-local impersonator.
+  const source = initial.layers.find(layer => layer.packageName === sourceBundle)
+  if (source && source.packageDir !== sourceBundleDir)
+    throw new KernelError('PRECONDITION_FAILED', 'Repair the application to restore its bundled sources')
+  // AppBoot skips an unreadable manifest or patch. Keep TXT and settings usable,
+  // but give the operator a repair path without printing private filesystem paths.
+  if (!source) AppBoot.reportSkippedBundles('ivoraige', { skippedBundles: [
+    { packageName: 'ivoraige-builtin-sources', reason: 'Repair the application to restore Markdown support.' },
+  ] })
   const profile = {
     name: 'ivoraige', startedBundles: initial.layers.map(layer => layer.packageName), dir: profileDir, patchPath,
     installAnchor: programAnchor, cwd: profileDir, home: join(profileDir, '.home'),
@@ -723,6 +743,7 @@ export async function bootProfile({ directory, storePath, prepared = false } = {
     // catalog. Provide it before AppBoot audits the profile entry tree.
     await root.plugin(Outputs)
     await root.plugin(Parse)
+    await root.plugin(TxtSource)
     await root.plugin(SidecarFactory)
   })
   const settings = ctx.get('ivoraige.modelSettings')
