@@ -30,8 +30,7 @@
   margin: 0;
 }
 
-.settings-category-navigation,
-.settings-resource-links {
+.settings-category-navigation {
   display: grid;
   gap: 4px;
 }
@@ -40,13 +39,6 @@
   width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.settings-resource-links {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  justify-items: start;
 }
 
 .settings-preference-page {
@@ -61,8 +53,7 @@
     overflow-y: auto;
   }
 
-  .settings-category-navigation,
-  .settings-resource-links {
+  .settings-category-navigation {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -70,11 +61,6 @@
 
   .settings-category-navigation [data-ui="navigation"] {
     width: auto;
-  }
-
-  .settings-resource-links {
-    margin-top: 8px;
-    padding-top: 8px;
   }
 
   .settings-preference-page {
@@ -159,10 +145,6 @@
 }
 @media (max-width: 460px) {
   .setting-row { grid-template-columns: minmax(0, 1fr) minmax(0, 53%); gap: 8px; }
-}
-
-.settings-category-navigation [data-ui="navigation"].settings-subcategory {
-  padding-inline-start: 1.75rem;
 }
 
 .mcp-copy { display: grid; gap: 8px; justify-items: end; min-width: 0; width: 100%; }

@@ -1,4 +1,3 @@
-import { UpdateNotice } from './update-notice.jsx'
 import { useLocale } from './interface-locale.jsx'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from './client.mjs'
@@ -50,7 +49,7 @@ function CopyConnection({ address, disabled, ...attributes }) {
   return <div className="mcp-copy">
     {address && <input {...attributes} data-ui="input" readOnly value={address} />}
     <Button {...(address ? {} : attributes)} variant="secondary" busy={pending} disabled={disabled} onClick={copy}>
-      {address ? t('Copy address') : t('Copy stdio configuration')}
+      {address ? t('Copy address') : t('Copy client configuration')}
     </Button>
     {notice && <small role="status">{notice}</small>}
     {fallback && <textarea data-ui="editor" aria-label={t('Client configuration')} rows={7} readOnly value={fallback}
@@ -126,6 +125,5 @@ export function EntrySettings({ beginSettingsWrite, version }) {
         <CopyConnection key={row.address} address={row.address} />
       </SettingRow>}
     </>}
-    <UpdateNotice settings />
   </section>
 }

@@ -5,7 +5,7 @@ import { projectPath } from './navigation.mjs'
 import { Button, ErrorBox, Select, useRemote } from './ui.jsx'
 
 // Give an existing unassigned document a project without importing it twice.
-export function ProjectDocumentJoin({ sourceDocument, candidateVersion, disabled, onJoined, onRefresh, onOpenProject }) {
+export function ProjectDocumentJoin({ sourceDocument, candidateVersion, disabled, onJoined, onRefresh }) {
   const { t } = useLocale()
   const inputId = useId()
   const submitting = useRef(false)
@@ -46,7 +46,7 @@ export function ProjectDocumentJoin({ sourceDocument, candidateVersion, disabled
   }
 
   if (sourceDocument?.projectId) return <div className="document-project">
-    <a data-ui="text-link" href={`#${projectPath(sourceDocument.projectId)}`} onClick={onOpenProject}>{t('Owning project →')}</a>
+    <a data-ui="text-link" href={`#${projectPath(sourceDocument.projectId)}`}>{t('Owning project →')}</a>
   </div>
 
   return <form className="project-document-join" onSubmit={join} aria-label={t('Add to project')}>
@@ -63,7 +63,7 @@ export function ProjectDocumentJoin({ sourceDocument, candidateVersion, disabled
       </Button>
     </div>
     {!candidates.loading && !candidates.error && !options.length && <p className="hint">
-      {t('No projects yet.')} <a data-ui="text-link" href="#/projects" onClick={onOpenProject}>{t('Create project')}</a>
+      {t('No projects yet.')} <a data-ui="text-link" href="#/projects">{t('Create project')}</a>
     </p>}
     {joinedId && !error && <p role="status">{t('Added to project.')}</p>}
     <ErrorBox message={error || candidates.error} onRetry={() => setTick(value => value + 1)} />

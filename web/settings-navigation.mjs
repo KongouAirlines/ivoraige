@@ -5,12 +5,8 @@ export const isServicePath = path => path.split('?')[0] === '/services'
 export const isModelManagerPath = path => isServicePath(path) || path.split('?')[0] === '/models'
 export const isPluginListPath = path => /^\/plugins(?:\/[^/?]+)?(?:\?|$)/.test(path)
 export const isSettingsOverlayPath = path => isSettingsPath(path) || isModelManagerPath(path) || isPluginListPath(path)
-export const translationSettingsPath = '/settings/translation'
-export const translationPreviewSettingsPath = translationSettingsPath + '/preview'
-export const isTranslationSettings = path => [translationSettingsPath, translationPreviewSettingsPath].includes(path.split('?')[0])
-export const settingsPageId = path => isModelManagerPath(path) ? 'models'
-  : path.split('?')[0] === translationPreviewSettingsPath
-    ? 'translation/preview' : path.split('?')[0].split('/')[2] || ''
+export const settingsPageId = path => isModelManagerPath(path) ? 'models' : path.split('?')[0].split('/')[2] || ''
+export const isTranslationSettings = path => isSettingsPath(path) && settingsPageId(path) === 'translation'
 export const samePluginDetail = (current, next) => {
   const base = current.split('?')[0]
   return /^\/plugins\/[^/]+$/.test(base) && base === next.split('?')[0]
@@ -18,9 +14,9 @@ export const samePluginDetail = (current, next) => {
 
 // Model/connection and the plugin catalog have their own workspace entries.
 // They are not application preference categories.
-export function settingsNavigationItems(pages, { appearance = false, entries = false, translation = false, preview = false } = {},
+export function settingsNavigationItems(pages, { appearance = false, entries = false, translation = false } = {},
   t = message => zh[message] || message, localize = (_labels, fallback) => fallback) {
-  const supported = new Map(pages.filter(page => !['models', 'appearance', 'interfaces', 'translation', 'translation/preview'].includes(page.id))
+  const supported = new Map(pages.filter(page => !['models', 'appearance', 'interfaces', 'translation'].includes(page.id))
     .map(page => [page.id, page]))
   const items = []
   const take = (id, label) => {
@@ -29,7 +25,6 @@ export function settingsNavigationItems(pages, { appearance = false, entries = f
   take('general', 'General')
   if (appearance) items.push({ id: 'appearance', label: t('Appearance') })
   if (translation) items.push({ id: 'translation', label: t('Translation settings') })
-  if (preview) items.push({ id: 'translation/preview', label: t('Preview'), nested: true })
   if (entries) items.push({ id: 'interfaces', label: t('Interfaces') })
   take('runtime', 'Connection and runtime')
   take('data', 'Data and storage')
@@ -47,7 +42,9 @@ export function hashRoute(hash) {
 
 // Settings is an overlay route; its background is a separate, mounted view.
 export function settingsLocation(previous, path) {
-  return { path, background: isSettingsOverlayPath(path) ? previous.background : path }
+  // A draft kept behind Services or Plugins is not the active preview target.
+  const fromEditor = isSettingsPath(path) && (previous.path === '/translate' || previous.fromEditor === true)
+  return { path, background: isSettingsOverlayPath(path) ? previous.background : path, fromEditor }
 }
 
 export function initialSettingsLocation(path) {

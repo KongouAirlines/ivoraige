@@ -11,10 +11,12 @@ export function previewPolicyKey(preview, model, source, target) {
   return JSON.stringify([preview.connectionId, preview.model, preview.destination, preview.revision, source, target])
 }
 
-export function PreviewSwitch({ preview, checked, disabled, onChange, loading, freshLanguages, error, unverifiedGrant }) {
+export function PreviewSwitch({ preview, checked, disabled, onChange, loading, freshLanguages, currentLanguages, error, unverifiedGrant }) {
   const { t, languageName } = useLocale()
   const scope = freshLanguages ? t('Only for new text in {source} → {target} while this host is running.', {
     source: languageName(freshLanguages.source), target: languageName(freshLanguages.target),
+  }) : currentLanguages ? t('Current text · {source} → {target}. Turning this on can send existing text when you return to the editor.', {
+    source: languageName(currentLanguages.source), target: languageName(currentLanguages.target),
   }) : ''
   const note = loading ? t('Loading service…') : error && unverifiedGrant ?
     t('Cannot verify the service right now. Previous permission is still on; you can turn it off here.') :

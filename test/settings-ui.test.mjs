@@ -264,7 +264,7 @@ test('nested settings Back cancellation preserves history and Forward returns to
   } finally { app.close() }
 })
 
-test('PDF component detail uses the same overlay history and returns to projects', async () => {
+test('plugins open from the workspace and Back returns through the catalog to projects', async () => {
   const app = fixture()
   const { window } = app
   try {
@@ -279,9 +279,10 @@ test('PDF component detail uses the same overlay history and returns to projects
     const items = [...dialog.querySelectorAll('.settings-category-navigation button')]
     assert.deepEqual(items.map(item => item.textContent), ['外观与界面', '接口'])
     assert.equal(items[0].getAttribute('aria-current'), 'page')
-    assert.equal(window.document.querySelector('.workspace-nav a[href="#/plugins/pdf"]'), null)
-    const link = await until(() => dialog.querySelector('.settings-resource-links a[href="#/plugins"]'), 'Plugin catalog link did not register')
-    click(window, link)
+    assert.equal(dialog.querySelector('a[href="#/plugins"], a[href="#/services"]'), null)
+    click(window, dialog.querySelector('button[aria-label="关闭设置"]'))
+    await until(() => window.location.hash === '#/projects' && !window.document.querySelector('dialog[open]'), 'settings did not close')
+    click(window, window.document.querySelector('.workspace-nav a[href="#/plugins"]'))
     await until(() => window.location.hash === '#/plugins' && window.document.querySelector('.plugin-catalog'), 'Plugin catalog did not open')
     assert.equal(window.document.querySelector('dialog[open]'), null)
     click(window, window.document.querySelector('.plugin-catalog a[href="#/plugins/babeldoc"]'))
@@ -289,8 +290,6 @@ test('PDF component detail uses the same overlay history and returns to projects
     assert.equal(window.document.querySelector('.settings-navigation'), null)
     window.history.back()
     await until(() => window.location.hash === '#/plugins', 'Back did not reach catalog')
-    window.history.back()
-    await until(() => window.location.hash === '#/settings/appearance', 'Back did not recover settings')
     window.history.back()
     await until(() => window.location.hash === '#/projects' && !window.document.querySelector('dialog[open]'), 'Back did not return to projects')
     assert.ok(window.document.querySelector('.projects-page'))
@@ -310,7 +309,7 @@ const windowBuild = await build({
 })
 const windowBundle = windowBuild.outputFiles.find(file => file.path.endsWith('.js')).text
 
-test('standalone settings mount without a workspace or HTML modal and use guarded links', async () => {
+test('standalone settings mount without a workspace or HTML modal and guard changes', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -333,7 +332,7 @@ test('standalone settings mount without a workspace or HTML modal and use guarde
     return React.createElement(SettingsWindow, {
       runtime, path, standalone: true, appearance: React.createElement('p', null, '外观偏好'),
       navigate: route => { navigations.push(route); setPath(route) },
-      capabilities: {}, resourceLinks: [{ href: '/services', label: '本机服务' }],
+      capabilities: {},
       confirmation, answerConfirmation: choice => { answers.push(choice); setConfirmation(null) },
     })
   }
@@ -356,8 +355,6 @@ test('standalone settings mount without a workspace or HTML modal and use guarde
     prompt.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     await until(() => !element.querySelector('[role="alertdialog"]'), 'Esc did not cancel closing')
     assert.deepEqual(answers, [false])
-    click(window, element.querySelector('.settings-resource-links a[href="#/services"]'))
-    await until(() => navigations.at(-1) === '/services', 'resource link did not use the navigation adapter')
   } finally {
     root.unmount()
     await runtime.dispose()
@@ -386,16 +383,15 @@ test('future pages stay clickable and dynamic removal retains the active draft w
     const [current, setCurrent] = React.useState(path)
     return React.createElement(SettingsWindow, { runtime, path: current,
       navigate: next => { path = next; navigations.push(next); setCurrent(next) },
-      capabilities: {}, close() {}, refreshCapabilities() {}, resourceLinks: [{ href: '/plugins', label: 'Plugins' }] })
+      capabilities: {}, close() {}, refreshCapabilities() {} })
   }
   const root = createRoot(window.document.getElementById('root'))
   const categories = () => [...window.document.querySelectorAll('.settings-category-navigation button')].map(node => node.textContent)
   const navButton = label => [...window.document.querySelectorAll('.settings-navigation button')].find(node => node.textContent === label)
-  const catalogLink = () => window.document.querySelector('.settings-resource-links a[href="#/plugins"]')
   try {
     await runtime.sync([])
     root.render(React.createElement(Harness))
-    await until(catalogLink, 'Plugin catalog link missing')
+    await until(() => window.document.querySelector('.settings-category-navigation'), 'settings did not open')
     assert.equal(path, '/settings')
     assert.deepEqual(categories(), [])
     await runtime.sync([future, another])
@@ -424,20 +420,6 @@ test('future pages stay clickable and dynamic removal retains the active draft w
     await runtime.dispose()
     dom.window.close()
   }
-})
-
-test('a missing models deep link keeps its query and offers the plugin catalog without creating another settings group', async () => {
-  const app = fixture({ hash: '#/settings/models?provider=missing&model=literal%252Fvalue',
-    settingsPages: [] })
-  try {
-    const catalogLink = await until(() => app.window.document.querySelector('.settings-resource-links a[href="#/plugins"]'), 'Plugin catalog navigation missing')
-    assert.equal(app.window.location.hash, '#/settings/models?provider=missing&model=literal%252Fvalue')
-    assert.match(app.window.document.querySelector('.settings-content').textContent, /设置页面不可用/)
-    assert.ok(!app.window.document.querySelector('.settings-category-navigation button[aria-current="page"]'))
-    click(app.window, catalogLink)
-    await until(() => app.window.location.hash === '#/plugins', 'Plugin catalog not clickable')
-    assert.deepEqual(writes(app.calls), [])
-  } finally { app.close() }
 })
 
 test('a pending model save blocks Back without a discard prompt', async () => {
@@ -809,7 +791,7 @@ test('model manager does not advertise an entry when only the plugin catalog is 
   const app = fixture({ hash: '#/models', settingsPages: [] })
   try {
     const { window, calls } = app
-    await until(() => window.document.querySelector('.settings-resource-links a[href="#/plugins"]'), 'Plugin catalog link did not mount')
+    await until(() => window.document.querySelector('dialog[open] .settings-empty'), 'missing page not shown')
     assert.equal(window.document.querySelector('.workspace-nav a[href="#/services"]'), null)
     assert.match(window.document.querySelector('dialog[open]').textContent, /设置页面不可用/)
     assert.ok(!calls.some(call => call.path === '/settings/modelconfig'))
@@ -895,8 +877,7 @@ test('English translation settings localize the preview and fixed-service contro
     assert.equal(doc.documentElement.lang, 'en')
     assert.deepEqual([...panel.querySelectorAll('label')].map(label => label.textContent),
       ['When opening text translation', 'Fixed service'])
-    const preview = [...doc.querySelectorAll('.settings-category-navigation button')].find(button => button.textContent === 'Preview')
-    click(window, preview)
+    assert.ok(![...doc.querySelectorAll('.settings-category-navigation button')].some(button => button.textContent === 'Preview'))
     const section = await until(() => doc.querySelector('[aria-label="Live preview for new text"]')?.textContent.includes('Charges may apply')
       && doc.querySelector('[aria-label="Live preview for new text"]'), 'English preview did not describe its destination')
     assert.match(section.textContent, /Only for new text/)
@@ -924,12 +905,11 @@ test('fixed entry service saves exact connection, preserves current editor then 
     setInput(window, result, '未保存的译文')
     const service = await until(() => doc.querySelector('.ordinary-service select')?.value === key(selectedService) &&
       doc.querySelector('.ordinary-service select'), 'default service was not selected')
-    click(window, doc.querySelector('.ordinary-translation a[href="#/settings/translation/preview"]'))
+    click(window, doc.querySelector('.sidebar a[title="设置"]'))
+    click(window, await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
+      .find(button => button.textContent === '文本翻译'), 'text settings missing'))
     await until(() => doc.querySelector('dialog[open] [aria-label="当前文本即时预览"]')?.textContent.includes('same/model'),
       'preview did not read the active translation model')
-    const textSettings = [...doc.querySelectorAll('.settings-category-navigation button')]
-      .find(button => button.textContent === '文本翻译')
-    click(window, textSettings)
     const prefs = await until(() => doc.querySelector('dialog[open] .translation-service-preference'), 'entry preferences not mounted')
     const preference = await until(() => {
       const select = prefs.querySelector('select')
@@ -1051,9 +1031,6 @@ test('independent desktop Settings may arm preview for a fresh text without open
     assert.equal(panel.querySelectorAll('select')[0].value, 'fixed')
     assert.equal(fixed.value, JSON.stringify([alternateService.connectionId, alternateService.model]))
     assert.equal(window.document.querySelector('.ordinary-translation'), null)
-    const previewLink = [...window.document.querySelectorAll('.settings-category-navigation button')]
-      .find(node => node.textContent === '预览')
-    click(window, previewLink)
     const preview = await until(() => {
       const button = window.document.querySelector('.standalone-settings [role="switch"]')
       return button && !button.disabled && button
@@ -1075,7 +1052,7 @@ test('main left Settings arms the exact service for new text but does not send w
   try {
     click(window, await until(() => doc.querySelector('.sidebar a[href="#/settings"]'), 'left Settings entry missing'))
     const item = await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
-      .find(node => node.textContent === '预览'), 'preview settings navigation missing')
+      .find(node => node.textContent === '文本翻译'), 'translation settings navigation missing')
     click(window, item)
     const control = await until(() => {
       const button = doc.querySelector('[aria-label="新文本即时预览"] [role="switch"]')
@@ -1146,7 +1123,7 @@ test('accepting one fresh preview pauses that text without revoking the next tex
 
     click(window, doc.querySelector('.sidebar a[href="#/settings"]'))
     click(window, await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
-      .find(button => button.textContent === 'Preview'), 'preview settings missing'))
+      .find(button => button.textContent === 'Translation settings'), 'translation settings missing'))
     const control = await until(() => doc.querySelector('[aria-label="Live preview for this text"] [role="switch"]'),
       'editor preview switch missing')
     assert.equal(control.getAttribute('aria-checked'), 'true', 'session consent remains on while this text is paused')
@@ -1182,7 +1159,9 @@ test('after Translate the editor Settings can revoke new-text preview before New
     await until(() => btn('New text') && writes(calls).some(call => call.path === '/documents/doc/translate'),
       'the translated text did not become a saved session')
 
-    click(window, doc.querySelector('.ordinary-service a[href="#/settings/translation/preview"]'))
+    click(window, doc.querySelector('.sidebar a[title="Settings"]'))
+    click(window, await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
+      .find(button => button.textContent === 'Translation settings'), 'translation settings missing'))
     const control = await until(() => doc.querySelector('[aria-label="Live preview for this text"] [role="switch"]'),
       'editor preview settings did not open')
     assert.equal(control.getAttribute('aria-checked'), 'true', 'permission survives Translate even though this text is paused')
@@ -1244,7 +1223,7 @@ test('a temporary preview metadata error keeps an existing grant visible and rev
   const languages = { source: 'ja', target: 'en' }
   const policy = JSON.stringify([alternateService.connectionId, alternateService.model,
     'http://127.0.0.1:8042/v1', '1', languages.source, languages.target])
-  const app = fixture({ hash: '#/settings/translation/preview', operations: translationOps,
+  const app = fixture({ hash: '#/settings/translation', operations: translationOps,
     features: translationFeatures, initialSettings: translationServiceFixtures, languages: ['en'],
     translationPreference: { mode: 'fixed', fixed: alternateService, languages }, previewReadFails: 1,
     entryPreviewGrant: { generation: 'test-generation', id: 'existing', policy } })
@@ -1408,7 +1387,8 @@ test('service sidebar opens a full workspace page, not the settings dialog', asy
 test('installed update settings separate downloading again from starting installation', async () => {
   const write = Promise.withResolvers()
   const updateStatus = { available: true, phase: 'ready', scope: 'user', version: '0.1.1', remind: true }
-  const app = fixture({ hash: '#/settings/interfaces', updateStatus, deferWrite: () => write.promise })
+  const app = fixture({ hash: '#/settings/general', updateStatus, deferWrite: () => write.promise,
+    settingsPages: [{ id: 'general', label: '通用', order: 1 }] })
   const { window, calls } = app
   try {
     const section = await until(() => window.document.querySelector('section[aria-label="应用更新"]'), 'update settings')

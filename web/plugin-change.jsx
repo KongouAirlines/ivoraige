@@ -29,20 +29,24 @@ function Pending({ action }) {
   const { t } = useLocale()
   return <section className="plugin-change" role="status">
     <h3>{pendingChange(action, t)}</h3>
-    <p>{t('Save your work and wait for tasks to finish. Stop other services that share these settings first.')}</p>
-    <p>{t('Closing the browser leaves the service running. Choose Quit ivoraige in the tray or press Ctrl+C in the terminal that started it.')}</p>
+    <p>{t('Save your work and wait for tasks to finish, then restart ivoraige.')}</p>
     <details>
-      <summary>{t('No tray or terminal on Windows?')}</summary>
-      <p>{t('Open PowerShell in the installation folder and run this command.')}</p>
-      <code>.\ivoraige-cli.exe host exit --wait</code>
-      <p>{t('For custom data, add --store with the original database path and reuse --registry-root if set.')}{' '}
-        {new URLSearchParams(location.search).get('view') !== 'desktop' &&
-          <a data-ui="text-link" href="./host-control-guide.html#检查和安全停止" target="_blank" rel="noreferrer">
-            {t('How to stop the service safely')}
-          </a>}
-      </p>
+      <summary>{t('How to restart ivoraige')}</summary>
+      <p>{t('Stop any other services sharing these settings first.')}</p>
+      <p>{t('Closing the browser leaves the service running. Choose Quit ivoraige in the tray or press Ctrl+C in the terminal that started it.')}</p>
+      <details>
+        <summary>{t('No tray or terminal on Windows?')}</summary>
+        <p>{t('Open PowerShell in the installation folder and run this command.')}</p>
+        <code>.\ivoraige-cli.exe host exit --wait</code>
+        <p>{t('For custom data, add --store with the original database path and reuse --registry-root if set.')}{' '}
+          {new URLSearchParams(location.search).get('view') !== 'desktop' &&
+            <a data-ui="text-link" href="./host-control-guide.html#检查和安全停止" target="_blank" rel="noreferrer">
+              {t('How to stop the service safely')}
+            </a>}
+        </p>
+      </details>
+      <p>{t('Reopen ivoraige after the service stops to see the change.')}</p>
     </details>
-    <p>{t('Reopen ivoraige after the service stops to see the change.')}</p>
   </section>
 }
 
@@ -122,9 +126,9 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const current = taskId && task?.taskId !== taskId ? { taskId, state: 'queued' } : task
   const pending = plugin.pendingRestart || current?.state === 'completed'
   const polling = !pending && taskId && !terminal.has(current?.state)
-  const dirty = !!file && !pending && !polling
   useEffect(() => { if (pending) { setFile(null); setReinstall(false) } }, [pending])
-  useLayoutEffect(() => { onGuardChange?.({ dirty, busy }) }, [dirty, busy, onGuardChange])
+  // Only an in-flight write needs protection. The host owns the accepted task.
+  useLayoutEffect(() => { onGuardChange?.({ dirty: false, busy }) }, [busy, onGuardChange])
   useLayoutEffect(() => () => onGuardChange?.({ dirty: false, busy: false }), [onGuardChange])
 
   // Only observe a known task. A lost status response must not repeat a write.
@@ -191,7 +195,7 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const install = actions.includes('install')
   const local = install && installMethods.includes('local')
   const online = install && installMethods.includes('catalog')
-  const canReinstall = download && plugin.installed && (local || online)
+  const canReinstall = plugin.installed && (local || online)
   const showInstall = (local || online) && (!canReinstall || reinstall)
   const failure = error || (!busy && !polling && (current
     ? current.state === 'failed' && (current.errorCode || 'unknown')

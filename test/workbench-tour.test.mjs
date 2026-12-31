@@ -162,7 +162,7 @@ async function translateSample(t) {
   const a = mount(f, { liveEvents: true })
   await home(a)
   await find(a, '[data-check=service][data-done=true]')
-  a.window.location.hash = '#/settings/translation/preview'
+  a.window.location.hash = '#/settings/translation'
   await click(a, 'dialog [role=switch]')
   await find(a, 'dialog [role=switch][aria-checked=true]')
   assert.ok(a.window.localStorage.getItem('ivoraige.entry-preview.' + f.app.dataDomainRef))

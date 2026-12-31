@@ -392,17 +392,22 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
     <ErrorBox message={error || data.error} onRetry={!error && data.error && available ? retryRead : undefined}/>
     {reloadNeeded && <Button variant="secondary" disabled={!available || !!busy || confirming} onClick={reload}>重新读取设置</Button>}
     {message && <Toast>{message}</Toast>}
+    {message && secret && <p className="hint">{t('The API key is still unsaved. Choose Save credentials to store it.')}</p>}
     {review && <section className="notice" aria-label="连接引用影响" tabIndex={-1} ref={impactPanel}>
       <h3>{review.kind !== 'remove' ? '核对共享连接变更' : review.target.model ? '核对模型移除' : '核对连接移除'}</h3>
       <p>{connectionName(review.target.connectionId)}{review.target.model ? ' / ' + review.target.model : ''}</p>
-      <p>引用此处的模型：{review.impact.models.join('、') || '无'}。</p>
+      {review.impact.models.length > 0 && <p>{t('Models using this connection: {models}.',
+        { models: review.impact.models.join('、') })}</p>}
       {review.impact.formalModel && <p>当前翻译模型：{review.impact.formalModel}。</p>}
-      <p>{review.impact.taskReferencesAvailable
-        ? '已记录 ' + review.impact.taskCount + ' 条相关翻译任务（' + review.impact.resumableCount + ' 条未完成或可恢复）。'
-        : '当前内核未挂载任务记录，无法统计历史引用。'}</p>
+      {review.impact.taskReferencesAvailable && review.impact.taskCount > 0 &&
+        <p>{review.impact.resumableCount > 0
+          ? t('{count} related translation tasks, {resumable} unfinished or resumable.',
+            { count: review.impact.taskCount, resumable: review.impact.resumableCount })
+          : t('{count} related translation tasks.', { count: review.impact.taskCount })}</p>}
       {review.impact.tasks.length > 0 && <details><summary>查看记录的任务引用{subsetLabel(review.impact)}</summary>
         <ul>{review.impact.tasks.map(task => <li key={task.id}>{task.id} · {task.model} · {task.state}</li>)}</ul></details>}
-      <p>历史记录及凭据原样保留。原配置变化或缺失时，已固定的任务可能无法继续。</p>
+      {(!review.impact.taskReferencesAvailable || review.impact.taskCount > 0) &&
+        <p>{t('History and credentials stay saved. Tasks using the old configuration may need it restored to continue.')}</p>}
       {review.kind !== 'remove' && review.impact.destination?.requiresConfirmation &&
         <p>确认后，后续调用可向新地址 <strong>{review.impact.destination.origins
           .map(origin => origin ?? '由提供商解析的端点').join('、')}</strong> 使用此连接的凭据
@@ -430,7 +435,6 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
         }}>取消确认</Button>
       </div>
     </section>}
-    {message && secret && <p className="hint">API Key 尚未保存，请在凭据分类中点击“保存凭据”。</p>}
     {!data.value ? <div className="skeleton">{!available ? '模型设置组件已卸载，无法读取设置。'
       : data.error ? '设置读取失败。请点击重试。' : '正在读取设置…'}</div> : !editing ? <>
       {view.kind === 'list' && serviceOffer}
@@ -521,6 +525,7 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
           {providerField}
           <label>模型 ID<input data-ui="input" list="model-suggestions" value={form.model} onChange={event => update('model', event.target.value)} placeholder="服务实际支持的模型 ID"/>
             <datalist id="model-suggestions">{activePreset?.models?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</datalist></label>
+          <p className="model-settings-field-group">{t('Model capacity and request settings')}</p>
           <label>请求超时 (ms)<input data-ui="input" type="number" min="1" max={MAX_TRANSLATION_TIMEOUT_MS}
             value={form.timeoutMs} onChange={event => update('timeoutMs', event.target.value)}/>
             {settings?.runtimeTimeout && <small className="muted">{form.timeoutMs === ''
@@ -531,12 +536,14 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
         </div></fieldset>
       </div>}
       {tab === 'provider' && <div>
-        <p className="hint">修改此连接会影响以下已保存模型：{affected.length ? affected.map(item => item.model).join('、') : '尚无已保存模型'}。</p>
+        {affected.length > 0 && <p className="hint">{t('Changing this connection affects: {models}.',
+          { models: affected.map(item => item.model).join('、') })}</p>}
         <fieldset className="model-fields" disabled={!available || !!busy || confirming}><div className="form-grid">
           {providerField}
           <label>API 类型<input data-ui="input" value={form.api} onChange={event => update('api', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.api}` : '例如 openai-completions'}/></label>
           <label>端点 URL<input data-ui="input" value={form.baseURL} onChange={event => update('baseURL', event.target.value)} placeholder={catalogModel ? `目录默认：${catalogModel.baseURL}` : '自定义端点 URL'}/></label>
           <label>凭据引用<input data-ui="input" value={form.credentialRef} onChange={event => update('credentialRef', event.target.value)} placeholder="例如 DEEPSEEK_API_KEY"/></label>
+          <p className="model-settings-field-group">{t('Advanced compatibility settings')}</p>
           <label>推理模式<input data-ui="input" list={catalogModel?.reasoningLevels?.length ? 'catalog-reasoning-levels' : undefined} value={form.reasoning} onChange={event => update('reasoning', event.target.value)} placeholder={t('Provider default')}/>
             {catalogModel?.reasoningLevels?.length > 0 && <>
               <datalist id="catalog-reasoning-levels">{catalogModel.reasoningLevels.map(level => <option key={level} value={level}/>)}</datalist>
@@ -546,8 +553,8 @@ export function Settings({ serviceOffer, touring, api, useRemote, Button, ErrorB
         </div></fieldset>
       </div>}
       {tab === 'credential' && <div>
-        <p>凭据由内核保存，模型配置只引用名称。共用同一个引用时，修改凭据会影响所有使用该引用的连接。</p>
-        <p className="credential">{form.credentialRef ? <><code>{form.credentialRef}</code>
+        <p>{t('Changing this credential affects every connection that uses it.')}</p>
+        <p className="credential" role="status">{form.credentialRef ? <><span>{t('Current reference')}</span>
           <span>{credentialStatus?.exists || credentialStatus?.configured ? '✓ 已配置' :
             form.newConnection || form.credentialRef !== savedCredentialRef ? '○ 未核对引用状态' : '○ 尚未配置'}</span>
         </> : !form.newConnection && data.value.savedModels?.some(item => item.provider === form.provider &&

@@ -423,6 +423,8 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
       setNotice(null)
       retry()
     }} />
+  const needsService = !waiting && has('translate') && has('getSettings') && !settings?.loading &&
+    !chosenService && !serviceChoices.length && targetLang && (currentView ? gaps > 0 || refreshable : !supportsCurrent)
   return <>{links}<main className="direct-document-translation" aria-label={t('{title} · Document translation', { title: document.title })}>
     <div className="direct-document-actions">
       <div className="direct-document-identity">
@@ -441,7 +443,7 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
         {[...new Set([...languages, ...savedTargets, targetLang])].filter(Boolean).map(code =>
           <option key={code} value={code}>{languageName(code)}</option>)}
       </Select></label>
-      {canUseOverrides && (showStart || refreshable) && <label>{t('Translation service')} <Select value={choice ?? ''}
+      {canUseOverrides && serviceChoices.length > 0 && (showStart || refreshable) && <label>{t('Translation service')} <Select value={choice ?? ''}
         title={chosenService ? translationServiceLabel(settings?.value, chosenService) : undefined} disabled={waiting || busy || !!editing || !serviceChoices.length}
         onChange={event => {
           const next = serviceChoices.find(item => item.key === event.target.value)
@@ -481,13 +483,14 @@ export function DocumentTranslation({ epoch, interactive, dataDomainRef, onWorks
     {currentView && notice?.added !== undefined && <p className="hint" role="status">{t('{count} segments added. {outdated} outdated segments skipped.', {
       count: number(notice.added), outdated: number(notice.outdated),
     })}</p>}
-    {(currentView ? gaps > 0 && !waiting : !job) && has('translate') && <p className="hint">{t('A rejected segment may be retried once and incur an extra charge. If it still fails, the source is kept for review.')}</p>}
+    {document.translatableCount === 0 ? <p className="hint">{t('This document has no translatable body text.')}</p> :
+      sameLanguage ? <p className="hint">{t('Target language must differ from the source.')}</p> :
+        needsService ? <p className="hint">{settings?.error && <>{t('Could not load translation services.')} </>}
+          <a href="#/services" data-ui="text-link">{t(settings?.error ? 'Manage services' : 'Add a translation service')}</a></p> :
+          canStart && (currentView || !job) && <p className="hint">{t('A failed check may trigger one automatic retry at extra cost.')}</p>}
     {job?.workflowAttempt && <p><a data-ui="text-link" href={`#${projectWorkflowPath(projectId,
       { runId: job.workflowAttempt.runId })}`}>{t('Open workflow run')}</a></p>}
     {document.format === 'pdf' && has('getProjectPdfTools') && <ProjectPdfTools projectId={projectId} docId={docId} available />}
-    {(!supportsCurrent || currentView && (gaps > 0 || refreshable)) && !chosenService && has('getSettings') && !settings?.loading && <p className="hint"><a href="#/services" data-ui="text-link">{t('Set up a translation service in Services first.')}</a></p>}
-    {sameLanguage && <p className="hint">{t('Target language must differ from the source.')}</p>}
-    {document.translatableCount === 0 && <p className="hint">{t('This document has no translatable body text.')}</p>}
     {currentView && notice?.saved && <p className="hint" role="status">{t('Segment {number} saved', { number: number(notice.saved) })}</p>}
     {(waiting || job && (!currentView || job.state !== 'succeeded')) && <p role="status" className="direct-document-progress">{job ? <>{job.state === 'succeeded' && shown?.coverage?.failed ? t('Completed with segments to review') : status(job.state)} · {number(job.progress?.done ?? 0)}/{t('{count} segments', { count: number(job.progress?.total ?? document.translatableCount) })}</> : t('Loading translation progress…')}</p>}
     {waiting && job?.batchRetry && active.has(job.state) && <p className="hint">{t('You can close this page. All selected segments will continue in the background while the service runs.')}</p>}

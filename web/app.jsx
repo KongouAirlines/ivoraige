@@ -415,6 +415,8 @@ function App({ dataDomainRef, ownerGeneration }) {
   const projectLocation = projectLocationFromPath(path)
   const directDocument = !settingsOnly && Boolean(projectLocation?.documentId && !projectLocation.review)
   const ordinaryEditor = !settingsOnly && path === '/translate'
+  // Preview consent for an open draft belongs to its editor, never to a second window.
+  const separateSettings = desktopView === 'desktop' && locationState.path !== '/translate'
   const sampleRequested = useRef(false)
   useEffect(() => { sampleRequested.current = false }, [ordinaryEditor])
   const hasOrdinarySettings = capabilities.value?.operations?.some(op => op.id === 'getSettings' && op.available)
@@ -780,7 +782,7 @@ function App({ dataDomainRef, ownerGeneration }) {
     ...(capabilities.value ? [['/translate', t('Text translation'), 'doc']] : []),
     ...(features.includes('projects') ? [['/projects', t('Projects'), 'book']] : []),
     ...(settingsPages.some(page => page.id === 'models') ? [['/services', t('Services'), 'model']] : []),
-    ...(capabilities.value?.plugins?.length ? [['/plugins', t('Plugins'), 'book']] : []),
+    ...(capabilities.value?.plugins?.length ? [['/plugins', t('Plugins'), 'layout']] : []),
   ]
 
   useEffect(() => {
@@ -836,7 +838,7 @@ function App({ dataDomainRef, ownerGeneration }) {
               version={ordinarySettingsVersion} loading={entryPending || translationSettings.loading}
               contextError={entryReadError || translationSettings.error}
               grant={previewEntryGrant} setGrant={grantEntryPreview} revokeGrant={revokeEntryPreview} /> : undefined,
-            mount: ordinaryEditor ? setPreviewSettingsTarget : undefined,
+            mount: ordinaryEditor && locationState.fromEditor ? setPreviewSettingsTarget : undefined,
             entry: supportsEntryPreference ? { preference: translationPreference, settings: translationSettings,
               allowServiceChoice: canChooseService,
               updatePreference: updateTranslationPreference, saving: entryWrites > 0, loading: entryLoading,
@@ -844,10 +846,6 @@ function App({ dataDomainRef, ownerGeneration }) {
           } : undefined}
           navigate={moveSettings}
           standalone={settingsOnly || servicePage}
-          resourceLinks={!settingsOnly && !servicePage ? [
-            ...(settingsPages.some(page => page.id === 'models') ? [{ href: '/services', label: t('Services') }] : []),
-            ...(capabilities.value?.plugins?.length ? [{ href: '/plugins', label: t('Plugins') }] : []),
-          ] : []}
           close={settingsOnly || servicePage ? undefined : closeSettings}
           confirmDiscard={confirmDiscard}
           confirmation={confirmation}
@@ -887,10 +885,10 @@ function App({ dataDomainRef, ownerGeneration }) {
             {capabilities.value && (
               <a
                 data-ui="navigation" aria-current={isSettingsPath(locationState.path) ? 'page' : undefined} className={isSettingsPath(locationState.path) ? 'selected' : undefined}
-                href={desktopView === 'desktop' ? '/?view=desktop-settings' : '#/settings'}
-                target={desktopView === 'desktop' ? '_blank' : undefined}
+                href={separateSettings ? '/?view=desktop-settings' : '#/settings'}
+                target={separateSettings ? '_blank' : undefined}
                 onClick={event => {
-                  if (desktopView === 'desktop') return
+                  if (separateSettings) return
                   event.preventDefault()
                   void moveSettings('/settings')
                 }}
@@ -908,11 +906,9 @@ function App({ dataDomainRef, ownerGeneration }) {
           <div className="content-scroll">
             {(sessionError || capabilities.error) && <ErrorBox message={sessionError || capabilities.error} />}
             {servicePage && settingsSurface}
-            {pluginPage && <PluginCatalog key={locationState.path.split('?')[0]}
+            {pluginPage && <PluginCatalog
               path={locationState.path} capabilities={capabilities.value}
-              api={api} Button={Button} ErrorBox={ErrorBox} refreshCapabilities={refreshCapabilities}
-              refreshKey={capabilityTick} onGuardChange={onGuardChange}
-              confirmation={confirmation} answerConfirmation={answerConfirmation} />}
+              api={api} refreshCapabilities={refreshCapabilities} onGuardChange={onGuardChange} />}
             <div className="workspace-view" hidden={hideWorkspace}>
             {path === '/translate' ? (
               <OrdinaryTranslation trySample={sampleRequested.current} capabilities={capabilities.value} dataDomainRef={dataDomainRef}

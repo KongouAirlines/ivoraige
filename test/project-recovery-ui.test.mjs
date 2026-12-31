@@ -122,7 +122,7 @@ test('copying a client configuration uses the actual store, keeps HTTP off and s
   Object.defineProperty(page.window.navigator, 'clipboard', { value: { async writeText(value) { clipboard = value } } })
   // Click on the first visible frame, before passive effects necessarily run.
   const observer = new page.window.MutationObserver(() => {
-    copy = [...page.doc.querySelectorAll('.mcp-copy button:not(:disabled)')].find(button => button.textContent.includes('stdio'))
+    copy = page.doc.querySelector('.mcp-copy button:not(:disabled)')
     if (!copy) return
     observer.disconnect()
     alreadyRequested = page.reads.includes('/api/entries/mcp/configuration')
