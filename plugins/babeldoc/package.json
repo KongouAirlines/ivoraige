@@ -21,6 +21,12 @@
   },
   "ivoraige": {
     "hostApi": 1,
+    "catalog": {
+      "id": "babeldoc",
+      "label": "BabelDOC",
+      "category": "PDF",
+      "description": "Parse PDFs and preserve their layout in translation."
+    },
     "component": {
       "id": "babeldoc",
       "version": "0.7.1+ivoraige.3",

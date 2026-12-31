@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "ivoraige": {
+    "catalog": {
+      "id": "markdown",
+      "label": "Markdown",
+      "category": "Text",
+      "description": "Import and export Markdown documents."
+    }
+  },
   "dsh": {
     "bundle": {
       "patch": "cordis.patch.yml"

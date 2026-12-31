@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { bootModelSettings, bootProfile, ensureProfile } from '../src/model-settings.mjs'
 import { AppBoot } from '../dist/dsh.mjs'
 import { createApp } from '../src/app.mjs'
+import { pluginCatalog } from '../src/plugin-catalog.mjs'
 import { managePlugins, parsePluginOptions, resolvePnpm } from '../src/plugin-install.mjs'
 import { acquireProfile } from '../src/plugin-profile.mjs'
 
@@ -22,6 +23,8 @@ test('different stores share prepared settings; package writer remains excluded'
   apps.push(await createApp({ store: join(root, 'b.sqlite'), settingsDir }))
   for (const app of apps) {
     assert.ok(app.parse.listFormats().includes('md'))
+    const { plugins } = await app.operations.invoke('pluginList')
+    assert.equal(plugins.find(item => item.id === 'markdown').ready, true)
     assert.equal((await app.parse.parse({ format: 'md', content: '# Profile Markdown\n' })).format, 'md')
     assert.equal((await app.parse.parse({ format: 'txt', content: 'Core text.' })).format, 'txt')
   }
@@ -50,6 +53,9 @@ test('different stores share prepared settings; package writer remains excluded'
   const disabled = await createApp({ settingsDir })
   apps.push(disabled)
   assert.deepEqual(disabled.parse.listFormats(), ['txt'])
+  const { plugins } = await disabled.operations.invoke('capabilities')
+  const md = plugins.find(entry => entry.id === 'markdown')
+  assert.deepEqual([md.installed, md.enabled, md.active, md.ready, md.actions], [true, false, false, false, []])
   await assert.rejects(disabled.parse.parse({ adapterId: 'markdown', content: '# Hidden' }), { code: 'COMPONENT_MISSING' })
 })
 
@@ -64,7 +70,10 @@ test('a prepared profile without the source template reports repair and keeps TX
   const app = await bootProfile({ directory, prepared: true })
   try {
     assert.match(warnings.join(''), /Repair .*Markdown/)
-    assert.deepEqual(app.ctx.get('ivoraige.parse').listFormats(), ['txt'])
+    const parser = app.ctx.get('ivoraige.parse')
+    assert.deepEqual(parser.listFormats(), ['txt'])
+    const catalog = await pluginCatalog({}, null, parser)
+    assert.equal(catalog.find(item => item.id === 'markdown').unavailableCode, 'missing-template')
   } finally { await app.dispose() }
 })
 

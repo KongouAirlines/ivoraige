@@ -69,6 +69,15 @@ test('MinerU explains missing requirements in the selected language without inve
   assert.deepEqual(calls, [])
 })
 
+test('bundled sources use their declared copy and offer no package operations', async t => {
+  const plugin = { id: 'notes', label: 'Markdown', bundled: true, installed: true, enabled: true,
+    readiness: 'ready', description: 'Import and export Markdown documents.' }
+  const { element, calls } = await page(t, { path: '/plugins/notes', plugins: [plugin] })
+  assert.match(element.textContent, /导入和导出 Markdown 文档。.*随 ivoraige 提供/)
+  assert.equal(element.querySelector('input, button'), null)
+  assert.deepEqual(calls, [])
+})
+
 test('reopening with a prepared change shows the still active version and cannot reissue the action', async t => {
   const { element, calls } = await page(t, { lang: 'en', path: '/plugins/babeldoc',
     plugins: [{ ...babeldoc, enabled: true, managed: true, readiness: 'ready', activeSource: 'profile', activeVersion: '0.7.1',

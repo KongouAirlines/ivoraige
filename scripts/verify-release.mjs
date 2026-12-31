@@ -247,7 +247,7 @@ async function verifyArtifact(root, info, evidencePath, trustedKey) {
   }
   const portableAddon = `app/${nativeHost}`
   for (const required of ['ivoraige.cmd', 'runtime/node.exe', 'runtime/NODE-LICENSE.txt',
-    portableAddon, 'app/package.json', 'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs',
+    portableAddon, 'app/package.json', 'app/src/launch.mjs', 'app/src/app.mjs', 'app/dist/dsh.mjs', 'app/src/bundles/catalog.generated.json',
     'app/dist/web/index.html', 'app/dist/web/app.js', 'app/dist/web/app.css']) {
     const member = names.get(required)
     if (!member || member.endsWith('/')) throw new Error(`Release ZIP is missing ${required}`)

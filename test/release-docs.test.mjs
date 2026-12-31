@@ -107,7 +107,7 @@ async function archiveFixture(root) {
   await cp(join(root, 'dist/web'), join(stage, 'app/dist/web'), { recursive: true })
   // Placeholder files test archive validation only; they are not executable Windows evidence.
   for (const name of ['runtime/node.exe', 'runtime/NODE-LICENSE.txt',
-    'app/dist/dsh.mjs', 'app/dist/host/win32-x64/ivoraige.node']) {
+    'app/dist/dsh.mjs', 'app/src/bundles/catalog.generated.json', 'app/dist/host/win32-x64/ivoraige.node']) {
     await mkdir(join(stage, name, '..'), { recursive: true })
     await writeFile(join(stage, name), 'fixture')
   }

@@ -26,6 +26,7 @@
 /vendor/
 /node_modules/
 /dist/
+/src/bundles/catalog.generated.json
 /desktop/target/
 /installer/target/
 /desktop/gen/
