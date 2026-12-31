@@ -19,17 +19,20 @@ function bundledPlugin(descriptor, parser) {
   }
 }
 
+// A live host holds a shared profile lease. Even when the installer is
+// absent, a disabled package is still installed in that profile.
+const selections = new WeakMap()
 export async function pluginCatalog(components, installer, parser) {
-  // A live host holds a profile reader. No manifest walk, network, archive
-  // hashing, engine startup or engine-specific component inspection here.
-  const profile = installer?.settingsDir
-    ? await (installer.profileView ??= readPluginManifest(installer.settingsDir)) : {}
+  const owner = parser?.ctx.get('profileContext') ?? installer
+  const directory = owner?.dir ?? installer?.settingsDir
+  if (directory && !selections.has(owner)) selections.set(owner, readPluginManifest(directory))
+  const profile = (await selections.get(owner)) ?? {}
   return entries.map(({ component, name, adapterVersion, ...descriptor }) => {
     if (descriptor.bundled) return bundledPlugin(descriptor, parser)
     const localInstaller = Boolean(component)
     const { id } = descriptor
     const status = components[id]
-    const active = Boolean(status)
+    const active = parser ? parser.adapters.has(id) : Boolean(status)
     const choice = pluginSelection(profile, name)
     const selected = Boolean(choice.dependency)
     const delivery = selected && choice.delivery
@@ -46,7 +49,7 @@ export async function pluginCatalog(components, installer, parser) {
     const actions = []
     if (!pending && !taskId) {
       if (installMethods.length) actions.push('install')
-      if (managed && localInstaller) actions.push(enabled ? 'disable' : 'enable', 'remove')
+      if (managed && localInstaller && installer) actions.push(enabled ? 'disable' : 'enable', 'remove')
     }
     const unavailableCode = enabled && !active ? 'activation'
       : status?.state === 'unavailable' ? 'runtime'
@@ -54,10 +57,10 @@ export async function pluginCatalog(components, installer, parser) {
           : !active && !selected && !installMethods.length ? 'no-package' : null
     return {
       ...descriptor, installed: selected || active, enabled, managed, active, ready,
-      readiness: status?.state ?? 'unavailable',
+      readiness: status?.state ?? (active ? 'unchecked' : 'unavailable'),
       ...(managed && { version: delivery.version, adapterVersion: delivery.adapterVersion }),
       ...(active && { activeSource: selected ? 'profile' : explicit ? 'explicit' : 'legacy',
-        ...(status.engineVersion && { activeVersion: status.engineVersion }) }),
+        ...(status?.engineVersion && { activeVersion: status.engineVersion }) }),
       installable: installMethods.length > 0, installMethods, actions,
       pendingRestart: pending?.id === id,
       ...(pending?.id === id && { pending: { action: pending.action, taskId: pending.taskId } }),
