@@ -149,6 +149,9 @@ export async function managePlugins({ directory, action, packageDirectory, name,
     return { runtime: pluginRuntime, observation: 'read-only; concurrent or incomplete changes may not be reflected',
       plugins: manifest.dependencies ? AppBoot.readProfilePlugins({ binName: 'dsh', profileDir: directory, installAnchor: programAnchor }).dependencies : [] }
   }
+  // Only the managed delivery path may reuse an already installed source.
+  const restoring = action === 'restore' && Boolean(delivery)
+  if (restoring) action = 'install'
   if (config !== undefined && (action !== 'install' || !config || typeof config !== 'object' || Array.isArray(config)))
     fail('INVALID_ARGUMENT', 'config must be an install configuration object')
   if (action === 'install' || action === 'remove') pnpmCommand = await resolvePnpm(pnpmCommand)
@@ -171,7 +174,9 @@ export async function managePlugins({ directory, action, packageDirectory, name,
       source = await realpath(packageDirectory)
       const prepared = delivery && dirname(dirname(source)) === join(directory, '.plugin-runtimes') &&
         basename(dirname(source)).startsWith('.prepare-') && basename(source) === 'adapter'
-      if (source === directory || (!prepared && source.startsWith(directory + sep)) || directory.startsWith(source + sep))
+      if (restoring && (source !== packageDirectory || dirname(source) !== join(directory, '.plugin-packages')))
+        fail('PRECONDITION_FAILED', 'The previous adapter is no longer in this profile')
+      if (source === directory || (!restoring && !prepared && source.startsWith(directory + sep)) || directory.startsWith(source + sep))
         fail('INVALID_ARGUMENT', 'Package source must be outside its profile')
       const manifest = await manifestAt(source)
       check(manifest)
@@ -188,7 +193,7 @@ export async function managePlugins({ directory, action, packageDirectory, name,
       if (action === 'enable') check(await manifestAt(join(directory, 'node_modules', name)))
     }
     signal?.throwIfAborted()
-    if (action === 'install') {
+    if (action === 'install' && !restoring) {
       // pnpm file-directory imports can hard-link the input. Never point its
       // dependency at an editable checkout or overwrite an earlier version.
       const packages = join(directory, '.plugin-packages')
@@ -280,7 +285,7 @@ export async function managePlugins({ directory, action, packageDirectory, name,
       await recoverProfile(directory)
       throw error
     }
-  } finally { await pruneSources(directory, delivery).catch(() => {}); lease.release() }
+  } finally { await pruneSources(directory, restoring ? undefined : delivery).catch(() => {}); lease.release() }
 }
 
 // Only operational recovery fields cross the CLI boundary; never dump causes

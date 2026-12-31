@@ -49,7 +49,8 @@ Optional Windows x64 entries: desktop|tray [--data-dir DIR] (supply --binary FIL
 Internal operations: call OPERATION --set JSON
 MCP: mcp --stdio [--store FILE] attaches an existing resident owner; HTTP MCP is off by default
 Host: host observe|summary|state|drain|exit [--wait]|operation ID; host domain inspect|recover --mode copy --expected-diagnostic HASH --confirm
-Plugins: plugins list | plugins install ID [--file ARCHIVE] [--confirm] | plugins disable|enable|remove ID
+Plugins: plugins list | plugins install ID [--file ARCHIVE] [--confirm] | plugins disable|enable|remove|restore ID
+Install also updates a managed plugin. Restore switches to its previous local version.
 Use --confirm for a plugin that downloads its local runtime. Check its sources and terms in plugins list.
 Use trusted packages only. For downloads, use this build's official source if available.
 Otherwise supply the same --plugin-release TAG on the host and attaching CLI.
@@ -171,7 +172,7 @@ function route(command, args, o) {
       if (args.length > (action === 'list' ? 1 : 2) || o.path || o.set || o.file && (action !== 'install' || !o.file.trim()))
         throw new KernelError('INVALID_ARGUMENT', 'Use plugins install ID --file TAR_OR_MANIFEST for a local package')
       if (action === 'list') return ['pluginList', {}, 'GET', '/api/plugins']
-      if (!['install', 'disable', 'enable', 'remove'].includes(action))
+      if (!['install', 'disable', 'enable', 'remove', 'restore'].includes(action))
         throw new KernelError('INVALID_ARGUMENT', 'Unknown plugins command')
       return ['pluginChange', { id: required(id?.trim(), 'plugin ID'), action,
         path: o.file ? resolve(o.file) : undefined, confirm: o.confirm }, 'POST', '/api/plugins/change']

@@ -83,6 +83,10 @@ ivoraige plugins enable mineru
 ivoraige plugins remove mineru
 ```
 
+**更新和恢复。** 在「插件 → MinerU」核对更新目标，再点「更新插件」并确认下载。命令行仍用 `ivoraige plugins install mineru --confirm`。如需恢复，用「切换到上一版」或 `ivoraige plugins restore mineru`。恢复只切换这个插件，从本机使用上一次安装的不同版本，无需联网。更新和恢复会启用插件，完整退出后生效。准备或激活失败时保留原选择。
+
+同一版重装、停用和重新启用均保留上一次切换记录。移除插件会清除该入口。若从未切换过版本、文件丢失或旧包与宿主不兼容，请保留原件和译稿，使用之前备份的配套环境。此处不提供任意历史版本下载。宿主无法启动时请用下方恢复命令。
+
 已有可信的本地适配器时，用 `ivoraige plugins install mineru --confirm --file "D:/Downloads/ivoraige-mineru.tar.gz"`；这只替换适配器获取方式，运行时仍要下载。命令自行启动后台时，会在退出后报告是否已应用。连接常驻后台时，只等到准备完成。安装、停用、启用、移除后请保存工作、完整退出并重新打开，再用 `plugins list` 核对状态。使用单独的数据库或设置目录时，请沿用相同的 `--store` 和 `--settings-dir`。
 
 MinerU 运行时使用本地 ONNX CPU。下载或验证失败时先看插件页错误，检查网络、可用空间和文件来源，再重试；无需删除数据库。官方 BabelDOC 暂不发行，已有可信本地包可按原入口安装。PDF 导入与重建见 [PDF 使用指南](pdf-guide.md#mineru-pdf)。

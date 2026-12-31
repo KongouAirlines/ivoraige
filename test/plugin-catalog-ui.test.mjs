@@ -315,6 +315,65 @@ test('installed downloads keep reinstall secondary and never attach consent to a
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), ['/plugins/change', { id: 'mineru', action: 'disable' }])
 })
 
+test('an installed update asks before downloading and describes same-engine adapter updates accurately', async t => {
+  const plugin = { ...downloadable, installed: true, enabled: true, readiness: 'ready',
+    version: '4.5.8', availableVersion: '4.5.8', actions: ['install', 'restore'], previousVersion: '4.5.8' }
+  const { element, button, calls } = await page(t, { lang: 'en', path: '/plugins/mineru', plugins: [plugin],
+    respond: route => route === '/plugins/change' ? { taskId: 'update' }
+      : { task: { taskId: 'update', pluginId: 'mineru', action: 'install', state: 'completed' } } })
+  assert.match(element.textContent, /adapter update is available for engine 4\.5\.8/i)
+  assert.doesNotMatch(element.textContent, /4\.5\.8\s*[→-]\s*4\.5\.8|Python\.org/)
+  assert.equal(button('Agree and download'), undefined)
+  assert.equal(button('Reinstall plugin'), undefined)
+  button('Update plugin').click()
+  await until(() => button('Agree and download'))
+  assert.match(element.textContent, /Older PDF documents may need the plugin version/)
+  assert.match(element.textContent, /Python\.org.*PyPI.*Hugging Face/)
+  assert.deepEqual(calls, [])
+  button('Cancel').click()
+  await until(() => button('Update plugin'))
+  assert.equal(button('Agree and download'), undefined)
+  button('Update plugin').click()
+  await until(() => button('Agree and download'))
+  button('Agree and download').click()
+  await until(() => element.textContent.includes('Installation pending restart'))
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), ['/plugins/change',
+    { id: 'mineru', action: 'install', confirm: true }])
+})
+
+test('a previous version is restored only after confirmation without download consent', async t => {
+  const plugin = { ...downloadable, installed: true, enabled: true, readiness: 'ready',
+    version: '4.5.8', previousVersion: '4.0.10', actions: ['install', 'restore'] }
+  const { element, button, calls } = await page(t, { lang: 'en', path: '/plugins/mineru', plugins: [plugin],
+    respond: route => route === '/plugins/change' ? { taskId: 'restore' }
+      : { task: { taskId: 'restore', pluginId: 'mineru', action: 'restore', state: 'completed' } } })
+  button('Use previous version').click()
+  await until(() => button('Confirm previous version'))
+  assert.match(element.textContent, /previous engine version 4\.0\.10.*Restart/)
+  assert.equal(button('Agree and download'), undefined)
+  assert.deepEqual(calls, [])
+  button('Cancel').click()
+  await until(() => button('Use previous version'))
+  button('Use previous version').click()
+  await until(() => button('Confirm previous version'))
+  button('Confirm previous version').click()
+  await until(() => element.textContent.includes('Previous version on restart'))
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), ['/plugins/change', { id: 'mineru', action: 'restore' }])
+})
+
+test('catalog and restore choice distinguish a previous adapter with the same engine version', async t => {
+  const plugin = { ...downloadable, installed: true, enabled: true, readiness: 'ready',
+    version: '4.5.8', availableVersion: '4.5.8', previousVersion: '4.5.8', actions: ['install', 'restore'] }
+  const list = await page(t, { lang: 'en', plugins: [plugin] })
+  assert.equal(list.element.querySelector('.plugin-status').textContent, 'Adapter update available')
+  const detail = await page(t, { lang: 'en', path: '/plugins/mineru', plugins: [plugin] })
+  detail.button('Use previous version').click()
+  await until(() => detail.button('Confirm previous version'))
+  assert.match(detail.element.textContent, /previous adapter for engine 4\.5\.8/)
+  assert.doesNotMatch(detail.element.textContent, /4\.5\.8\s*[→-]\s*4\.5\.8/)
+  assert.deepEqual(detail.calls, [])
+})
+
 test('bundled sources use their declared copy and offer no package operations', async t => {
   const plugin = { id: 'notes', label: 'Markdown', bundled: true, installed: true, enabled: true,
     readiness: 'ready', description: 'Import and export Markdown documents.' }

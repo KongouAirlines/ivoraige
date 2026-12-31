@@ -5,6 +5,7 @@ import { Button, ErrorBox } from './ui.jsx'
 const terminal = new Set(['completed', 'failed', 'killed'])
 const prepared = new Map([
   ['install', 'Installation pending restart'], ['enable', 'Enable on restart'],
+  ['restore', 'Previous version on restart'],
   ['disable', 'Disable on restart'], ['remove', 'Removal pending restart'],
 ])
 const phases = new Map([
@@ -120,8 +121,7 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const input = useRef(null)
   const upload = useRef(null)
   const [file, setFile] = useState(null)
-  const [reinstall, setReinstall] = useState(false)
-  const [remove, setRemove] = useState(false)
+  const [choice, setChoice] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [submitted, setSubmitted] = useState()
@@ -131,7 +131,7 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const current = taskId && task?.taskId !== taskId ? { taskId, state: 'queued' } : task
   const pending = plugin.pendingRestart || current?.state === 'completed'
   const polling = !pending && taskId && !terminal.has(current?.state)
-  useEffect(() => { if (pending) { setFile(null); setReinstall(false) } }, [pending])
+  useEffect(() => { if (pending) { setFile(null); setChoice(null) } }, [pending])
   // Only an in-flight write needs protection. The host owns the accepted task.
   useLayoutEffect(() => { onGuardChange?.({ dirty: false, busy }) }, [busy, onGuardChange])
   useLayoutEffect(() => () => onGuardChange?.({ dirty: false, busy: false }), [onGuardChange])
@@ -165,7 +165,7 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
     setBusy(true)
     setError(null)
     setTask(null)
-    setRemove(false)
+    if (action !== 'install') setChoice(null)
     try {
       const result = await api('/plugins/change', {
         method: 'POST', body: { id, action, ...(action === 'install' && download && { confirm: true }) },
@@ -201,7 +201,9 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
   const local = install && installMethods.includes('local')
   const online = install && installMethods.includes('catalog')
   const canReinstall = plugin.installed && (local || online)
-  const showInstall = (local || online) && (!canReinstall || reinstall)
+  const canUpdate = canReinstall && Boolean(plugin.availableVersion)
+  const canRestore = plugin.installed && Boolean(plugin.previousVersion) && actions.includes('restore')
+  const showInstall = (local || online) && (!canReinstall || choice === 'install')
   const failure = error || (!busy && !polling && (current
     ? current.state === 'failed' && (current.errorCode || 'unknown')
     : !file && plugin.lastError?.code))
@@ -217,19 +219,35 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
           label: t('Download the x64 runtime from Microsoft'), copyLabel: t('Copy Microsoft x64 runtime download link') }]} />
       </div>
       : failure && <ErrorBox message={t(failures.get(failure) ?? 'Change failed. Refresh the plugin status and try again.')} />}
+    {!busy && !polling && !blocked && plugin.installed && !plugin.enabled &&
+      (choice === 'install' || choice === 'restore') && <p>{t('This change will enable the plugin.')}</p>}
     {polling ? <Progress task={current} cancel={cancel} stopping={busy || current.state === 'stopping'} />
       : busy ? <div className="row">
         <span role="status">{upload.current ? t('Sending file…') : t('Working…')}</span>
         {upload.current && <Button variant="secondary" onClick={() => upload.current?.abort()}>{t('Cancel')}</Button>}
       </div> : blocked ? <p>{t('Finish the other plugin change before starting another.')}</p>
-      : remove && actions.includes('remove') ? <>
+      : choice === 'remove' && actions.includes('remove') ? <>
         <p role="alert">{t('Remove {name}? Documents are kept. Using them again may require the same plugin and models.', { name: plugin.label })}</p>
         <div className="row">
-          <Button variant="secondary" onClick={() => setRemove(false)}>{t('Cancel')}</Button>
+          <Button variant="secondary" onClick={() => setChoice(null)}>{t('Cancel')}</Button>
           <Button onClick={() => change('remove')}>{t('Confirm removal')}</Button>
+        </div>
+      </> : choice === 'restore' && canRestore ? <>
+        <p role="alert">{plugin.previousVersion === plugin.version
+          ? t('Use the previous adapter for engine {version}? Restart to apply it.', { version: plugin.previousVersion })
+          : t('Use the previous engine version {version}? Restart to apply it.', { version: plugin.previousVersion })}</p>
+        {plugin.category?.toLowerCase() === 'pdf' && <p>{t('Older PDF documents may need the plugin version that created them.')}</p>}
+        <div className="row">
+          <Button variant="secondary" onClick={() => setChoice(null)}>{t('Cancel')}</Button>
+          <Button onClick={() => change('restore')}>{t('Confirm previous version')}</Button>
         </div>
       </> : <>
         {current?.state === 'killed' && <p role="status">{t('Canceled')}</p>}
+        {canUpdate && <p role="status">{plugin.availableVersion === plugin.version
+          ? t('An adapter update is available for engine {version}.', { version: plugin.version })
+          : t('Update the engine from {current} to {version}.', { current: plugin.version, version: plugin.availableVersion })}</p>}
+        {showInstall && canUpdate && plugin.category?.toLowerCase() === 'pdf' &&
+          <p>{t('Older PDF documents may need the plugin version that created them.')}</p>}
         {showInstall && !download && <p>{t('Install only from a trusted source. Plugins run with your account permissions.')}</p>}
         {showInstall && local && <>
           <input type="file" accept={download ? '.tar.gz' : '.tar'} hidden ref={input} onChange={event => {
@@ -255,13 +273,16 @@ export function PluginChange({ plugin, api, onGuardChange, refresh, blocked }) {
             {!download && online && !file && <Button variant={local ? 'secondary' : 'primary'} onClick={() => change('install')}>
               {t('Download and install')}
             </Button>}
-            {canReinstall && <Button variant="quiet" onClick={() => { setReinstall(false); setFile(null) }}>{t('Cancel')}</Button>}
+            {canReinstall && <Button variant="quiet" onClick={() => { setChoice(null); setFile(null) }}>{t('Cancel')}</Button>}
           </>}
-          {!file && !(canReinstall && reinstall) && <>
+          {!file && choice !== 'install' && <>
             {actions.includes('enable') && <Button onClick={() => change('enable')}>{t('Enable plugin')}</Button>}
             {actions.includes('disable') && <Button variant="secondary" onClick={() => change('disable')}>{t('Disable plugin')}</Button>}
-            {canReinstall && <Button variant="quiet" onClick={() => setReinstall(true)}>{t('Reinstall plugin')}</Button>}
-            {actions.includes('remove') && <Button variant="quiet" onClick={() => setRemove(true)}>{t('Remove plugin')}</Button>}
+            {canReinstall && <Button variant={canUpdate ? 'primary' : 'quiet'} onClick={() => setChoice('install')}>
+              {t(canUpdate ? 'Update plugin' : 'Reinstall plugin')}
+            </Button>}
+            {canRestore && <Button variant="quiet" onClick={() => setChoice('restore')}>{t('Use previous version')}</Button>}
+            {actions.includes('remove') && <Button variant="quiet" onClick={() => setChoice('remove')}>{t('Remove plugin')}</Button>}
           </>}
         </div>
       </>}
