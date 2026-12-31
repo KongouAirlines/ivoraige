@@ -716,18 +716,24 @@ function reviewSource(binding, units, coverage) {
 }
 
 export function MinerUSource(ctx, config = {}) {
-  const { directory, command = 'python', tier = 'flash', ocrTier, ocrMode = 'auto', timeoutMs = 600_000,
+  const { directory: configured, command = 'python', args = [], modelDirs = {}, deliveryId,
+    tier = 'flash', ocrTier, ocrMode = 'auto', timeoutMs = 600_000,
     runner: selectedRunner = runner } = config
   const storePath = ctx.get('ivoraige.storePath')
-  if (typeof directory !== 'string' || !directory || typeof storePath !== 'string' || !storePath ||
+  if ((deliveryId === undefined && (typeof configured !== 'string' || !configured)) ||
+      (deliveryId !== undefined && (typeof deliveryId !== 'string' || !/^[a-f0-9]{64}$/.test(deliveryId))) ||
+      typeof storePath !== 'string' || !storePath ||
       (config.storePath !== undefined && (typeof config.storePath !== 'string' || !config.storePath ||
         canonicalPath(config.storePath) !== canonicalPath(storePath))) ||
       typeof command !== 'string' || !command ||
+      !Array.isArray(args) || args.some(arg => typeof arg !== 'string') ||
+      !modelDirs || typeof modelDirs !== 'object' || Array.isArray(modelDirs) ||
       typeof selectedRunner !== 'string' || !selectedRunner ||
       !['flash', 'standard'].includes(tier) || (ocrTier !== undefined && ocrTier !== 'basic') ||
       !['auto', 'txt', 'ocr'].includes(ocrMode) ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
     fail('INVALID_ARGUMENT', 'MinerU requires directory, storePath, Python command and supported parse options')
+  const directory = deliveryId === undefined ? configured : join(dirname(storePath), 'mineru')
   const requestedRoot = resolve(directory)
   try {
     if (lstatSync(requestedRoot).isSymbolicLink())
@@ -736,8 +742,18 @@ export function MinerUSource(ctx, config = {}) {
   const root = canonicalPath(directory)
   const status = { state: 'unchecked', message: 'MinerU is checked on first import' }
   const outputStatus = { state: 'unchecked', message: 'MinerU PDF renderer is checked on first replay' }
-  const client = ctx.get('ivoraige.sidecarFactory').create({ command, args: [selectedRunner], timeoutMs })
+  const client = ctx.get('ivoraige.sidecarFactory').create({ command, args: [...args, selectedRunner], modelDirs, timeoutMs })
   ctx.effect(() => () => client.close())
+  const probe = async () => {
+    try {
+      const capabilities = await client.probe()
+      if (!['parse', 'rebuild'].every(key => capabilities?.[key]?.includes('pdf')))
+        fail('COMPONENT_MISSING', 'MinerU runtime must support PDF import and replay')
+      Object.assign(status, { state: 'ready', message: 'MinerU runtime is ready', engineVersion: ENGINE_VERSION })
+    } catch {
+      Object.assign(status, { state: 'unavailable', message: 'Check the MinerU runtime and local models or reinstall the plugin' })
+    }
+  }
   const rebuild = async (frozen, { signal } = {}) => {
     let work, temporary, retainTemporary = false
     try {
@@ -756,6 +772,8 @@ export function MinerUSource(ctx, config = {}) {
       if (![1, 2, 3, 4, 5].includes(projectionVersion))
         fail('PRECONDITION_FAILED', 'MinerU text projection version is unsupported')
       if (frozen.snapshot.contentMode === 'source') return await originalPdf()
+      if (binding.deliveryId !== deliveryId)
+        fail('PRECONDITION_FAILED', 'MinerU translated replay requires the original plugin and runtime package')
       if (!['accepted-translation', 'direct-translation', 'current-translation'].includes(frozen.snapshot.contentMode))
         fail('PRECONDITION_FAILED', 'MinerU snapshot mode is unsupported')
       const middle = JSON.parse(await readFile(join(binding.bundlePath, 'middle_json.json'), 'utf8'))
@@ -894,6 +912,7 @@ export function MinerUSource(ctx, config = {}) {
       result.sourceBinding.sourceDigest = sourceDigest
       result.sourceBinding.sourcePath = join(bundlePath, 'source.pdf')
       result.sourceBinding.parseOptions = parseOptions
+      if (deliveryId) result.sourceBinding.deliveryId = deliveryId
       if (plan) {
         const checkPages = list => validPages(list, middle.pages.length)
         if (!checkPages(plan.ocr) || !checkPages(plan.uncertain ?? []) ||
@@ -1031,6 +1050,7 @@ export function MinerUSource(ctx, config = {}) {
     id: 'mineru', version: '0.1.0', bindingSchemaVersion: BINDING_VERSION,
     formats: ['pdf'], inputKinds: ['bytes', 'managed-resource'], cancellable: true,
     importMode: 'queued', status: () => ({ ...status }),
+    ...(deliveryId && { probe }),
     match: file => file.format !== undefined ? (file.format.toLowerCase() === 'pdf' ? 1 : 0) :
       /\.pdf$/i.test(file.path ?? file.name ?? '') ? 0.9 : 0,
     parse: () => fail('PRECONDITION_FAILED', 'Use document import to retain MinerU resources'),
@@ -1065,6 +1085,10 @@ export function MinerUSource(ctx, config = {}) {
     id: 'mineru-pdf', formats: ['pdf'], version: '0.1.0',
     status: () => ({ ...outputStatus }), canRunUnavailable: mode => mode === 'source',
     supports: binding => binding?.adapterId === 'mineru',
+    validateExport: ({ contentMode, binding }) => {
+      if (contentMode !== 'source' && binding?.deliveryId !== deliveryId)
+        fail('PRECONDITION_FAILED', 'MinerU translated replay requires the original plugin and runtime package')
+    },
     rebuild,
   }))
 }

@@ -124,6 +124,37 @@ test('MinerU source imports complete saved bundle and exports source MD/JSON wit
   await reopened.dispose()
 })
 
+test('managed MinerU probes without importing and binds replay to its delivery', async t => {
+  const dir = await fixture(t)
+  const selectedRunner = await fakeRunner(dir)
+  const store = join(dir, 'db.sqlite')
+  const firstId = 'a'.repeat(64)
+  const app = await createFixtureApp(t, { store })
+  await app.ctx.plugin(MinerUSource, { command: process.execPath, runner: selectedRunner,
+    modelDirs: { mineru: join(dir, 'local-models') }, deliveryId: firstId })
+  assert.equal(app.parse.componentStatus().mineru.state, 'unchecked')
+  await app.parse.probeComponents('mineru')
+  assert.equal(app.parse.componentStatus().mineru.state, 'ready')
+  const admitted = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
+    contentBase64: pdf.toString('base64'), language: 'en', sourceId: 'managed-mineru' })
+  assert.equal((await app.tasks.wait(admitted.taskId)).state, 'succeeded')
+  const document = app.records.listDocuments()[0]
+  const binding = app.records.record(document.id).sourceBinding
+  assert.equal(binding.deliveryId, firstId)
+  assert.equal(await verifyMineruBundle(binding, { directory: join(dir, 'mineru'), storePath: store }), true)
+  await app.dispose()
+  const restored = await createFixtureApp(t, { store })
+  await restored.ctx.plugin(MinerUSource, { command: process.execPath, runner: selectedRunner,
+    modelDirs: { mineru: join(dir, 'local-models') }, deliveryId: 'b'.repeat(64) })
+  assert.throws(() => restored.outputs.adapters.get('mineru-pdf').validateExport({
+    contentMode: 'accepted-translation', binding,
+  }), { code: 'PRECONDITION_FAILED' })
+  assert.doesNotThrow(() => restored.outputs.adapters.get('mineru-pdf').validateExport({
+    contentMode: 'source', binding,
+  }))
+  assert.equal((await restored.parse.parse({ format: 'txt', content: 'Still usable.' })).format, 'txt')
+})
+
 test('MinerU exports exact direct-run text through its own PDF, MD and JSON paths', async t => {
   const dir = await fixture(t)
   const runner = await fakeRunner(dir)
