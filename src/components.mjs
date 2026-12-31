@@ -155,6 +155,7 @@ export class Components extends Service {
       await prepared?.dispose().catch(() => {})
       await this.receipt.clear().catch(() => {})
       state.errorCode = signal.aborted ? 'CANCELED' : pluginFailureCode(error)
+      if (!signal.aborted) this.pluginError = { id, action, code: state.errorCode }
       state.progress = { phase: signal.aborted ? 'canceled' : 'failed' }
       throw error
     } finally {

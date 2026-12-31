@@ -59,7 +59,9 @@ npm start
 
 **首次使用可直接导入 TXT 或 Markdown。** 导入和导出 PDF 需要兼容插件。拟发布的 `0.1.1` 安装包和便携 ZIP 不内置 PDF 引擎。在「插件」中可按名称或用途搜索，也可按分类和安装状态筛选。Windows x64 用户选择 MinerU，阅读条款和下载量后再确认安装。适配器来自项目 GitHub Release，固定版本的 Python、依赖和模型分别从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 1,099,193,111 字节。
 
-安装准备完成后保存工作，完整退出 ivoraige 并重新打开；看到「已就绪」再导入 PDF。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍需下载第三方运行时。独立版本的 `ivoraige-mineru-adapter-0.1.0.tar.gz` 计划作为 `v0.1.1` Release 附件提供。BabelDOC 不作为首发官方下载；已有可信本地包的入口仍保留。请保留原件、数据和匹配的插件运行时，以便日后重新导出。
+如果提示缺少运行库，请安装或修复微软的 [Visual C++ 运行库 (x64)](https://aka.ms/vc14/vc_redist.x64.exe)，再回到插件页重试。Windows 可能要求管理员确认。
+
+安装准备完成后保存工作，完整退出 ivoraige 并重新打开，看到「已就绪」再导入 PDF。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍需下载第三方运行时。独立版本的 `ivoraige-mineru-adapter-0.1.0.tar.gz` 计划作为 `v0.1.1` Release 附件提供。BabelDOC 不作为首发官方下载；已有可信本地包的入口仍保留。请保留原件、数据和匹配的插件运行时，以便日后重新导出。
 
 [PDF 使用指南](docs/plan/0.1.0/pdf-guide.md) · [独立来源插件](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 

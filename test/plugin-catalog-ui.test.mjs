@@ -263,6 +263,40 @@ test('desktop exposes copyable upstream links without opening external windows o
   assert.deepEqual(calls, [])
 })
 
+test('a missing Windows runtime offers the Microsoft download and lets the user retry on the same page', async t => {
+  const url = 'https://aka.ms/vc14/vc_redist.x64.exe'
+  const plugin = { ...downloadable, id: 'example', label: 'Example' }
+  for (const desktop of [false, true]) {
+    let attempts = 0
+    const { element, button } = await page(t, { path: '/plugins/example', plugins: [plugin],
+      desktop, lang: desktop ? 'en' : 'zh-CN', respond: route => {
+        if (route === '/plugins/change') return { taskId: String(++attempts) }
+        return { task: { taskId: String(attempts), action: 'install', pluginId: plugin.id,
+          ...(attempts === 1 ? { state: 'failed', errorCode: 'WINDOWS_VC_RUNTIME_REQUIRED' } : { state: 'completed' }) } }
+      } })
+    const install = desktop ? 'Agree and download' : '同意并下载'
+    assert.doesNotMatch(element.textContent, /Microsoft Visual C\+\+/)
+    button(install).click()
+    const alert = await until(() => element.querySelector('[role=alert]'))
+    assert.equal(alert.textContent, desktop
+      ? 'Install or repair the Microsoft Visual C++ Redistributable (x64), then try again. Windows may ask for administrator approval.'
+      : '请先安装或修复 Microsoft Visual C++ 运行库 (x64)，然后重试。Windows 可能要求管理员确认。')
+    if (desktop) {
+      assert.equal(element.querySelector('a[href^="https:"]'), null)
+      button('Copy Microsoft x64 runtime download link').click()
+      const fallback = await until(() => element.querySelector('input[readonly]'))
+      assert.equal(fallback.value, url)
+    } else {
+      assert.equal(element.querySelector('a[href="' + url + '"]').textContent, '从微软官网下载 x64 运行库')
+    }
+    assert.equal(attempts, 1)
+    button(install).click()
+    await until(() => element.textContent.includes(desktop ? 'Installation pending restart' : '重启后生效'))
+    assert.equal(attempts, 2)
+    assert.equal(element.querySelector('[role=alert]'), null)
+  }
+})
+
 test('installed downloads keep reinstall secondary and never attach consent to a lifecycle action', async t => {
   const plugin = { ...downloadable, installed: true, enabled: true, readiness: 'ready',
     actions: ['install', 'disable', 'remove'] }

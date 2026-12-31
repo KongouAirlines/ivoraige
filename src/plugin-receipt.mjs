@@ -7,7 +7,7 @@ import { lstat, readFile, rm, writeFile } from 'node:fs/promises'
 import { writeFileAtomic } from '../dist/dsh.mjs'
 
 const codes = new Set(['CONFLICT', 'PRECONDITION_FAILED', 'COMPONENT_MISSING', 'INVALID_ARGUMENT',
-  'NOT_FOUND', 'UPSTREAM_FAILURE', 'DISK_FULL', 'INTERRUPTED'])
+  'NOT_FOUND', 'UPSTREAM_FAILURE', 'DISK_FULL', 'INTERRUPTED', 'WINDOWS_VC_RUNTIME_REQUIRED'])
 
 export function pluginFailureCode(error) {
   if (error.code === 'ENOSPC') return 'DISK_FULL'
