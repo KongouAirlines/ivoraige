@@ -37,12 +37,14 @@ test('real offline pnpm install, shared AppBoot, disable/restart, enable, uninst
   assert.equal(installed.application, 'restart-required')
   let app = await bootModelSettings({ directory })
   assert.equal(app.ctx.get('deliveryProbe').value, 1)
+  assert.equal((await app.ctx.get('ivoraige.parse').parse({ format: 'md', content: '# Alongside user plugin\n' })).format, 'md')
   await assert.rejects(managePlugins({ directory, action: 'disable', name: manifest.name }), { code: 'CONFLICT' })
   await app.dispose()
   await managePlugins({ directory, action: 'disable', name: manifest.name })
   app = await bootModelSettings({ directory })
   assert.equal(app.ctx.get('deliveryProbe'), undefined)
   assert.ok(app.settings)
+  assert.equal((await app.ctx.get('ivoraige.parse').parse({ format: 'md', content: '# After disable\n' })).format, 'md')
   await app.dispose()
   await managePlugins({ directory, action: 'enable', name: manifest.name })
   await managePlugins({ directory, action: 'remove', name: manifest.name })
@@ -56,6 +58,7 @@ test('incompatibility and missing dependencies are diagnosed before mutation', a
   const before = await readFile(join(directory, 'package.json'), 'utf8')
   for (const [change, code] of [[{ dependencies: { missing: '1.0.0' } }, 'COMPONENT_MISSING'],
     [{ ivoraige: { hostApi: 2 } }, 'PRECONDITION_FAILED'],
+    [{ name: 'ivoraige-builtin-sources' }, 'PRECONDITION_FAILED'],
     [{ peerDependencies: { '@deepseek-ai/dsh-app-boot': '99.0.0' } }, 'PRECONDITION_FAILED']]) {
     await writeFile(join(source, 'package.json'), JSON.stringify({ ...manifest, ...change }))
     await assert.rejects(managePlugins({ directory, action: 'install', packageDirectory: source }), { code })

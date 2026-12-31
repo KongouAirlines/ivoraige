@@ -75,6 +75,7 @@ test('a profile created before settings pages upgrades without losing its saved 
   const before = await boot.settings.update({ provider: 'custom', model: 'saved',
     api: 'openai-completions', baseURL: 'http://127.0.0.1:9999/v1',
     contextWindow: 8192, maxTokens: 512, timeoutMs: 2500 })
+  assert.ok(boot.ctx.get('ivoraige.parse').listFormats().includes('md'))
   await boot.dispose()
   boot = null
   const bundle = join(directory, 'node_modules', 'ivoraige-model-settings', 'cordis.patch.yml')

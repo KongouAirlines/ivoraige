@@ -1,0 +1,3 @@
+- insert:
+    - id: ivoraige-markdown-source
+      name: ../../adapters/markdown-source.mjs
