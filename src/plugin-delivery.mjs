@@ -9,11 +9,10 @@ import { KernelError } from './errors.mjs'
 import { extractVerifiedArchive, findComponent, inspectComponent, loadManifest, MANIFEST_NAME, repositoryPath, validateManifest } from './component-package.mjs'
 import { loadComponentRelease, stageComponent } from './component-stage.mjs'
 import { pluginSelection, readPluginManifest } from './plugin-ownership.mjs'
+import entries from './bundles/catalog.generated.json' with { type: 'json' }
 
-const sources = new Map([
-  ['babeldoc', { name: '@ivoraige/babeldoc-source',
-    adapterVersion: '0.1.1', version: '0.7.1+ivoraige.3' }],
-])
+const sources = new Map(entries.filter(entry => entry.component)
+  .map(({ id, name, adapterVersion, component }) => [id, { name, adapterVersion, version: component.version }]))
 
 const fail = (code, message) => { throw new KernelError(code, message) }
 function sourceFor(id) {

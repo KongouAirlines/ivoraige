@@ -5,10 +5,6 @@ import { PdfGuide } from './pdf-settings.jsx'
 import { PluginChange, pendingChange } from './plugin-change.jsx'
 import './plugin-catalog.css'
 
-const descriptions = new Map([
-  ['babeldoc', 'Parse PDFs and preserve their layout in translation.'],
-  ['mineru', 'Extract document structure, tables, images and formulas.'],
-])
 const readiness = new Map([
   ['ready', 'Ready'], ['configured', 'Configured, not verified'],
   ['unchecked', 'Configured, not verified'], ['unavailable', 'Unavailable'],
@@ -28,7 +24,8 @@ function PluginState({ plugin, detail }) {
   const { t } = useLocale()
   const label = (value, yes, no) => t(value === true ? yes : value === false ? no : 'Unknown')
   return <dl className="plugin-state">
-    <div><dt>{t('Installation')}</dt><dd>{label(plugin.installed, 'Installed', 'Not installed')}</dd></div>
+    <div><dt>{t('Installation')}</dt><dd>{plugin.bundled && plugin.installed
+      ? t('Included with ivoraige') : label(plugin.installed, 'Installed', 'Not installed')}</dd></div>
     <div><dt>{t('Activation')}</dt><dd>{label(plugin.enabled, 'Enabled', 'Disabled')}</dd></div>
     <div><dt>{t('Readiness')}</dt><dd>{t(readiness.get(plugin.readiness) ?? 'Unknown')}</dd></div>
     {detail && sources.has(plugin.activeSource) && <div><dt>{t('Active source')}</dt>
@@ -47,7 +44,9 @@ function Availability({ plugin }) {
   if (plugin.unavailableCode === 'activation') return <p>{t('The plugin could not start. Check its setup before retrying.')}</p>
   if (plugin.readiness === 'configured' || plugin.readiness === 'unchecked')
     return <p>{t('The first use checks the runtime and its resources.')}</p>
-  if (plugin.id === 'mineru') return <p>{t('MinerU needs the source plugin, a compatible local runtime and models. Check these in the PDF guide.')}</p>
+  if (plugin.unavailableCode === 'missing-template') return <p>{t('Repair ivoraige to restore this plugin.')}</p>
+  if (!plugin.installed && !plugin.installable && plugin.category?.toLowerCase() === 'pdf')
+    return <p>{t('This source needs a compatible local runtime and models. See the PDF guide.')}</p>
   if (plugin.unavailableCode === 'runtime' || plugin.unavailableCode === 'external')
     return <p>{t('Check the local runtime and its required files.')}</p>
   if (!plugin.installMethods?.includes('catalog') && !plugin.installed)
@@ -80,7 +79,7 @@ export function PluginCatalog({ capabilities, path = '/plugins', api, refreshCap
   const plugins = readable ? capabilities.plugins : []
   const selected = pluginId(path)
   const plugin = plugins.find(item => item.id === selected)
-  const describe = item => descriptions.has(item.id) ? t(descriptions.get(item.id)) : item.description
+  const describe = item => item.description && t(item.description)
   const refresh = refreshCapabilities && <Button variant="secondary" onClick={refreshCapabilities}>{t('Refresh')}</Button>
 
   if (selected !== null) return <main className="page narrow plugin-catalog" aria-label={plugin?.label ?? t('Plugin details')}>

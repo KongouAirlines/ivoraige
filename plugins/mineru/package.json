@@ -21,6 +21,13 @@
   },
   "ivoraige": {
     "hostApi": 1,
+    "catalog": {
+      "id": "mineru",
+      "label": "MinerU",
+      "category": "PDF",
+      "description": "Extract document structure, tables, images and formulas.",
+      "preferredForImport": true
+    },
     "dshCommit": "639ed015397290b3745d163aafe02ffee4aa3f84"
   },
   "files": [

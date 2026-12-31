@@ -1,20 +1,32 @@
 // Product entries describe sources that can be discovered without starting
 // them. The profile owns installed/enabled. The parser alone owns active/ready.
 import { pluginSelection, readPluginManifest } from './plugin-ownership.mjs'
+import entries from './bundles/catalog.generated.json' with { type: 'json' }
+import { sourceBundle } from './plugin-location.mjs'
 
-const entries = [
-  { id: 'babeldoc', label: 'BabelDOC', category: 'PDF', name: '@ivoraige/babeldoc-source',
-    description: '解析 PDF，并为译文保留原有版面。', localInstaller: true },
-  { id: 'mineru', label: 'MinerU', category: 'PDF', preferredForImport: true, name: '@ivoraige/mineru-source',
-    description: '提取文档结构、表格、图像和公式。' },
-]
+// A program template can be present even if the user disabled the adapter
+// in their Cordis patch. An embedded host can also register it directly.
+function bundledPlugin(descriptor, parser) {
+  const active = parser?.adapters.has(descriptor.id) ?? false
+  const layers = parser?.ctx.get('profileContext')?.startedBundles
+  const installed = active || Boolean(layers?.includes(sourceBundle))
+  return {
+    ...descriptor, installed, enabled: active, managed: false, active, ready: active,
+    readiness: active ? 'ready' : 'unavailable',
+    ...(active && { activeSource: 'bundled' }),
+    ...(!installed && { unavailableCode: 'missing-template' }),
+    installable: false, installMethods: [], actions: [], pendingRestart: false,
+  }
+}
 
-export async function pluginCatalog(components, installer) {
+export async function pluginCatalog(components, installer, parser) {
   // A live host holds a profile reader. No manifest walk, network, archive
   // hashing, engine startup or engine-specific component inspection here.
   const profile = installer?.settingsDir
     ? await (installer.profileView ??= readPluginManifest(installer.settingsDir)) : {}
-  return entries.map(({ localInstaller, name, ...descriptor }) => {
+  return entries.map(({ component, name, adapterVersion, ...descriptor }) => {
+    if (descriptor.bundled) return bundledPlugin(descriptor, parser)
+    const localInstaller = Boolean(component)
     const { id } = descriptor
     const status = components[id]
     const active = Boolean(status)

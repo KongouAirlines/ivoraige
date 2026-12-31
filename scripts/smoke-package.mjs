@@ -139,7 +139,7 @@ try {
   const launchers = shellLauncherFiles()
   const required = ['src/mcp.mjs', 'src/mcp-registry.mjs',
     ...guideFiles.flatMap(({ source, html }) => [source, 'dist/web/' + html]),
-    'src/host-bootstrap.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/http.mjs', 'dist/dsh.mjs',
+    'src/host-bootstrap.mjs', 'src/app.mjs', 'src/cli.mjs', 'src/http.mjs', 'dist/dsh.mjs', 'src/bundles/catalog.generated.json',
     'dist/web/index.html', 'dist/web/app.js', 'dist/web/app.css', 'dist/web/assets/tokens.css',
     'dist/web/assets/controls.css', 'dist/web/assets/symbols.svg', 'dist/web/assets/ivoraige-lockup-night.svg',
     'dist/web/release-info.json', 'README.md', 'README.zh-CN.md',

@@ -5,7 +5,7 @@ import { resourcePolicy } from './resource-policy.mjs'
 import { ordinaryCandidate, describeOrdinaryPreview, runOrdinaryPreview } from './ordinary-tools.mjs'
 
 function capabilityHandlers(ctx, ops) {
-  const plugins = components => pluginCatalog(components, ctx.get('ivoraige.components'))
+  const plugins = components => pluginCatalog(components, ctx.get('ivoraige.components'), ctx.get('ivoraige.parse'))
   return {
     pluginList: async () => ({ plugins: await plugins(ctx.get('ivoraige.parse')?.componentStatus() ?? {}) }),
     capabilities: async () => {
