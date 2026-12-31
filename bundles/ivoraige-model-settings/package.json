@@ -1,0 +1,11 @@
+{
+  "name": "ivoraige-model-settings",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    }
+  }
+}

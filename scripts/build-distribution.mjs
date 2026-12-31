@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { copyUserDocs, releaseInfo } from './release-docs.mjs'
+import { stageSettingsBundle } from './program-bundles.mjs'
 import { stagePluginTool } from './portable-plugins.mjs'
 import { portableLauncher } from './portable-launcher.mjs'
 import { nodeVersionRequired, nodeSha256Required } from './windows-node.mjs'
@@ -80,6 +81,7 @@ try {
     await mkdir(dirname(destination), { recursive: true })
     await copyFile(join(root, file), destination)
   }
+  await stageSettingsBundle(root, appDir)
   await stagePluginTool(appDir)
   const distDir = join(appDir, 'dist')
   await mkdir(distDir, { recursive: true })

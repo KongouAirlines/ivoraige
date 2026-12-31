@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { bootProfile, ensureProfile } from '../src/model-settings.mjs'
+import { bootModelSettings, bootProfile, ensureProfile } from '../src/model-settings.mjs'
 import { AppBoot } from '../dist/dsh.mjs'
 import { createApp } from '../src/app.mjs'
 import { managePlugins, parsePluginOptions, resolvePnpm } from '../src/plugin-install.mjs'
@@ -66,6 +66,30 @@ test('a prepared profile without the source template reports repair and keeps TX
     assert.match(warnings.join(''), /Repair .*Markdown/)
     assert.deepEqual(app.ctx.get('ivoraige.parse').listFormats(), ['txt'])
   } finally { await app.dispose() }
+})
+
+test('fresh settings use the program template and keep synthetic credentials in the profile', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'profile-template-'))
+  const directory = join(root, 'settings')
+  let boot
+  t.after(async () => { await boot?.dispose(); await rm(root, { recursive: true, force: true }) })
+  boot = await bootModelSettings({ directory })
+  const layers = AppBoot.loadProfileDirectory('dsh', directory, fileURLToPath(new URL('../package.json', import.meta.url))).layers
+  const model = layers.find(layer => layer.packageName === 'ivoraige-model-settings')
+  assert.equal(model?.packageDir, join(fileURLToPath(new URL('../node_modules/', import.meta.url)), 'ivoraige-model-settings'))
+  await assert.rejects(access(join(directory, 'node_modules', 'ivoraige-model-settings')), { code: 'ENOENT' })
+  const credentialsPath = join(directory, '.credentials.yaml')
+  const credentialEntry = boot.ctx.get('configEditor').configuration()
+    .find(row => row.entry.options.id === 'credentials')
+  assert.ok(credentialEntry, 'the profile editor sees the program-owned credentials entry')
+  await boot.ctx.credentials.set('IVORAIGE_PR17B_FIXTURE', 'synthetic-only-value')
+  assert.match(await readFile(credentialsPath, 'utf8'), /synthetic-only-value/)
+  await boot.dispose()
+  boot = await bootModelSettings({ directory })
+  assert.equal((await boot.ctx.credentials.describe('IVORAIGE_PR17B_FIXTURE')).configured, true)
+  assert.ok(boot.ctx.get('configEditor').configuration()
+    .some(row => row.entry.options.id === 'credentials'))
+  await assert.rejects(access(join(directory, 'node_modules', 'ivoraige-model-settings')), { code: 'ENOENT' })
 })
 
 test('list never creates a missing profile, and CLI cannot override operation fields', async t => {

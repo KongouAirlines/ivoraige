@@ -1,0 +1,27 @@
+- insert:
+    - id: credentials
+      name: cordis:credentials
+      config: { watch: false }
+    - id: llm
+      name: cordis:llm
+    - id: llm-pi-ai
+      name: cordis:piAi
+      config: { providers: {} }
+    - id: config-editor
+      name: cordis:editor
+    - id: settings
+      name: cordis:settings
+    - id: settings-pages
+      name: cordis:settingsPages
+    - id: ivoraige-model
+      name: cordis:modelSettings
+    - id: ivoraige-components
+      name: cordis:componentsSettings
+    - id: ivoraige-runtime
+      name: cordis:runtimeSettings
+    - id: ivoraige-translation-entry
+      name: cordis:translationEntrySettings
+    - id: locale
+      name: cordis:interfaceLocale
+    - id: ivoraige-first-run
+      name: cordis:firstRun
