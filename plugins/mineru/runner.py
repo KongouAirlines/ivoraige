@@ -10,6 +10,12 @@ import traceback
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+# Embedded Python's ._pth can omit the script directory. Keep sibling bridge
+# modules importable without modifying the installed interpreter or its path file.
+_runner_dir = str(Path(__file__).resolve().parent)
+if _runner_dir not in sys.path:
+    sys.path.insert(0, _runner_dir)
+
 PIN = "4.0.10"
 PDF_ENGINE_PIN = "0.6.21"
 PROTOCOL = 1
@@ -49,6 +55,30 @@ def configure(params):
     if docvortex_version != PDF_ENGINE_PIN:
         raise SidecarError(-32002, "DocVortex 0.6.21 is required",
                            {"component": "docvortex", "reason": "incompatible"})
+    model_dirs = params.get("modelDirs") or {}
+    if not isinstance(model_dirs, dict):
+        raise SidecarError(-32002, "MinerU model directories are invalid")
+    if "mineru" in model_dirs:
+        home = model_dirs["mineru"]
+        work = (params.get("options") or {}).get("workDir")
+        if (not isinstance(home, str) or not Path(home).is_absolute() or not Path(home).is_dir() or
+                not isinstance(work, str) or not Path(work).is_absolute() or not Path(work).is_dir()):
+            raise SidecarError(-32002, "MinerU local models or private work directory are missing",
+                               {"component": "mineru", "reason": "missing"})
+        # Check presence, not hashes or model inference, during a cold probe.
+        # The transfer already verified each digest before publication.
+        model_root = Path(home) / "models" / "MinerU-4_models_onnx"
+        lock = json.loads(Path(__file__).with_name("windows-x64.lock.json").read_text(encoding="utf-8"))
+        if any(not (model_root / file["path"]).is_file() for file in lock["models"]
+               if file["path"].endswith((".onnx", ".yml"))):
+            raise SidecarError(-32002, "MinerU model files are missing",
+                               {"component": "mineru", "reason": "missing"})
+        os.environ["MINERU_HOME"] = home
+        os.environ["MINERU_MODEL_SOURCE"] = "local"
+        os.environ["MINERU_MODEL_SMALL_BACKEND"] = "onnx"
+        os.environ["HF_HOME"] = str(Path(work) / "hf")
+        os.environ["HF_HUB_CACHE"] = str(Path(work) / "hf" / "hub")
+        os.environ["TRANSFORMERS_CACHE"] = str(Path(work) / "transformers")
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     socket.socket.connect = offline

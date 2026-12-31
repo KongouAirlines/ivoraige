@@ -25,6 +25,11 @@
   },
   "files": [
     "index.mjs",
+    "prepare-runtime.mjs",
+    "unpack-runtime.py",
+    "windows-x64.lock.json",
+    "NOTICES.md",
+    "README.md",
     "runner.py",
     "pdf_pages.py",
     "pdf_content.py",
