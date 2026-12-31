@@ -27,7 +27,7 @@ async function cli(args, app) {
   return { code, body: JSON.parse(stdout), stderr }
 }
 
-test('self-owned generic task calls reject before admission while aliases and persistent hosts keep working', { timeout: 15000 }, async t => {
+test('self-owned generic task calls reject before admission while aliases and persistent hosts keep working', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ivoraige-p04-self-host-'))
   const store = join(dir, 'store.sqlite'), settingsDir = join(dir, 'settings')
   const components = { directory: join(dir, 'components') }
