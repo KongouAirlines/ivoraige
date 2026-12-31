@@ -1155,6 +1155,16 @@ code, pre, kbd, samp { font-family: var(--mono); }
   min-width: 0;
 }
 
+.model-settings-field-group {
+  grid-column: 1 / -1;
+  margin: 4px 0 -8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--fg-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 @media (max-width: 1100px) {
   .workbench-grid {
     grid-template-columns: 220px minmax(320px, 1fr);

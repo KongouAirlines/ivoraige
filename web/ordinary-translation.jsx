@@ -11,7 +11,6 @@ import { resourcePolicy } from '../src/resource-policy.mjs'
 import { defaultTranslationLanguages, translationLanguages } from '../src/translation-languages.mjs'
 import { Button, ErrorBox, Select, status, useRemote, useSavingGuard } from './ui.jsx'
 import { PreviewSwitch, previewPolicyKey } from './translation-preview-settings.jsx'
-import { translationPreviewSettingsPath } from './settings-navigation.mjs'
 import { modelReference, serviceKey, translationServiceChoices, translationServiceLabel } from './translation-service-preferences.mjs'
 import './ordinary-translation.css'
 
@@ -230,18 +229,17 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   const previewPolicy = basePolicy && JSON.stringify([basePolicy, session?.docId ?? ''])
   const entryGrantCurrent = freshText && !session && entryGrant && entryGrant.id === entryPreviewGrant?.id
   const entryGrantEnabled = Boolean(languageReady && entryGrantCurrent && entryGrant.policy === basePolicy)
-  const previewStamp = JSON.stringify([previewPolicy, source])
-  previewRef.current = interactive ? previewStamp : null
   const previewEnabled = Boolean(previewPolicy && (previewConsent === previewPolicy || (entryGrantEnabled && !entryPreviewPaused)))
   // A translated or restored document cannot inherit a grant for new text,
   // but Settings must still show and allow revoking that live host grant.
   const previewAuthorized = previewEnabled || Boolean(entryPreviewGrant)
   const previewAvailable = canPreview && !previewConfig.loading && !previewConfig.error && Boolean(previewPolicy)
   const previewSourceOK = sourceLang !== targetLang && source.trim() && source.length <= 16000
+  const previewStamp = previewEnabled && previewAvailable && previewSourceOK ? JSON.stringify([previewPolicy, source]) : null
 
   useEffect(() => {
     if (!previewConsent || previewConsent === previewPolicy) return
-    setPreviewConsent(null); setPreviewResult(null); setPreviewPhase('paused')
+    setPreviewConsent(null); setPreviewPhase('paused')
   }, [previewConsent, previewPolicy])
 
   useEffect(() => {
@@ -252,36 +250,44 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   }, [entryGrantCurrent, entryGrant, basePolicy, languageReady, servicePreferenceLoading, permitsOverrides, modelChoice,
     settings.loading, settings.error, previewConfig.loading, previewConfig.error, previewConfig.value, previewRequest, revokeEntryPreview])
 
-  useEffect(() => {
+  // Opening Settings suspends the timer. Only changing the authorized input
+  // or leaving this editor invalidates a request that may already be billed.
+  useLayoutEffect(() => {
     setPreviewResult(null)
-    if (!interactive || !previewEnabled || !previewAvailable || !previewSourceOK || composing || inProgress || !loaded) return
-    const controller = new AbortController()
-    const stamp = previewStamp
+    return () => {
+      previewRef.current?.controller.abort()
+      previewRef.current = null
+    }
+  }, [previewStamp])
+
+  useLayoutEffect(() => {
+    if (!interactive || !previewStamp || previewRef.current || composing || inProgress || !loaded) return
     setPreviewPhase('scheduled')
     const timer = setTimeout(async () => {
-      if (controller.signal.aborted || previewRef.current !== stamp) return
+      const controller = new AbortController()
+      previewRef.current = { stamp: previewStamp, controller }
       setPreviewPhase('loading')
       try {
         const timeout = AbortSignal.timeout(60000)
         const text = await generate('preview', {
           revision: preview.revision, confirmed: true, modelRef: previewModel, sourceText: source, sourceLang, targetLang,
         }, AbortSignal.any([controller.signal, timeout]))
-        if (controller.signal.aborted || previewRef.current !== stamp) return
-        setPreviewResult({ stamp, text }); setPreviewPhase('ready')
+        if (controller.signal.aborted) return
+        setPreviewResult({ stamp: previewStamp, text }); setPreviewPhase('ready')
       } catch (error) {
-        if (controller.signal.aborted || previewRef.current !== stamp) return
+        if (controller.signal.aborted) return
         setPreviewError(errorText(error)); pausePreview(); setPreviewReload(value => value + 1)
       }
     }, 650)
-    return () => { clearTimeout(timer); controller.abort() }
-  }, [interactive, previewEnabled, previewAvailable, previewSourceOK, previewStamp, composing, inProgress, loaded])
+    return () => clearTimeout(timer)
+  }, [interactive, previewStamp, composing, inProgress, loaded])
 
   function pausePreview() {
     // Consuming a suggestion or running a translation ends preview for this
     // text; it does not withdraw permission for a later matching new text.
     setEntryPreviewPaused(true)
-    previewRef.current = null
-    setPreviewConsent(null); setPreviewResult(null); setPreviewPhase('paused')
+    previewRef.current?.controller.abort()
+    setPreviewConsent(null); setPreviewPhase('paused')
   }
 
   useEffect(() => {
@@ -295,13 +301,6 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     onWorkspaceDirtyChange?.(hasUnsavedText)
     return () => onWorkspaceDirtyChange?.(false)
   }, [hasUnsavedText, onWorkspaceDirtyChange])
-
-  useEffect(() => {
-    if (!hasUnsavedText) return
-    const before = event => { event.preventDefault(); event.returnValue = '' }
-    window.addEventListener('beforeunload', before)
-    return () => window.removeEventListener('beforeunload', before)
-  }, [hasUnsavedText])
 
   useLayoutEffect(() => {
     rewriteRequest.current?.abort(); rewriteRequest.current = null
@@ -472,7 +471,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
   }
 
   function changeLanguages(nextSource, nextTarget) {
-    if (manual && !globalThis.confirm(t('Changing the languages will discard the unsaved translation. Continue?'))) return
+    if (!dirty && manual && !globalThis.confirm(t('Changing the languages will discard the unsaved translation. Continue?'))) return
     guardChange(() => {
       pausePreview()
       setManual('')
@@ -657,9 +656,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     link.href = url; link.download = 'ivoraige-translation.txt'; link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
-  function guardProjectLink(event) {
-    if (dirty && !globalThis.confirm(t('Manual translation edits stay in this page. You can download them first. Leave anyway?'))) event.preventDefault()
-  }
+  const needsService = canGetSettings && settings.value && !settings.loading && !settings.error && !destination && !runChoices.length
   const canTranslate = canImport && !pending && has('translate') && !(settings.value && !destination) && !invalidRun &&
     (canDirect || !dirty) && !(direct && directId && !differs && (directData.error || directData.loading))
   function chooseService(key) {
@@ -670,8 +667,9 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     setModelChoice(key)
     updateServicePreference?.({ last: modelReference(next) })
   }
-  const canRewrite = has('ordinaryCandidate') && detail && range && !differs && !inProgress &&
-    !invalidRun && !(settings.value && !destination)
+  const showRewrite = !direct && has('ordinaryCandidate') && detail && !differs &&
+    (!canGetSettings || destination && !settings.loading && !settings.error)
+  const canRewrite = showRewrite && range && !inProgress
   const wholeRows = !wholeData.loading && !wholeData.error && !differs && wholeData.value || []
   const wholeRowText = row => row.unit.id === unitId && detail ? edit : row.visibleText
   const wholeText = wholeRows.map(wholeRowText).filter(text => text.trim()).join('\n\n')
@@ -695,7 +693,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
       </div>
     </div>
     <div className="ordinary-service" aria-label={t('Translation service options')}>
-      <label><span>{t('Translation service')}</span><Select value={modelChoice ?? ''}
+      {!needsService && <label><span>{t('Translation service')}</span><Select value={modelChoice ?? ''}
         disabled={!permitsOverrides || inProgress || settings.loading || Boolean(settings.error) || !runChoices.length}
         title={destination ? translationServiceLabel(settings.value, destination) : undefined}
         onChange={event => chooseService(event.target.value)}>
@@ -704,16 +702,12 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
           : t('Managed by the host')}</option>
         {modelChoice && !runModel && <option value={modelChoice} disabled>{t('Selected service unavailable')}</option>}
         {runChoices.map(item => <option key={item.key} value={item.key}>{translationServiceLabel(settings.value, item)}</option>)}
-      </Select></label>
-      {canGetSettings && !settings.loading && !settings.error && settings.value && !destination && !runChoices.length
-        ? <p role="status" className="hint"><a data-ui="text-link" href="#/services">{t('Add a translation service')}</a></p>
-        : canGetSettings && <a data-ui="text-link" href="#/services">{t('Manage services')}</a>}
-      {canPreview && <a data-ui="text-link" href={'#' + translationPreviewSettingsPath}>{t('Preview settings')}</a>}
+      </Select></label>}
+      {canGetSettings && <a data-ui="text-link" href="#/services">{t(needsService ? 'Add a translation service' : 'Manage services')}</a>}
     </div>
-    {canGetSettings && settings.error && <p role="status">{t('Could not load translation services. Reopen text translation to try again.')}</p>}
-    {permitsOverrides && servicePreferenceError && <p role="status">{t('Could not load or save the service preference: {error}', { error: servicePreferenceError })}</p>}
-    {modelChoice && !runModel && !settings.loading && <p role="status">{t('The selected service is unavailable. Choose another.')}</p>}
-    {sourceLang === targetLang && <p role="status">{t('Choose different source and target languages.')}</p>}
+    {sourceLang === targetLang ? <p role="status">{t('Choose different source and target languages.')}</p> :
+      canGetSettings && settings.error ? <p role="status">{t('Could not load translation services. Reopen text translation to try again.')}</p> :
+        permitsOverrides && servicePreferenceError && <p role="status">{t('Could not load or save the service preference: {error}', { error: servicePreferenceError })}</p>}
     {task && !failed && <div className="ordinary-task" role="status">{status(task.state)} <a data-ui="text-link" href={'#' + taskPath(task.id)}>{t('View task')}</a>
       {task.kind === 'translate' && ['failed', 'paused'].includes(task.state) &&
         <Button variant="secondary" disabled={inProgress} onClick={() => taskAction('resume')}>{t('Resume task')}</Button>}
@@ -737,7 +731,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     {pollError && <ErrorBox message={pollError} onRetry={() => { setMissingRequest(''); setRetry(value => value + 1) }} />}
     {error && <ErrorBox message={error} />}
     {direct && directData.error && <ErrorBox message={directData.error} onRetry={() => setRetry(value => value + 1)} />}
-    {differs && <p role="status">{t('The input or language has changed. Your next action uses the new text and preserves the saved source and revisions.')}</p>}
+    {differs && canImport && <p role="status">{t('Saving or translating creates a new document and keeps the original.')}</p>}
     <div className="ordinary-panels ordinary-editor">
       <section className="ordinary-pane">
         <div className="ordinary-pane-head"><label htmlFor="ordinary-source">{t('Source')}</label></div>
@@ -778,12 +772,11 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
           {undo !== null && <Button variant="secondary" disabled={inProgress} onClick={() => { setEdit(undo); setUndo(null); setCandidateId('') }}>{t('Undo acceptance')}</Button>}
         </div>
         {direct && dirty && <p className="hint">{t('Manual edits stay in this page. You can copy or download them.')}</p>}
-        {!direct && has('ordinaryCandidate') && detail && !differs && <div className="ordinary-selection">
+        {showRewrite && <div className="ordinary-selection">
           <p className="hint">{t('Select a word or sentence on one line to request a replacement. The service receives the source segment, the selection, surrounding translation and any instructions.')}</p>
           <p className="hint">{destination
             ? t('Rewrite service: {service}', { service: translationServiceLabel(settings.value, destination) })
-            : permitsOverrides ? t('Select an available service on the text translation page first.')
-              : t('Rewrite uses the host’s default translation model.')}</p>
+            : t('Rewrite uses the host’s default translation model.')}</p>
           {range && <label>{t('Instructions (optional)')}<input data-ui="input" value={instruction} maxLength={500}
             onChange={event => { cancelRewrite(); setRewrite(null); setInstruction(event.target.value) }} /></label>}
           <div className="ordinary-controls">
@@ -797,6 +790,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
     {previewSettingsTarget?.isConnected && createPortal(
       <section className="ordinary-preview-controls" aria-label={t('Live preview for this text')}>
         <PreviewSwitch preview={preview} checked={previewAuthorized} loading={previewConfig.loading && Boolean(previewModel)}
+          currentLanguages={{ source: sourceLang, target: targetLang }}
           disabled={!previewAuthorized && (!languageReady || !previewAvailable || inProgress || sourceLang === targetLang)}
           error={previewConfig.error} unverifiedGrant={Boolean(entryPreviewGrant)} onChange={enabled => {
             if (enabled) {
@@ -817,7 +811,7 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
         {previewResult?.stamp === previewStamp && previewEnabled && !composing && <section className="ordinary-candidate">
           <p>{t('Preview suggestion. Accept it to update the translation.')}</p><pre>{previewResult.text}</pre>
           <Button variant="secondary" onClick={() => {
-            if (previewRef.current !== previewResult.stamp) return
+            if (previewRef.current?.stamp !== previewResult.stamp) return
             if (direct) setDirectEdit(previewResult.text)
             else if (!session?.docId || differs || units.length !== 1 || !detail) setManual(previewResult.text)
             else { setUndo(edit); setEdit(previewResult.text) }
@@ -868,11 +862,11 @@ export function OrdinaryTranslation({ trySample, capabilities, dataDomainRef, se
       </li>)}</ol>
     </details>}
     {document && !differs && <footer className="ordinary-links">
-      {document.projectId && <a data-ui="text-link" onClick={guardProjectLink}
+      {document.projectId && <a data-ui="text-link"
         href={'#' + projectDocumentPath(document.projectId, document.id, directId ? { taskId: directId } : {})}>{t('Open document in project')}</a>}
       {has('addProjectDocument') && <ProjectDocumentJoin sourceDocument={document}
         candidateVersion={projectCandidateVersion} disabled={inProgress || !direct && dirty}
-        onJoined={setDocument} onOpenProject={guardProjectLink} />}
+        onJoined={setDocument} />}
     </footer>}
   </main>
 }

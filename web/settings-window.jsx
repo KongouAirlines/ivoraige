@@ -10,7 +10,7 @@ import './settings-window.css'
 export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, close, onGuardChange, refreshKey,
   confirmDiscard, confirmation, answerConfirmation,
   capabilities, refreshCapabilities, api, useRemote, Button, ErrorBox, appearance,
-  introduction, serviceOffer, touring, standalone = false, resourceLinks = [], entries, translation }) {
+  introduction, serviceOffer, touring, standalone = false, entries, translation }) {
   const { t, label: localizedLabel } = useLocale()
   const pages = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
   const dialog = useRef(null)
@@ -21,10 +21,9 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
   const id = settingsPageId(path)
   const shownAppearance = id === 'appearance' && Boolean(appearance)
   const items = settingsNavigationItems(pages, { appearance: Boolean(appearance), entries: Boolean(entries),
-    translation: Boolean(translation), preview: Boolean(translation?.preview) }, t, localizedLabel)
+    translation: Boolean(translation) }, t, localizedLabel)
   const shownEntries = id === 'interfaces' && Boolean(entries)
   const shownTranslation = id === 'translation' && Boolean(translation)
-  const shownPreview = id === 'translation/preview' && Boolean(translation?.preview)
   const firstSetting = items[0]?.id
   const active = pages.find(page => page.id === id)
   const title = servicePage ? t('Services') : managerEntry ? t('Models and connections') : t('Settings')
@@ -57,8 +56,6 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
   }, [confirmationOpen])
   const Surface = standalone ? 'main' : 'dialog'
   const surfaceType = servicePage ? ' service-page' : standalone ? ' standalone-settings' : managerEntry ? '' : ' full-page-settings'
-  const showNavigation = !managerEntry || !active
-  const links = resourceLinks
   return <Surface data-ui={standalone ? undefined : 'dialog'} ref={dialog}
     className={`settings-window${surfaceType}`} aria-labelledby="settings-title"
     onKeyDown={event => {
@@ -84,30 +81,20 @@ export function SettingsWindow({ runtime, beginSettingsWrite, path, navigate, cl
     <header className="settings-window-header"><h1 id="settings-title">{title}</h1>
       {close && <button type="button" data-ui="icon" aria-label={managerEntry ? t('Close model manager') : t('Close settings')} onClick={close}><Icon name="close" /></button>}
     </header>
-    <div className="settings-window-body">{showNavigation && <div className="settings-navigation">
-      {!managerEntry && <nav className="settings-category-navigation" aria-label={t('Settings navigation')}>
+    <div className="settings-window-body">{!managerEntry && <div className="settings-navigation">
+      <nav className="settings-category-navigation" aria-label={t('Settings navigation')}>
         {items.map(item => <button key={item.id} type="button" data-ui="navigation"
-          className={[item.id === id && 'selected', item.nested && 'settings-subcategory'].filter(Boolean).join(' ') || undefined}
+          className={item.id === id ? 'selected' : undefined}
           aria-current={item.id === id ? 'page' : undefined}
           onClick={() => navigate(`/settings/${item.id}`)}>{item.label}</button>)}
         {!items.length && <p className="muted">{t('No settings pages available')}</p>}
-      </nav>}
-      {links.length > 0 && <nav className="settings-resource-links" aria-label={t('Related pages')}>
-        {links.map(({ href, label }) => <a key={href} data-ui="text-link" href={`#${href}`}
-          onClick={event => {
-            if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-            event.preventDefault()
-            navigate(href)
-          }}>{label}</a>)}
-      </nav>}
+      </nav>
     </div>}<section className="settings-content" aria-label={items.find(item => item.id === id)?.label || page?.label || t('Settings content')}>
       {capabilities.error && <ErrorBox message={capabilities.error}/>}
       {retained && <div role="alert" className="notice error">{t('This settings plugin was unloaded. Review your unsaved changes before leaving.')}</div>}
-      {shownPreview ? <div className="settings-preference-page">
-        {translation.mount ? <div ref={translation.mount} /> : translation.preview}
-      </div> : shownTranslation ? <div className="settings-preference-page">
-        {translation.entry ? <TranslationEntryPreferences {...translation.entry} /> :
-          <p className="hint">{t('This host does not provide text translation defaults.')}</p>}
+      {shownTranslation ? <div className="settings-preference-page">
+        {translation.entry && <TranslationEntryPreferences {...translation.entry} />}
+        {translation.preview && (translation.mount ? <div ref={translation.mount} /> : translation.preview)}
       </div> : shownEntries ? <div className="settings-preference-page">{entries}</div>
         : shownAppearance ? <div className="settings-preference-page">{appearance}</div>
         : Page ? <Page key={page.id} introduction={page.id === 'general' ? introduction : undefined}

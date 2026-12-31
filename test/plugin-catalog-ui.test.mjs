@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { pinnedClientPlugin } from '../scripts/web-client-build.mjs'
+import catalog from '../src/bundles/catalog.generated.json' with { type: 'json' }
 import { mockOwnerSession, setBrowserLanguages } from './fixtures/browser-owner.mjs'
 
 const { outputFiles } = await build({
@@ -15,6 +16,10 @@ const { outputFiles } = await build({
       import { bootstrapOwnerSession } from './web/host-session.mjs'
       const root = createRoot(document.querySelector('#root'))
       const render = api => root.render(React.createElement(PluginCatalog, { ...window.fixture, api }))
+      window.addEventListener('hashchange', () => {
+        window.fixture.path = window.location.hash.slice(1)
+        render(window.fixture.api || api)
+      })
       if (window.fixture.api) render(window.fixture.api)
       else bootstrapOwnerSession().then(() => render(api))`,
     loader: 'jsx', resolveDir: fileURLToPath(new URL('..', import.meta.url)),
@@ -29,6 +34,12 @@ const mineru = { id: 'mineru', label: 'MinerU', category: 'pdf',
 const downloadable = { ...mineru, unavailableCode: null, actions: ['install'], installMethods: ['local', 'catalog'],
   download: { bytes: 1_099_193_111, sources: ['Python.org', 'PyPI', 'Hugging Face'],
     termsUrl: 'https://example.org/license', modelsUrl: 'https://example.org/models' } }
+const directory = catalog.map(({ id, label, description, category, bundled }) => ({
+  id, label, description, category, bundled,
+  ...(bundled ? { installed: true, enabled: true, readiness: 'ready' }
+    : { installed: false, enabled: false, readiness: 'unavailable', actions: ['install'],
+      installMethods: id === 'mineru' ? ['local', 'catalog'] : ['local'] }),
+}))
 
 async function until(read) {
   for (let i = 0; i < 150; i++) {
@@ -44,8 +55,8 @@ async function page(t, { path, plugins = [babeldoc, mineru], lang = 'zh-CN', res
     url: 'http://localhost/' + (desktop ? '?view=desktop' : ''), pretendToBeVisual: true, runScripts: 'outside-only',
   })
   t.after(() => window.close())
-  const calls = []
-  window.fixture = { path, capabilities: { plugins } }
+  const calls = [], guards = []
+  window.fixture = { path, capabilities: { plugins }, onGuardChange: state => guards.push({ ...state }) }
   if (fetch) {
     window.fetch = fetch
     mockOwnerSession(window, { languages: [lang] })
@@ -59,7 +70,13 @@ async function page(t, { path, plugins = [babeldoc, mineru], lang = 'zh-CN', res
   window.eval(outputFiles[0].text)
   const element = await until(() => window.document.querySelector('.plugin-catalog'))
   const button = text => [...element.querySelectorAll('button')].find(item => item.textContent === text)
-  return { element, button, calls }
+  const names = () => [...element.querySelectorAll('li a')].map(a => a.textContent)
+  const change = (selector, value) => {
+    const control = element.querySelector(selector)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set.call(control, value)
+    control.dispatchEvent(new window.Event(control.type === 'search' ? 'input' : 'change', { bubbles: true }))
+  }
+  return { element, button, calls, guards, names, change }
 }
 
 test('catalog shows actual availability and pending changes without querying any installer', async t => {
@@ -70,9 +87,71 @@ test('catalog shows actual availability and pending changes without querying any
     '#/plugins/babeldoc', '#/plugins/more%2Fexample',
   ])
   const [first, second] = element.querySelectorAll('li')
-  assert.match(first.textContent, /已安装.*未启用.*不可用/)
-  assert.match(second.textContent, /重启后停用/)
-  assert.match(second.textContent, /已启用.*已配置，尚未验证/)
+  assert.equal(first.querySelector('.plugin-status').textContent, '未启用')
+  assert.equal(second.querySelector('.plugin-status').textContent, '重启后停用')
+  assert.doesNotMatch(element.textContent, /不可用|已配置，尚未验证/)
+  assert.deepEqual(calls, [])
+})
+
+test('local catalog combines bilingual search, real categories and availability, and remembers a return from details', async t => {
+  const { element, names, change, button, calls } = await page(t, { plugins: directory })
+  assert.deepEqual([...element.querySelectorAll('[aria-label="插件分类"] option')].map(o => o.textContent),
+    ['全部分类', 'PDF', '文本'])
+  assert.deepEqual([...element.querySelectorAll('.plugin-status')].map(node => node.textContent),
+    ['仅本地安装', '可下载', '随 ivoraige 提供'])
+  assert.doesNotMatch(element.textContent, /不可用|未启用/)
+  change('[aria-label="插件状态"]', 'available')
+  await until(() => names().length === 2)
+  change('[aria-label="插件分类"]', 'pdf')
+  change('input', ' ＯＣＲ  tables ')
+  await until(() => names().length === 1)
+  assert.deepEqual(names(), ['MinerU'])
+  element.querySelector('li a').click()
+  const back = await until(() => element.querySelector('a[href="#/plugins"]'))
+  assert.equal(element.querySelector('.plugin-technical').open, false)
+  back.click()
+  await until(() => element.querySelector('li a'))
+  assert.deepEqual(names(), ['MinerU'])
+  assert.equal(element.ownerDocument.activeElement, element.querySelector('li a'))
+  assert.equal(element.querySelector('input').value, ' ＯＣＲ  tables ')
+  assert.deepEqual([...element.querySelectorAll('select')].map(select => select.value), ['pdf', 'available'])
+  change('[aria-label="插件分类"]', 'text')
+  await until(() => element.textContent.includes('没有匹配的插件'))
+  button('清空筛选').click()
+  await until(() => names().length === directory.length)
+  assert.equal(element.ownerDocument.activeElement, element.querySelector('input'))
+  change('[aria-label="插件状态"]', 'installed')
+  await until(() => names().length === 1)
+  assert.deepEqual(names(), ['Markdown'])
+  assert.deepEqual(calls, [])
+})
+
+test('English UI finds Chinese purposes and aliases, custom labels, keywords and categories without an online lookup', async t => {
+  const extra = { id: 'custom', label: 'Dictionary', labels: { zh: '词典' }, category: 'Reference',
+    keywords: ['glossary'], installed: true, enabled: true, readiness: 'ready' }
+  const { element, names, change, calls } = await page(t, { plugins: [...directory, extra], lang: 'en' })
+  for (const [query, name] of [['PDF 排版', 'BabelDOC'], ['表格 识别', 'MinerU'], ['导出 .md', 'Markdown'],
+    ['词典 GLOSSARY', 'Dictionary']]) {
+    change('input', query)
+    await until(() => names().length === 1 && names()[0] === name)
+  }
+  change('[aria-label="Plugin category"]', 'reference')
+  change('input', '')
+  await until(() => element.querySelector('input').value === '')
+  assert.deepEqual(names(), ['Dictionary'])
+  assert.deepEqual(calls, [])
+})
+
+test('attention includes active, prepared and failed changes but excludes disabled and uninstalled plugins', async t => {
+  const { names, change, calls } = await page(t, { plugins: [babeldoc, mineru,
+    { ...downloadable, id: 'installing', label: 'Installing', taskId: 'task' },
+    { ...babeldoc, id: 'pending', label: 'Pending', pendingRestart: true },
+    { ...babeldoc, id: 'failed', label: 'Failed', lastError: { code: 'INVALID_ARGUMENT' } },
+    { ...babeldoc, id: 'runtime', label: 'Broken', enabled: true, unavailableCode: 'runtime' },
+  ] })
+  change('[aria-label="插件状态"]', 'attention')
+  await until(() => names().length === 4)
+  assert.deepEqual(names(), ['Installing', 'Pending', 'Failed', 'Broken'])
   assert.deepEqual(calls, [])
 })
 
@@ -81,6 +160,40 @@ test('MinerU explains missing requirements in the selected language without inve
   assert.match(element.textContent, /compatible local runtime and models/)
   assert.equal(element.querySelector('input, button'), null)
   assert.deepEqual(calls, [])
+})
+
+test('leaving drops only the file selection, while an upload is protected until the host responds', async t => {
+  const upload = Promise.withResolvers()
+  const plugin = { ...babeldoc, installed: false, actions: ['install'], installMethods: ['local'] }
+  const { element, button, calls, guards } = await page(t, { path: '/plugins/babeldoc', plugins: [plugin],
+    respond: route => route === '/plugins/change' ? upload.promise
+      : { task: { taskId: 'upload', pluginId: plugin.id, action: 'install', state: 'completed' } } })
+  const window = element.ownerDocument.defaultView
+  function choose() {
+    const input = element.querySelector('input[type=file]')
+    Object.defineProperty(input, 'files', { value: [new window.File(['local'], 'plugin.tar')] })
+    input.dispatchEvent(new window.Event('change', { bubbles: true }))
+    return until(() => button('从本地包安装'))
+  }
+  await choose()
+  assert.deepEqual(guards.at(-1), { dirty: false, busy: false })
+  element.querySelector('a[href="#/plugins"]').click()
+  const reopen = await until(() => element.querySelector('li a'))
+  reopen.click()
+  await until(() => button('选择 TAR 插件包'))
+  assert.doesNotMatch(element.textContent, /plugin\.tar/)
+  assert.deepEqual(calls, [])
+  const install = await choose()
+  install.click()
+  await until(() => guards.at(-1)?.busy)
+  assert.ok(button('取消'))
+  assert.equal(button('从本地包安装'), undefined)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][1].confirm, undefined)
+  upload.resolve({ taskId: 'upload' })
+  await until(() => element.textContent.includes('重启后生效'))
+  assert.deepEqual(guards.at(-1), { dirty: false, busy: false })
+  assert.ok(!guards.some(state => state.dirty))
 })
 
 test('upstream download discloses sources and terms before one explicit install', async t => {
@@ -211,13 +324,17 @@ test('removal needs confirmation and an activation error survives reopening', as
     respond: route => route === '/plugins/change' ? { taskId: 'two' }
       : { task: { taskId: 'two', state: 'completed', action: 'remove' } } })
   assert.match(element.textContent, /缺少所需文件/)
-  const input = element.querySelector('input[type=file]')
+  assert.equal(element.querySelector('input[type=file]'), null)
+  button('重新安装插件').click()
+  const input = await until(() => element.querySelector('input[type=file]'))
   const window = element.ownerDocument.defaultView
   Object.defineProperty(input, 'files', { value: [new window.File(['new'], 'replacement.tar')] })
   input.dispatchEvent(new window.Event('change', { bubbles: true }))
   const clear = await until(() => button('清除所选文件'))
   assert.doesNotMatch(element.textContent, /缺少所需文件/)
   clear.click()
+  await until(() => button('取消'))
+  button('取消').click()
   await until(() => button('移除插件'))
   button('移除插件').click()
   await until(() => button('确认移除'))

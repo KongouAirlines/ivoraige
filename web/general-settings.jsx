@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useLocale } from './interface-locale.jsx'
+import { UpdateNotice } from './update-notice.jsx'
 import { Select } from './ui.jsx'
 import { SettingRow, SettingSwitch } from './settings-row.jsx'
 
@@ -24,6 +25,7 @@ export function GeneralSettings({ introduction, available, api, useRemote, Error
     {error && <ErrorBox message={t('Could not load or save the interface language.')} onRetry={retry} />}
     {introduction}
     {available && <DesktopPreferences {...{ api, useRemote, ErrorBox, beginSettingsWrite }} />}
+    {available && <UpdateNotice settings />}
   </div>
 }
 
@@ -65,7 +67,7 @@ function DesktopPreferences({ api, useRemote, ErrorBox, beginSettingsWrite }) {
 
 export function StartupPreferences({ prefs, disabled, change, failed, retry, ErrorBox, simple = false }) {
   const { t } = useLocale()
-  const toggle = (field, label, note) => <SettingRow label={label} note={note}>
+  const toggle = (field, label) => <SettingRow label={label}>
     <SettingSwitch data-preference={field} checked={prefs[field]} disabled={disabled} onChange={value => change(field, value)} />
   </SettingRow>
   return <>
@@ -80,9 +82,9 @@ export function StartupPreferences({ prefs, disabled, change, failed, retry, Err
       </SettingRow>}
       {!simple && prefs.startup === 'desktop' && toggle('startMinimized', t('Start the desktop minimized'))}
       {prefs.startup === 'tray' && toggle('autoHost', t('Start the host with the tray'))}
-      {toggle('login', t('Start at sign-in'), t('Windows may disable this startup shortcut.'))}
+      {toggle('login', t('Start at sign-in'))}
       {prefs.desktop && <>
-        {toggle('hide', t('Hide to tray on close'), t('Hidden windows keep using memory.'))}
+        {toggle('hide', t('Hide to tray on close'))}
         {!simple && toggle('minimize', t('Hide to tray on minimize'))}
         {!simple && toggle('desktopOnly', t('Quit desktop only and keep the host and tray running'))}
       </>}

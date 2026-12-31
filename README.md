@@ -57,7 +57,7 @@ Run these commands in the repository root. The last command opens a browser. For
 
 ### Optional PDF and source plugins
 
-**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The `0.1.0` installers and portable ZIP contain no PDF engine. On Windows x64, choose **Plugins → MinerU**, review its terms and download size, then confirm installation. The adapter comes from the project's GitHub Release; pinned Python, dependencies and models download from Python.org, PyPI and Hugging Face. The third-party files total 1,099,193,111 bytes.
+**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The `0.1.0` installers and portable ZIP contain no PDF engine. Open **Plugins** and search by name or purpose, or filter by category and installation status. On Windows x64, select **MinerU**, review its terms and download size, then confirm installation. The adapter comes from the project's GitHub Release; pinned Python, dependencies and models download from Python.org, PyPI and Hugging Face. The third-party files total 1,099,193,111 bytes.
 
 Save your work, quit ivoraige completely and reopen it after installation. Check for **Ready** before importing a PDF. A trusted local MinerU adapter `.tar.gz` is also accepted, but still needs the third-party runtime download. BabelDOC has no official `0.1.0` download; existing trusted local packages remain an option. Keep the original PDF, data and matching plugin runtime for future exports.
 

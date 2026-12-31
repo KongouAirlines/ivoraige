@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { initialSettingsLocation, settingsLocation, settingsPageId, isSettingsPath, isTranslationSettings,
-  settingsNavigationItems, translationPreviewSettingsPath, samePluginDetail,
+  settingsNavigationItems, samePluginDetail,
   readSettingsHistory, settingsHistoryState, nextSettingsHistory, reverseSettingsTraversal, hashRoute } from '../web/settings-navigation.mjs'
 
 test('hash routes reject malformed encoding without decoding model identifiers twice', () => {
@@ -40,16 +40,15 @@ test('settings history tracks origin and reverses canceled traversal without rew
   assert.equal(readSettingsHistory(null), null)
 })
 
-
-test('text translation and preview are separate settings routes; the preview child is capability-gated', () => {
-  assert.equal(hashRoute('#/settings/translation/preview'), translationPreviewSettingsPath)
+test('text translation preferences share one category while plugin details retain their identity', () => {
   assert.equal(samePluginDetail('/plugins/babeldoc?from=editor', '/plugins/babeldoc?from=history'), true)
   assert.equal(samePluginDetail('/plugins/babeldoc', '/plugins/mineru'), false)
-  assert.equal(settingsPageId(translationPreviewSettingsPath), 'translation/preview')
-  assert.equal(isTranslationSettings(translationPreviewSettingsPath + '?from=editor'), true)
-  assert.deepEqual(settingsNavigationItems([], { translation: true, preview: true }), [
-    { id: 'translation', label: '文本翻译' },
-    { id: 'translation/preview', label: '预览', nested: true },
-  ])
+  assert.equal(settingsPageId('/settings/translation'), 'translation')
+  assert.equal(isTranslationSettings('/settings/translation'), true)
+  const editor = initialSettingsLocation('/translate')
+  const preferences = start => settingsLocation(settingsLocation(start, '/settings'), '/settings/translation')
+  assert.equal(preferences(editor).fromEditor, true)
+  assert.equal(preferences(settingsLocation(editor, '/plugins')).fromEditor, false)
+  assert.equal(preferences(settingsLocation(editor, '/services')).fromEditor, false)
   assert.deepEqual(settingsNavigationItems([], { translation: true }), [{ id: 'translation', label: '文本翻译' }])
 })

@@ -107,6 +107,19 @@ test('standalone text directly displays a complete result and can join the same 
   assert.equal(f.writes.filter(path => path === '/api/documents/import').length, 1)
   const href = await until(() => [...f.ui.querySelectorAll('a')].find(link => link.textContent === '在项目中打开文档'))
   assert.match(href.hash, /[?]task=/)
+
+  const window = href.ownerDocument.defaultView
+  f.input('#ordinary-result', '未保存的修改')
+  const canClose = () => window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }))
+  await until(() => !canClose())
+  let prompts = 0
+  window.confirm = () => ++prompts > 1
+  href.click()
+  assert.equal(window.location.hash, '#/translate')
+  assert.equal(f.ui.querySelector('#ordinary-result').value, '未保存的修改')
+  href.click()
+  await until(() => window.location.hash === href.hash)
+  assert.equal(prompts, 2, 'one decision per attempt to leave the editor')
 })
 
 test('saving handwritten translation persists drafts without accepting them or invoking a model', async t => {
@@ -140,9 +153,10 @@ test('saving handwritten translation persists drafts without accepting them or i
 
 // Intentionally mock the HTTP boundary in interaction tests, so request shape,
 // cancellation/late delivery, and DOM behavior do not depend on network binds.
-async function interaction(t, { overrides = false, multi = false, noService = false, direct = false, preference } = {}) {
+async function interaction(t, { overrides = false, multi = false, noService = false, direct = false, preference, desktop = false } = {}) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-    url: 'http://localhost/#/translate', runScripts: 'outside-only', pretendToBeVisual: true,
+    url: desktop ? 'http://localhost/?view=desktop#/translate' : 'http://localhost/#/translate',
+    runScripts: 'outside-only', pretendToBeVisual: true,
   })
   const { window } = dom
   t.after(() => window.close())
@@ -325,16 +339,30 @@ test('selected rewrite discloses and uses the editor service, not the global def
   await until(() => candidate.signal.aborted)
 })
 
+async function openSettings(doc) {
+  const settings = await until(() => doc.querySelector('a[data-ui="navigation"][href="#/settings"]'))
+  settings.click()
+  await until(() => doc.querySelector('dialog[open]'))
+}
+
+async function openTranslationSettings(window) {
+  const doc = window.document
+  await openSettings(doc)
+  const tab = await until(() => [...doc.querySelectorAll('.settings-category-navigation button')]
+    .find(button => button.textContent.trim() === '文本翻译'))
+  tab.click()
+}
+
 test('preview consent lives in Settings, sends only on return to the editor, and preserves IME and stale-response protection', async t => {
   const f = await interaction(t, { overrides: true })
   const selector = '[aria-label="当前文本即时预览"] [role="switch"]'
   const previewSwitch = () => f.window.document.querySelector('dialog ' + selector)
   f.input('#ordinary-source', 'Original text')
-  const settingsLink = await until(() => f.ui.querySelector('a[href="#/settings/translation/preview"]'))
+  assert.equal(f.ui.querySelector('a[href^="#/settings/"]'), null)
   await delay(720)
   assert.equal(f.effects.length, 0)
   assert.equal(f.window.document.querySelector(selector), null)
-  settingsLink.click()
+  await openTranslationSettings(f.window)
   const start = await until(() => previewSwitch() && !previewSwitch().disabled && previewSwitch())
   assert.equal(start.getAttribute('aria-checked'), 'false')
   assert.match(f.window.document.querySelector('dialog [aria-label="当前文本即时预览"]').textContent, /https:\/\/fixture\.invalid\/default-connection/)
@@ -369,6 +397,38 @@ test('preview consent lives in Settings, sends only on return to the editor, and
   assert.equal(f.messages.length, 0)
 })
 
+
+test('desktop settings preserve in-flight and completed previews without sending the same text again', async t => {
+  const f = await interaction(t, { overrides: true, desktop: true })
+  const doc = f.window.document
+  async function closeSettings() {
+    doc.querySelector('button[aria-label="关闭设置"]').click()
+    await until(() => !doc.querySelector('dialog[open]'))
+  }
+  f.input('#ordinary-source', 'Preview once')
+  await openTranslationSettings(f.window)
+  const start = await until(() => doc.querySelector('[aria-label="当前文本即时预览"] [role="switch"]:not(:disabled)'))
+  start.click()
+  await closeSettings()
+  const first = await until(() => f.effects[0])
+  await openSettings(doc)
+  assert.equal(first.signal.aborted, false)
+  await closeSettings()
+  await delay(720)
+  assert.equal(f.effects.length, 1)
+  f.reply('preview', '预览一次')
+  await until(() => f.button('采纳预览'))
+
+  await openSettings(doc)
+  await closeSettings()
+  await delay(720)
+  assert.equal(f.ui.querySelector('.ordinary-candidate pre')?.textContent, '预览一次')
+  assert.equal(f.effects.length, 1)
+  f.input('#ordinary-source', 'Changed source')
+  const next = await until(() => f.effects[1])
+  assert.equal(next.input.sourceText, 'Changed source')
+  assert.equal(f.button('采纳预览'), undefined)
+})
 
 test('text translation changes both language selectors without dispatch or losing the source', async t => {
   const f = await interaction(t)
@@ -431,13 +491,12 @@ test('an empty translation service picker links to the service catalog without b
   // The service catalog can load before the editor receives its language preferences.
   await until(() => f.ui.querySelector('.ordinary-language-pair select')?.disabled === false)
   f.input('#ordinary-source', 'Unconfigured service')
-  const status = await until(() => f.ui.querySelector('.ordinary-service [role="status"]'))
-  assert.equal(status.textContent, '请在服务列表加入服务。')
-  assert.equal(status.querySelector('a').getAttribute('href'), '#/services')
-  assert.equal(f.ui.querySelector('.ordinary-service select').disabled, true)
+  const link = await until(() => f.ui.querySelector('.ordinary-service a[href="#/services"]'))
+  await until(() => link.textContent === '添加翻译服务')
+  assert.equal(f.ui.querySelector('.ordinary-service select'), null)
   assert.equal(f.button('翻译').disabled, true)
   assert.equal(f.button('保存文本').disabled, false)
-  status.querySelector('a').click()
+  link.click()
   await until(() => f.window.location.hash === '#/services' && f.window.document.querySelector('.service-page'))
   assert.deepEqual(f.messages, [])
 })
@@ -445,11 +504,10 @@ test('an empty translation service picker links to the service catalog without b
 test('changing service revokes preview and a new Start uses the exact new model', async t => {
   const f = await interaction(t, { overrides: true })
   const doc = f.window.document
-  const picker = await until(() => f.ui.querySelector('.ordinary-service select'))
+  const picker = await until(() => f.ui.querySelector('.ordinary-service select:not(:disabled)'))
   const previewSwitch = () => doc.querySelector('dialog [aria-label="当前文本即时预览"] [role="switch"]')
   const open = async () => {
-    const link = await until(() => f.ui.querySelector('a[href="#/settings/translation/preview"]'))
-    link.click()
+    await openTranslationSettings(f.window)
     return until(() => previewSwitch()?.getAttribute('aria-checked') === 'false' &&
       !previewSwitch().disabled && previewSwitch())
   }
@@ -472,14 +530,16 @@ test('changing service revokes preview and a new Start uses the exact new model'
   const next = await until(() => f.effects[1])
   assert.deepEqual(next.input.modelRef, alternate)
   assert.deepEqual(f.previewReads.at(-1), alternate)
-  const link = await until(() => f.ui.querySelector('a[href="#/settings/translation/preview"]'))
-  link.click()
+  await openTranslationSettings(f.window)
   const stop = await until(() => previewSwitch()?.getAttribute('aria-checked') === 'true' && previewSwitch())
   stop.click()
   await until(() => previewSwitch()?.getAttribute('aria-checked') === 'false')
   assert.equal(previewSwitch(), stop)
+  assert.equal(next.signal.aborted, true)
+  f.reply('preview', '撤销授权后的迟到结果')
   close()
   await until(() => !doc.querySelector('dialog[open]'))
+  assert.equal(f.button('采纳预览'), undefined)
   f.input('#ordinary-source', 'Preview is off.')
   await delay(720)
   assert.equal(f.effects.length, 2)
@@ -511,7 +571,7 @@ test('a missing fixed service does not silently fall back to the configured defa
     connectionId: 'removed', model: 'retired-model',
   } } })
   f.input('#ordinary-source', 'Do not send to another service.')
-  await until(() => f.ui.textContent.includes('所选服务已不可用，请重新选择。'))
+  await until(() => f.ui.querySelector('.ordinary-service option:checked')?.textContent === '所选服务已不可用')
   assert.equal(f.button('翻译').disabled, true)
   assert.equal(f.button('保存文本').disabled, false)
   assert.deepEqual(f.previewReads, [])

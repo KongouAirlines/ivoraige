@@ -18,7 +18,7 @@ async function until(read) {
   assert.fail('Project direct-translation state was not reached')
 }
 function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLanguage = 'en', historicalFormat, directHistory = [],
-  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage, currentPage, taskDetails, batchSupport = true } = {}) {
+  reviewDrafts = new Map(), storedReview, languages, run = translation, directPage, currentPage, taskDetails, batchSupport = true, noService = false } = {}) {
   const { window } = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost/' + hash, runScripts: 'outside-only', pretendToBeVisual: true,
   })
@@ -49,7 +49,9 @@ function mount(t, hash, initialState = 'succeeded', { stream = false, sourceLang
     else writes.push([path, options.body ? JSON.parse(options.body) : null])
     if (path === '/api/capabilities') return reply({ features: ['projects', 'documents', 'workbench', 'tasks',
       ...currentPage ? ['current-translation', 'draft-segment-retry', ...(batchSupport ? ['draft-batch-retry'] : [])] : []],
-      operations: [...operations, ...currentPage ? ['listUnits', 'writeRevision'] : [], ...(historicalFormat ? ['addProjectDocument'] : [])].map(id => ({ id, available: true })) })
+      operations: [...operations, ...currentPage ? ['listUnits', 'writeRevision'] : [], ...(historicalFormat ? ['addProjectDocument'] : []),
+        ...(noService ? ['getSettings'] : [])].map(id => ({ id, available: true })) })
+    if (path === '/api/settings/modelconfig') return reply({ settings: { selected: null, savedModels: [], routes: {} } })
     if (path === '/api/state') return reply({ ...subscription, stateRevision: revision,
       state: { tasks: [{ id: translation.id, state }] } })
     if (path === '/api/projects') return reply({ items: [project] })
@@ -139,6 +141,7 @@ test('project document defaults to direct translation and exports that exact tas
     const run = button(doc, '翻译全文')
     return run && !run.disabled && run
   })
+  assert.match(doc.querySelector('.direct-document-translation').textContent, /额外费用/)
   run.click()
   await until(() => window.location.hash === prefix + '?task=translation.1' &&
     doc.querySelector('[aria-label="第 2 段译文"]'))
@@ -209,6 +212,20 @@ test('a paused run still notices external completion when the owner stream is un
   assert.deepEqual(writes, [])
 })
 
+
+test('document translation offers one actionable step before a paid run is possible', async t => {
+  const { doc, window, writes } = mount(t, prefix, 'succeeded', { noService: true })
+  const page = await until(() => doc.querySelector('.direct-document-translation'))
+  const add = await until(() => page.querySelector('a[href="#/services"]'))
+  assert.equal(add.textContent, '添加翻译服务')
+  assert.doesNotMatch(page.textContent, /额外费用/)
+  assert.equal(button(doc, '翻译全文').disabled, true)
+  select(window, page.querySelector('.direct-document-actions select'), 'en')
+  await until(() => page.textContent.includes('目标语言需与原文不同。'))
+  assert.equal(page.querySelector('a[href="#/services"]'), null)
+  assert.doesNotMatch(page.textContent, /额外费用/)
+  assert.deepEqual(writes, [])
+})
 
 for (const sourceLanguage of ['zh', 'zh-Hans']) {
   test(`an imported ${sourceLanguage} document needs an explicit target before it can run, and traditional Chinese is allowed`, async t => {
