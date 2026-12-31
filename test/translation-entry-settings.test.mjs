@@ -1,6 +1,6 @@
 import './fixtures/host-test-env.mjs'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -36,13 +36,6 @@ test('translation entry preference persists across Owner origins and remains ind
     return (await response.json()).preference
   }
 
-  await open()
-  await close()
-  // Simulate a profile written before this setting was contributed.
-  const bundle = join(settingsDir, 'node_modules', 'ivoraige-model-settings', 'cordis.patch.yml')
-  const oldBundle = JSON.parse(await readFile(bundle, 'utf8')).filter(step =>
-    !step.insert?.some(item => item.id === 'ivoraige-translation-entry'))
-  await writeFile(bundle, JSON.stringify(oldBundle) + '\n')
   await open()
   const beforeRead = await readFile(config, 'utf8')
   const defaultLanguages = { source: 'en', target: 'zh-CN' }

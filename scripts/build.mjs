@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { resolve, join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { root, upstream, DSH_COMMIT, verifySource } from './setup-dsh.mjs'
+import { stageSettingsBundle } from './program-bundles.mjs'
 import { extendOpenAiCatalog } from './openai-catalog-0.1.x.mjs'
 
 if (!existsSync(upstream)) throw new Error('DSH source missing. Run npm run setup:dsh first.')
@@ -77,6 +78,7 @@ const result = await build({
     })
   } }],
 })
+await stageSettingsBundle(root, root)
 await copyFile(join(upstream, 'LICENSE'), join(root, 'dist/DSH-LICENSE.txt'))
 // Keep the actual licenses of every bundled dependency with the output.
 const licenseRoots = new Set([upstream])

@@ -48,6 +48,8 @@ test('platforms and probes follow the affected runtime, including both sides of 
       'test/host-contract.test.mjs', 'test/release-signing.test.mjs', 'test/runtime-settings.test.mjs', 'web/document-terms.jsx'], scoped([linux])],
     [['web/app.jsx', 'web/host-session.mjs'], scoped([linux, win], { desktop: true })],
     [['src/app.mjs'], scoped([linux], { smoke: true })],
+    [['src/bundles/sources/cordis.patch.yml', 'bundles/ivoraige-model-settings/package.json',
+      'scripts/program-bundles.mjs'], scoped([linux, win], { smoke: true })],
     [['src/host-permissions.mjs'], scoped(all.platforms)],
     [['test/host-permissions.test.mjs'], scoped(all.platforms)],
     [['test/host-observation.test.mjs'], scoped([linux, win])],

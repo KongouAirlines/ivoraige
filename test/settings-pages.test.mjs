@@ -1,7 +1,7 @@
 import './fixtures/host-test-env.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '../dist/dsh.mjs'
@@ -78,17 +78,26 @@ test('a profile created before settings pages upgrades without losing its saved 
   assert.ok(boot.ctx.get('ivoraige.parse').listFormats().includes('md'))
   await boot.dispose()
   boot = null
-  const bundle = join(directory, 'node_modules', 'ivoraige-model-settings', 'cordis.patch.yml')
-  const patch = JSON.parse(await readFile(bundle, 'utf8'))
-  patch[0].insert = patch[0].insert.filter(item => item.id !== 'settings-pages')
-  const savedPatch = patch.filter(step => !step.insert?.some(item => ['ivoraige-runtime', 'locale'].includes(item.id)))
-  await writeFile(bundle, JSON.stringify(savedPatch) + '\n')
+  // A previous version left its template in the user profile. Keep that
+  // package intact so an older program can still read this same profile.
+  const legacyDir = join(directory, 'node_modules', 'ivoraige-model-settings')
+  await mkdir(legacyDir, { recursive: true })
+  const legacyManifest = JSON.stringify({ name: 'ivoraige-model-settings', version: '0.1.0',
+    dsh: { bundle: { patch: 'cordis.patch.yml' } } }) + '\n'
+  const legacyPatch = JSON.stringify([{ insert: [
+    { id: 'credentials', name: 'cordis:credentials', config: { path: join(directory, '.credentials.yaml'), watch: false } },
+    { id: 'llm', name: 'cordis:llm' },
+    { id: 'llm-pi-ai', name: 'cordis:piAi', config: { providers: {} } },
+    { id: 'config-editor', name: 'cordis:editor' },
+    { id: 'settings', name: 'cordis:settings' },
+    { id: 'ivoraige-model', name: 'cordis:modelSettings' },
+  ] }]) + '\n'
+  await writeFile(join(legacyDir, 'package.json'), legacyManifest)
+  await writeFile(join(legacyDir, 'cordis.patch.yml'), legacyPatch)
 
   boot = await bootModelSettings({ directory })
-  const upgraded = JSON.parse(await readFile(bundle, 'utf8'))[0].insert
-  assert.equal(upgraded.filter(item => item.id === 'settings-pages').length, 1)
-  assert.ok(upgraded.findIndex(item => item.id === 'settings-pages') <
-    upgraded.findIndex(item => item.id === 'ivoraige-model'))
+  assert.equal(await readFile(join(legacyDir, 'package.json'), 'utf8'), legacyManifest)
+  assert.equal(await readFile(join(legacyDir, 'cordis.patch.yml'), 'utf8'), legacyPatch)
   const after = await boot.settings.get()
   assert.deepEqual(after.selected, before.selected)
   assert.deepEqual(after.savedModels, before.savedModels)

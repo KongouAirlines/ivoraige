@@ -1,29 +1,28 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { AppBoot, writeFileAtomic, builtinProviders, ConfigEditor, Context, DshSchema as z, getBuiltinModels, LlmPiAi, LlmRuntime,
+import { AppBoot, writeFileAtomic, builtinProviders, ConfigEditor, DshSchema as z, getBuiltinModels, LlmPiAi, LlmRuntime,
   PiAiCatalogError, resolvePiAiProfiles,
   LocalCredentialProvider, Service, SettingsForms } from '../dist/dsh.mjs'
 import { isPublicErrorCode, KernelError } from './errors.mjs'
 import { modelPresets } from './model-presets.mjs'
 import { SettingsPages } from './settings-pages.mjs'
-import { InterfaceLocale, LOCALE_NS } from './interface-locale.mjs'
+import { InterfaceLocale } from './interface-locale.mjs'
 import { ComponentsSettings } from './component-settings.mjs'
-import { RuntimeSettings, RUNTIME_SETTINGS_NS } from './runtime-settings.mjs'
-import { FIRST_RUN_NS, FirstRun } from './first-run.mjs'
-import { TranslationEntrySettings, TRANSLATION_ENTRY_SETTINGS_NS } from './translation-entry-settings.mjs'
+import { RuntimeSettings } from './runtime-settings.mjs'
+import { FirstRun } from './first-run.mjs'
+import { TranslationEntrySettings } from './translation-entry-settings.mjs'
 import { DEFAULT_TRANSLATION_TIMEOUT_MS as DEFAULT_TIMEOUT_MS, isTranslationTimeout } from './request-timeout.mjs'
 import { Outputs } from './outputs.mjs'
 import { Parse } from './parse.mjs'
 import { SidecarFactory } from './sidecar-factory.mjs'
 import { acquireHostProfile, ownsProfile, recoverProfile } from './plugin-profile.mjs'
 import { TxtSource } from './adapters/txt-source.mjs'
-import { programAnchor, sourceBundle, sourceBundleDir } from './plugin-location.mjs'
+import { programAnchor, settingsBundle, settingsBundleDir, sourceBundle, sourceBundleDir } from './plugin-location.mjs'
 
 const MODEL_NS = 'ivoraige-model'
 const ROUTES_NS = 'llm-pi-ai'
-const PROFILE_BUNDLE = 'ivoraige-model-settings'
 const CONNECTION_KEY = /^ivoraige-connection-([a-f0-9-]{36})--([A-Za-z0-9_-]+)$/
 
 // DSH remains the sole owner of routes and credentials. New connection keys
@@ -625,13 +624,19 @@ export class ModelSettings extends Service {
   }
 }
 
-// Profile scaffolding is a static DSH composition. User edits go exclusively
-// through DSH config-editor/settings and credentials-local after boot.
+// Supply the profile directory at activation, without embedding an absolute
+// user path in the installed package or rewriting a user's settings patches.
+class ProfileCredentials extends LocalCredentialProvider {
+  constructor(ctx, config) {
+    super(ctx, { ...config, dshHome: config.dshHome ?? ctx.get('profileContext').dir })
+  }
+}
+
+// The user owns the profile manifest and configuration, never program templates.
 export async function ensureProfile(directory) {
   const profileDir = resolve(directory)
-  const bundleDir = join(profileDir, 'node_modules', PROFILE_BUNDLE)
   const manifestPath = join(profileDir, 'package.json')
-  if (!existsSync(manifestPath)) AppBoot.initProfile(profileDir, [sourceBundle, PROFILE_BUNDLE])
+  if (!existsSync(manifestPath)) AppBoot.initProfile(profileDir, [sourceBundle, settingsBundle])
   else {
     // Upgrade the template under the profile writer lease. Keep the order,
     // activation choices and delivery metadata of all user packages.
@@ -642,55 +647,7 @@ export async function ensureProfile(directory) {
       await writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 })
     }
   }
-  await mkdir(bundleDir, { recursive: true })
-  const bundleManifest = join(bundleDir, 'package.json')
-  if (!existsSync(bundleManifest)) await writeFile(bundleManifest, JSON.stringify({
-    name: PROFILE_BUNDLE, version: '0.1.0', dsh: { bundle: { patch: 'cordis.patch.yml' } },
-  }) + '\n')
-  const bundlePatch = join(bundleDir, 'cordis.patch.yml')
-  if (!existsSync(bundlePatch)) await writeFile(bundlePatch, JSON.stringify([{ insert: [
-    { id: 'credentials', name: 'cordis:credentials', config: { path: join(profileDir, '.credentials.yaml'), watch: false } },
-    { id: 'llm', name: 'cordis:llm' },
-    { id: ROUTES_NS, name: 'cordis:piAi', config: { providers: {} } },
-    { id: 'config-editor', name: 'cordis:editor' },
-    { id: 'settings', name: 'cordis:settings' },
-    { id: 'settings-pages', name: 'cordis:settingsPages' },
-    { id: MODEL_NS, name: 'cordis:modelSettings' },
-  ] }]) + '\n')
-  else {
-    // Profiles created before settings pages already have this managed bundle.
-    const patch = JSON.parse(await readFile(bundlePatch, 'utf8'))
-    if (!patch.some(step => step.insert?.some(item => item.id === 'settings-pages'))) {
-      const models = patch.find(step => step.insert?.some(item => item.id === MODEL_NS))?.insert
-      if (!models) throw new Error('DSH model settings profile bundle is missing its model service')
-      models.splice(models.findIndex(item => item.id === MODEL_NS), 0,
-        { id: 'settings-pages', name: 'cordis:settingsPages' })
-      await writeFile(bundlePatch, JSON.stringify(patch) + '\n')
-    }
-  }
   const configPath = join(profileDir, 'cordis.yml')
-  // Additive managed-profile entry; existing model and credential settings stay intact.
-  const componentPatch = JSON.parse(await readFile(bundlePatch, 'utf8'))
-  if (!componentPatch.some(step => step.insert?.some(item => item.id === 'ivoraige-components'))) {
-    componentPatch.push({ insert: [{ id: 'ivoraige-components', name: 'cordis:componentsSettings' }] })
-    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
-  }
-  if (!componentPatch.some(step => step.insert?.some(item => item.id === RUNTIME_SETTINGS_NS))) {
-    componentPatch.push({ insert: [{ id: RUNTIME_SETTINGS_NS, name: 'cordis:runtimeSettings' }] })
-    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
-  }
-  if (!componentPatch.some(step => step.insert?.some(item => item.id === TRANSLATION_ENTRY_SETTINGS_NS))) {
-    componentPatch.push({ insert: [{ id: TRANSLATION_ENTRY_SETTINGS_NS, name: 'cordis:translationEntrySettings' }] })
-    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
-  }
-  if (!componentPatch.some(step => step.insert?.some(item => item.id === LOCALE_NS))) {
-    componentPatch.push({ insert: [{ id: LOCALE_NS, name: 'cordis:interfaceLocale' }] })
-    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
-  }
-  if (!componentPatch.some(step => step.insert?.some(item => item.id === FIRST_RUN_NS))) {
-    componentPatch.push({ insert: [{ id: FIRST_RUN_NS, name: 'cordis:firstRun' }] })
-    await writeFile(bundlePatch, JSON.stringify(componentPatch) + '\n')
-  }
   if (!existsSync(configPath)) await writeFile(configPath, '[]\n')
   return { profileDir, configPath, patchPath: join(profileDir, 'cordis.patch.yml') }
 }
@@ -717,6 +674,8 @@ export async function bootProfile({ directory, storePath, prepared = false } = {
   const { profileDir, configPath, patchPath } = prepared ? { profileDir: directory, configPath: join(directory, 'cordis.yml'), patchPath: join(directory, 'cordis.patch.yml') } : await ensureProfile(directory)
   const initial = AppBoot.loadProfileDirectory('dsh', profileDir, programAnchor)
   // A damaged installation must never activate a profile-local impersonator.
+  if (initial.layers.find(layer => layer.packageName === settingsBundle)?.packageDir !== settingsBundleDir)
+    throw new KernelError('PRECONDITION_FAILED', 'Repair the application to restore its settings bundle')
   const source = initial.layers.find(layer => layer.packageName === sourceBundle)
   if (source && source.packageDir !== sourceBundleDir)
     throw new KernelError('PRECONDITION_FAILED', 'Repair the application to restore its bundled sources')
@@ -734,7 +693,7 @@ export async function bootProfile({ directory, storePath, prepared = false } = {
     root.provide('profileContext', profile)
     if (storePath) root.provide('ivoraige.storePath', storePath)
     Object.assign(root.loader.builtins, {
-      credentials: LocalCredentialProvider, llm: LlmRuntime, piAi: LlmPiAi,
+      credentials: ProfileCredentials, llm: LlmRuntime, piAi: LlmPiAi,
       editor: ConfigEditor, settings: SettingsForms, settingsPages: SettingsPages, modelSettings: ModelSettings,
       componentsSettings: ComponentsSettings, runtimeSettings: RuntimeSettings, translationEntrySettings: TranslationEntrySettings,
       interfaceLocale: InterfaceLocale, firstRun: FirstRun,

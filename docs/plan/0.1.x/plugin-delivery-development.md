@@ -21,6 +21,8 @@ Only use this option for a release that will provide the manifest and its adapte
 3. DSH changes the profile with offline pnpm. A fresh process checks the selected adapter, engine handshake, resource configuration and PDF import and replay capabilities before commit. Failure restores the previous profile. The resident host verifies the active engine once at startup and closes the probe. A one-shot `plugins list` does the same. Other commands skip this startup probe.
 4. A profile can serve multiple document stores. Removing a plugin leaves credentials, records, managed originals and frozen results in place. Restoring a package snapshot can replace later plugin configuration edits. It never restores an earlier database.
 
+The application ships [its settings template](../../../bundles/ivoraige-model-settings/cordis.patch.yml) as an npm bundled dependency and stages it in the same location in Windows builds. DSH resolves the original package name from the program directory. An older profile-local copy is left intact for rollback. Configuration patches, credentials and plugin choices remain in the profile. The Markdown source template is resolved relative to the installed application. Both use the same AppBoot loader and settings editor.
+
 The developer command `node src/plugin-install.mjs list PROFILE` inspects profile dependencies. Run `node src/plugin-install.mjs recover PROFILE` only on a stopped profile with an interrupted operation. Replace `PROFILE` with the settings directory. The low-level install command takes a package directory. For a prepared TAR, use the [application commands](../0.1.0/installation-guide.md#可选-pdf).
 
 ## Local source package example

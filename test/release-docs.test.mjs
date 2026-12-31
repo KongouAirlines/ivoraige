@@ -28,9 +28,10 @@ function run(command, args, cwd) {
 }
 async function fixture(root) {
   await mkdir(join(root, guideDir), { recursive: true })
+  await cp(new URL('../bundles/ivoraige-model-settings', import.meta.url), join(root, 'bundles/ivoraige-model-settings'), { recursive: true })
   await mkdir(join(root, 'docs/assets/0.1.0'), { recursive: true })
   await writeFile(join(root, 'docs/assets/0.1.0/workbench.jpg'), 'test image')
-  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'ivoraige', version: '1.2.3', private: true, type: 'module', bin: bins,
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'ivoraige', version: '1.2.3', private: true, type: 'module', bin: bins, dependencies: {},
     files: ['src/', ...shellLauncherFiles(), 'dist/web/', 'dist/dsh.mjs', 'dist/DSH-LICENSE.txt', 'dist/THIRD_PARTY_LICENSES.txt',
       ...rootNames, ...licenseNames, ...guideFiles.map(({ source }) => source), 'docs/assets/0.1.0/workbench.jpg'] }))
   await writeFile(join(root, '.gitignore'), 'dist/\nstage/\narchive.zip\narchive.tgz\nbuild-evidence.json\n')
@@ -184,6 +185,7 @@ test('npm release validation binds actual tarball files to the clean tagged sour
     await stageNpmPackage(root, stage)
     const manifest = async directory => JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
     assert.equal((await manifest(stage)).private, true)
+    assert.deepEqual((await manifest(stage)).bundleDependencies, ['ivoraige-model-settings'])
     assert.deepEqual((await readdir(join(stage, 'scripts'))).sort(),
       shellLauncherFiles().filter(name => name.startsWith('scripts/')).map(name => name.slice('scripts/'.length)).sort())
     assert.deepEqual(await readdir(join(stage, 'tray')), ['bridge.mjs'])

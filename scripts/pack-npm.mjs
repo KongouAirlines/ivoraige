@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { copyUserDocs, guideFiles, licenseNames, releaseInfo, rootNames, validatePackagedLinks } from './release-docs.mjs'
+import { stageSettingsBundle } from './program-bundles.mjs'
 import { hostNativeFiles, isShellBuildArtifact, shellLauncherFiles } from '../src/host-artifacts.mjs'
 
 export async function stageNpmPackage(root, stage, { registry = false } = {}) {
@@ -29,7 +30,10 @@ export async function stageNpmPackage(root, stage, { registry = false } = {}) {
     manifest.os = ['darwin', 'linux']
     manifest.files = manifest.files.filter(file => !excluded.includes(file))
   }
-  await mkdir(stage, { recursive: true })
+  // Bundle the private settings package so npm never needs a separate registry release.
+  const settings = await stageSettingsBundle(root, stage)
+  manifest.dependencies[settings.name] = settings.version
+  manifest.bundleDependencies = [settings.name]
   await writeFile(join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
   const generatedDocs = new Set([...rootNames, ...licenseNames, ...guideFiles.map(file => file.source), 'docs/assets/0.1.0/workbench.jpg'])
   for (const file of generatedDocs) {

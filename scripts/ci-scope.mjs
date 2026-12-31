@@ -61,6 +61,7 @@ const portable = /^(?:host-(?:domain|permissions|socket-directory|shell|transpor
 const release = /^scripts\/(?:build(?:\.mjs|-distribution|-release|-plugin)|release-|audit-release|setup-dsh|pack-npm|verify-(?:candidate|release)|smoke-distribution)/
 const system = /^(?:host-(?:artifacts|bootstrap|client|entry|maintenance|notification|observation|process|session|summary)|entry-lifecycle|release-media|resource-retention|(?:babeldoc|mineru)-plugin|pdf-(?:import|runtime)|smoke-pdf|export\.|tasks\.|sidecar|component-|entries\.|cli\.|launch|build[_-](?:babeldoc|pdf|managed|setup))/
 const winOnly = /^(?:windows-|host-(?:windows-|tray-windows)|install-|managed-|setup-(?:archives|pdf)|desktop-preferences|tray[.-]|build-windows-|run-sandbox)/
+const programBundle = /^(?:(?:src\/)?bundles\/[^/]+\/(?:package\.json|cordis\.patch\.yml)|scripts\/program-bundles\.mjs)$/
 const known = /^(?:docs|test|plugins|sidecars|examples|scripts|evaluation|experiments|web|tray|desktop|installer|native\/windows|\.vscode)\/|^src\/.+\.(?:mjs|ts)$/
 const rootFiles = /^(?:(?:README(?:\.zh-CN)?|AGENTS|CHANGELOG|CONTRIBUTING|SECURITY|THIRD_PARTY)\.md|COPYING(?:\.LESSER)?|LICENSE|\.gitignore)$/
 const policy = /^(?:scripts\/(?:ci-scope|check-planning-docs)\.mjs|test\/ci-(?:scope|policy)\.test\.mjs)$/
@@ -74,6 +75,11 @@ function include(path, jobs, targets) {
   for (const [job, patterns] of Object.entries(probes))
     if (patterns.some(pattern => pattern.test(path))) jobs[job] = true
 
+  if (programBundle.test(path)) {
+    jobs.smoke = true
+    targets.add(linux).add(windows)
+    return
+  }
   if (path.startsWith('desktop/')) return // the desktop and mac probes pick the OS
   const file = path.replace(/^(?:src|test(?:\/fixtures)?|scripts)\//, '')
   if (/^(?:installer|tray|native\/windows|test\/native)\//.test(path) || winOnly.test(file)) targets.add(windows)
@@ -101,7 +107,7 @@ export function classifyChanges(changes) {
     if (!change || !validRecord(change)) return everything
     const { status, path, oldMode, newMode } = change
     if (typeof path !== 'string' || !path || /[\\\x00-\x1f]|(?:^|\/)\.{0,2}(?:\/|$)/.test(path) ||
-        seen.has(path) || policy.test(path) || !(known.test(path) || rootFiles.test(path))) return everything
+        seen.has(path) || policy.test(path) || !(known.test(path) || rootFiles.test(path) || programBundle.test(path))) return everything
     seen.add(path)
     if (isPlanningPath(path) && newMode === '100644' && (status === 'A' || oldMode === '100644')) continue
     result.mode = 'scoped'
