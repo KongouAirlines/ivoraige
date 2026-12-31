@@ -8,23 +8,25 @@ from pathlib import Path
 
 def main():
     if len(sys.argv) != 3 or sys.argv[2] not in {"--download", "--verify"}:
-        raise SystemExit("usage: mineru-live-models.py RUN_DIR --download|--verify (download is about 858 MB)")
+        raise SystemExit("usage: mineru-live-models.py RUN_DIR --download|--verify")
 
     run = Path(sys.argv[1]).resolve()
     home = run / "mineru-home"
-    root = home / "models" / "MinerU-4_models_onnx"
-    root.mkdir(parents=True, exist_ok=True)
+    inventory = Path(__file__).resolve().parents[1] / "plugins/mineru/windows-x64.lock.json"
+    lock = json.loads(inventory.read_text(encoding="utf-8"))
+    rows = lock["models"]
+    model_dir = lock["engine"]["modelDirectory"]
+    root = home / "models" / model_dir
     if sys.argv[2] == "--download":
         from huggingface_hub import snapshot_download
 
         snapshot_download(
-            repo_id="opendatalab/MinerU-4_models_onnx",
-            revision="358310b4f64b95f9fefc372ad899356e4111f376",
+            repo_id=f"opendatalab/{model_dir}",
+            revision=lock["engine"]["modelRevision"],
+            allow_patterns=[row["path"] for row in rows],
             local_dir=str(root),
             cache_dir=str(run / "cache"),
         )
-    inventory = Path(__file__).resolve().parent.parent / "docs/plan/0.1.x/evidence/mineru-onnx-sha256.json"
-    rows = json.loads(inventory.read_text(encoding="utf-8"))
     for row in rows:
         path = root / row["path"]
         if not path.is_file() or path.resolve() != path:
@@ -35,13 +37,7 @@ def main():
                 digest.update(chunk)
         if path.stat().st_size != row["size"] or digest.hexdigest() != row["sha256"]:
             raise ValueError("Pinned model file size or digest differs")
-    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    by_path = {row["path"]: row for row in rows}
-    for row in manifest["files"]:
-        observed = by_path[row["path"]]
-        if observed["size"] != row["size"] or observed["sha256"] != row["sha256"]:
-            raise ValueError("Model manifest does not match the pinned repository files")
-    print(f"Verified {len(rows)} pinned files and {len(manifest['files'])} model-manifest hashes")
+    print(f"Verified {len(rows)} pinned models from {model_dir}")
 
 
 if __name__ == "__main__":

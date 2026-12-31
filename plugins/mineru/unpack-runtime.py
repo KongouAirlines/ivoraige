@@ -209,7 +209,7 @@ def unpack(downloads, runtime):
             lock.get('engine', {}).get('python') != '3.13.12' or not isinstance(lock.get('packages'), list):
         fail('Unsupported MinerU runtime lock')
     packages = lock['packages']
-    if len(packages) != 117 or len({canonical_name(p['name']) for p in packages}) != len(packages):
+    if not packages or len({canonical_name(p['name']) for p in packages}) != len(packages):
         fail('Unexpected MinerU package set')
     for package in packages:
         name = package.get('filename')

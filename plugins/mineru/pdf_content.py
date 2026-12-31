@@ -97,12 +97,11 @@ def script_groups(spans):
     return result
 
 
-def inline(target, translated=None, *, protect_scripts=False):
+def inline(target, translated=None):
     spans = target.get("content")
     if not isinstance(spans, list) or not spans:
         return None
-    if protect_scripts:
-        spans = script_groups(spans)
+    spans = script_groups(spans)
     plain = "".join(visible(span) for span in spans)
     if not plain.strip():
         return None
@@ -301,14 +300,14 @@ def index_entry(target, translated=None):
     return {"text": match[2], "editable": is_prose(match[2]), "affixes": [match[1], match[3]]}
 
 
-def projection_for(target, container=None, translated=None, *, protect_scripts=False):
+def projection_for(target, container=None, translated=None):
     if container == "index":
         return index_entry(target, translated)
     if target["type"] == "table":
         return table(target, translated)
     if target["type"] == "ref_text":
         return {"text": visible(target), "editable": False} if visible(target).strip() else None
-    return inline(target, translated, protect_scripts=protect_scripts)
+    return inline(target, translated)
 
 
 def split_evidence(left, right, previous, following, flags=None):
@@ -360,9 +359,15 @@ def table_join(first, second):
     def body(block):
         return next(child["content"] for child in block["content"] if child["type"] == "table_body")
 
+    def body_box(block):
+        return next((child.get("bbox") for child in block.get("content", [])
+                     if child.get("type") == "table_body"), None)
+
     if second.get("continues_prev") is not True:
         return None
-    left, right = first.get("bbox"), second.get("bbox")
+    # In Middle JSON 2.1 the parent includes captions and footnotes; only
+    # physical table bodies establish a continuation across the page seam.
+    left, right = body_box(first), body_box(second)
     if any(not isinstance(box, (list, tuple)) or len(box) != 4 or
            not all(type(v) in (int, float) and isfinite(v) for v in box) or
            not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)
@@ -509,7 +514,7 @@ def text_joins(middle, items):
     return result
 
 
-def project(middle, *, layout=False):
+def project(middle):
     items = {}
 
     def add_children(parent, key, container, depth=0):
@@ -519,7 +524,7 @@ def project(middle, *, layout=False):
             child_key = f"{key}/{i}"
             if child["type"] == container:
                 add_children(child, child_key, container, depth + 1)
-            elif entry := projection_for(child, container, protect_scripts=layout):
+            elif entry := projection_for(child, container):
                 items[child_key] = entry
 
     for page in middle["pages"]:
@@ -529,34 +534,29 @@ def project(middle, *, layout=False):
             if kind in {"list", "index"}:
                 add_children(block, key, kind)
             if kind in PROSE:
-                entry = inline(block, protect_scripts=layout)
+                entry = inline(block)
                 if entry:
                     items[key] = entry
             if kind == "table":
                 entry = table(block)
                 if entry:
-                    if layout:
-                        entry["layout"] = grid_layout(block)
+                    entry["layout"] = grid_layout(block)
                     items[key] = entry
             if kind in {"image", "chart", "table", "code"}:
                 for order, child in enumerate(block.get("content", [])):
                     if child["type"] in {kind + "_caption", kind + "_footnote"}:
-                        entry = inline(child, protect_scripts=layout)
+                        entry = inline(child)
                         if entry:
                             items[f"{key}/{order}"] = entry
     links = table_joins(middle, items)
-    if layout:
-        return {"version": 5, "items": items, "tableJoins": links, "textJoins": text_joins(middle, items)}
-    if links:
-        return {"version": 4, "items": items, "tableJoins": links}
-    return {"version": 3, "items": items}
+    return {"version": 5, "items": items, "tableJoins": links, "textJoins": text_joins(middle, items)}
 
 
-def replace_content(target, row, container=None, *, protect_scripts=False):
-    entry = projection_for(target, container, protect_scripts=protect_scripts)
+def replace_content(target, row, container=None):
+    entry = projection_for(target, container)
     if (not entry or not entry.get("editable") or entry["text"] != row["sourceText"] or
             entry.get("markers", []) != row.get("markers", []) or
             entry.get("affixes") != row.get("affixes") or
             entry.get("grid", False) != row.get("grid", False)):
         raise ValueError("Frozen content disagrees with MinerU")
-    target["content"] = projection_for(target, container, row["text"], protect_scripts=protect_scripts)
+    target["content"] = projection_for(target, container, row["text"])

@@ -107,7 +107,8 @@ test('two PDF sources use the preferred parser or the explicit choice, and large
       plugins: [
         { id: 'other', category: 'PDF', label: 'Other', enabled: true, readiness: 'unavailable' },
         { id: 'babeldoc', category: 'PDF', label: 'BabelDOC', enabled: true, readiness: 'ready' },
-        { id: 'mineru', category: 'PDF', label: 'MinerU', enabled: true, readiness: 'unchecked', preferredForImport: true },
+        { id: 'mineru', category: 'PDF', label: 'MinerU', enabled: true, readiness: 'unchecked', preferredForImport: true,
+          parseModes: [{ id: 'basic', label: 'Basic · Tables and formulas' }, { id: 'flash', label: 'Flash · Quick parsing' }] },
       ],
     } : { items: path === '/projects' ? [{ id: 'project-a', title: 'Archive', updatedAt: '2026-12-01T00:00:00Z' }] : [] }
     return { ok: true, status: 200, json: async () => data }
@@ -116,7 +117,7 @@ test('two PDF sources use the preferred parser or the explicit choice, and large
   window.eval(bundle)
   const find = selector => window.document.querySelector(selector)
   await until(() => find('input[type=file]'))
-  const choose = async (file, pick) => {
+  const choose = async (file, pick, mode) => {
     const input = find('input[type=file]')
     Object.defineProperty(input, 'files', { configurable: true, value: [file] })
     input.dispatchEvent(new window.Event('change', { bubbles: true }))
@@ -128,7 +129,19 @@ test('two PDF sources use the preferred parser or the explicit choice, and large
         source.value = pick
         source.dispatchEvent(new window.Event('change', { bubbles: true }))
       } else assert.equal(source.value, 'mineru')
-    } else assert.equal(source, null)
+      await until(() => pick === 'babeldoc' ? !find('.upload-mode select') : find('.upload-mode select')?.value === 'basic')
+      const modeSelect = find('.upload-mode select')
+      if (pick === 'babeldoc') assert.equal(modeSelect, null)
+      else {
+        assert.equal(modeSelect.options.length, 2)
+        assert.deepEqual([...modeSelect.options].map(option => option.textContent), ['Basic · 表格与公式', 'Flash · 快速解析'])
+        assert.equal(modeSelect.value, 'basic')
+        if (mode) {
+          modeSelect.value = mode
+          modeSelect.dispatchEvent(new window.Event('change', { bubbles: true }))
+        }
+      }
+    } else { assert.equal(source, null); assert.equal(find('.upload-mode select'), null) }
     const project = find('option[value=project-a]').parentNode
     project.value = 'project-a'
     project.dispatchEvent(new window.Event('change', { bubbles: true }))
@@ -145,15 +158,71 @@ test('two PDF sources use the preferred parser or the explicit choice, and large
   const metadata = JSON.parse(decodeURIComponent(upload.headers.get('X-Ivoraige-Import')))
   assert.equal(metadata.title, large.name)
   assert.equal(metadata.adapterId, 'mineru')
+  assert.equal(metadata.parseMode, 'basic')
   assert.equal(metadata.projectId, 'project-a')
   assert.ok(!('contentBase64' in metadata))
   await choose(new window.File(['%PDF-synthetic'], 'alternate.pdf'), 'babeldoc')
   await until(() => imports.length === 2)
   assert.equal(JSON.parse(imports[1].body).adapterId, 'babeldoc')
-  await choose(new window.File(['hello'], 'plain.txt'))
+  assert.ok(!('parseMode' in JSON.parse(imports[1].body)))
+  await choose(new window.File(['%PDF-synthetic'], 'fast.pdf'), 'mineru', 'flash')
   await until(() => imports.length === 3)
-  assert.ok(!('adapterId' in JSON.parse(imports[2].body)))
+  assert.equal(JSON.parse(imports[2].body).adapterId, 'mineru')
+  assert.equal(JSON.parse(imports[2].body).parseMode, 'flash')
+  await choose(new window.File(['hello'], 'plain.txt'))
+  await until(() => imports.length === 4)
+  assert.ok(!('adapterId' in JSON.parse(imports[3].body)))
+  assert.ok(!('parseMode' in JSON.parse(imports[3].body)))
   await choose(new window.File([new Uint8Array(9 * 1024 * 1024 + 1)], 'beyond.pdf'), 'mineru')
   await until(() => window.document.body.textContent.includes('9 MiB 上传上限'))
-  assert.equal(imports.length, 3)
+  assert.equal(imports.length, 4)
+})
+
+test('one PDF parser offers modes before direct file selection and a drop uses the selected mode', async t => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/#/projects/project-a', runScripts: 'outside-only', pretendToBeVisual: true })
+  t.after(() => dom.window.close())
+  const { window } = dom, imports = []
+  window.structuredClone = structuredClone
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  window.EventSource = class { addEventListener() {} close() {} }
+  window.fetch = async (url, options = {}) => {
+    const path = String(url).replace(/^\/api/, '').split('?')[0]
+    if (path === '/documents/import') {
+      imports.push(JSON.parse(options.body))
+      return { ok: false, status: 503, json: async () => ({ error: { message: 'Observed' } }) }
+    }
+    const data = path === '/capabilities' ? {
+      features: ['documents', 'tasks', 'projects'], inputFormats: ['pdf', 'txt', 'md'], settingsPages: [],
+      operations: [{ id: 'importDocument', available: true }],
+      plugins: [{ id: 'pdf-only', category: 'PDF', label: 'PDF source', enabled: true, readiness: 'ready',
+        parseModes: [{ id: 'basic', label: 'Basic · Tables and formulas' }, { id: 'flash', label: 'Flash · Quick parsing' }] }],
+    } : path === '/projects/project-a'
+      ? { project: { id: 'project-a', title: 'Archive' } }
+      : { items: [] }
+    return { ok: true, status: 200, json: async () => data }
+  }
+  mockOwnerSession(window, { languages: ['en-US'] })
+  window.eval(bundle)
+  const find = selector => window.document.querySelector(selector)
+  await until(() => find('.upload-mode select'))
+  assert.equal(find('.upload-parser select'), null, 'one parser needs no parser selector')
+  assert.equal(find('.upload-mode select').value, 'basic')
+  const mode = find('.upload-mode select')
+  mode.value = 'flash'
+  mode.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const drop = file => {
+    const event = new window.Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', { value: { files: [file] } })
+    find('[data-ui="drop"]').dispatchEvent(event)
+  }
+  drop(new window.File(['%PDF-synthetic'], 'dropped.pdf', { type: 'application/pdf' }))
+  await until(() => imports.length === 1)
+  assert.equal(imports[0].adapterId, 'pdf-only')
+  assert.equal(imports[0].parseMode, 'flash')
+  await until(() => window.document.body.textContent.includes('Observed'))
+  drop(new window.File(['plain text'], 'notes.md', { type: 'text/markdown' }))
+  await until(() => imports.length === 2)
+  assert.ok(!('adapterId' in imports[1]))
+  assert.ok(!('parseMode' in imports[1]))
 })

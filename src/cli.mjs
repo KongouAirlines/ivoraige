@@ -65,6 +65,7 @@ Retry only failed segments: translate DOC --target-lang LANG --mode direct --ret
 Export: --format md,json --content-mode source|current-translation|accepted-translation|direct-translation [--target-lang LANG]
 Direct export: --translation-task ID or --snapshot ID
 Import/export: --adapter ID selects a registered source/output adapter
+Import: --parse-mode ID selects a mode offered by the source adapter
 --url verifies the HTTP origin of the resident owner selected by --store; it is not a standalone remote connection.
 CLI file paths (--path, --out, --file) are resolved against this process's working directory before owner invocation.
 --json-events works only with a self-owned local kernel; attached tasks require polling.
@@ -127,7 +128,7 @@ function parse(argv) {
   const boolean = new Set(['json', 'json-events', 'help', 'no-wait', 'wait', 'stdio', 'no-mcp', 'confirm', 'mcp-enabled', 'fill-missing'])
   if (argv[0] === 'update') boolean.add('silent')
   const known = new Set([...boolean, 'url', 'store', 'export-dir', 'settings-dir', 'pdf-config', 'host', 'port', 'static-dir',
-    'path', 'file', 'plugin-release', 'format', 'adapter', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
+    'path', 'file', 'plugin-release', 'format', 'adapter', 'parse-mode', 'source-id', 'external-ref', 'source-lang', 'title', 'target-lang', 'cursor',
     'limit', 'origin', 'filter', 'view', 'text', 'base-revision', 'expected-accepted', 'mode',
     'units', 'retry-failed-from', 'retry-failed-tasks', 'out', 'snapshot', 'translation-task', 'on-missing-accepted', 'state', 'kind', 'set', 'ref', 'value', 'token-env',
     'from', 'to', 'task', 'prompt', 'file-action', 'content-mode', 'registry-root', 'budget-ms', 'expected-generation', 'expected-diagnostic'])
@@ -195,7 +196,7 @@ function route(command, args, o) {
       return [names[action], input, 'POST', `/api/operations/${names[action]}`]
     }
     case 'import': return ['importDocument', { path: resolve(o.path ?? required(args[0], 'file path')),
-      format: o.format, adapterId: o.adapter, sourceId: o['source-id'] ?? `path:${o.path ?? args[0]}`, externalRef: o['external-ref'],
+      format: o.format, adapterId: o.adapter, parseMode: o['parse-mode'], sourceId: o['source-id'] ?? `path:${o.path ?? args[0]}`, externalRef: o['external-ref'],
       language: required(o['source-lang'], '--source-lang'), title: o.title, origin: 'cli' }, 'POST', '/api/documents/import']
     case 'documents': return args[0] ? ['getDocument', { docId }, 'GET', `/api/documents/${segment(docId)}`] :
       ['listDocuments', { ...paging, origin: o.origin, format: o.format }, 'GET', '/api/documents']

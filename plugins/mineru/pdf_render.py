@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Local typography, table spacing and inert page decoration for DocVortex 0.6.21."""
+"""Local typography, table spacing and inert page decoration for DocVortex."""
 import os
 from contextlib import closing
 from dataclasses import replace
@@ -516,6 +516,7 @@ def restore_line_art(rendered, source, document, rotations, warning_pages, ocr_p
     from io import BytesIO
     import pypdfium2 as pdfium
     from docvortex.document.pdf.pdfium import pdfium_guard
+    from docvortex.foundation._pdf_layout import round_layout_dimension
     from pypdf import PdfReader, PdfWriter
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen.canvas import Canvas
@@ -532,7 +533,12 @@ def restore_line_art(rendered, source, document, rotations, warning_pages, ocr_p
                 if idx in rotations:
                     page.set_rotation(rotations[idx])
                 w, h = page.get_size()
-                if abs(float(out.mediabox.width) - w) > 0.1 or abs(float(out.mediabox.height) - h) > 0.1:
+                output_w, output_h = float(out.mediabox.width), float(out.mediabox.height)
+                # DocVortex draws normalized blocks on integer-point pages.
+                # Scale the original artwork by the same axes, so fractional
+                # source MediaBoxes still align with translated blocks.
+                if (abs(output_w - (round_layout_dimension(w) or 0)) > 0.1 or
+                        abs(output_h - (round_layout_dimension(h) or 0)) > 0.1):
                     raise ValueError("MinerU PDF replay changed the page size")
                 try:
                     image = line_art(page, page_info.blocks, (w, h), idx not in ocr_pages)
@@ -546,8 +552,8 @@ def restore_line_art(rendered, source, document, rotations, warning_pages, ocr_p
             if image is None:
                 continue
             layer = BytesIO()
-            canvas = Canvas(layer, pagesize=(w, h), invariant=True)
-            canvas.drawImage(ImageReader(image), 0, 0, w, h)
+            canvas = Canvas(layer, pagesize=(output_w, output_h), invariant=True)
+            canvas.drawImage(ImageReader(image), 0, 0, output_w, output_h)
             canvas.showPage()
             canvas.save()
             out.merge_page(PdfReader(layer).pages[0], over=False)

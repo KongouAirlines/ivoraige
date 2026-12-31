@@ -307,10 +307,15 @@ def merge_ranges(results, count, retry=None):
 
 def large_images(page):
     for block in page.blocks:
-        if block.type == "image" and block.bbox:
-            x0, y0, x1, y1 = block.bbox
+        if block.type == "image":
+            body = next((child for child in block.content if child.type == "image_body"), None)
+            if not body or not body.bbox:
+                continue
+            # Middle JSON 2.1 encloses captions in the parent box. The scan
+            # coverage decision concerns only the image itself.
+            x0, y0, x1, y1 = body.bbox
             if (x1 - x0) * (y1 - y0) >= 0.2:
-                yield block
+                yield body
 
 
 def printed_lines(data_uri):
@@ -336,12 +341,9 @@ def printed_lines(data_uri):
 
 def hidden_prose(page):
     """A large scan can sit beside native paragraphs, even on the same sheet."""
-    for block in large_images(page):
-        for child in block.content:
-            if child.type != "image_body":
-                continue
-            if len(re.findall(r"[^\W\d_]", child.content)) >= 240 or printed_lines(child.image_base64):
-                return True
+    for body in large_images(page):
+        if len(re.findall(r"[^\W\d_]", body.content)) >= 240 or printed_lines(body.image_base64):
+            return True
     return False
 
 
@@ -586,8 +588,7 @@ def equation_crop(pdf, index, bounds, scale):
     from io import BytesIO
 
     left, top, right, bottom = bounds
-    # DocVortex 0.6.21 guards the PDFium page and font runtime here. Its
-    # render_image rasterizes the entire page before cropping, even at 576 dpi.
+    # Render the bounded PDFium crop directly, without drawing annotations.
     with pdf._open_page(index) as page:
         width, height = page.get_size()
         crop = (left, height - bottom, width - right, top)

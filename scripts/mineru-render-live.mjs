@@ -10,7 +10,7 @@ if (process.argv.length !== 3) throw new Error('usage: node scripts/mineru-rende
 const root = resolve(process.argv[2])
 const work = join(root, 'render-acceptance')
 const store = join(work, 'store.sqlite')
-const python = join(root, 'venv', 'bin', 'python')
+const python = join(root, 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 try { await access(store); throw new Error('Use a new run directory for this acceptance check') }
 catch (error) { if (error.code !== 'ENOENT') throw error }
 await mkdir(work, { recursive: true })
@@ -22,8 +22,7 @@ const selected = [
 const output = []
 let app = await createApp({ store, exportDir: join(work, 'exports'), mcp: false, events: false })
 try {
-  await app.ctx.plugin(MinerUSource, { directory: join(work, 'data'), command: python,
-    tier: 'flash', ocrMode: 'auto', timeoutMs: 900_000 })
+  await app.ctx.plugin(MinerUSource, { directory: join(work, 'data'), command: python, timeoutMs: 900_000 })
   for (const name of ['mixed', 'scan']) {
     const input = await readFile(join(root, 'samples', `${name}.pdf`))
     const admitted = await app.operations.invoke('importDocument', { format: 'pdf', adapterId: 'mineru',
@@ -59,8 +58,7 @@ try {
 
 app = await createApp({ store, exportDir: join(work, 'exports'), mcp: false, events: false })
 try {
-  await app.ctx.plugin(MinerUSource, { directory: join(work, 'data'), command: python,
-    tier: 'flash', ocrMode: 'auto', timeoutMs: 900_000 })
+  await app.ctx.plugin(MinerUSource, { directory: join(work, 'data'), command: python, timeoutMs: 900_000 })
   if (app.records.listTasks().some(task => task.kind === 'translate'))
     throw new Error('A translation task was created')
   for (const row of output) {

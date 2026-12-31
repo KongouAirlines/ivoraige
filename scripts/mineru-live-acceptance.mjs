@@ -7,12 +7,12 @@ import { join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 if (process.argv.length !== 3) throw new Error('usage: node scripts/mineru-live-acceptance.mjs RUN_DIR')
 const root=resolve(process.argv[2])
-const python=join(root,'venv/bin/python')
+const python=join(root,'venv',process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const app=await createApp({store:join(root,'live.sqlite'),exportDir:join(root,'exports'),mcp:false,events:false})
 const results=[]
 let failed=false
 try {
-  await app.ctx.plugin(MinerUSource,{directory:join(root,'sidecar-data'),command:python,tier:'flash',ocrMode:'auto',timeoutMs:900000})
+  await app.ctx.plugin(MinerUSource,{directory:join(root,'sidecar-data'),command:python,timeoutMs:900000})
   console.log('Initial sidecar status:',app.parse.componentStatus())
   for(const name of ['mixed','scan']) {
     const source=join(root,'samples',`${name}.pdf`)

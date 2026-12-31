@@ -28,6 +28,9 @@ export async function pluginCatalog(components, installer, parser) {
   if (directory && !selections.has(owner)) selections.set(owner, readPluginManifest(directory))
   const profile = (await selections.get(owner)) ?? {}
   return entries.map(({ component, recipe, name, adapterVersion, ...descriptor }) => {
+    // Modes belong to the running adapter, including when an older copy is installed.
+    const modes = parser?.adapters.get(descriptor.id)?.parseModes
+    if (modes) descriptor.parseModes = modes.map(({ id, label }) => ({ id, label }))
     if (descriptor.bundled) return bundledPlugin(descriptor, parser)
     const supported = !recipe || recipe.platform === process.platform + '-' + process.arch
     const localInstaller = Boolean(component && supported)

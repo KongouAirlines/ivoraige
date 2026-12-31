@@ -4,7 +4,7 @@ import { resourcePolicy } from '../src/resource-policy.mjs'
 import { api } from './client.mjs'
 import { Button, ErrorBox, Icon, Select } from './ui.jsx'
 
-export function Upload({ onDone, compact = false, welcome = false, capabilities, inputFormats = [], pdfStatus, mineruStatus, projectId, captureRouteVisit, confirmUpload = false, projectOptions = [] }) {
+export function Upload({ onDone, compact = false, welcome = false, capabilities, inputFormats = [], projectId, captureRouteVisit, confirmUpload = false, projectOptions = [] }) {
   const { t } = useLocale()
   const input = useRef()
   const submitting = useRef(false)
@@ -19,6 +19,12 @@ export function Upload({ onDone, compact = false, welcome = false, capabilities,
   const targetProject = projectId || chosenProject
   function offer(file) {
     if (!file || submitting.current) return
+    if (!pdfEnabled && /\.pdf$/i.test(file.name)) {
+      if (input.current) input.current.value = ''
+      setPendingFile(null)
+      setError(t('PDF import is unavailable. Check your PDF parser in Plugins.'))
+      return
+    }
     if (!confirmUpload) return upload(file)
     if (input.current) input.current.value = ''
     setError('')
@@ -30,8 +36,12 @@ export function Upload({ onDone, compact = false, welcome = false, capabilities,
   const pdfSources = (capabilities?.plugins ?? []).filter(plugin =>
     plugin.category?.toLowerCase() === 'pdf' && plugin.enabled && plugin.readiness !== 'unavailable')
   const [chosenSource, setChosenSource] = useState('')
+  const [chosenMode, setChosenMode] = useState('')
   const preferred = pdfSources.find(source => source.preferredForImport) ?? pdfSources[0]
   const pdfSource = chosenSource || preferred?.id
+  const activeSource = pdfSources.find(source => source.id === pdfSource)
+  const parseModes = activeSource?.parseModes ?? []
+  const parseMode = parseModes.some(mode => mode.id === chosenMode) ? chosenMode : parseModes[0]?.id
   const missingSource = chosenSource && !pdfSources.some(source => source.id === chosenSource)
   const binaryLimit = capabilities?.resourceLimits?.binaryImportBytes
   const pdfLimit = Number.isSafeInteger(binaryLimit) && binaryLimit > resourcePolicy.uploadFileBytes
@@ -52,10 +62,6 @@ export function Upload({ onDone, compact = false, welcome = false, capabilities,
           : null
     if (!format) {
       setError(t('Supported files: {formats}.', { formats: supported }))
-      return
-    }
-    if (format === 'pdf' && !['en', 'zh', 'zh-CN', 'zh-Hans'].includes(language)) {
-      setError('PDF sources must be in English or Simplified Chinese.')
       return
     }
     if (format === 'pdf' && missingSource) {
@@ -86,6 +92,7 @@ export function Upload({ onDone, compact = false, welcome = false, capabilities,
         body: {
           contentBase64,
           ...(format === 'pdf' && pdfSource ? { adapterId: pdfSource } : {}),
+          ...(format === 'pdf' && parseMode ? { parseMode } : {}),
           format,
           language,
           title: file.name,
@@ -139,11 +146,6 @@ export function Upload({ onDone, compact = false, welcome = false, capabilities,
                 ? t('PDF up to {size} MiB · TXT and Markdown up to 7 MiB', { size: pdfMiB })
                 : t(pdfEnabled ? '{formats} · Up to 7 MB' : '{formats} · Up to 7 MB · UTF-8 text', { formats: supported })}
           </p>
-          {pdfEnabled && (
-            <p className="hint">
-              {t('Choose the PDF source language. English to Chinese and Simplified Chinese to English are available. Layout for the latter is awaiting device verification.')}
-            </p>
-          )}
         </div>
         <Button variant={welcome ? 'primary' : 'secondary'} busy={busy} onClick={() => input.current?.click()}>
           {t('Choose file')}
@@ -173,9 +175,16 @@ export function Upload({ onDone, compact = false, welcome = false, capabilities,
         {pdfEnabled && (pdfSources.length > 1 || missingSource) &&
           (!pendingFile || /\.pdf$/i.test(pendingFile.name)) && <label className="upload-parser">
             {t('PDF parser')}{' '}
-            <Select value={pdfSource} onChange={event => setChosenSource(event.target.value)} disabled={busy}>
+            <Select value={pdfSource} onChange={event => { setChosenSource(event.target.value); setChosenMode('') }} disabled={busy}>
               {missingSource && <option value={chosenSource} disabled>{t('Parser unavailable')}</option>}
               {pdfSources.map(source => <option key={source.id} value={source.id}>{source.label}</option>)}
+            </Select>
+          </label>}
+        {pdfEnabled && parseModes.length > 0 &&
+          (!pendingFile || /\.pdf$/i.test(pendingFile.name)) && <label className="upload-mode">
+            {t('PDF parsing mode')}{' '}
+            <Select value={parseMode} onChange={event => setChosenMode(event.target.value)} disabled={busy}>
+              {parseModes.map(mode => <option key={mode.id} value={mode.id}>{t(mode.label)}</option>)}
             </Select>
           </label>}
         {confirmUpload && <label>{t('Import into')}{' '}
@@ -195,30 +204,6 @@ export function Upload({ onDone, compact = false, welcome = false, capabilities,
         </div>
       </>}
       </>}
-      {pdfStatus && (
-        <p className={`pdf-component-status ${pdfStatus.state}`} role="status">
-          {pdfStatus.state === 'ready'
-            ? t('PDF component verified')
-            : pdfStatus.state === 'unavailable'
-              ? t('PDF component unavailable')
-              : t('PDF component configured. It will be verified on first use.')}
-          {pdfStatus.state === 'unavailable' && pdfStatus.message
-            ? `：${pdfStatus.message}`
-            : ''}
-        </p>
-      )}
-      {mineruStatus && (
-        <p className={`pdf-component-status ${mineruStatus.state}`} role="status">
-          {mineruStatus.state === 'ready'
-            ? t('MinerU parser verified')
-            : mineruStatus.state === 'unavailable'
-              ? t('MinerU parser unavailable')
-              : t('MinerU parser configured. It will be verified on first use.')}
-          {mineruStatus.state === 'unavailable' && mineruStatus.message
-            ? `：${mineruStatus.message}`
-            : ''}
-        </p>
-      )}
       <ErrorBox message={error} />
     </>
   )

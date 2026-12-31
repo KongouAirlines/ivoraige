@@ -38,12 +38,12 @@ The optional `plugins/mineru/` package contains ivoraige's MIT-licensed
 JavaScript and Python adapter, setup scripts, locked download list and notices.
 It does **not** bundle MinerU, DocVortex,
 Python wheels, model weights, fonts, native libraries or downloaded assets.
-The bridge requires the local MinerU **4.0.10** SDK and disables network access
-while parsing. [MinerU's 4.0.10 license](https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md)
+The bridge uses the local MinerU **4.5.8** SDK. It selects local models,
+enables offline mode and blocks common Python socket connections during parsing. [MinerU's 4.5.8 license](https://github.com/opendatalab/MinerU/blob/mineru-4.5.8-released/LICENSE.md)
 is Apache 2.0 with additional commercial-threshold and online-service
 attribution terms, published as `LicenseRef-MinerU-Open-Source-License` in its
-[package metadata](https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/pyproject.toml).
-After confirmation, the Windows x64 setup downloads runtime files directly
+[package metadata](https://github.com/opendatalab/MinerU/blob/mineru-4.5.8-released/pyproject.toml).
+After confirmation, the Windows x64 plugin manager downloads runtime files directly
 from Python.org, PyPI and Hugging Face. Review the [adapter notices](https://github.com/KongouAirlines/ivoraige/blob/v0.1.1/plugins/mineru/NOTICES.md)
 and model terms for your use. This release does not redistribute those
 third-party files. The adapter uses the host's DSH runtime.

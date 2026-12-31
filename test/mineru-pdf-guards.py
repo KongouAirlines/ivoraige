@@ -85,7 +85,8 @@ class PageTest(unittest.TestCase):
 
         left, right = [0, .1, .45, .9], [.55, .1, 1, .9]
         native = paragraph("Original text, with punctuation! " * 6, left)
-        scan = Struct(type="image", bbox=right, content=[Struct(type="image_body", content="", image_base64=None)])
+        scan = Struct(type="image", bbox=right, content=[Struct(type="image_body", bbox=right,
+                                                                content="", image_base64=None)])
         page = Struct(blocks=[native, scan])
         column = paragraph("A scanned column has several lines. " * 5, right)
         plain = paragraph("Original text with punctuation " * 6, left)
@@ -138,7 +139,8 @@ class PageTest(unittest.TestCase):
                 return Block(**{**vars(self), **update})
 
         text = Block(type="text", bbox=(.05, .1, .95, .95), index=5)
-        image = Block(type="image", bbox=(.1, .25, .36, .54), index=8)
+        image = Block(type="image", bbox=(.1, .25, .36, .54), index=8,
+                      content=[Block(type="image_body", bbox=(.1, .25, .36, .54))])
         page = Struct(page_idx=1, blocks=[text, image])
         layout = dict(page_idx=1, image_rotations={"8": 90, "9": 270})
         middle = Struct(extensions={"docvortex_layout": {"pages": [layout, {"page_idx": 0}]}},
@@ -183,7 +185,8 @@ class PageTest(unittest.TestCase):
 
     def test_two_up_and_ranges(self):
         figure = Struct(type="image", bbox=[.05, .1, .48, .92],
-                        content=[Struct(type="image_body", content="Gauges disagree. " * 30)])
+                        content=[Struct(type="image_body", bbox=[.05, .1, .48, .92],
+                                        image_base64=None, content="Gauges disagree. " * 30)])
         first = Struct(page_idx=0, blocks=[figure])
         final = Struct(page_idx=1, blocks=[])
         body = Struct(type="text", bbox=figure.bbox, content=[Struct(content="Long passage. " * 10)])
@@ -191,6 +194,11 @@ class PageTest(unittest.TestCase):
         self.assertTrue(hidden_prose(first))
         self.assertTrue(hidden_prose(Struct(blocks=[figure, body])))
         self.assertFalse(hidden_prose(final))
+        # A 2.1 visual group's caption can enlarge its parent without making
+        # its actual image a scan-sized region.
+        figure.content[0].bbox = [.05, .1, .2, .2]
+        self.assertFalse(hidden_prose(first))
+        figure.content[0].bbox = [.05, .1, .48, .92]
 
         def parsed(pages, layout):
             return Struct(pages=pages, middle_json=Struct(metadata={}, extensions={
@@ -607,7 +615,7 @@ class RecoveryTest(unittest.TestCase):
         b = text([text("the lower mark is legible again.")], bbox=[.1, .1, .9, .2])
         def joins(left, right):
             return project({"pages": [{"page_idx": 0, "blocks": [left, {"type": "page_number"}]},
-                                      {"page_idx": 1, "blocks": [right]}]}, layout=True)["textJoins"]
+                                      {"page_idx": 1, "blocks": [right]}]})["textJoins"]
         self.assertEqual(joins(a, b), [{"from": "0/0", "to": "1/0"}])
         for update in ({"type": "paragraph_title"}, {"bbox": [.1, .3, .9, .45]},
                        {"content": [text("The crew recorded a later observation.")]},
@@ -628,17 +636,16 @@ class RecoveryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bound_label(projection, block, {**row, **change})
 
-    def test_typed_scripts_form_an_immutable_expression_without_changing_v4(self):
+    def test_typed_scripts_form_an_immutable_expression(self):
         raw = text([text("Observe x"), text("12", styles=["subscript"]), text(" = y"),
                     text("2", styles=["superscript"]), text(" + z"), text("3", styles=["subscript"]),
                     text(" before recording the level.")])
-        entry = inline(raw, protect_scripts=True)
+        entry = inline(raw)
         self.assertEqual(entry["markers"], [["<f1>", "x₁₂ = y² + z₃"]])
-        self.assertEqual(len(inline(raw)["markers"]), 3)
         row = {"sourceText": entry["text"], "markers": entry["markers"], "text": "记录前观察 <f1>。"}
         with self.assertRaises(ValueError):
-            replace_content(copy.deepcopy(raw), {**row, "text": "记录前观察。"}, protect_scripts=True)
-        replace_content(raw, row, protect_scripts=True)
+            replace_content(copy.deepcopy(raw), {**row, "text": "记录前观察。"})
+        replace_content(raw, row)
         self.assertEqual("".join(v["content"] for v in raw["content"]), "记录前观察 x12 = y2 + z3。")
         self.assertEqual([s["styles"][0] for s in raw["content"] if s.get("styles")],
                          ["subscript", "superscript", "subscript"])

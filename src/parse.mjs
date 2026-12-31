@@ -74,6 +74,11 @@ export class Parse extends Service {
     if (adapter.inputKinds !== undefined && (!Array.isArray(adapter.inputKinds) || !adapter.inputKinds.length ||
         adapter.inputKinds.some(kind => !['text', 'bytes', 'managed-resource'].includes(kind))))
       throw new KernelError('INVALID_ARGUMENT', 'Source adapter inputKinds must list supported input kinds')
+    if (adapter.parseModes !== undefined && (!Array.isArray(adapter.parseModes) || !adapter.parseModes.length ||
+        adapter.parseModes.some(mode => typeof mode?.id !== 'string' || !mode.id.trim() ||
+          typeof mode.label !== 'string' || !mode.label.trim()) ||
+        new Set(adapter.parseModes.map(mode => mode.id)).size !== adapter.parseModes.length))
+      throw new KernelError('INVALID_ARGUMENT', 'Source parse modes require unique IDs and labels')
     if (adapter.validateSourceLanguage !== undefined && typeof adapter.validateSourceLanguage !== 'function')
       throw new KernelError('INVALID_ARGUMENT', 'Source adapter validateSourceLanguage must be a function')
     for (const method of ['reviewSource', 'inspectSourcePage']) {
@@ -324,6 +329,9 @@ export class Parse extends Service {
       })
     }
     const { adapter } = selected
+    if (file.parseMode !== undefined && !adapter.parseModes?.some(mode => mode.id === file.parseMode))
+      throw new KernelError('INVALID_ARGUMENT', 'Source adapter does not support this parse mode',
+        { adapterId: adapter.id, parseMode: file.parseMode })
     const version = adapter.version ?? 'unversioned'
     const selection = Object.freeze({ adapter, file: Object.freeze({ ...selected.file, adapterId: adapter.id }),
       adapterVersion: version, importMode: adapter.importMode,
