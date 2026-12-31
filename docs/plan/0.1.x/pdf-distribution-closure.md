@@ -2,11 +2,34 @@
 
 [P08](packages/pdf.md#p08) · [F-B/P2 历史门禁](../0.1.0/pdf-license-audit.md)
 
+## 0.1.0 首个独立插件的选择
+
+2026-12-31，基线 [aeeb6cf](https://github.com/KongouAirlines/ivoraige/commit/aeeb6cff4d7444630311057c93c26f70808c30c5)。优先验证 Windows x64 本地 CPU 版 **MinerU**。拟由主程序提供安装入口，独立的 [MIT 适配器](../../../plugins/mineru/package.json)提供来源绑定和同引擎重建。用户选择安装、看到体积、网络目标和条款并确认后，在插件专用目录从上游取得固定版本的解释器、依赖与模型。主程序不携带这些载荷，项目暂不镜像第三方二进制或权重。下载完毕可离线处理文档是验收条件，尚待成品验证。
+
+### 两条路线的差别
+
+- [MinerU 4.0.10](https://pypi.org/pypi/mineru/4.0.10/json) 与 [DocVortex 0.6.21](https://pypi.org/pypi/docvortex/0.6.21/json) 是[桥接程序](../../../plugins/mineru/runner.py)要求的上游版本。核对 [Linux 样本](evidence/mineru-live-requirements.txt) 的 112 项固定依赖时，111 项提供匹配 CPython 3.12 Windows x64 的 wheel。[jieba 0.42.1](https://pypi.org/pypi/jieba/0.42.1/json) 只有源码包，纯 wheel 解析在此中断。19B 拟采用独立 Python 3.13，校验上游源码包后仅提取 jieba 的纯 Python 文件。需要验证 Windows 条件依赖、ONNX 运行时选择与完整锁。不能照搬 Linux 版本表。
+- [BabelDOC 本地插件](evidence/windows-plugin-delivery.md)已通过 Windows 断网安装与回放。其 [MIT 适配器](../../../plugins/babeldoc/package.json)依赖 [AGPL Python 侧车](../../../sidecars/babeldoc/README.md)与 [0.7.1+ivoraige.3 派生引擎](../../../sidecars/babeldoc/patches/0.7.1/README.md)。[上游原版](https://github.com/funstory-ai/BabelDOC/tree/v0.7.1)缺少定位段落的回调。用户直接安装原版无法回放，要求用户自备 Rust 和 C++ 工具链构建也不满足首发入口。公开提供派生二进制前仍需按 [AGPLv3](https://github.com/funstory-ai/BabelDOC/blob/v0.7.1/LICENSE) 核对修改声明、对应源码和远程交互义务，以及 [PyMuPDF](https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright)、原生库、字体与模型的权利。拆仓或分进程本身不能解决这些问题。
+
+### MinerU 的来源和使用条件
+
+[固定版本许可](https://github.com/opendatalab/MinerU/blob/mineru-4.0.10-released/LICENSE.md)含 Apache-2.0 以外的附加条款。使用方及关联方合计月活超过 1 亿或月收入超过 2,000 万美元须取得商业许可。向第三方提供基于 MinerU 的在线服务须显著标识。安装前和安装后都应能查看完整条款。[DocVortex](https://pypi.org/project/docvortex/0.6.21/) 声明 MIT、Apache-2.0 和 BSD-3-Clause，须保留其[字体来源](https://github.com/myhloli/DocVortex/blob/v0.6.21/src/docvortex/resources/fonts/manifest.json)和 [Droid Sans Fallback Full 通知](https://github.com/myhloli/DocVortex/blob/v0.6.21/src/docvortex/resources/fonts/NOTICE)。
+
+实际从[固定 ONNX 修订](https://huggingface.co/opendatalab/MinerU-4_models_onnx/tree/358310b4f64b95f9fefc372ad899356e4111f376)直接取回 858,220,651 字节。[核对脚本](../../../scripts/mineru-live-models.py)通过全部 [16 项文件摘要](evidence/mineru-onnx-sha256.json)和上游清单中的 13 项资产记录。上游 [README](https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/README.md) 保留原模型条款，文件匹配只说明取得了指定版本。
+
+| 模型组 | [清单](https://huggingface.co/opendatalab/MinerU-4_models_onnx/blob/358310b4f64b95f9fefc372ad899356e4111f376/manifest.json)列出的来源 | 需保留或确认 |
+| --- | --- | --- |
+| 排版与 OCR | PaddlePaddle [Layout](https://huggingface.co/PaddlePaddle/PP-DocLayoutV2_onnx/blob/7d44592493df02e28110d99de8ca4b1fbc7309bd/README.md)、[识别](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/blob/b8f84f0b80c529de40b4fbb3544b84fa7233a513/README.md)、[检测](https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/blob/2ba1506c0380b8f0b03dd142459aac66d4421f6c/README.md) | 固定卡标记 Apache-2.0。保留署名和配置修改说明，Layout 卡正文提到其他模型，需按实际文件核对。 |
+| 公式和印章 | [MinerU Torch](https://huggingface.co/opendatalab/MinerU-4_models_torch/blob/2b3afb86f4d23fa623f6b2f4b2279ed4ef93a89d/README.md) 权重转换，另有[公式配置](https://huggingface.co/jinzhenj/PP-FormulaNet_plus-M_onnx/blob/9eb491f62e52f45571fbf88f4d0335e4eb36f9b9/README.md) | 记录转换来源和原模型通知，尤其印章原始权重。 |
+| 表格 | 同一 Torch 修订的分类、SLANet 和 UNet 三个图 | 仓库级 Apache-2.0 标签不足以确认所有原始权重。UNet 单项来源尚待确认。 |
+
+19B/19C 须核对实际交付文件、上游使用条件和归属。项目提供的任何第三方副本需另查再分发权。再以无开发工具的 Windows 验证安装、重启后离线导入、保存译稿、重建与导出、移除及恢复。未通过的部分不开放下载。
+
 ## Windows x64 独立归档
 
 [0.7.1+ivoraige.3 实物记录](evidence/windows-pdf-component.md)覆盖 Windows 引擎包、资源包和断网解析回放。P08 仍需核对原生依赖的构建来源与通知、第三方对应源码和最终主体归档。
 
-## 本次结论与边界
+## 2026-11-09 清单与边界
 
 2026-11-09 对本地 PR #92 npm tar、MinerU 4.0.10 已安装 Linux 环境及 BabelDOC 0.7.1 派生 Linux 环境做离线清单检查。没有安装、下载或发布；未读取文档样本和提取文本。P08/F-B/P2 **未关闭**：没有新的最终 PDF runtime 发行归档，已安装环境不是归档验收。
 
