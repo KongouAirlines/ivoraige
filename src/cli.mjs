@@ -32,6 +32,10 @@ A separate optional translation saves the sample and task locally.
 For scripts use ivoraige settings or ivoraige settings --set JSON.
 `
 
+const recoveryHelp = `ivoraige plugins recover list|disable PACKAGE|enable PACKAGE [--store FILE] [--settings-dir DIR] [--json]
+Close all hosts sharing these settings before changes. Use the full package name from the recovery list.
+Only enable trusted packages. Enabling runs the plugin in a validation process.`
+
 const usage = `ivoraige [--store FILE] [--url URL] [--pdf-config FILE] [--json] COMMAND [arguments] [options]
 Commands: import, documents, units, unit, revisions, edit, accept, unaccept,
   text, translate, export, snapshots, artifacts, tasks, task, pause, resume, cancel, abandon,
@@ -49,6 +53,7 @@ Plugins: plugins list | plugins install ID [--file TAR_OR_MANIFEST] | plugins di
 Use trusted packages only. For downloads, use this build's official source if available.
 Otherwise supply the same --plugin-release TAG on the host and attaching CLI.
 Plugin changes apply when the host fully exits. Use components task ID or components cancel ID.
+Offline recovery: ${recoveryHelp}
 Legacy components: status, catalog, install, local --path MANIFEST
 Common options: --target-lang LANG, --json, --json-events, --no-wait, --url URL, --store FILE, --pdf-config FILE
 Fill a document draft: translate DOC --target-lang LANG --mode careful --fill-missing [--retry-failed-from TASK [--units ID,...]]
@@ -73,6 +78,44 @@ function pluginRecovery(code) {
     case 'NOT_FOUND':
     case 'INVALID_ARGUMENT': return 'Check the package path and retry with a complete, trusted plugin package.'
     default: return 'Plugin change failed. Check plugins list before retrying.'
+  }
+}
+
+// This path must work before AppBoot imports anything from the user's profile.
+async function recoverPlugins([, action, name, ...extra], options, signal) {
+  const { isProgramBundle } = await import('./plugin-location.mjs')
+  const external = key => /^(?:@[a-z0-9-]+\/)?[a-z0-9-]+$/.test(key) && !isProgramBundle(key)
+  if (extra.length || Object.keys(options).some(key => !['json', 'store', 'settings-dir'].includes(key)) ||
+      (action === 'list' ? name !== undefined : !['disable', 'enable'].includes(action) || !name || !external(name)))
+    throw new KernelError('INVALID_ARGUMENT', recoveryHelp)
+  const store = storePath(options)
+  const directory = options['settings-dir'] ?? join(dirname(store), 'settings')
+  const { recoverySource } = await import('./plugin-profile.mjs')
+  const source = await recoverySource(directory)
+  let managed
+  try {
+    const { managePlugins } = await import('./plugin-install.mjs')
+    const result = await managePlugins({ action, directory: action === 'list' ? source : directory, storePath: store, name, signal,
+      beforeChange: action === 'enable' ? profile => {
+        if (profile.ivoraige?.deliveries?.[name]) {
+          managed = new KernelError('PRECONDITION_FAILED',
+            'Use plugins list and plugins enable ID to check the runtime of a managed plugin.')
+          throw managed
+        }
+      } : undefined })
+    // DSH can return a local file spec in the version field when a package is damaged.
+    if (action === 'list') return { plugins: result.plugins.filter(row => external(row.name))
+      .map(({ name, enabled, bundle }) => ({ name, enabled, bundle })) }
+    return { name, enabled: action === 'enable', application: result.application }
+  } catch (error) {
+    if (error === managed || error.name === 'AbortError') throw error
+    if (error.code === 'CONFLICT') throw new KernelError('CONFLICT', pluginRecovery('CONFLICT'))
+    if (error.code === 'COMPONENT_MISSING' || error.code === 'ENOENT')
+      throw new KernelError('COMPONENT_MISSING', 'Check the package name and files with plugins recover list.')
+    // Validation failures may include plugin stderr, paths and configuration.
+    throw new KernelError('PRECONDITION_FAILED', action === 'enable'
+      ? 'Could not enable this plugin. Repair the package before retrying.'
+      : 'Could not recover plugins. Check the settings directory and profile.')
   }
 }
 
@@ -347,6 +390,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       throw new KernelError('INVALID_ARGUMENT', 'A supplied host owns its configuration; use business commands without host options')
     if (command !== 'mcp') {
       process.once('SIGINT', onSignal); process.once('SIGTERM', onSignal)
+    }
+    if (command === 'plugins' && positional[0] === 'recover') {
+      if (suppliedApp) throw new KernelError('INVALID_ARGUMENT', recoveryHelp)
+      const result = await recoverPlugins(positional, o, requestSignal)
+      stdout.write(serialize(result) + '\n')
+      return 0
     }
     if (command === 'web') {
       const store = resolve(o['data-dir'] ? join(o['data-dir'], 'store.sqlite') : storePath(o))

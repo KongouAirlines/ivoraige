@@ -114,6 +114,12 @@ test('a live host can prepare a verified plugin but only a stopped profile can a
   await change('disable')
   await assert.rejects(stale.apply(), { code: 'CONFLICT' })
   assert.equal((await state()).enabled, false)
+  const disabled = await open()
+  try {
+    const parser = disabled.ctx.get('ivoraige.parse')
+    const row = (await pluginCatalog(parser.componentStatus(), null, parser)).find(item => item.id === options.id)
+    assert.deepEqual([row.installed, row.enabled, row.active, row.ready, row.actions], [true, false, false, false, []])
+  } finally { await disabled.dispose() }
   await change('enable')
   assert.deepEqual(await state(), original)
   const off = await preparePluginDelivery({ ...options, action: 'disable' })

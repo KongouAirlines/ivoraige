@@ -84,6 +84,18 @@ ivoraige plugins list
 
 已有完整插件清单和同目录的适配器、引擎、资源归档时，`--file` 也可指向 `components-manifest.json`。只有引擎和资源的旧组件包不能替代独立插件。以上安装命令仅适用于 BabelDOC。MinerU 需要另行配置插件、运行环境和模型，见 [MinerU 实验插件](pdf-guide.md#mineru-pdf)。
 
+## 插件导致程序无法启动时
+
+先退出共用这份设置的其他 ivoraige 实例。打开终端，运行 `ivoraige plugins recover list`。它直接读取已安装的外部包，不启动这些插件。若平时指定了 `--store` 或 `--settings-dir`，恢复时沿用原来的路径。
+
+从列表复制有问题的完整包名，替换下方示例中的 `@example/source`。
+
+```sh
+ivoraige plugins recover disable @example/source
+```
+
+重新打开 ivoraige 即可继续工作。停用会保留插件、设置和已有文档。修复后，在插件页重新启用由 ivoraige 管理的插件。自行安装的外部包需先退出 ivoraige，再运行 `ivoraige plugins recover enable @example/source`。这一步会在独立进程中加载并检查插件，请只启用可信的包。
+
 ## 从源码启动
 
 ### 环境要求

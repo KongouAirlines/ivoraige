@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile, symlink, chmod } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile, symlink, chmod } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
@@ -50,6 +50,60 @@ test('real offline pnpm install, shared AppBoot, disable/restart, enable, uninst
   await managePlugins({ directory, action: 'remove', name: manifest.name })
   assert.equal((await managePlugins({ directory, action: 'list' })).plugins.length, 0)
   assert.equal(await readFile(join(directory, 'user-data.txt'), 'utf8'), 'keep')
+})
+
+test('offline CLI recovers a profile whose plugin stops the host before startup', async t => {
+  const { root, source, manifest: { name } } = await setup(t)
+  const directory = join(root, 'settings'), store = join(root, 'store.sqlite')
+  await writeFile(join(source, 'index.mjs'), `
+    import { appendFileSync } from 'node:fs'
+    if (process.env.IVORAIGE_TEST_BROKEN_PLUGIN) {
+      appendFileSync(process.env.IVORAIGE_TEST_BROKEN_PLUGIN, 'x')
+      console.error('private plugin diagnostic')
+      process.exit(42)
+    }
+    export default function () {}
+  `)
+  await managePlugins({ directory, action: 'install', packageDirectory: source, storePath: store })
+  const marker = join(root, 'loads')
+  const env = { ...process.env, IVORAIGE_DATA_DIR: root, IVORAIGE_HOST_REGISTRY_ROOT: join(root, 'registry'),
+    IVORAIGE_TEST_BROKEN_PLUGIN: marker }
+  delete env.IVORAIGE_STORE
+  const cli = (args, expected = 0) => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('../src/cli.mjs', import.meta.url)), '--json', ...args],
+      { cwd: root, env, encoding: 'utf8', timeout: 60000, windowsHide: true })
+    assert.equal(result.status, expected, result.stderr)
+    if (expected === 42) return
+    if (args[0] === 'plugins') assert.doesNotMatch(result.stdout + result.stderr, /private plugin diagnostic|ivoraige-delivery-/)
+    return JSON.parse(result.stdout)
+  }
+  const recover = ['plugins', 'recover']
+  const other = join(root, 'npm-project')
+  const wrongDirectory = [...recover, 'disable', name, '--settings-dir', other]
+  cli(wrongDirectory, 2)
+  await assert.rejects(readdir(other), { code: 'ENOENT' })
+  await mkdir(other)
+  const pkg = JSON.stringify({ dependencies: { [name]: '1.0.0' } })
+  await writeFile(join(other, 'package.json'), pkg)
+  cli(wrongDirectory, 2)
+  assert.deepEqual(await readdir(other), ['package.json'])
+  assert.equal(await readFile(join(other, 'package.json'), 'utf8'), pkg)
+  cli(['capabilities'], 42)
+  env.IVORAIGE_DATA_DIR = join(root, 'other')
+  assert.deepEqual(cli([...recover, 'list', '--store', store]).plugins, [{ name, enabled: true, bundle: true }])
+  cli([...recover, 'disable', name, '--store', store, '--url', 'http://localhost'], 2)
+  const disable = [...recover, 'disable', name, '--settings-dir', directory]
+  const lease = await acquireProfile(directory)
+  try { assert.equal(cli(disable, 3).error.code, 'CONFLICT') }
+  finally { lease.release() }
+  assert.equal(cli(disable).enabled, false)
+  env.IVORAIGE_DATA_DIR = root
+  assert.equal(await readFile(marker, 'utf8'), 'x')
+  assert.equal(cli([...recover, 'enable', name], 3).error.code, 'PRECONDITION_FAILED')
+  assert.ok(cli(['capabilities']).inputFormats.includes('md'))
+  assert.equal(await readFile(marker, 'utf8'), 'xx')
+  delete env.IVORAIGE_TEST_BROKEN_PLUGIN
+  assert.equal(cli([...recover, 'enable', name]).enabled, true)
 })
 
 test('incompatibility and missing dependencies are diagnosed before mutation', async t => {

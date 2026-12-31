@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { KernelError } from './errors.mjs'
 import { join, resolve } from 'node:path'
 import { acquireStoreLock } from './store-lock.mjs'
+import { isProgramBundle } from './plugin-location.mjs'
+import { readPluginManifest } from './plugin-ownership.mjs'
 import { writeFileAtomic, awaitTreeGone, treeAlive } from '../dist/dsh.mjs'
 
 const leases = new WeakSet()
@@ -107,6 +109,16 @@ const files = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'cordis.
 const journal = directory => join(directory, '.plugin-transaction')
 async function exists(path) {
   try { await lstat(path); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error }
+}
+// An offline recovery command must never initialize the supplied directory.
+export async function recoverySource(directory) {
+  const backup = journal(directory)
+  const source = await exists(join(backup, 'ready')) ? backup : directory
+  const manifest = await readPluginManifest(source).catch(() => ({}))
+  const bundles = manifest.dsh?.profile?.bundles
+  if (!Array.isArray(bundles) || !bundles.some(isProgramBundle))
+    throw new KernelError('INVALID_ARGUMENT', 'Select an existing ivoraige settings directory for recovery.')
+  return source
 }
 // Backups are immutable until commit. Recovery may itself be interrupted and
 // safely repeated; the profile lease excludes readers during directory restore.
