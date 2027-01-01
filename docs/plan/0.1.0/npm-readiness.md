@@ -1,4 +1,4 @@
-# 0.1.0 npm 就绪准备
+# 0.1.1 npm 就绪准备
 
 本页用来判断本地 npm 归档能否交付。实际版本与渠道见[候选范围](../0.1.x/releases.md)，验收记录见[工作包](../0.1.x/work-packages.md)。历史 GitHub 附件已撤下，不能据此判断 registry 中的名称、版本或权限。
 
@@ -6,11 +6,11 @@
 
 源码[清单](../../../package.json)保持 `private: true`。在干净提交运行 `npm run pack:npm -- <输出目录> --registry`，只在临时目录准备待分发清单并生成本地压缩包。用[候选校验](installation-maintenance.md)重建并核对实际文件。需要自带 Windows 宿主模块时在 Windows x64 上构建。
 
-[隔离安装与重装](../../../scripts/smoke-package.mjs)检查生成的命令入口、参数转发、启动、持久化和冻结输出。运行器按[变更范围](../0.1.x/maintenance-review.md#ci)选择此项。对外提供的每种包仍需按实际构建检查。早期 Node 版本与核查记录见[原清单](https://github.com/KongouAirlines/ivoraige/blob/7bb5d8d28a1fc5764db6d9c4171408849eb0549e/docs/plan/0.1.0/npm-readiness.md)。
+[隔离安装与重装](../../../scripts/smoke-package.mjs)检查生成的命令入口、参数转发、启动、持久化和冻结输出。运行器按[变更范围](../0.1.x/maintenance-review.md#ci)选择此项。[13B 的 Windows x64 核对](../0.1.x/evidence/windows-13b-0.1.1.md)另行安装了 `--registry` 生成的本地 TGZ，验证命令行、宿主启动和 Markdown。正式发布仍需对最终归档和公开源分别检查。早期 Node 版本与核查记录见[原清单](https://github.com/KongouAirlines/ivoraige/blob/7bb5d8d28a1fc5764db6d9c4171408849eb0549e/docs/plan/0.1.0/npm-readiness.md)。
 
 | 准备项 / 归属 | 验收证据 | 当前缺口与处理边界 |
 | --- | --- | --- |
-| 包身份与版本，Q04/P05 | 明确核心/插件名称、独立版本、engines、license、exports/bin、文件清单及文档来源；未来发布前确认 registry 名称/版本可用性与维护权限 | registry 可用性、所有权和权限未核实；不假定 `0.1.0` 可覆盖。正式发布是另行决定，本轮不改 private、不创建 token |
+| 包身份与版本，Q04/P05 | 明确核心/插件名称、独立版本、engines、license、exports/bin、文件清单及文档来源；未来发布前确认 registry 名称/版本可用性与维护权限 | 发布前确认对 `ivoraige` 的发布权限、`0.1.1` 的可用性和双重认证。发布过的版本不能重复使用，不能用同版本试发 |
 | 可重复归档，P05/P08 | 干净源码构建后从实际 tarball 检查运行模块、文档、声明资源、来源提交和完整依赖；无 `.git`/vendor 缓存环境可安装 | 不能以源码目录、tree shaking 或 package.json 的 files 列表替代最终包检查 |
 | 实际入口，P04/P05 | 通过安装后的 `ivoraige` 命令检查帮助、首次启动、错误退出、数据目录与停止 | 逐个核对承诺支持的平台与入口，保留重装前后的同库使用结果 |
 | 最小宿主与插件，P05 | 无 PDF/Python、无翻译插件可启动/诊断；独立安装、缺件、不兼容、失败恢复、重启与旧配置保留 | AppBoot/Loader 负责装配，P05 负责交付事务；不另建加载器。V04/V04a 与同一实际包对应 |

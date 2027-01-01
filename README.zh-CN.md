@@ -18,13 +18,13 @@
 
 ## 开始使用
 
-`0.1.1` 是拟首次公开发布的 Windows x64 主程序版本。请在 [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) 查看官方文件。如果页面还没有 `0.1.1` 附件，可以先[从源码运行](#从源码快速启动)。`0.1.0` 仅为未发布的升级基线，此前的预览版下载已撤下。
+`0.1.1` 是计划首次公开发布的 Windows x64 版本。请在 [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) 查看发行文件。若附件尚未上架，可以先[从源码运行](#从源码快速启动)。`0.1.0` 仅用于验证升级，未公开发布。
 
 | 你手上有 | 从哪里开始 |
 | --- | --- |
-| 完整离线 EXE（推荐） | 双击后选择使用者、目录、功能和快捷方式。内含可选的微软 WebView2 安装程序 |
-| 在线 EXE | 安装时下载所选组件。下载服务不可用时，请改用完整离线 EXE |
-| 便携 ZIP | 无需安装。解压到单独目录，运行 `ivoraige.cmd` 打开浏览器工作台。运行 `ivoraige.cmd help` 查看命令 |
+| `ivoraige-0.1.1-windows-x64-offline.exe`（推荐） | 双击后选择使用者、目录、功能和快捷方式。内含可选的微软 WebView2 安装程序 |
+| `ivoraige-0.1.1-windows-x64-online.exe` | 安装时下载所选组件。下载服务不可用时，请改用完整离线 EXE |
+| `ivoraige-0.1.1-win32-x64.zip` | 无需安装。解压到单独目录，运行 `ivoraige.cmd` 打开浏览器工作台。运行 `ivoraige.cmd help` 查看命令 |
 
 Windows 可能提示「未知发布者」。运行前请确认安装程序的来源，并将文件的 SHA-256 与发行说明中的摘要比对。
 
@@ -57,15 +57,15 @@ npm start
 
 ### 可选 PDF 与独立来源插件
 
-**首次使用可直接导入 TXT 或 Markdown。** 导入和导出 PDF 需要兼容插件。拟发布的 `0.1.1` 安装包和便携 ZIP 不内置 PDF 引擎。在「插件」中可按名称或用途搜索，也可按分类和安装状态筛选。Windows x64 用户选择 MinerU，阅读条款和下载量后再确认安装。适配器来自项目 GitHub Release，固定版本的 Python、依赖和模型分别从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 615,244,764 字节。
+**TXT 和 Markdown 可以直接使用。** Windows x64 用户处理 PDF 时可另装 MinerU。完整离线 EXE 能断网安装主程序，首次准备 MinerU 仍需要联网。
 
-用 MinerU 4.5.8 导入 PDF 时，含表格、公式或扫描页的文档建议用默认的 **Basic**。只想快速查看正文时，可选 **Flash**。两种方式共用一套本地模型，切换后已有文档和修订保持原样。
+1. 在「插件」中搜索 **MinerU**，也可以按分类和安装状态筛选。先阅读使用条款并查看下载量，再确认安装。
+2. 适配器来自项目 GitHub Release。Python、依赖和模型分别从 Python.org、PyPI、Hugging Face 下载，合计 615,244,764 字节。若提示缺少运行库，请安装或修复微软的 [Visual C++ 运行库 (x64)](https://aka.ms/vc14/vc_redist.x64.exe) 后重试。Windows 可能要求管理员确认。
+3. 保存工作，完整退出 ivoraige 并重新打开。插件显示「已就绪」后再导入 PDF。表格、公式和扫描页建议用 MinerU 4.5.8 默认的 **Basic**，快速查看正文可选 **Flash**。两种方式共用一套本地模型。
 
-在「插件 → MinerU」中点「更新插件」可更新受管版本。如果旧译稿需要原配引擎，点「切换到上一版」并重启，可直接使用上一次安装的不同版本，无需再下载模型。移除插件或切换到第三个版本前，请另行备份。
+更新受管插件时，在「插件 → MinerU」点「更新插件」。如果旧译稿需要原配引擎，且上一版仍在本机，点「切换到上一版」即可离线恢复。两种操作都需要重启程序。移除插件或切换到第三个版本前，请另行备份。
 
-如果提示缺少运行库，请安装或修复微软的 [Visual C++ 运行库 (x64)](https://aka.ms/vc14/vc_redist.x64.exe)，再回到插件页重试。Windows 可能要求管理员确认。
-
-安装准备完成后保存工作，完整退出 ivoraige 并重新打开，看到「已就绪」再导入 PDF。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍需下载第三方运行时。独立版本的 `ivoraige-mineru-adapter-0.1.0.tar.gz` 计划作为 `v0.1.1` Release 附件提供。BabelDOC 不作为首发官方下载；已有可信本地包的入口仍保留。请保留原件、数据和匹配的插件运行时，以便日后重新导出。
+适配器独立编号，`v0.1.1` 计划提供的附件是 `ivoraige-mineru-adapter-0.1.0.tar.gz`。使用可信的本地适配器，首次准备时仍需下载运行时。首发不提供 BabelDOC 官方下载，已有可信本地包的用户仍可安装。
 
 [PDF 使用指南](docs/plan/0.1.0/pdf-guide.md) · [独立来源插件](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 

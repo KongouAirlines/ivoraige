@@ -14,7 +14,7 @@
 
 ### 安装与选项
 
-推荐使用完整离线 EXE。在线 EXE 仅下载所选组件，需要对应的下载服务。Windows 可能提示「未知发布者」。运行下载的安装程序前，请确认来源，并将文件的 SHA-256 与发行说明中的摘要比对。
+首次安装推荐 `ivoraige-0.1.1-windows-x64-offline.exe`，可断网安装主程序。`ivoraige-0.1.1-windows-x64-online.exe` 需要联网下载所选组件。两者均不含 PDF 引擎。Windows 可能提示「未知发布者」。运行前请确认来源，用 PowerShell 的 `Get-FileHash .\ivoraige-0.1.1-windows-x64-offline.exe -Algorithm SHA256` 与发行说明核对。检查其他文件时请替换文件名。
 
 1. 双击安装程序。默认仅为当前用户安装，选「所有用户」需要管理员授权。选择本机固定磁盘上的新目录或空目录。
 2. 完整版默认选中桌面和托盘。需要从浏览器访问时另选 Web。桌面可单独运行，取消全部可选项即只装命令行。
@@ -65,7 +65,7 @@
 
 安装版和便携版均可直接处理 TXT 和 Markdown。`0.1.1` 不内置 PDF 引擎；Windows x64 可主动安装 MinerU。BabelDOC 暂无官方插件下载。
 
-在工作台打开「插件 → MinerU」，阅读下载量和第三方条款后主动确认。适配器来自项目 GitHub Release；固定版本的 Python、依赖和模型直接从 Python.org、PyPI、Hugging Face 下载，第三方文件合计 615,244,764 字节。也可选择可信的本地 MinerU 适配器 `.tar.gz`，但仍须下载运行时。已有可信 BabelDOC 本地包的入口保留。
+在工作台打开「插件 → MinerU」，阅读下载量和[第三方条款](../../../plugins/mineru/NOTICES.md)，再确认安装。工作台从 `v0.1.1` 的 GitHub Release 获取 `ivoraige-mineru-adapter-0.1.0.tar.gz`。适配器独立编号。即使选择本地适配器，首次准备仍需联网从 Python.org、PyPI 和 Hugging Face 下载固定版本的 Python、依赖和模型，合计 615,244,764 字节。若提示缺少 Visual C++ 运行库，请按 [PDF 指南](pdf-guide.md#开始前)安装或修复后重试。
 
 看到「安装已准备好，重启后生效」时，保存工作并等待任务结束。通过托盘「退出 ivoraige…」或在启动后台的终端按 `Ctrl+C`，再重新打开程序。在插件详情确认「已就绪」。更多操作见 [PDF 使用指南](pdf-guide.md)。
 
@@ -73,7 +73,7 @@
 
 ## 独立来源插件
 
-插件以你的账户权限运行。Windows 安装版和便携版自带插件包工具。下例使用 PATH 中的 `ivoraige`；未添加 PATH 时，在安装目录用 `.\ivoraige-cli.exe`，或在便携目录用 `.\ivoraige.cmd`。`--confirm` 表示已阅读并同意 MinerU 和模型的条款及所需下载；请先核对[插件说明](../../../plugins/mineru/README.md)。
+插件以你的账户权限运行。Windows 安装版和便携版自带插件包工具。若单独安装了 npm 包，要用 `ivoraige-plugins` 管理本地来源插件，需先将 pnpm 11.29.1 加入 PATH。详见[第三方声明与对应源码](../../../THIRD_PARTY.md)。下例使用 PATH 中的 `ivoraige`。未添加 PATH 时，在安装目录用 `.\ivoraige-cli.exe`，或在便携目录用 `.\ivoraige.cmd`。`--confirm` 表示已阅读并同意 MinerU 和模型的条款及所需下载。请先核对[插件说明](../../../plugins/mineru/README.md)。
 
 ```sh
 ivoraige plugins install mineru --confirm
@@ -87,7 +87,7 @@ ivoraige plugins remove mineru
 
 同一版重装、停用和重新启用均保留上一次切换记录。移除插件会清除该入口。若从未切换过版本、文件丢失或旧包与宿主不兼容，请保留原件和译稿，使用之前备份的配套环境。此处不提供任意历史版本下载。宿主无法启动时请用下方恢复命令。
 
-已有可信的本地适配器时，用 `ivoraige plugins install mineru --confirm --file "D:/Downloads/ivoraige-mineru.tar.gz"`；这只替换适配器获取方式，运行时仍要下载。命令自行启动后台时，会在退出后报告是否已应用。连接常驻后台时，只等到准备完成。安装、停用、启用、移除后请保存工作、完整退出并重新打开，再用 `plugins list` 核对状态。使用单独的数据库或设置目录时，请沿用相同的 `--store` 和 `--settings-dir`。
+已有可信的本地适配器时，用 `ivoraige plugins install mineru --confirm --file "D:/Downloads/ivoraige-mineru-adapter-0.1.0.tar.gz"`。这只替换适配器来源，首次准备仍需下载运行时。命令自行启动后台时，会在退出后报告是否已应用。连接常驻后台时，只等到准备完成。安装、停用、启用、移除后请保存工作、完整退出并重新打开，再用 `plugins list` 核对状态。使用单独的数据库或设置目录时，请沿用相同的 `--store` 和 `--settings-dir`。
 
 MinerU 运行时使用本地 ONNX CPU。下载或验证失败时先看插件页错误，检查网络、可用空间和文件来源，再重试；无需删除数据库。官方 BabelDOC 暂不发行，已有可信本地包可按原入口安装。PDF 导入与重建见 [PDF 使用指南](pdf-guide.md#mineru-pdf)。
 
