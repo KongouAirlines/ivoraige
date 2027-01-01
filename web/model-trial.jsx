@@ -32,7 +32,7 @@ export function ModelTrial({ api, item, revisions, disabled, reload }) {
     } catch (failure) {
       if (controller.signal.aborted) return
       if (failure.code === 'CONFLICT') setState({ stale: true })
-      else setState({ failed: true, limited: failure.details?.reason === 'rate-limited' })
+      else setState({ failed: true, reason: failure.details?.reason })
     } finally {
       if (request.current === controller) request.current = null
     }
@@ -43,7 +43,8 @@ export function ModelTrial({ api, item, revisions, disabled, reload }) {
     if (state.pending) return t('Translating the sample…')
     if (state.stopped) return t('Stopped waiting. The service may have received the sample.')
     if (state.stale) return t('Settings changed. Reload before testing this service.')
-    if (state.limited) return t('Rate limit reached. Try again later.')
+    if (state.reason === 'rate-limited') return t('Rate limit reached. Try again later.')
+    if (state.reason === 'upstream-timeout') return t('The translation service timed out. Try again later.')
     if (state.failed) return t('No translation received. Check the connection, model and credentials.')
     return t('Only this sample is sent. Your default service stays the same.')
   }

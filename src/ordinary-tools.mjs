@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { createHash } from 'node:crypto'
 import { Agent, fetch as directFetch } from 'undici'
-import { readCompletion } from './chat-completion.mjs'
+import { completionChunks } from './chat-completion.mjs'
 import { KernelError } from './errors.mjs'
 
 const PREVIEW_VERSION = 'ordinary-preview-v2'
@@ -120,12 +120,15 @@ export async function runOrdinaryPreview(settings, credentials, input, signal, f
     const response = await fetcher(route.preview.destination, { method: 'POST', redirect: 'error',
       dispatcher, signal: requestSignal,
       headers: { 'Content-Type': 'application/json', ...route.request?.headers, ...(key ? { Authorization: 'Bearer ' + key } : {}) },
-      body: JSON.stringify({ ...route.request?.body, model: route.preview.model, stream: false, max_tokens: route.preview.maxTokens,
+      body: JSON.stringify({ stream: false, ...route.request?.body, model: route.preview.model, max_tokens: route.preview.maxTokens,
         messages }),
     })
-    const { text } = await readCompletion(response, reason => modelFailure({
-      response: '预览模型没有返回可用结果。', size: '预览模型响应超出允许大小。', text: '预览被截断或没有返回文本。',
+    const chunks = completionChunks(response, reason => modelFailure({
+      response: response.status === 504 ? '即时预览服务超时，请稍后重试。' : '预览模型没有返回可用结果。',
+      size: '预览模型响应超出允许大小。', text: '预览被截断或没有返回文本。',
     }[reason]))
+    let text = ''
+    for await (const chunk of chunks) if (chunk.text) text += chunk.text
     if (requestSignal.aborted) throw modelFailure('即时预览已取消或超时。', Boolean(signal?.aborted))
     exact()
     return { text }

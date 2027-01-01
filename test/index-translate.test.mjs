@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getGlobalDispatcher, MockAgent, setGlobalDispatcher } from 'undici'
 import { createApp } from '../src/app.mjs'
+import { describeOrdinaryPreview, runOrdinaryPreview } from '../src/ordinary-tools.mjs'
+import { completionChunks } from '../src/chat-completion.mjs'
 import { selectSavedService } from '../src/translation-selection.mjs'
 
 const presetId = 'bilibili-index-translate'
@@ -14,6 +16,11 @@ const model = 'Index-Translate-35B-A3B'
 const origin = 'https://index-translate.bilibili.com'
 const revisions = settings => ({ routesRevision: settings.revisions.routes, selectedRevision: settings.revisions.selected })
 const completion = (usage) => ({ choices: [{ finish_reason: 'stop', message: { content: '请关门。' } }], usage })
+
+const sse = { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } }
+const frame = (text, finish_reason = null) => 'data: ' +
+  JSON.stringify({ choices: [{ delta: { content: text }, finish_reason }] }) + '\r\n\r\n'
+const end = 'data: [DONE]\r\n\r\n'
 
 async function fixture(t) {
   const previous = getGlobalDispatcher()
@@ -95,7 +102,8 @@ test('DSH dispatches a keyless completion and frozen export performs no addition
   const f = await fixture(t)
   await f.select()
   await f.restart()
-  f.endpoint().reply(200, completion({ prompt_tokens: 11, completion_tokens: 4 }))
+  f.endpoint().reply(200, ': heartbeat\r\n\r\n' + frame('请关') + frame('门。', 'stop') +
+    'data:{"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":4}}\r\n\r\n' + end, sse)
   const ref = await f.translate()
   const done = await f.app.tasks.wait(ref.translationTaskId)
   assert.equal(done.state, 'succeeded', JSON.stringify({ error: done.error, calls: f.calls.length }))
@@ -106,7 +114,7 @@ test('DSH dispatches a keyless completion and frozen export performs no addition
   assert.match(JSON.stringify(request.headers), /Index-Translate-Client\/1\.0/)
   assert.doesNotMatch(JSON.stringify(request.headers), /authorization|api-key|cookie/i)
   const body = JSON.parse(request.body)
-  assert.partialDeepStrictEqual(body, { temperature: 0, model, stream: false, chat_template_kwargs: { enable_thinking: false } })
+  assert.partialDeepStrictEqual(body, { temperature: 0, model, stream: true, chat_template_kwargs: { enable_thinking: false } })
   assert.ok(body.max_tokens > 0 && body.max_tokens <= 4096)
   assert.equal(body.messages.length, 1)
   assert.equal(body.messages[0].role, 'user')
@@ -126,6 +134,35 @@ test('DSH dispatches a keyless completion and frozen export performs no addition
   assert.deepEqual(second.stats.tokens.translation, { input: null, output: null })
 })
 
+test('stream yields deltas before EOF, including a UTF-8 character split between reads', async () => {
+  let controller
+  const response = new Response(new ReadableStream({ start(value) { controller = value } }), sse)
+  const stream = completionChunks(response, reason => new Error(reason))
+  const bytes = Buffer.from(frame('译') + frame('文', 'stop') + end)
+  const split = bytes.indexOf('译') + 1
+  controller.enqueue(bytes.subarray(0, split))
+  controller.enqueue(bytes.subarray(split, bytes.indexOf('文')))
+  assert.deepEqual((await stream.next()).value, { text: '译' })
+  controller.enqueue(bytes.subarray(bytes.indexOf('文')))
+  controller.close()
+  assert.deepEqual(await Array.fromAsync(stream), [{ text: '文' }])
+})
+
+test('the public preview streams on the same keyless route', async t => {
+  const f = await fixture(t)
+  await f.select()
+  const settings = f.app.settings
+  const { preview } = describeOrdinaryPreview(settings)
+  const result = await runOrdinaryPreview(settings, null, { confirmed: true, revision: preview.revision,
+    sourceText: 'Please close the door.', sourceLang: 'en', targetLang: 'zh-CN' }, undefined, async (url, init) => {
+    assert.equal(url, origin + '/v1/chat/completions')
+    assert.equal(init.headers.Authorization, undefined)
+    assert.equal(JSON.parse(init.body).stream, true)
+    return new Response(frame('请关') + frame('门。', 'stop') + end, sse)
+  })
+  assert.deepEqual(result, { text: '请关门。' })
+})
+
 test('a public trial requires an explicit saved pair and a fixed example, independent of the default', async t => {
   const f = await fixture(t)
   const saved = await f.select()
@@ -142,7 +179,7 @@ test('a public trial requires an explicit saved pair and a fixed example, indepe
   await assert.rejects(run({ routesRevision: before.revisions.routes + 1 }), { code: 'CONFLICT' })
   await assert.rejects(run({ selectedRevision: saved.revisions.selected }), { code: 'CONFLICT' })
   assert.equal(f.calls.length, 0)
-  f.endpoint().reply(200, { choices: [{ finish_reason: 'stop', message: { content: '太阳从东方升起。' } }] })
+  f.endpoint().reply(200, frame('太阳从东方') + frame('升起。', 'stop') + end, sse)
   assert.deepEqual(await run(), { text: '太阳从东方升起。', tokens: { input: null, output: null }, apiVersion: '2.0' })
   assert.equal(f.calls.length, 1)
   const request = JSON.parse(f.calls[0].body)
@@ -156,7 +193,7 @@ test('a public trial requires an explicit saved pair and a fixed example, indepe
   assert.deepEqual((await f.invoke('listDocuments')).items, [])
 })
 
-test('trial rejects echoed source, incomplete output, and rate limits without replaying a sample', async t => {
+test('trial rejects echoed or incomplete output and reports rate limits and timeouts without replaying', async t => {
   const f = await fixture(t)
   const saved = await f.select()
   const run = () => f.invoke('trialTranslation', { sampleId: 'weather', confirmed: true,
@@ -168,17 +205,22 @@ test('trial rejects echoed source, incomplete output, and rate limits without re
   f.endpoint().reply(429, { error: { message: 'untrusted service response' } })
   await assert.rejects(run(), error => error.code === 'UPSTREAM_FAILURE' && error.details.reason === 'rate-limited' &&
     !error.message.includes('untrusted'))
-  assert.equal(f.calls.length, 3)
+  f.endpoint().reply(504, 'untrusted service response')
+  await assert.rejects(run(), error => error.code === 'UPSTREAM_FAILURE' && error.details.reason === 'upstream-timeout' &&
+    !error.message.includes('untrusted'))
+  assert.equal(f.calls.length, 4)
   assert.deepEqual((await f.invoke('listTasks')).items, [])
 })
 
 test('rate limiting, redirects and malformed replies stop without retry or partial writes', async t => {
   const f = await fixture(t)
   await f.select()
-  const cases = [[429, 'private-error'], [302, '', { headers: { location: 'https://other.invalid/' } }],
+  const cases = [[429, 'private-error'], [504, 'private-error'], [302, '', { headers: { location: 'https://other.invalid/' } }],
     [200, '{invalid'], [200, { choices: [{ finish_reason: 'length', message: { content: 'truncated' } }] }],
     [200, { choices: [{ finish_reason: 'stop', message: { content: '  ' } }] }],
-    [200, 'x'.repeat(131073)]]
+    [200, 'x'.repeat(131073)], [200, frame('truncated', 'stop'), sse],
+    [200, frame('truncated') + end, sse], [200, frame('truncated', 'length') + end, sse],
+    [200, frame('truncated') + 'data: {invalid\n\n' + end, sse]]
   for (const [i, [code, data, options]] of cases.entries()) {
     f.endpoint().reply(code, data, options)
     const ref = await f.translate('The door is shut. ' + i)
@@ -188,6 +230,7 @@ test('rate limiting, redirects and malformed replies stop without retry or parti
     assert.equal(f.calls.length, i + 1)
     assert.doesNotMatch(JSON.stringify(failed.error), /private-error|sourceText|truncated|invalid/)
     if (code === 429) assert.match(failed.error.message, /rate limit/i)
+    if (code === 504) assert.match(failed.error.message, /timed out.*resume/i)
     assert.equal(f.app.records.hasDirectTranslation(), false)
   }
 })

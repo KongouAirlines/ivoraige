@@ -227,6 +227,7 @@ test('actual queued model request keeps admitted timeout through global edit, pa
   const third = await f.submit(docs.Third)
   const timedOut = await f.app.tasks.wait(third)
   assert.equal(timedOut.state, 'failed')
+  assert.match(timedOut.error.message, /timed out.*resume/i)
   assert.equal(timedOut.modelAdmission.timeoutMs, 150)
   assert.equal(timedOut.stats.llmCalls, 1)
   assert.equal(await Promise.race([timeoutAborted.promise, new Promise(resolve =>

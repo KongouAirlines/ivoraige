@@ -220,6 +220,9 @@ export class TranslationModel extends Service {
       verifyConfiguration()
       requestSignal.throwIfAborted()
     }
+    const interrupted = () => signal?.aborted
+      ? upstreamFailure(true, 'Model translation canceled')
+      : new KernelError('UPSTREAM_FAILURE', 'Translation service timed out', { stage: 'model', reason: 'upstream-timeout' })
     let finished = false
     try {
       const stream = prepared ? prepared.stream({ ...options, ...prepared.config }) : this.ctx.llm.stream(options)
@@ -228,13 +231,12 @@ export class TranslationModel extends Service {
         if (chunk.type === 'finish') finished = true
       }
     } catch (cause) {
-      if (!requestSignal.aborted && cause instanceof KernelError && cause.details?.reason === 'rate-limited')
+      if (requestSignal.aborted) throw interrupted()
+      if (cause instanceof KernelError && ['rate-limited', 'upstream-timeout'].includes(cause.details?.reason))
         throw cause
-      throw upstreamFailure(requestSignal.aborted && !timeout.aborted, requestSignal.aborted
-        ? 'Model translation canceled or timed out' : 'Model translation failed', cause)
+      throw upstreamFailure(false, 'Model translation failed', cause)
     }
-    if (requestSignal.aborted)
-      throw upstreamFailure(!timeout.aborted, 'Model translation canceled or timed out')
+    if (requestSignal.aborted) throw interrupted()
     if (!finished) throw upstreamFailure(false, 'Model response ended without a finish event')
     const finish = assembler.finish
     if (finish.kind !== 'stop') {

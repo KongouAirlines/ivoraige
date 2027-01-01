@@ -164,6 +164,28 @@ for (const [state, exitCode] of [['succeeded', 0], ['canceled', 5]]) {
   })
 }
 
+test('one-shot CLI waits for a resumed task using the nested task ID', async () => {
+  const { app, listeners } = fixture()
+  const calls = []
+  app.operations.invoke = async (name, { taskId }) => {
+    assert.equal(taskId, 'task_1')
+    calls.push(name)
+    if (name === 'resumeTask') {
+      for (const emit of listeners) emit({ type: 'task.resumed', data: { taskId } })
+      return { task: { id: taskId, state: 'queued' } }
+    }
+    for (const emit of listeners) emit({ type: 'task.failed', data: { taskId } })
+    return { task: { id: taskId, state: 'failed' } }
+  }
+  let out = ''
+  const code = await runCli(['--json-events', 'resume', 'task_1'],
+    { app: asCliApp(app), stdout: { write(chunk) { out += chunk } } })
+  assert.equal(code, 4)
+  assert.deepEqual(calls, ['resumeTask', 'getTask'])
+  assert.deepEqual(out.trim().split('\n').map(line => JSON.parse(line).type), ['task.resumed', 'task.failed'])
+  assert.equal(listeners.size, 0)
+})
+
 test('CLI executes through a symlinked directory path', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ivoraige-cli-alias-'))
   const alias = join(directory, 'checkout')

@@ -526,7 +526,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (o.url && o['pdf-config']) throw new KernelError('INVALID_ARGUMENT', '--pdf-config only applies to a local kernel')
     const pluginChange = command === 'plugins' && name === 'pluginChange'
     const startsComponent = pluginChange || command === 'components' && ['install', 'local'].includes(positional[0])
-    const startsTask = ['translate', 'export', 'import'].includes(command) || startsComponent
+    const startsTask = ['translate', 'export', 'import', 'resume'].includes(command) || startsComponent
     if (startsComponent && o['json-events']) throw new KernelError('INVALID_ARGUMENT', 'Component installation uses task polling; use components task ID')
     if (o['json-events'] && o['no-wait'] && startsTask)
       throw new KernelError('INVALID_ARGUMENT', '--json-events cannot be combined with --no-wait')
@@ -604,23 +604,26 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         await new Promise(done => setTimeout(done, 250))
       }
     }
-    observer?.setTaskId(result.taskId)
-    const pendingImport = command === 'import' && result.taskId && !result.document
-    if (o['json-events'] && result.taskId) {
-      const final = await waitForTask(invoke, result.taskId)
+    // resumeTask returns a task view. A one-shot owner must stay alive to
+    // run it, while an attached host already owns the resumed task.
+    const taskId = command === 'resume' && !remote ? result.task.id : result.taskId
+    observer?.setTaskId(taskId)
+    const pendingImport = command === 'import' && taskId && !result.document
+    if (o['json-events'] && taskId) {
+      const final = await waitForTask(invoke, taskId)
       await observer?.waitForTerminal()
       if (final.task?.state === 'canceled') return 5
       if (final.task?.state === 'failed') return 4
     } else if (pendingImport && !o['no-wait']) {
-      const final = await waitForTask(invoke, result.taskId)
+      const final = await waitForTask(invoke, taskId)
       stdout.write(`${serialize(final.task?.state === 'succeeded' ?
         { ...result, ...final.task.result } : { ...result, task: final.task })}\n`)
       if (final.task?.state === 'canceled') return 5
       if (final.task?.state === 'failed') return 4
     } else {
       stdout.write(`${serialize(result)}\n`)
-      if (result.taskId && !o['no-wait']) {
-        const final = await waitForTask(invoke, result.taskId)
+      if (taskId && !o['no-wait']) {
+        const final = await waitForTask(invoke, taskId)
         if (final.task?.state === 'canceled') return 5
         if (final.task?.state === 'failed') return 4
       }

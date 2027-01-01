@@ -398,6 +398,8 @@ export const zh = {
   'Stopped waiting. The service may have received the sample.': '已停止等待，服务可能已收到示例。',
   'Settings changed. Reload before testing this service.': '设置已变更，请重新读取后再试译。',
   'Rate limit reached. Try again later.': '请求过于频繁，请稍后重试。',
+  'The translation service timed out. Try again later.': '翻译服务超时，请稍后重试。',
+  'Translation service timed out. Resume to continue from this segment.': '翻译服务超时。选择“继续原任务”可从这一段接着翻译。',
   'No translation received. Check the connection, model and credentials.': '未收到可用译文，请检查连接、模型和凭据。',
   'Only this sample is sent. Your default service stays the same.': '只发送所选示例，不更改默认服务。',
   'Translation model: {model}': '当前翻译模型：{model}',
