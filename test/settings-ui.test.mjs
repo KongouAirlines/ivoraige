@@ -719,8 +719,10 @@ test('failed trials are explicit, can be stopped, and stale settings require rel
     replies[0].resolve({ ok: true, json: async () => ({ text: 'ignore this reply' }) })
     click(window, action())
     await until(() => replies.length === 2, 'not sent after cancel')
-    replies[1].resolve({ ok: false, json: async () => ({ error: { code: 'UPSTREAM_FAILURE', message: 'sensitive detail' } }) })
+    replies[1].resolve({ ok: false, json: async () => ({ error: { code: 'UPSTREAM_FAILURE',
+      details: { reason: 'upstream-timeout' }, message: 'sensitive detail' } }) })
     await until(() => action()?.textContent === 'Retry', 'retry not offered')
+    assert.match(panel().textContent, /translation service timed out/i)
     assert.doesNotMatch(panel().textContent, /sensitive detail|ignore this reply/)
     click(window, action())
     await until(() => replies.length === 3, 'explicit retry did not start')

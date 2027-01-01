@@ -50,7 +50,7 @@ Run these commands in the repository root. The last command opens a browser. For
 ## Make the workflow your own
 
 1. **Start with text or a project.** Paste a passage into **Text translation**, or create a project and import a TXT or Markdown file. You can skip the tour and resume it from Home.
-2. **Choose how to translate.** Write a draft by hand or add a connection under Services. Review the public sample before sending a trial. An online service receives the content you send and may charge for it. Check the endpoint and settings before using sensitive files.
+2. **Choose how to translate.** Write a draft by hand or choose a model under Services. The built-in Bilibili Index-Translate preset streams translations directly from the service without an API key or a local proxy. Review the public sample before sending a trial. An online service receives the content you send and may charge for it. Check the endpoint and settings before using sensitive files.
 3. **Review and export.** Edit a passage in the project document and save it. Choose **Export current translation** for the draft or **Accepted translation** in the review tools. An export uses a snapshot of the work at submission. Later edits appear in your next export.
 
 [Workbench](docs/plan/0.1.0/workbench-guide.md) · [Services and settings](docs/plan/0.1.0/settings-guide.md) · [Prompt library](docs/plan/0.1.0/prompt-library-guide.md)

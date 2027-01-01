@@ -61,8 +61,8 @@ The Windows portable base build is pinned to Node.js 26.15.1 and its upstream li
 (`scripts/NODE-LICENSE-v26.15.1.txt`), production npm dependencies and generated
 DSH/WebUI notices. The component installer uses `tar` 8.2.1 under the Blue Oak Model License 1.0.0 (BlueOak-1.0.0); its
 package and transitive notices remain in the production dependency tree. The
-lockfile also pins `undici` 7.30.4; its upstream MIT notice remains in the
-installed dependency. Build scripts and pinned lockfiles are included in the source repository;
+lockfile also pins `undici` 7.30.4 and `eventsource-parser` 3.1.1. Both MIT
+notices remain in the installed dependencies. Build scripts and pinned lockfiles are included in the source repository;
 private release recipients must retain access to that corresponding source.
 
 The Windows desktop component carries `app/dist/native/DESKTOP-NOTICES.txt`.

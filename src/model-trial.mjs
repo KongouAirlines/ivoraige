@@ -44,7 +44,8 @@ async function trial(ctx, input, signal) {
       payload: { sourceLang, targetLang, sourceText },
     })
   } catch (error) {
-    if (error instanceof KernelError && (error.code === 'CONFLICT' || error.details?.reason === 'rate-limited')) throw error
+    if (error instanceof KernelError && (error.code === 'CONFLICT' ||
+        ['rate-limited', 'upstream-timeout'].includes(error.details?.reason))) throw error
     // Do not forward a provider response, credential or route in diagnostics.
     throw new KernelError('UPSTREAM_FAILURE', 'Sample translation failed', {
       stage: 'model', ...(signal.aborted ? { canceled: true } : {}),

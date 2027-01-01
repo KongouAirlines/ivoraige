@@ -2,11 +2,11 @@
 
 - ID: index-translate-provider
 - 状态: 处理中
-- 实施分支／PR: [设计 PR #140](https://github.com/KongouAirlines/ivoraige/pull/140)（codex/0.1.x-first-run，跟踪 [#139](https://github.com/KongouAirlines/ivoraige/issues/139)）、[实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-02-index-translate)（codex/0.1.x-first-run-02-index-translate）
+- 实施分支／PR: [设计 PR #140](https://github.com/KongouAirlines/ivoraige/pull/140)（codex/0.1.x-first-run，跟踪 [#139](https://github.com/KongouAirlines/ivoraige/issues/139)）、[实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-02-index-translate)（codex/0.1.x-first-run-02-index-translate）、`fix/0.1.1-bilibili`（流式直连，待合入）
 - 类型: 后续功能
 - 发现依据: 2026-10-13 用户指定 bilibili/Index-Translate；已阅读官方 README 与 inference/llm/call_api.py，未调用模型
 - 目标分支: main
-- 本次验证分支: `codex/0.1.x-service-trial`，验证已合入的 [#142](https://github.com/KongouAirlines/ivoraige/pull/142) 与按连接发起的一次性示例试译。
+- 前次验证分支: `codex/0.1.x-service-trial`，验证已合入的 [#142](https://github.com/KongouAirlines/ivoraige/pull/142) 与按连接发起的一次性示例试译。
 
 ## 问题与影响
 
@@ -31,3 +31,4 @@
 
 - 2026-12-19 在[实现分支](https://github.com/KongouAirlines/ivoraige/tree/codex/0.1.x-first-run-02-index-translate)通过设置操作和 DSH 流接入公开预设。已核对[官方示例](https://github.com/bilibili/Index-Translate/blob/6fcf0b8ade49d7e14e996160b6bd61ff99e1bf8a/inference/llm/call_api.py)，完成[模拟回归](../0.1.x/evidence/first-run-0.1.x.md#02-index-translate)。在线验证、各入口实际联验和合入 main 仍待完成。
 - 2026-12-20 [#142](https://github.com/KongouAirlines/ivoraige/pull/142) 与首次启动栈已进入 `main`。使用服务页的试译入口，对官方端点发送一次公开例句，收到有效译文和用量。见[单次在线验证与范围](../0.1.x/evidence/first-run-0.1.x.md#service-trial)。
+- 2027-01-01 在 `fix/0.1.1-bilibili` 接入流式响应并区分服务超时，记录了[直连验证和任务恢复](../0.1.x/evidence/index-translate-0.1.1.md)。待合入 `main`。
