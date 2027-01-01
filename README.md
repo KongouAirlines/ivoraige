@@ -18,13 +18,13 @@ Bring in a study guide, a paper or a chapter of a novel. Write a translation you
 
 ## Get started
 
-The first planned public application release is `0.1.1` for Windows x64. Check [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases) for official files. If no `0.1.1` files are listed, you can [run the source](#quick-start-from-source). `0.1.0` was an unpublished upgrade baseline; the old preview downloads were withdrawn.
+`0.1.1` is the first planned public release for Windows x64. Look for its files on [GitHub Releases](https://github.com/KongouAirlines/ivoraige/releases). Until they appear, you can [run from source](#quick-start-from-source). `0.1.0` was an unpublished upgrade baseline.
 
 | What you have | Where to start |
 | --- | --- |
-| Full offline EXE (recommended) | Double-click to choose the user scope, folder, features and shortcuts. Includes the optional Microsoft WebView2 installer |
-| Online EXE | Downloads the selected components during setup. If the download service is unavailable, use the full offline EXE |
-| Portable ZIP | Extract it into its own folder. Run `ivoraige.cmd` for the browser workbench or `ivoraige.cmd help` for commands. There is no Windows installation step |
+| `ivoraige-0.1.1-windows-x64-offline.exe` (recommended) | Double-click to choose the user scope, folder, features and shortcuts. Includes the optional Microsoft WebView2 installer |
+| `ivoraige-0.1.1-windows-x64-online.exe` | Downloads the selected components during setup. If the download service is unavailable, use the full offline EXE |
+| `ivoraige-0.1.1-win32-x64.zip` | Extract it into its own folder. Run `ivoraige.cmd` for the browser workbench or `ivoraige.cmd help` for commands. There is no Windows installation step |
 
 Windows may display **Unknown publisher**. Verify the source of the installer and compare its SHA-256 hash with the one in the release notes before running it.
 
@@ -57,15 +57,15 @@ Run these commands in the repository root. The last command opens a browser. For
 
 ### Optional PDF and source plugins
 
-**Start with TXT or Markdown.** PDF import and PDF export require a compatible plugin. The planned `0.1.1` installers and portable ZIP contain no PDF engine. Open **Plugins** and search by name or purpose, or filter by category and installation status. On Windows x64, select **MinerU**, review its terms and download size, then confirm installation. The adapter comes from the project's GitHub Release; pinned Python, dependencies and models download from Python.org, PyPI and Hugging Face. The third-party files total 615,244,764 bytes.
+**TXT and Markdown work out of the box.** For PDFs on Windows x64, install MinerU separately. The offline EXE installs the application without a network connection. The first MinerU setup requires internet access.
 
-With MinerU 4.5.8, use **Basic** (the default) for tables, formulas and scans. For a quick text preview, choose **Flash** when importing the PDF. Both modes run locally and use the same download. Switching modes leaves existing documents and revisions intact.
+1. Open **Plugins** and search for **MinerU** or filter by category and installation status. Review the terms and download size before you confirm.
+2. The adapter comes from the project's GitHub Release. Python, dependencies and models come from Python.org, PyPI and Hugging Face (615,244,764 bytes total). If prompted, install or repair the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe) and retry. Windows may ask for administrator approval.
+3. Save your work, quit ivoraige completely, then reopen it. When the plugin shows **Ready**, import your PDF. Use **Basic** (the default in MinerU 4.5.8) for tables, formulas and scans, or **Flash** for a quick text preview. Both modes use the same local models.
 
-To update a managed copy, open **Plugins → MinerU → Update plugin**. If a saved translation needs its original engine, choose **Use previous version** and restart. This uses the last distinct local installation without downloading the models again. Keep a backup before removing the plugin or switching to a third version.
+To update a managed copy, choose **Plugins → MinerU → Update plugin**. To rebuild a saved PDF that needs the previous engine, choose **Use previous version**. If that version is still on your computer, you can switch offline. Restart after either change. Keep a backup before removing the plugin or switching to a third version.
 
-If prompted, install or repair the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe) and retry the plugin installation. Windows may ask for administrator approval.
-
-Save your work, quit ivoraige completely and reopen it after installation. Check for **Ready** before importing a PDF. A trusted local MinerU adapter `.tar.gz` is also accepted, but still needs the third-party runtime download. The separately versioned `ivoraige-mineru-adapter-0.1.0.tar.gz` is planned as a `v0.1.1` Release attachment. BabelDOC is not an official first-release download; existing trusted local packages remain an option. Keep the original PDF, data and matching plugin runtime for future exports.
+The adapter has its own version. The planned attachment for `v0.1.1` is `ivoraige-mineru-adapter-0.1.0.tar.gz`. Using a trusted local adapter still requires the runtime download on first setup. BabelDOC remains available to users with a trusted local package. There is no official BabelDOC download for this release.
 
 [PDF guide](docs/plan/0.1.0/pdf-guide.md) · [Independent source plugins](docs/plan/0.1.0/installation-guide.md#offline-independent-source-plugins)
 

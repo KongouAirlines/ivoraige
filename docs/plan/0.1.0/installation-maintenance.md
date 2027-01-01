@@ -8,16 +8,24 @@
 
 | 目的 | 入口 | 产物 |
 | --- | --- | --- |
-| 整套候选或本地演练 | [Windows 构建说明](../../../installer/README.md#preparing-a-production-release-candidate) | 在线和离线 EXE、更新频道、签名证据、便携 ZIP 和 npm 包 |
+| 整套候选或本地演练 | [Windows 构建说明](../../../installer/README.md#preparing-a-production-release-candidate) | 在线和离线 EXE、更新频道、签名证据、便携 ZIP、npm 包和独立 MinerU 适配器 |
 | 单独检查 Windows 向导 | [组件输入与编译](../../../installer/README.md#windows-x64-component-inputs) | 用临时测试密钥构建的两个 EXE 和对应的本地频道 |
 | 单独构建便携包 | `npm run setup:dsh` 后运行 `npm run build:distribution` | `evaluation/runs/distribution-0.1.1/` 下的 ZIP 和 `build-evidence.json` |
 | 单独构建 npm 包 | `npm run setup:dsh` 后运行 `npm run pack:npm -- evaluation/runs/npm-0.1.1` | 本地 `.tgz` 和同名 `.build-evidence.json` |
 
 整套构建会重建便携程序目录。先保留上一轮候选和证据，无需再运行各个单项构建。含 Windows 支持的 npm 包须在 Windows x64 构建。macOS 和 Linux 构建的 npm 包仅面向这两个平台。
 
+### 0.1.1 发布顺序
+
+1. **固定提交。** 在干净的 Windows x64 检出中，按[正式构建步骤](../../../installer/README.md#preparing-a-production-release-candidate)使用长期发布密钥和 `https://kongouairlines.github.io/ivoraige/updates/windows-x64/current.json`。需要同步 npm 时加 `--registry`。0.1.1 不传 `--plugin-manifest`。私钥只用于本地签名，不进入仓库、附件或 Pages。
+2. **核对候选。** 执行[候选校验](#版本源码与随包指南绑定)，核对实际文件与[第三方声明](../../../THIRD_PARTY.md)。另查 `attachments/ivoraige-mineru-adapter-0.1.0.tar.gz`，构建脚本会与插件目录比对文件名、大小和 SHA-256。按下文复验安装入口和最终的 npm 包。[13B 联验](../0.1.x/evidence/windows-13b-0.1.1.md)使用开发签名和本地来源，禁止把该批文件混入发行附件。
+3. **确认后发 GitHub Release。** 在同一提交建立 `v0.1.1`，用原文件再做标签校验。按[双语说明模板](release-template.md)附上两个 EXE、便携 ZIP、npm TGZ、独立适配器和 SHA-256 清单。更新服务还需要 `ivoraige-0.1.1-windows-x64-channel.tar` 及同一 Windows 目录的 `build-evidence.json`、`build-evidence.sig`。不要用便携包的同名证据覆盖它。
+4. **核对公开下载。** 从 main 执行 [Pages 工作流](../../../.github/workflows/publish-update-pages.yml)，选择上述标签，首次部署留空 `renewed_manifest`。审批后检查两个签名清单、在线安装器和组件的公网回读。另从插件页验证实际 Release 附件、第三方下载、重启和 PDF 导入。正式清单有效期为 30 天，到期前按[续签步骤](../../../installer/README.md#github-release-and-pages-update-channel-operation)维护。
+5. **同步 npm。** 只发布已验收的同一份 TGZ，核对公开版本并从 registry 实装。具体检查见[首次正式发布](#npm-首次正式发布与后续-trusted-publishing)。
+
 ### 独立 PDF 组件（BabelDOC 维护路径）
 
-`0.1.1` 首发不分发 BabelDOC。以下旧组件构建步骤仅用于独立开发和验证，不是首发的 PDF 安装方法。首发用户在插件页主动确认 MinerU，适配器作为独立版本 `ivoraige-mineru-adapter-0.1.0.tar.gz` 附在 `v0.1.1` Release；Python、依赖及模型由用户同意后从第三方来源直接下载。未安装插件时仍可处理 TXT 和 Markdown。
+BabelDOC 仅供独立开发和验证。首发用户按[安装指南](installation-guide.md#可选-pdf)从插件页安装 MinerU。
 
 主程序不含 PDF 引擎。按[派生运行时指南](../0.1.x/babeldoc-0.7.1.md)准备匹配的 wheel 和对应源码。另行准备有权使用的 `fonts`、`cmap`、`models`、`tiktoken` 四个资产子目录。构建按锁定的 BabelDOC 元数据选择并核对文件，不能用开发机的个人缓存替代。
 
@@ -25,7 +33,7 @@
 node scripts/build-pdf-component.mjs --wheel-dir evaluation/runs/babeldoc-runtime-0.7.1/wheels --assets-dir evaluation/runs/babeldoc-assets-0.7.1
 ```
 
-`evaluation/runs/distribution-0.1.0/components/` 下的 `components-manifest.json`、引擎和资源归档是配套输入。单文件插件 TAR 另含适配器，按[交付接口复测](../0.1.x/evidence/windows-plugin-delivery.md)单独构建。兼容的 BabelDOC 插件 TAR 可在[插件页或命令行](installation-guide.md#可选-pdf)本地安装。对外分发前须核对[实际成品的许可和对应源码](pdf-license-audit.md#6-恢复二进制分发前的验收)，本地构建成功不能证明拥有再分发权。
+`evaluation/runs/distribution-0.1.1/components/` 下的 `components-manifest.json`、引擎和资源归档是配套输入。单文件插件 TAR 另含适配器，按[交付接口复测](../0.1.x/evidence/windows-plugin-delivery.md)单独构建。兼容的 BabelDOC 插件 TAR 可在[插件页或命令行](installation-guide.md#可选-pdf)本地安装。对外分发前须核对[实际成品的许可和对应源码](pdf-license-audit.md#6-恢复二进制分发前的验收)，本地构建成功不能证明拥有再分发权。
 
 ### Windows Sandbox 验收
 
@@ -81,7 +89,9 @@ npm run verify:release -- v0.1.1 $windowsEvidence $approvedPublicKeyPath
 
 默认 npm 包仅供本地使用。准备注册表候选时，在整套构建命令上加 `--registry`。这只改变打包方式，不执行发布。使用 npm 网站确认名称、账户权限与双重认证。不要把令牌存入仓库或日志。
 
-在同一 PowerShell 会话中对已核对的归档做试运行。
+先在隔离的 Windows x64 项目中安装这份 `--registry` 生成的 TGZ。检查包名为 `ivoraige`、版本为 `0.1.1`、未标记 `private`、系统限制允许 Windows，且包含 `dist/host/win32-x64/ivoraige.node`。用项目本地的 `ivoraige.cmd` 验证 `help`、`serve`、宿主就绪和正常退出。默认 `smoke:package` 自行打包，不能代替这一步。
+
+随后在原构建目录的 PowerShell 会话中对同一份归档做试运行。
 
 ```powershell
 $tarball = Join-Path $candidate 'npm\ivoraige-0.1.1.tgz'

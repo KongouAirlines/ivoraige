@@ -5,21 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 0.1.0 (unreleased)
+## 0.1.1 (unreleased)
 
-The first release targets the Windows x64 application. Start with TXT and Markdown. PDF import and export require a compatible plugin you supply separately. This release does not include BabelDOC, MinerU or official downloads for either plugin.
+The first public release targets Windows x64. Start with TXT or Markdown. For PDFs, install MinerU from **Plugins**. The main downloads contain no PDF engine or models. Version 0.1.0 was an unpublished upgrade baseline.
 
 ### Added
 
-- Choose the desktop, browser workbench, tray or just the CLI in the single-file Windows installer. The full offline EXE includes the optional WebView2 installer. The online EXE downloads selected components. The portable ZIP runs the browser workbench and CLI without installation.
+- Choose the desktop, browser workbench, tray or CLI in a single Windows installer. The offline EXE includes the optional WebView2 installer. The online EXE downloads the components you select. The portable ZIP runs the browser workbench and CLI without installation.
 - Create projects, import TXT and Markdown, save terminology and review translations. Draft by hand or configure a translation service. Pause and resume translation tasks, edit drafts and restore earlier revisions.
-- Export a saved draft or accepted revisions to Markdown and JSON. Replaying an export uses its original snapshot without calling the translation service again.
-- Use the CLI, local workbench and MCP with the same data. Manage compatible local plugins under **Plugins**.
+- Export drafts or accepted translations to Markdown and JSON. Replay an export from its saved snapshot without calling the translation service again.
+- Find plugins by name, purpose, category or installation status. Install the separate MinerU adapter on Windows x64 and confirm the runtime and model downloads. Use Basic for tables, formulas and scans, or Flash for a quick text preview. Rebuild a translated PDF with the matching engine.
+- Update a managed plugin or switch back to the previous version kept on this computer. Restart ivoraige to apply the change. Back up the matching runtime before removing a plugin.
+- Use the CLI, browser, desktop and MCP with the same data.
 
 ### Changed
 
 - Reopen setup or use **Modify** in Windows **Installed apps** to change components or repair an installation. Uninstalling keeps your projects, settings and plugins. See the [installation guide](docs/plan/0.1.0/installation-guide.md) for backups and upgrades.
-- The [source build](README.md#quick-start-from-source) uses Node.js 26.15.1 by default. The supported range is `>=24.24.0 <25 || >=26.15.1 <27`. Local npm packaging is available separately.
+- The [source build](README.md#quick-start-from-source) uses Node.js 26.15.1 by default. Supported Node.js versions are `>=24.24.0 <25 || >=26.15.1 <27`. The Windows x64 npm package includes the native host.
 
 ### Fixed
 
