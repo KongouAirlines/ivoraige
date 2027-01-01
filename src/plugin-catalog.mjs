@@ -55,6 +55,7 @@ export async function pluginCatalog(components, installer, parser) {
       if (installMethods.length) actions.push('install')
       if (managed && installer) {
         if (enabled || supported) actions.push(enabled ? 'disable' : 'enable')
+        if (supported && delivery.previous) actions.push('restore')
         actions.push('remove')
       }
     }
@@ -66,6 +67,9 @@ export async function pluginCatalog(components, installer, parser) {
       ...descriptor, installed: selected || active, enabled, managed, active, ready,
       readiness: status?.state ?? (active ? 'unchecked' : 'unavailable'),
       ...(managed && { version: delivery.version, adapterVersion: delivery.adapterVersion }),
+      ...(managed && installMethods.length && recipe && delivery.deliveryId !== recipe.adapter.sha256 &&
+        { availableVersion: component.version }),
+      ...(managed && delivery.previous && { previousVersion: delivery.previous.version }),
       ...(active && { activeSource: selected ? 'profile' : explicit ? 'explicit' : 'legacy',
         ...(status?.engineVersion && { activeVersion: status.engineVersion }) }),
       installable: installMethods.length > 0, installMethods, actions,

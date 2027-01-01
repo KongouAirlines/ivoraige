@@ -30,7 +30,7 @@ export class PluginReceipt {
     try { saved = JSON.parse(await readFile(this.path, 'utf8')) }
     catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return; throw error }
     if (!saved || !/^[a-z0-9-]+$/.test(saved.id) || !codes.has(saved.code) ||
-        !['install', 'remove', 'enable', 'disable'].includes(saved.action)) return
+        !['install', 'remove', 'enable', 'disable', 'restore'].includes(saved.action)) return
     const { id, action, code } = saved
     if (saved.stage && /^\.prepare-[a-zA-Z0-9]{6}$/.test(saved.stage) && typeof saved.owner === 'string') {
       const stage = join(this.resources, saved.stage)

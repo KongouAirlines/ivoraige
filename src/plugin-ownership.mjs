@@ -31,5 +31,12 @@ export function recordDelivery(profile, name, delivery) {
   if (!delivery && name !== legacyPdfSource && !Object.hasOwn(profile.ivoraige?.deliveries ?? {}, name)) return
   profile.ivoraige ??= {}
   profile.ivoraige.deliveries ??= {}
+  const installed = profile.ivoraige.deliveries[name]
+  if (delivery && installed) {
+    // Switching back should also work after a disable or repair. Keep just
+    // one reference, never a chain of past installations or a second copy.
+    const { previous, ...current } = installed
+    delivery = { ...delivery, previous: current.deliveryId === delivery.deliveryId ? previous : current }
+  }
   profile.ivoraige.deliveries[name] = delivery ?? null
 }

@@ -73,6 +73,15 @@ async function inspectRuntime(root, component) {
   return runtime
 }
 
+async function runtimeConfig(root, destination, component, deliveryId) {
+  const runtime = await inspectRuntime(root, component)
+  const relocate = path => join(destination, relative(root, path))
+  return {
+    command: relocate(runtime.command), args: runtime.args, deliveryId,
+    modelDirs: Object.fromEntries(Object.entries(runtime.modelDirs).map(([key, path]) => [key, relocate(path)])),
+  }
+}
+
 async function runtimeRoot(directory) {
   const root = join(directory, '.plugin-runtimes')
   await mkdir(root, { recursive: true })
@@ -140,7 +149,7 @@ async function stageArchives({ stage, manifestPath, fetcher, signal, progress },
 export async function preparePluginDelivery({ id, action, directory, storePath, manifestPath,
   releaseTag, pluginRelease, repository, fetcher = fetch, signal, progress, onStage } = {}) {
   const source = sourceFor(id)
-  if (!['install', 'enable', 'disable', 'remove'].includes(action))
+  if (!['install', 'enable', 'disable', 'remove', 'restore'].includes(action))
     fail('INVALID_ARGUMENT', 'Unsupported plugin operation')
   if (typeof directory !== 'string' || !directory.trim() || typeof storePath !== 'string' || !storePath.trim())
     fail('INVALID_ARGUMENT', 'The plugin needs its profile and document store locations')
@@ -176,16 +185,23 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
       const { pkg, component: contract } = await adapterContract(id, source, packageDirectory)
       if (prepared.component && prepared.component.protocolVersion !== contract.protocolVersion)
         fail('PRECONDITION_FAILED', 'The plugin and runtime protocols do not match')
-      const runtime = await inspectRuntime(extracted, contract)
       const deliveryId = prepared.deliveryId ?? identity(pkg, prepared.component)
-      const slot = randomUUID()
-      delivery = { id, adapterVersion: pkg.version, version: contract.version, slot, deliveryId }
-      destination = join(resources, slot)
-      const relocate = path => join(destination, relative(extracted, path))
-      config = {
-        command: relocate(runtime.command), args: runtime.args, deliveryId,
-        modelDirs: Object.fromEntries(Object.entries(runtime.modelDirs).map(([key, path]) => [key, relocate(path)])),
-      }
+      delivery = { id, adapterVersion: pkg.version, version: contract.version, slot: randomUUID(), deliveryId }
+      destination = join(resources, delivery.slot)
+      config = await runtimeConfig(extracted, destination, contract, deliveryId)
+    } else if (action === 'restore') {
+      delivery = before.delivery.previous
+      if (delivery?.id !== id || !/^[0-9a-f-]{36}$/.test(delivery.slot) || !/^[0-9a-f]{64}$/.test(delivery.deliveryId))
+        fail('PRECONDITION_FAILED', 'There is no previous local version of this plugin')
+      directory = await realpath(directory)
+      const root = join(await runtimeRoot(directory), delivery.slot)
+      if (!(await lstat(root)).isDirectory()) fail('COMPONENT_MISSING', 'The previous runtime is missing')
+      const owner = JSON.parse(await readFile(join(root, '.ivoraige-delivery'), 'utf8'))
+      if (owner.slot !== delivery.slot || owner.deliveryId !== delivery.deliveryId || !/^source-[a-zA-Z0-9]{6}$/.test(owner.adapter))
+        fail('PRECONDITION_FAILED', 'The previous runtime does not match this plugin')
+      packageDirectory = join(directory, '.plugin-packages', owner.adapter)
+      const { component } = await adapterContract(id, { ...delivery, name }, packageDirectory)
+      config = await runtimeConfig(root, root, component, delivery.deliveryId)
     }
     signal?.throwIfAborted()
   } catch (error) {
@@ -202,9 +218,9 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
       await writeFile(join(extracted, '.ivoraige-delivery'), JSON.stringify(marker), { flag: 'wx' })
       await rename(extracted, destination)
     } else if (action === 'enable') {
-      const { pkg, component } = await adapterContract(id, source, join(directory, 'node_modules', name))
       const { slot, adapterVersion, version } = before.delivery
-      if (!/^[0-9a-f-]{36}$/.test(slot) || adapterVersion !== pkg.version || version !== component.version)
+      const { component } = await adapterContract(id, { name, version, adapterVersion }, join(directory, 'node_modules', name))
+      if (!/^[0-9a-f-]{36}$/.test(slot))
         fail('PRECONDITION_FAILED', 'The installed plugin needs a compatible program or a new installation')
       await inspectRuntime(join(await runtimeRoot(directory), slot), component)
     }
@@ -215,7 +231,7 @@ export async function preparePluginDelivery({ id, action, directory, storePath, 
       const { managePlugins } = await import('./plugin-install.mjs')
       return managePlugins({ directory, action, name, storePath, delivery, beforeChange, signal,
         ...(verifyRuntime && { verifySource: id }),
-        ...(action === 'install' && { packageDirectory, config }) })
+        ...(delivery && { packageDirectory, config }) })
     },
   }
 }

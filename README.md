@@ -61,6 +61,8 @@ Run these commands in the repository root. The last command opens a browser. For
 
 With MinerU 4.5.8, use **Basic** (the default) for tables, formulas and scans. For a quick text preview, choose **Flash** when importing the PDF. Both modes run locally and use the same download. Switching modes leaves existing documents and revisions intact.
 
+To update a managed copy, open **Plugins → MinerU → Update plugin**. If a saved translation needs its original engine, choose **Use previous version** and restart. This uses the last distinct local installation without downloading the models again. Keep a backup before removing the plugin or switching to a third version.
+
 If prompted, install or repair the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe) and retry the plugin installation. Windows may ask for administrator approval.
 
 Save your work, quit ivoraige completely and reopen it after installation. Check for **Ready** before importing a PDF. A trusted local MinerU adapter `.tar.gz` is also accepted, but still needs the third-party runtime download. The separately versioned `ivoraige-mineru-adapter-0.1.0.tar.gz` is planned as a `v0.1.1` Release attachment. BabelDOC is not an official first-release download; existing trusted local packages remain an option. Keep the original PDF, data and matching plugin runtime for future exports.

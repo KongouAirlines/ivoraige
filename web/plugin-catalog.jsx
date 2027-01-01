@@ -23,7 +23,7 @@ function pluginId(path) {
   try { return decodeURIComponent(fragment[1]) } catch { return '' }
 }
 
-function pluginStatus(plugin, t) {
+function pluginStatus(plugin, t, showUpdate = false) {
   if (plugin.pendingRestart) return pendingChange(plugin.pending?.action, t)
   if (plugin.taskId) return t('Preparing')
   if (plugin.lastError) return t('Change failed')
@@ -35,6 +35,8 @@ function pluginStatus(plugin, t) {
   }
   if (!plugin.enabled) return t('Disabled')
   if (plugin.readiness === 'unavailable') return t('Unavailable')
+  if (showUpdate && plugin.availableVersion && plugin.actions?.includes('install'))
+    return t(plugin.availableVersion === plugin.version ? 'Adapter update available' : 'Update available')
   if (plugin.bundled) return t('Included with ivoraige')
   return plugin.readiness === 'ready' ? t('Ready') : t('Installed')
 }
@@ -111,7 +113,7 @@ function PluginList({ plugins, filters, setFilters }) {
               href={'#/plugins/' + encodeURIComponent(plugin.id)}>{label(plugin.labels, plugin.label)}</a></h3>
             {plugin.description && <p>{t(plugin.description)}</p>}
           </div>
-          <span className="plugin-status">{pluginStatus(plugin, t)}</span>
+          <span className="plugin-status">{pluginStatus(plugin, t, true)}</span>
         </li>)}</ul>}
   </>
 }
